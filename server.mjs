@@ -28,7 +28,7 @@ import { startMirror } from './lib/mysqlmirror.mjs';
 import { sameReport } from './lib/samereport.mjs';
 import { fitApi } from './lib/fit.mjs';
 import { catGuard } from './lib/catguard.mjs';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { HERO_RAW, HERO_OPT, HERO_XL } from './lib/herobuild.mjs';
 import { HONDA_RAW } from './lib/hondabuild.mjs';
 import { BAJAJ_RAW, BAJAJ_ALT, isBajajDms, bajajDmsFiles } from './lib/bajajbuild.mjs';
@@ -366,6 +366,21 @@ async function api(req, res, url, user) {
     CATG.count(user, 'cat', raw.length, 'cat/' + slug + '.json lines ' + r.g.length, ipOf(req));
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': out.length, 'Cache-Control': 'no-store', 'Vary': 'Accept-Encoding', ...(gz ? { 'Content-Encoding': 'gzip' } : {}) });
     return res.end(out);
+  }
+  /* 24zh (Sam 2026-11-29 "sync ki ek jagah report"): every weekly sync on one card for Admin and Manager: the day it last ran, whether it
+     is running now, its report's first lines; Excellon, YPEC and the Drive backup too. Reads files only */
+  if (p === '/api/syncstatus' && m === 'GET') {
+    if (!user || !['admin', 'manager'].includes(user.role)) return json(res, user ? 403 : 401, { error: 'Admin or Manager only' });
+    const rd = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } }, js = f => { try { return JSON.parse(rd(f)); } catch { return null; } };
+    let ps = ''; try { ps = execFileSync('ps', ['-eo', 'args'], { encoding: 'utf8', timeout: 5000 }); } catch {}
+    const reps = (() => { try { return fs.readdirSync(path.join(HERO_SYNC_DIR, 'reports')).filter(f => /^report_\d{4}-\d{2}-\d{2}_.+\.md$/.test(f)).sort(); } catch { return []; } })();
+    const B = [['Hero', 'hero'], ['Bajaj', 'bajaj'], ['Honda', 'honda'], ['Yamaha', 'yamaha'], ['Royal Enfield', 'royal_enfield'], ['RE spares', 're_spares'], ['TVS', 'tvs'], ['KTM', 'ktm'], ['Hero DMS', 'hero_dms']];
+    const brands = B.map(([n, k]) => { const st = js(path.join(HERO_SYNC_DIR, k, 'state.json')) || {}; const r = reps.filter(f => f.endsWith('_' + k + '.md')).pop() || '';
+      const txt = r ? rd(path.join(HERO_SYNC_DIR, 'reports', r)) : ''; const run = k === 'royal_enfield' ? /run_re_weekly/.test(ps) : new RegExp('sync\\.py ' + k + '(\\s|$)', 'm').test(ps);
+      return { n, k, last: st.last_run || '', report: r ? r.slice(7, 17) : '', run, off: k === 'hero_dms', lines: txt.split('\n').filter(x => x.trim() && !/^## /.test(x)).slice(0, 6).map(x => x.slice(0, 160)) }; });
+    const ex = (() => { try { const fd = fs.openSync(path.join(BAJAJ_DIR, 'excellon_parts.json'), 'r'), b = Buffer.alloc(400); fs.readSync(fd, b, 0, 400, 0); fs.closeSync(fd); const t = b.toString(); return { at: (/"at":"([^"]+)"/.exec(t) || [])[1] || '', n: +((/"n":(\d+)/.exec(t) || [])[1] || 0) }; } catch { return null; } })(); const yd = path.join(HERO_SYNC_DIR, 'yamaha', 'ypec', 'done.json');
+    const dr = js(path.join(DATA_DIR, 'backups', 'drive-status.json'));
+    return json(res, 200, { brands, excellon: ex ? { ...ex, run: /excellonsync\.mjs/.test(ps) } : null, ypec: fs.existsSync(yd) ? { at: new Date(mtime(yd)).toISOString(), run: /ypecsync\.mjs/.test(ps) } : null, drive: dr });
   }
   if (p === '/api/alerts' || p === '/api/alerts/test' || p === '/api/alerts/report') {   // 11w: Admin sees whether email alerts are on, the last alerts, and sends a test email
     if (!user || user.role !== 'admin') return json(res, user ? 403 : 401, { error: 'Admin only' });

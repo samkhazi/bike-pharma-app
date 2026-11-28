@@ -162,7 +162,7 @@ class TVS:
         msg = (f'TVS sent an OTP to your phone. Open this link and enter it:\n{link}\n\n'
                f'(or write the OTP into {f} on the server). Waiting up to {env("TVS_OTP_WAIT", "180")} minutes.')
         log.warning(msg)
-        send_code_link(link)
+        send_code_link(link, also=env('TVS_OTP_ALSO_TO', ''))
         end = time.time() + 60 * int(env('TVS_OTP_WAIT', '180'))
         try:
             while time.time() < end:

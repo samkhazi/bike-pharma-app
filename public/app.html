@@ -3972,10 +3972,11 @@ function catSearch(A){const sc=catScope(A);if(!sc)return null;const q=A.q.trim()
   /* 24n (Sam 2026-11-23 Find Part review): a number with few digits that a book has exactly (Hero MRJNN-USS-223BLL, TVS N90RFBRE) is a number too, not a name */
   /* 11v: a split brand's lines with this number come from the server first */
   {const se=catSplitE(A.vb),ss=se.map(e=>catSplitQ(e,'pn:'+pq,{pn:q}));if(ss.includes(1)){out.loading='pn';out.pend=se.filter((e,i)=>ss[i]===1).map(e=>e.vb);out.fail=out.fail||[];return out;}if(ss.includes(3))out.fail=[...(out.fail||[]),...se.filter((e,i)=>ss[i]===3).map(e=>e.vb)];}
-  const qb=catQb(q),inc=r=>r.pk.includes(pq)||r.opk.includes(pq)||r.spk.includes(pq),ak=r=>!!r.alt&&r.alt.some(k=>k.includes(pq)),
+  /* 24zd: Hero writes a number with or without its last S (K40405KCCA901S = K4040-5KC-CA901): both find the part */
+  const pqS=/^[A-Z0-9]{9,}S$/.test(pq)&&/\d/.test(pq)?pq.slice(0,-1):'',qb=catQb(q),inc=r=>r.pk.includes(pq)||r.opk.includes(pq)||r.spk.includes(pq)||!!pqS&&(r.pk===pqS||r.opk===pqS||r.spk===pqS),ak=r=>!!r.alt&&r.alt.some(k=>k.includes(pq)),
    bm=r=>!!r.pk&&(!!qb&&(r.pk===qb||r.pb===qb)||!!r.pb&&pq.length>r.pb.length&&pq.startsWith(r.pb)),m=r=>inc(r)||ak(r)||bm(r),
    m2=r=>!!r.pk&&r.pk.length>=8&&pq.length>r.pk.length&&pq.length-r.pk.length<=5&&pq.startsWith(r.pk),
-   rk=r=>r.pk===pq?0:r.opk===pq||r.spk===pq||ak(r)?1:inc(r)?2:3;
+   rk=r=>r.pk===pq||!!pqS&&r.pk===pqS?0:r.opk===pq||r.spk===pq||ak(r)?1:inc(r)?2:3;
   /* one pass over every row for the brand and all catalogues, none when this bike's rows are already all of them */
   const all=catRows(),same=sc.rows.length===all.length,wide=f=>{const w=all.filter(f),b=A.vb==='Any'?w:w.filter(r=>r.vb===A.vb);return b.length?b:w;};
   let list=sc.rows.filter(m);
@@ -4847,7 +4848,15 @@ function fpNext(){const f=S.ui.fp||(S.ui.fp=FP0());const i=document.getElementBy
     part search and found 0 parts; it now opens the chassis search with that number */
  if(VIN_ON&&fpVinLike(t)){if(i)i.value='';S.ui.fpT=null;S.ui.vin={q:t};go('findpart',{v:'vin'});return vinFind();}
  const c=cur().p||{},m3o=c.v==='part'&&(e=>e&&M3[e.dataset.k])(document.querySelector('#vp .m3'));if(m3o){f.vb=m3o.vb;f.vm=m3o.vm||'Any';f.yr=c.yr||'Any';f.ed='Any';f.cc=MODEL_CC[m3o.vm]?String(MODEL_CC[m3o.vm]):'Any';}else if(c.v==='secs'||c.v==='sec'){f.vb=c.vb;f.vm=c.vm;f.yr=c.yr||'Any';f.ed=c.ed||'Any';f.cc=MODEL_CC[c.vm]?String(MODEL_CC[c.vm]):'Any';}
- const p=vqParse(t,f);
+ const p=vqParse(t,f);S.ui.fpFam=null;
+ /* 24zd (Sam 2026-11-29): a scooter's generation ("activa 6g") is not part of the part's name */
+ if(p.changed&&p.set.vm&&p.set.vm!=='Any'&&/(^| )[2-7]g( |$)/i.test(p.q)){p.q=p.q.replace(/(^| )[2-7]g(?= |$)/ig,' ').replace(/\s+/g,' ').trim();}
+ /* 24zd: a model word several bikes share ("platina": 100, 110, 125) gives a button for each, over the results */
+ if(p.changed&&p.q&&p.set.vb&&p.set.vb!=='Any'){const qw=new Set(catNorm(p.q).split(' ')),bw=new Set(catNorm(p.set.vb).split(' '));
+  const mw=catNorm(t).split(' ').filter(w=>w&&!qw.has(w)&&!bw.has(w)&&(/\d/.test(w)||w.length>=3)),m0=mw.filter(w=>/[A-Z]/.test(w)&&w.length>=3);
+  const nm=m=>catNorm(m).replace(/([A-Z])(\d)/g,'$1 $2').split(' ').concat(catNorm(m).split(' '));
+  const ms=m0.length?(BRANDS_V[p.set.vb]||[]).filter(m=>{const mt=nm(m);return mw.every(w=>mt.includes(w));}):[];
+  if(ms.length>1&&ms.length<=30)S.ui.fpFam={vb:p.set.vb,ms,q:p.q,w:mw.join(' ').toLowerCase()};}
  if(p.changed&&!Object.keys(p.set).length&&!VQ_SCRIPT.test(t)&&f.vb!=='Any'){const r=catSearch({...f,q:t});if(r&&r.hits.length&&!r.fuzzy)p.changed=false;}
  if(p.changed){if(!p.q&&!Object.keys(p.set).length){toast('Could not understand “'+t+'”. Try the English part name.');return;}
   if((p.set.vb&&p.set.vb!==f.vb)||(p.set.vm&&p.set.vm!==f.vm))f.vv='Any';Object.assign(f,p.set);if(p.set.vb&&p.set.vb!=='Any')catLoad(p.set.vb);
@@ -5073,7 +5082,7 @@ function m2Home(f){const fk=fitK();if(fk!=='s')return `<div class="fp-home fp9">
  ${m2Bar('Part name or number (e.g. clutch plate, 39166005)',S.ui.fpT!=null?S.ui.fpT:'')}
  <div class="fp9-or"><span>or pick the bike</span></div>
  <div class="fp9-card">${m2Form(f)}${VIN_ON?`<div class="fp9-reg"><b>Have the bike number?</b><div class="fp-in"><input id="fp-reg" placeholder="KA 01 AB 1234 or chassis no." aria-label="Registration or chassis number" autocomplete="off" autocapitalize="characters" spellcheck="false" onkeydown="if(event.key==='Enter')fpGoVin('fp-reg')"><button class="btn y sm" onclick="fpGoVin('fp-reg')">Find</button></div></div>`:''}</div>
- ${fpRecRow()}</div>`;}
+ ${fpRecRow()}${!CATM()&&typeof altStaff==='function'&&altStaff()?`<button class="btn line" style="width:100%;margin-top:12px" onclick="go('findpart',{v:'dem',days:7})">${ic('clipboard','s18')} Asked, not in stock${(n=>n?' ('+n+')':'')(fpDemRows(7).length)}</button>`:''}</div>`;}
 function fpGoVin(id){const i=document.getElementById(id),q=i?i.value.trim():'';if(!q){if(i)i.focus();return;}const fk=id==='fit-reg'?fitK():'';S.ui.vin={q};go('findpart',fk&&fk!=='s'?{v:'vin',fk}:{v:'vin'});setTimeout(()=>{try{const x=document.getElementById('vin-q');if(x)x.value=q;vinFind();}catch(e){console.error(e);}},60);}
 /* 23q (Sam 2026-11-18 "haan"; Figma "Yamaha scanned book (18 Nov)"): the old Yamaha model codes YPEC has only as a scanned PDF book (RX100 36L0,
    RX135 4TL1, Crux ...). The scan has no part list, so the bike shows the book's pages (drawn from the PDF on the server, like the Bajaj diagrams):
@@ -5143,8 +5152,26 @@ function m2SecsV(p){const {vb,vm}=p,yr=p.yr||'Any';const A=m2A({...p,yr});const 
  const bc=`<nav class="fp9-bc"><button onclick="fpClear()">Find Part</button>›<button onclick="go('findpart',{v:'brand',vb:'${m2Q(vb)}'})">${esc(vb)}</button>›<button onclick="go('findpart',{v:'year',vb:'${m2Q(vb)}',vm:'${m2Q(vm)}',yr:'Any'})">${esc(vm)}</button>${ed?'›<span>'+esc(ed)+'</span>':''}</nav>`;
  /* 18f: the card shows the section's full diagram the same way the section page finds it (sp/figp/YPEC picture first, then the catalogue file diagram) */
  const th=s=>{const f=s.rows.find(r=>r.sp||r.figp);if(f)return catFigEl(f,'fp9-dg');const r=s.rows.find(r=>dgFig(r)),g=r&&dgFig(r);if(g)return dgEl(g,'fp9-dg');return `<span class="fp9-ph">${ic('package','s24')}</span>`;};
- return `${p.vin||p.rcn?vinBanner(p):bc}<div class="fp9-sh"><div class="grow"><div class="h3">${esc([vb,MODEL_CC[vm]?MODEL_CC[vm]+'cc':'',ed].filter(Boolean).join(' · '))}</div><div class="cap">${secs.length} sections · ${m2N(pn.size)} parts</div></div><div class="fp9-ls">${m2Bar('Search a part in this bike','')}</div></div>${(v=>v?ycBar(vb,v):'')(ycEd(A))}
+ return `${p.vin||p.rcn?vinBanner(p):bc}<div class="fp9-sh"><div class="grow"><div class="h3">${esc([vb,MODEL_CC[vm]?MODEL_CC[vm]+'cc':'',ed].filter(Boolean).join(' · '))}</div><div class="cap">${secs.length} sections · ${m2N(pn.size)} parts</div></div><div class="fp9-ls">${m2Bar('Search a part in this bike','')}</div></div><button class="btn line" style="width:100%" onclick="go('findpart',{v:'svc',vb:'${esc(m2Q(vb))}',vm:'${esc(m2Q(vm))}',yr:'${esc(m2Q(yr))}',ed:'${esc(m2Q(p.ed||'Any'))}'})">${ic('package','s18')} Service parts</button>${(v=>v?ycBar(vb,v):'')(ycEd(A))}
  <div class="fp9-grid">${secs.map((s,i)=>{const n=catNice(s.asm||s.fig||'Section');return `<button class="fp9-sc" onclick="m2Sec('${m2Q(s.pg)}')"><div class="fp9-th">${th(s)}<span class="fp9-tag num">${esc(s.fig&&String(s.fig).length<=10?s.fig:String(i+1))}</span></div><div class="fp9-sn"><b>${esc(n)}</b><span class="cap">${s.pk.size} part${s.pk.size===1?'':'s'}</span></div></button>`;}).join('')}</div>`;}
+/* 24zd (Sam 2026-11-29 "Service kit ek tap me"): a bike's service parts on one page: oil filter, air filter, spark plug, brake shoe and pad,
+   clutch plate, each with MRP and our stock; "Add one of each" puts the first one in stock of every part on the bill */
+/* each: title, words searched, the part itself (first), the bits around it that are not the part (left out when the part is there) */
+const SVC_P=[['Oil filter','oil filter',/ELEMENT|CARTRIDGE|FILTER (ASSY|ASSEMBLY|COMP)|^(OIL )?FILTER( OIL)?$/,/SCREEN|STRAINER|ROTOR|COVER|CAP|BODY|O ?RING|BOLT|SPRING|GASKET|MESH|CENTRIFUGAL|PIPE|SEAL|NUT|PLUG/],
+ ['Air filter','air filter',/ELEMENT|FILTER/,/CASE|JOINT|COVER|BAND|CLAMP|BOX|TUBE|HOSE|SCREW|BOLT|GROMMET|SEAL|DUCT|SPONGE HOLDER|BRACKET|BKT|BRKT|STAY|DRAIN|MTG/],
+ ['Spark plug','spark plug',/PLUG/,/CAP|COIL|CORD|WIRE|SOCKET|WRENCH|SPANNER|TOOL|SEAL|GROMMET|CLEANER|GASKET|WASHER/],
+ ['Brake shoe','brake shoe',/SHOE/,/SPRING|CAM|PANEL|ARM|PIN|PLATE|LEVER/],
+ ['Brake pad','brake pad',/PAD/,/SPRING|PIN|SHIM|BOLT|CLIP|SEAL|PISTON|BOOT/],
+ ['Clutch plate','clutch plate',/FRICTION|PLATE|DISC/,/SPRING|BOLT|BOSS|HOUSING|COVER|LIFTER|ROD|NUT|WASHER|GASKET|CENTER|CENTRE|DAMPER|BEARING|SHAFT|LEVER|CABLE|SWITCH/]];
+function m2SvcL(p){const A=m2A({...p});const sc=catScope(A);if(!sc)return null;if(sc.loading)return {loading:sc,A};
+ return {A,g:SVC_P.map(([t,q,want,not])=>{const c=catSearch({...A,q,lim:80});const seen=new Set();let L=[];((c&&!c.fuzzy&&c.hits)||[]).forEach(r=>{if(kitHead(r)||!r.part||!r.pk||seen.has(r.pk))return;seen.add(r.pk);L.push(r);});
+  const d=r=>catNorm(r.desc),ok=L.filter(r=>!not.test(d(r)));if(ok.length)L=ok;L=L.filter(r=>want.test(d(r))).concat(L.filter(r=>!want.test(d(r))));return {t,q,L:L.slice(0,3)};}).filter(x=>x.L.length)};}
+function m2SvcV(p){const ttl=m2Bike(p),R=m2SvcL(p);const h=m2Head(esc(ttl)+' · Service parts','The parts a service usually needs, from the catalogue. Check the part against the bike before fitting.');
+ if(!R)return h+`<div class="empty">No parts catalogue for ${esc(ttl)} in the app yet.</div>`;if(R.loading)return h+catSection(R.loading,R.A);
+ if(!R.g.length)return h+`<div class="empty">No service parts found in ${esc(ttl)}'s catalogue.</div>`;
+ const one=R.g.map(x=>x.L.map(r=>fpStock(r)).find(s=>s.n>0&&s.x)).filter(Boolean),to=fpBillTo();
+ return h+`${to&&one.length?`<button class="btn" style="width:100%" onclick="m2SvcAdd()">${ic('cart','s18')} Add one of each in stock (${one.length})</button>`:''}<div class="stack" style="gap:10px">${R.g.map(x=>`<div class="card" style="gap:8px"><div class="h3">${esc(x.t)}</div>${x.L.map(r=>{const st=fpStock(r);return `<div class="row" style="gap:8px;align-items:flex-start;border-top:1px solid var(--line);padding-top:8px"><button class="grow" style="text-align:left;background:none;border:0;padding:0" onclick="m2Part(${r.i})"><b>${esc(catNice(r.desc))}</b><div class="cap"><span class="num">${esc(r.part)}</span>${r.mrp?' · '+inr(r.mrp):''} · ${esc(fpWhere(r))}</div>${st.h||''}</button><div>${fpAddB(r)}</div></div>`;}).join('')}<button class="link" onclick="go('findpart',{v:'res',q:'${esc(m2Q(x.q))}',vb:'${esc(m2Q(p.vb))}',vm:'${esc(m2Q(p.vm))}',yr:'${esc(m2Q(p.yr||'Any'))}',ed:'${esc(m2Q(p.ed||'Any'))}',bs:'Any',sort:'best',n:30})">All ${esc(x.t.toLowerCase())} parts</button></div>`).join('')}</div>`;}
+function m2SvcAdd(){const R=m2SvcL(cur().p||{});if(!R||R.loading)return;let n=0;R.g.forEach(x=>{const s=x.L.map(r=>fpStock(r)).find(s=>s.n>0&&s.x);if(s){fpBillAdd(s.x.id);n++;}});if(!n)toast('None of these parts is in stock');}
 /* ----- one section: its diagram and parts table ----- */
 function m2SecV(p){xrLoad();altLoad();const A=m2A(p);const sc=catScope(A);if(!sc)return `<div class="empty">No catalogue for this bike yet.</div>`;if(sc.loading)return catSection(sc,A);
  const rows=sc.rows.filter(r=>r.page===p.pg);if(!rows.length)return `<div class="empty">This section is empty.</div>`;const r0=rows[0];
@@ -5205,6 +5232,26 @@ function m2Res0(p){const A=m2A(p);
 function m2DlrLine(A,p){if(p.cat||!p.q||A.vm==='Any'||A.vb==='Any'||fpIsPn(p.q)||/^Other/.test(A.vm)||!catModels().some(m=>m[0]===A.vb&&/^Other /.test(m[1])))return '';
  return `<div class="card row" style="gap:8px">${ic('file','s18')}<span class="grow cap">${esc(A.vb)} also has parts with no bike named (dealer and price lists)</span><button class="btn line sm" onclick="m2AllBrand('${esc(m2Q(A.vb))}','${esc(m2Q(p.q))}')">Search all ${esc(A.vb)}</button></div>`;}
 function m2AllBrand(vb,q){const f=S.ui.fp||(S.ui.fp=FP0());S.ui.fpVia=null;f.vb=vb;f.vm='Any';f.cc='Any';f.yr='Any';f.ed='Any';go('findpart',{v:'res',q,vb,vm:'Any',cc:'Any',yr:'Any',bs:'Any',sort:'best',n:30});}
+/* 24zd (Sam 2026-11-29 "Platina 100 ya 110?"): the bikes a typed model word fits, one tap each; the one shown is marked */
+function m2FamLine(A,p){const F=S.ui.fpFam;if(!F||p.cat||F.vb!==A.vb||catNorm(F.q)!==catNorm(p.q||''))return '';
+ return `<div class="card" style="gap:6px"><div class="cap">${A.vm==='Any'?'Which '+esc(F.w)+'?':'Not this '+esc(F.w)+'?'}</div><div class="row wrap" style="gap:6px">${F.ms.map(m=>`<button class="chip ${A.vm===m?'on':''}" aria-pressed="${A.vm===m}" onclick="xrGoSis('${esc(m2Q(F.vb))}','${esc(m2Q(m))}','${esc(m2Q(F.q))}')">${esc(m)}</button>`).join('')}</div></div>`;}
+/* 24zd (Sam 2026-11-29 "Mangwana hai list"): a staff search whose parts are not in our stock (none of the first 30) is counted, once a day per
+   phone for each search, in DB.dem (shared like the other shop data, last 30 days). Find Part > Asked, not in stock lists them, most asked first */
+const FP_DEMS=new Set();
+function fpDemLog(p,A,list){try{if(CATM()||typeof altStaff!=='function'||!altStaff()||!p.q||p.cat||A.vb==='Any'&&catPend().length)return;const q=String(p.q).trim();if(q.length<3)return;const d=isoToday(),k=d+'|'+A.vb+'|'+A.vm+'|'+catNorm(q);if(FP_DEMS.has(k))return;
+ /* nothing found at all is a typo more often than a part: not counted */
+ if(!(list||[]).length||list.slice(0,30).some(r=>fpStock(r).n>0))return;FP_DEMS.add(k);DB.dem=DB.dem&&typeof DB.dem==='object'?DB.dem:{};
+ const x=DB.dem[k]||{d,q,vb:A.vb,vm:A.vm,n:0};x.n=(+x.n||0)+1;x.t=Date.now();x.by=S.user.name||'';if(fpIsPn(q)&&list&&list[0]){x.pn=list[0].part||q;x.nm=catNice(list[0].desc||'');}DB.dem[k]=x;
+ const old=new Date(Date.now()-30*864e5).toISOString().slice(0,10);Object.keys(DB.dem).forEach(j=>{if(String(j).slice(0,10)<old)delete DB.dem[j];});
+ {const K=Object.keys(DB.dem);if(K.length>3000)K.sort((a,b)=>(+DB.dem[a].t||0)-(+DB.dem[b].t||0)).slice(0,K.length-3000).forEach(j=>delete DB.dem[j]);}save();}catch(e){console.error(e);}}
+/* the list: the same search on many days is one line, with how many times and the last day; Done hides it until it is asked again */
+function fpDemRows(days){const from=new Date(Date.now()-(days-1)*864e5+5.5*3600e3).toISOString().slice(0,10),m=new Map();
+ Object.values(DB.dem||{}).forEach(x=>{if(!x||!x.d||x.d<from)return;const k=x.vb+'|'+x.vm+'|'+catNorm(x.q);const y=m.get(k)||{q:x.q,vb:x.vb,vm:x.vm,n:0,d:'',pn:'',nm:''};y.n+=+x.n||0;if(x.d>y.d)y.d=x.d;if(x.pn)y.pn=x.pn;if(x.nm)y.nm=x.nm;m.set(k,y);});
+ const done=DB.demDone||{};return [...m.values()].filter(y=>!(done[y.vb+'|'+y.vm+'|'+catNorm(y.q)]>=y.d)).sort((a,b)=>b.n-a.n||(b.d>a.d?1:-1));}
+function fpDemV(p){const days=+p.days||7,L=fpDemRows(days);
+ return m2Head('Asked, not in stock','Find Part searches by the staff whose parts were not in our stock. Most asked first.')+`<div class="row wrap" style="gap:6px">${[1,7,30].map(n=>`<button class="chip ${days===n?'on':''}" aria-pressed="${days===n}" onclick="go('findpart',{v:'dem',days:${n}})">${n===1?'Today':'Last '+n+' days'}</button>`).join('')}</div>
+ ${L.length?`<div class="card flush">${L.map(y=>{const k=y.vb+'|'+y.vm+'|'+catNorm(y.q);return `<div class="li"><button class="grow" style="text-align:left;background:none;border:0;padding:0" onclick="go('findpart',{v:'res',q:'${esc(m2Q(y.q))}',vb:'${esc(m2Q(y.vb||'Any'))}',vm:'${esc(m2Q(y.vm||'Any'))}',yr:'Any',bs:'Any',sort:'best',n:30})"><div class="t">${esc(y.q)}${y.nm?' · '+esc(y.nm):''}</div><div class="s">${esc([y.vb!=='Any'?y.vb:'',y.vm!=='Any'?y.vm:''].filter(Boolean).join(' ')||'Any bike')} · last ${esc(fmtD?fmtD(y.d):y.d)}</div></button><b class="num">${y.n}×</b><button class="btn line sm" data-k="${esc(k)}" data-d="${esc(y.d)}" onclick="fpDemDone(this.dataset.k,this.dataset.d)">Done</button></div>`;}).join('')}</div>`:`<div class="empty">Nothing asked that was out of stock ${days===1?'today':'in the last '+days+' days'}.</div>`}`;}
+function fpDemDone(k,d){DB.demDone=DB.demDone&&typeof DB.demDone==='object'?DB.demDone:{};DB.demDone[k]=d;save();toast('Marked done');refresh();}
 function m2SisLine(A,p){if(p.cat||!p.q||A.vm==='Any')return '';const o=xrSis({vb:A.vb,vms:[A.vm]})[0];if(!o||!o.ms.length)return '';
  return `<div class="card" style="gap:6px"><div class="cap">${esc(A.vm)}: ${esc(o.why)}</div><div class="row wrap" style="gap:6px">${o.ms.slice(0,3).map(m=>`<button class="chip" onclick="xrGoSis('${m2Q(o.sb)}','${m2Q(m)}','${m2Q(p.q)}')">${esc(p.q)} in ${esc(o.sb)} ${esc(m)}</button>`).join('')}</div></div>`;}
 function m2AllLoad(A,p){if(A.vb!=='Any'||!(p.q||p.cat)||(p.q&&fpIsPn(p.q)))return;const u=CAT_ALL.filter(e=>M2_CNT[e.vb]&&e.st===0&&!CAT_EXT.includes(e));
@@ -5318,8 +5365,9 @@ function m2ResView(p){xrLoad();altLoad();amLoad();const A=m2A(p);m2AllLoad(A,p);
  const spellH=R.spell?`<div class="row cap fp-via">${ic('search','s16')}<span class="grow" style="overflow-wrap:anywhere">Understood “${esc(R.spell.fix.map(f=>f[0].toLowerCase()).join(', '))}” as <b>${esc(R.spell.fix.map(f=>f[1].toLowerCase()).join(', '))}</b></span></div>`:'';
  /* update 22y (Sam 2026-11-14 "after market ka pehle dikh raha he aur OE neeche"): when the catalogue has original parts for the search,
     they come first and the aftermarket parts after them (a line on top says how many are below) */
+ fpDemLog(p,A,list);
  const amLow=!!amH&&!amOwn&&list.length>0,amN=amLow?+((/<span class="cap">(\d+)<\/span>/.exec(amH)||[])[1]||0)||'':'';
- return `${fpVia()}${spellH}${m2SisLine(A,p)}${m2DlrLine(A,p)}${A.vb==='Any'&&list.length&&catPend().length?`<div class="cap">${catPendTxt(catPend())}</div>`:''}${R.ocr?ocrVia(p.q,R.ocr):R.alt?altVia(p.q,R.alt):!p.cat&&p.q&&fpIsPn(p.q)?altListLine(p.q):''}${amLow?`<button class="link" onclick="const e=document.getElementById('amLow');if(e)e.scrollIntoView({behavior:'smooth',block:'start'})">${amN||'More'} aftermarket part${amN==1?'':'s'} below the original parts ↓</button>`:amH}${amOwn&&(!list.length||c&&c.fuzzy)?'':m2Head(count,scope+(c&&c.hits.some(r=>r.img)?' · pictures are cut from the catalogue diagrams':''))}${list.length&&!(amOwn&&c&&c.fuzzy)?sort:''}${shopH}${tbMini?tbMini(A):''}${catErrAny(c&&c.fail||R.fail)}${p.cat==='All'&&A.vm==='Any'&&catSplitE(A.vb).length?`<div class="row cap" style="background:var(--amber-soft);border-radius:10px;padding:10px">${ic('alert','s16')}<span class="grow">Showing the parts already opened. Pick the model to see every part.</span></div>`:c||p.cat?catMoreRow(c||{},[p.cat?'c:'+p.cat:'q:'+catNorm(p.q||'')],A):''}${c?catEveryRow(c):''}${body}${amLow?`<div id="amLow" style="scroll-margin-top:70px">${amH}</div>`:''}`;}   /* 13f: failed lookups, capped results and "Look in all" show here too */
+ return `${fpVia()}${m2FamLine(A,p)}${spellH}${m2SisLine(A,p)}${m2DlrLine(A,p)}${A.vb==='Any'&&list.length&&catPend().length?`<div class="cap">${catPendTxt(catPend())}</div>`:''}${R.ocr?ocrVia(p.q,R.ocr):R.alt?altVia(p.q,R.alt):!p.cat&&p.q&&fpIsPn(p.q)?altListLine(p.q):''}${amLow?`<button class="link" onclick="const e=document.getElementById('amLow');if(e)e.scrollIntoView({behavior:'smooth',block:'start'})">${amN||'More'} aftermarket part${amN==1?'':'s'} below the original parts ↓</button>`:amH}${amOwn&&(!list.length||c&&c.fuzzy)?'':m2Head(count,scope+(c&&c.hits.some(r=>r.img)?' · pictures are cut from the catalogue diagrams':''))}${list.length&&!(amOwn&&c&&c.fuzzy)?sort:''}${shopH}${tbMini?tbMini(A):''}${catErrAny(c&&c.fail||R.fail)}${p.cat==='All'&&A.vm==='Any'&&catSplitE(A.vb).length?`<div class="row cap" style="background:var(--amber-soft);border-radius:10px;padding:10px">${ic('alert','s16')}<span class="grow">Showing the parts already opened. Pick the model to see every part.</span></div>`:c||p.cat?catMoreRow(c||{},[p.cat?'c:'+p.cat:'q:'+catNorm(p.q||'')],A):''}${c?catEveryRow(c):''}${body}${amLow?`<div id="amLow" style="scroll-margin-top:70px">${amH}</div>`:''}`;}   /* 13f: failed lookups, capped results and "Look in all" show here too */
 /* ----- aftermarket catalogues (cat/am.json, update 8x): exact = the original number is printed in the aftermarket catalogue ----- */
 let AM=null,AM_ST=0,AM_PK=null,AM_OE=null,AM_TY=null,AM_NR=null;
 function amLoad(){if(AM_ST===0){AM_ST=1;fetch('cat/am.json').then(r=>r.ok?r.json():Promise.reject(r.status)).then(d=>{AM=d;AM_PK=new Map();AM_OE=new Map();
@@ -5494,8 +5542,8 @@ SCREENS.findpart=()=>{altListLoad();const f=S.ui.fp||(S.ui.fp=FP0());const p=cur
  /* 11v: a part opened from a link or after a reload: its catalogue, its diagram page and its bike come in first */
  const spw=v==='part'&&p.vb?(e=>{if(!e)return '';if(e.st<2){if(catRows().some(r=>r.vb===p.vb&&r.page===p.pg&&(r.pk||'')===(p.pk||'')))return '';catLoad(p.vb);return e.st===3?m2Err(p.vb):m2Wait(p.vb);}if(!e.split)return '';
   const a=[p.pg?catSplitQ(e,'pg:'+p.pg,{pg:[p.pg],pn:p.pk&&p.pk.length>=3?p.pk:''}):2,p.vm&&p.vm!=='Any'?catSplitM(e,p.vm):2];return a.includes(1)?m2Wait(p.vb):a.includes(3)&&!catRows().some(r=>r.vb===p.vb&&r.page===p.pg&&(r.pk||'')===(p.pk||''))?m2Err(p.vb):'';})(CAT_ALL.find(e=>e.vb===p.vb)):'';
- const body=spw?spw:v==='vin'?vinV(p):v==='brand'?m2Brand(p):v==='fam'?m2FamV(p):v==='year'?m2Year(p):v==='scan'?m2ScanV(p):v==='secs'?m2SecsV(p):v==='sec'?m2SecV(p):v==='res'?m2ResView(p):v==='part'?m2PartV(p):v==='fit'?fitV(p):v==='fitsz'?fitSzV(p):m2Home(f);
- const title=v==='vin'?'Chassis number':v==='home'?'Find Part':v==='brand'?p.vb:v==='fam'?p.fam:v==='year'||v==='secs'||v==='scan'?p.vm:v==='sec'?'Section':v==='res'?'Results':v==='fit'?p.vb+' '+p.vm:v==='fitsz'?(p.k==='b'?'Battery':'Tyre size'):'Part';
+ const body=spw?spw:v==='vin'?vinV(p):v==='brand'?m2Brand(p):v==='fam'?m2FamV(p):v==='year'?m2Year(p):v==='scan'?m2ScanV(p):v==='secs'?m2SecsV(p):v==='svc'?m2SvcV(p):v==='dem'?fpDemV(p):v==='sec'?m2SecV(p):v==='res'?m2ResView(p):v==='part'?m2PartV(p):v==='fit'?fitV(p):v==='fitsz'?fitSzV(p):m2Home(f);
+ const title=v==='vin'?'Chassis number':v==='home'?'Find Part':v==='brand'?p.vb:v==='fam'?p.fam:v==='year'||v==='secs'||v==='scan'||v==='svc'?p.vm:v==='dem'?'Asked, not in stock':v==='sec'?'Section':v==='res'?'Results':v==='fit'?p.vb+' '+p.vm:v==='fitsz'?(p.k==='b'?'Battery':'Tyre size'):'Part';
  return bar(esc(title),{back:S.stack.length>1,action:v==='home'?'':`<button class="iconbtn" onclick="fpClear()" aria-label="New search">${ic('search')}</button>`})+`<div class="scroll"><div class="pad m2">${(v==='secs'||v==='year')&&(p.vin||p.rcn)||String(body).startsWith('<div class="m3')?'':fpBikeBar(p,v)}${body}</div></div>`;};
 function rackEdit(id){const x=P(id);const cur=binOf(id);const [r,sh,bn]=cur==='Not set'?['A','1','01']:cur.split('-');
  const opt=(arr,v)=>arr.map(a=>`<option ${a===v?'selected':''}>${a}</option>`).join('');

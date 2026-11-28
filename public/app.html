@@ -3563,7 +3563,9 @@ const CAT_WORDS={'SELF START MOTOR':['STARTER GENERATOR'],'SELF MOTOR':['STARTER
    COMBINATION light, Vespa COMPLETE REAR LAMP; KTM and Triumph SHOCKABSORBER, Benelli Monoshock; Honda PEDAL, GEAR CHANGE, Benelli Pedal
    Gearshift, Kawasaki CHANGE PEDAL. "^" = the name starts with it */
 (()=>{const W=CAT_WORDS,add=(ks,a)=>ks.forEach(k=>{W[k]=[...new Set([...(W[k]||[]),...a])];});
- add(['FUEL TANK CAP','PETROL TANK CAP','TANK CAP','FUEL CAP','PETROL CAP','FUEL FILLER CAP'],['FUEL TANK CAP','FUEL CAP','FUEL FILLER','TANK CAP','PETROL TANK CAP','PETROL CAP','FUEL TANK LID','TANK LID']);
+ add(['FUEL TANK CAP','PETROL TANK CAP','TANK CAP','FUEL CAP','PETROL CAP','FUEL FILLER CAP'],['FUEL TANK CAP','FUEL CAP','FUEL FILLER','TANK CAP','PETROL TANK CAP','PETROL CAP','FUEL TANK LID','TANK LID','@FUEL TANK CAP']);
+ /* 24zg (accuracy check): Yamaha's fuel cap is "CAP ASSY WITH LOCK" on the FUEL TANK diagram, its winkers FLASHER LIGHT (a FLASHER alone is the relay) */
+ add(['INDICATOR','BLINKER','INDICATOR LIGHT','INDICATOR LAMP','WINKER'],['FLASHER LIGHT','FLASHER LAMP']);
  add(['DRIVE CHAIN','CHAIN DRIVE','FINAL DRIVE CHAIN'],['DRIVE CHAIN','CHAIN DRIVE','CHAIN TRANSMISSION','FINAL DRIVE CHAIN','^CHAIN ASSY','^CHAIN']);
  add(['DRIVE BELT','V BELT','CVT BELT'],['BELT DRIVE','V BELT','VBELT','CVT BELT','DRIVING BELT']);
  add(['MAIN STAND','CENTER STAND','CENTRE STAND','CENTRAL STAND'],['CENTER STAND','CENTRE STAND','CENTRAL STAND','CTR STAND','MAIN STAND']);
@@ -3890,7 +3892,8 @@ const catSame=(a,b)=>{const w=r=>{const n=catNorm(r.desc).split(' ').filter(x=>x
  return ka===kb&&(sub(A,B)||sub(B,A))&&!cross('F','B')&&!cross('L','R')&&!cross('P','M')&&sa.has('P')===sb.has('P');};
 function catDedupe(list){const seen=new Map(),out=[];
  list.forEach(r=>{if(!r.pk||r.xl){out.push(r);return;}
-  const k=(r.kind==='d'?'d':'x')+r.pk+(r.sia?'|'+r.desc:''),o=seen.get(k);
+  /* 24zg (Sam 2026-11-29 "search me accurate data"): the same number in two brands' books is two parts with their own MRP (Honda 90543-MV9-670 ₹16, Hero ₹20): one card each */
+  const k=r.vb+'|'+(r.kind==='d'?'d':'x')+r.pk+(r.sia?'|'+r.desc:''),o=seen.get(k);
   if(!o){const c={...r};seen.set(k,c);out.push(c);return;}
   if(r.kind==='d'&&!o.img&&r.img&&catSame(o,r)){const c={...r};seen.set(k,c);out[out.indexOf(o)]=c;}});
  return out;}

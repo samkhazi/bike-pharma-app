@@ -4370,9 +4370,14 @@ function vqGuess(tok){const k=vqSk(vqTr(tok));if(k.length<3)return null;const {i
 let VQ_BK=null;
 /* one-word names of the newer brands' bikes that are also words in other brands' part names: they name the bike only after its brand */
 const VQ_STOP1=['alpha','rx','ss','adventure','cb','er','gold','jawa','lx','rc','sp','sport','sr','star','storm','urban','vx','zx','scooty'];
-function vqBikes(){if(VQ_BK)return VQ_BK;const ms=Object.entries(BRANDS_V).flatMap(([b,list])=>list.map(m=>({b,m,t:m.toLowerCase().replace(/([a-z])(\d)/g,'$1 $2').replace(/-/g,' ').split(/\s+/)})));
- const first=new Map();ms.forEach(o=>{const f=o.t[0];first.set(f,(first.get(f)||[]).concat(o));});
- const pats=[];ms.forEach(o=>{if(!(o.t.length===1&&VQ_STOP1.includes(o.t[0])))pats.push([o.t,o]);const num=o.t.find(x=>/^\d+$/.test(x));if(num&&o.t.length>2)pats.push([[o.t[0],num],o]);if(o.t[0].length>=2&&!/^\d/.test(o.t[0])&&first.get(o.t[0]).length===1&&!['speed','rs'].concat(VQ_STOP1).includes(o.t[0]))pats.push([[o.t[0]],o]);});
+/* 24zf (Find Part 10-round test: "pipe strg x440" found no bike): models only a loaded catalogue has (Hero's Harley-Davidson X440, synced new
+   models) are bike names too; the list is made again when another catalogue comes in */
+function vqBikes(){const ld=CAT_ALL.filter(e=>e.st===2).length;if(VQ_BK&&VQ_BK.ld===ld)return VQ_BK;const own=new Set(Object.values(BRANDS_V).flat());
+ const ext=ld?catModels().filter(([b,m])=>BRANDS_V[b]&&!own.has(m)&&!/^(Other|Kits)\b/i.test(m)&&!/\(|\bno model\b/i.test(m)&&m.length<=30):[];
+ const ms=Object.entries(BRANDS_V).flatMap(([b,list])=>list.map(m=>({b,m,t:m.toLowerCase().replace(/([a-z])(\d)/g,'$1 $2').replace(/-/g,' ').split(/\s+/)}))).concat(ext.map(([b,m])=>({b,m,cat:1,t:m.toLowerCase().replace(/([a-z])(\d)/g,'$1 $2').replace(/-/g,' ').split(/\s+/)})));
+ const first=new Map();ms.forEach(o=>{if(o.cat)return;const f=o.t[0];first.set(f,(first.get(f)||[]).concat(o));});
+ const pats=[];ms.forEach(o=>{if(!(o.t.length===1&&VQ_STOP1.includes(o.t[0])))pats.push([o.t,o]);const num=o.t.find(x=>/^\d+$/.test(x));if(num&&o.t.length>2)pats.push([[o.t[0],num],o]);if(!o.cat&&o.t[0].length>=2&&!/^\d/.test(o.t[0])&&first.get(o.t[0]).length===1&&!['speed','rs'].concat(VQ_STOP1).includes(o.t[0]))pats.push([[o.t[0]],o]);});
+ ms.forEach(o=>{if(o.cat&&o.t.length>=3&&/\d/.test(o.t[o.t.length-1]))pats.push([o.t.slice(-2),o]);});
  pats.push([['deluxe'],ms.find(o=>o.m==='HF Deluxe')],[['splendour'],ms.find(o=>o.m==='Splendor Plus')]);
  [['fz','FZ-S'],['fzs','FZ-S'],['fascino','Fascino 125 FI'],['aerox','Aerox 155'],['rayzr','Ray ZR'],['fazer','Fazer'],['saluto','Saluto'],['cygnus','Cygnus Ray ZR'],['shine','CB Shine / Shine 125'],['dream','CD 110 Dream'],['hness','H\'ness CB350'],['highness','H\'ness CB350'],['twister','CB Twister'],['stunner','CBF Stunner'],['jupiter','Jupiter 110'],['apache','Apache RTR 160 4V'],['pep','Scooty Pep Plus'],['zest','Scooty Zest'],['burgman','Burgman Street 125'],['duke','200 Duke'],['svartpilen','Svartpilen 401'],['sxl','SXL 125'],['ninja','Ninja 300'],['versys','Versys 650'],['trk','TRK 502'],['leoncino','Leoncino 500'],['goldstar','Gold Star 650'],['splendor','Splendor Plus'],['xtreme','Xtreme 160R'],['xpulse','Xpulse 200'],['maestro','Maestro Edge 125'],['passion','Passion Pro'],['classic','Classic 350'],['bullet','Bullet 350'],['continental','Continental GT 650'],['interceptor','Interceptor 650'],['unicorn','CB Unicorn'],['hornet','CB Hornet 160R'],['trigger','CB Trigger'],['dazzler','CB Unicorn Dazzler']].forEach(([w,m])=>{const o=ms.find(x=>x.m===m);if(o&&!pats.some(p=>p[0].length===1&&p[0][0]===w))pats.push([[w],o]);});
  BRANDS_V.Bajaj.filter(m=>/^Pulsar [A-Z]+\d/.test(m)).forEach(m=>{const o=ms.find(x=>x.m===m&&x.b==='Bajaj');if(o&&o.t.length>2)pats.push([o.t.slice(1),o]);});
@@ -4387,21 +4392,24 @@ function vqBikes(){if(VQ_BK)return VQ_BK;const ms=Object.entries(BRANDS_V).flatM
  const brands=[['royal enfield','Royal Enfield'],['enfield','Royal Enfield'],['tvs','TVS'],['bajaj','Bajaj'],['honda','Honda'],['hero','Hero'],['yamaha','Yamaha'],['suzuki','Suzuki'],['ktm','KTM'],['husqvarna','Husqvarna'],['husky','Husqvarna'],['vespa','Vespa'],['aprilia','Aprilia'],['jawa','Jawa'],['bsa','BSA'],['kawasaki','Kawasaki'],['triumph','Triumph'],['benelli','Benelli']];
  const multi=[...first.entries()].filter(([f,a])=>f.length>=3&&!/^\d/.test(f)&&a.length>1&&!VQ_STOP1.includes(f)).map(([f,a])=>[f,a[0].b]);
  const words=new Set();pats.forEach(([pt])=>{if(pt.length===1&&/^[a-z]+$/.test(pt[0]))words.add(pt[0]);});brands.forEach(([w])=>{if(/^[a-z]+$/.test(w))words.add(w);});multi.forEach(([w])=>{if(/^[a-z]+$/.test(w))words.add(w);});
- VQ_BK={pats,brands,multi,words};return VQ_BK;}
+ VQ_BK={pats,brands,multi,words,ld};return VQ_BK;}
 /* one letter added, dropped, changed, or two letters swapped */
 function vqNear1(a,b){if(a===b)return false;const la=a.length,lb=b.length;if(Math.abs(la-lb)>1)return false;let i=0;while(i<la&&i<lb&&a[i]===b[i])i++;
  if(la===lb)return a.slice(i+1)===b.slice(i+1)||(a[i]===b[i+1]&&a[i+1]===b[i]&&a.slice(i+2)===b.slice(i+2));return la>lb?a.slice(i+1)===b.slice(i):a.slice(i)===b.slice(i+1);}
 /* the brand's model named by a word of it and a number said after it (hornet 160 -> CB Hornet 160R, classic 650 -> Classic 650), or null */
 const vqCcModel=(b,w,n)=>n?(BRANDS_V[b]||[]).find(v=>{const t=v.toLowerCase().replace(/([a-z])(\d)/g,'$1 $2').replace(/-/g,' ').split(/\s+/);return t.includes(w)&&t.some(u=>u.startsWith(n));})||null:null;
 function vqParse(text,cur){const L=vqLex();const out={set:{},drop:[],q:'',changed:false};let s=' '+vqNorm(text)+' ';
- L.ph.forEach(([ph,to,kind])=>{if(s.includes(' '+ph+' ')){s=s.split(' '+ph+' ').join(' '+(kind==='filler'?'':String(to).toLowerCase())+' ');out.changed=true;}});
+ /* 24zf (Find Part 10-round test): the words a phrase became are part words, never a bike's misspelt name ("side panel" = cover frame, not "cover flame") */
+ const phW=new Set(),aliasT=new Set();L.ph.forEach(([ph,to,kind])=>{if(s.includes(' '+ph+' ')){const t2=kind==='filler'?'':String(to).toLowerCase();t2.split(/\s+/).forEach(x=>x&&phW.add(x));s=s.split(' '+ph+' ').join(' '+t2+' ');out.changed=true;}});
  const toks=[];s.trim().split(' ').filter(Boolean).forEach(t=>{const e=L.w.get(t);
+  /* 24zf: a word that names the brand and is a model name too ("thunderbird") keeps the model word: "thunderbird 500" is the Thunderbird 500 */
+  if(e&&e[1]==='bike'&&e[0]&&vqBikes().words.has(t)){out.changed=true;toks.push(...String(e[0]).toLowerCase().split(/[\s-]+/).filter(Boolean),t);aliasT.add(t);return;}
   if(e){out.changed=true;if(e[1]!=='filler'&&e[0])toks.push(...String(e[0]).toLowerCase().split(/[\s-]+/).filter(Boolean));return;}
   if(VQ_SCRIPT.test(t)){out.changed=true;const g=vqGuess(t);if(g)toks.push(g.toLowerCase());else out.drop.push(t);return;}
   toks.push(t);});
  /* overnight review 2026-10-23: a bike word typed with one letter wrong ("acitva", "jupitor", "unicron") is that bike, when it is no
     part word and only one bike word is that close */
- {const B0=vqBikes(),V=catVocab();toks.forEach((t,k)=>{if(t.length<5||/\d/.test(t)||L.w.get(t)||V.has(t.toUpperCase())||B0.words.has(t))return;const c=[...B0.words].filter(w=>w.length>=5&&vqNear1(t,w));if(c.length===1){toks[k]=c[0];out.changed=true;}});}
+ {const B0=vqBikes(),V=catVocab();toks.forEach((t,k)=>{if(t.length<5||/\d/.test(t)||L.w.get(t)||phW.has(t)||V.has(t.toUpperCase())||B0.words.has(t)||CAT_WORDS[t.toUpperCase()]||FP_SYN[t])return;const c=[...B0.words].filter(w=>w.length>=5&&vqNear1(t,w));if(c.length===1){toks[k]=c[0];out.changed=true;}});}
  let j=' '+toks.join(' ')+' ';
  /* BS6 / BS4 */
  const bs=j.match(/ bs ?-?(6|vi|six|4|iv|four|3|iii|three|7|vii|seven) /);if(bs){const x=bs[1];out.set.bs=/^(6|vi|six)$/.test(x)?'BS6':/^(4|iv|four)$/.test(x)?'BS4':/^(3|iii|three)$/.test(x)?'BS3':'BS7';j=j.replace(bs[0],' ');}
@@ -4430,6 +4438,9 @@ function vqParse(text,cur){const L=vqLex();const out={set:{},drop:[],q:'',change
  /* a lone count ("2 brake shoe") is not part of the name */
  const unit=/^(mm|v|volts?|t|teeth|tooth|daant|dant|w|watts?|by|x)$/;
  if(out.changed||Object.keys(out.set).length)words=words.filter((w,i)=>!/^\d{1,2}$/.test(w)||unit.test(words[i+1]||'')||/^(m|by|x|into)$/.test(words[i-1]||''));
+ if(!out.set.vm||out.set.vm==='Any')words=words.filter(w=>!aliasT.has(w));
+ /* 24zf ("spring cygnus ray zr 125 fi" searched "spring efi"): a word of the bike's own name left over is not part of the part's name */
+ else{const vt=new Set(out.set.vm.toLowerCase().replace(/([a-z])(\d)/g,'$1 $2').split(/[^a-z0-9]+/).filter(Boolean));if(vt.has('fi'))vt.add('efi');const w2=words.filter(w=>!vt.has(w));if(w2.length)words=w2;}
  out.q=words.join(' ');if(Object.keys(out.set).length)out.changed=true;
  return out;}
 function fpSearch(){const f=S.ui.fp;const i=document.getElementById('fp-q');const t=i?i.value:f.q;const p=vqParse(t,f);
@@ -5153,7 +5164,7 @@ function m2SecsV(p){const {vb,vm}=p,yr=p.yr||'Any';const A=m2A({...p,yr});const 
  /* 18f: the card shows the section's full diagram the same way the section page finds it (sp/figp/YPEC picture first, then the catalogue file diagram) */
  const th=s=>{const f=s.rows.find(r=>r.sp||r.figp);if(f)return catFigEl(f,'fp9-dg');const r=s.rows.find(r=>dgFig(r)),g=r&&dgFig(r);if(g)return dgEl(g,'fp9-dg');return `<span class="fp9-ph">${ic('package','s24')}</span>`;};
  return `${p.vin||p.rcn?vinBanner(p):bc}<div class="fp9-sh"><div class="grow"><div class="h3">${esc([vb,MODEL_CC[vm]?MODEL_CC[vm]+'cc':'',ed].filter(Boolean).join(' · '))}</div><div class="cap">${secs.length} sections · ${m2N(pn.size)} parts</div></div><div class="fp9-ls">${m2Bar('Search a part in this bike','')}</div></div><button class="btn line" style="width:100%" onclick="go('findpart',{v:'svc',vb:'${esc(m2Q(vb))}',vm:'${esc(m2Q(vm))}',yr:'${esc(m2Q(yr))}',ed:'${esc(m2Q(p.ed||'Any'))}'})">${ic('package','s18')} Service parts</button>${(v=>v?ycBar(vb,v):'')(ycEd(A))}
- <div class="fp9-grid">${secs.map((s,i)=>{const n=catNice(s.asm||s.fig||'Section');return `<button class="fp9-sc" onclick="m2Sec('${m2Q(s.pg)}')"><div class="fp9-th">${th(s)}<span class="fp9-tag num">${esc(s.fig&&String(s.fig).length<=10?s.fig:String(i+1))}</span></div><div class="fp9-sn"><b>${esc(n)}</b><span class="cap">${s.pk.size} part${s.pk.size===1?'':'s'}</span></div></button>`;}).join('')}</div>`;}
+ <div class="fp9-grid">${secs.map((s,i)=>{const n=catNice(s.asm||'')||catFigNm(s.fig)||'Section';return `<button class="fp9-sc" onclick="m2Sec('${m2Q(s.pg)}')"><div class="fp9-th">${th(s)}<span class="fp9-tag num">${esc(s.fig&&String(s.fig).length<=10&&catFigNm(s.fig)!=='Other Parts'?s.fig:String(i+1))}</span></div><div class="fp9-sn"><b>${esc(n)}</b><span class="cap">${s.pk.size} part${s.pk.size===1?'':'s'}</span></div></button>`;}).join('')}</div>`;}
 /* 24zd (Sam 2026-11-29 "Service kit ek tap me"): a bike's service parts on one page: oil filter, air filter, spark plug, brake shoe and pad,
    clutch plate, each with MRP and our stock; "Add one of each" puts the first one in stock of every part on the bill */
 /* each: title, words searched, the part itself (first), the bits around it that are not the part (left out when the part is there) */
@@ -5218,7 +5229,10 @@ function catSpell(q,vb){const D=catSpDict(vb);const T=String(q||'').trim().split
 function m2Res(p){const R=m2Res0(p);if(R&&R.list&&R.list.length>1&&p.q&&!fpIsPn(p.q)){const nb=r=>/^(Other|Kits)\b/i.test(r.vm||'')||!r.vm||r.vm==='Any';const a=R.list.filter(r=>!nb(r));if(a.length&&a.length<R.list.length)R.list=a.concat(R.list.filter(nb));}return R;}
 function m2Res0(p){const A=m2A(p);
  /* 24zc ("engine oil filter fz" found 0): a model of our list with no book in the brand's catalogue (Yamaha "FZ") searches the brand's bikes of its cc */
- if(A.q&&A.vm!=='Any'&&A.vb!=='Any'){const e=CAT_ALL.find(e=>e.vb===A.vb);if(e&&e.st===2&&!catModels().some(m=>m[0]===A.vb&&m[1]===A.vm)){A.vm='Any';A.ed='Any';A.yr='Any';A.vv='Any';}}if(p.cat){if(A.vm==='Any'&&p.cat!=='All'){const se=catSplitE(A.vb),ss=se.map(e=>catSplitCat(e,p.cat));if(ss.includes(1))return {loading:{loading:'find',q:p.cat,pend:se.filter((e,i)=>ss[i]===1).map(e=>e.vb)}};var cfail=se.filter((e,i)=>ss[i]===3).map(e=>e.vb);}const sc=catScope(A);if(!sc)return {list:[],none:1,fail:cfail};if(sc.loading)return {loading:sc};
+ if(A.q&&A.vm!=='Any'&&A.vb!=='Any'){const e=CAT_ALL.find(e=>e.vb===A.vb);if(e&&e.st===2&&!catModels().some(m=>m[0]===A.vb&&m[1]===A.vm)){
+  /* 24zf ("bolt r1" found 0): the catalogue's own name with that model in it (YZF-R1), the shortest; else the brand's bikes of its cc */
+  const re=new RegExp('(^|[^A-Z0-9])'+A.vm.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'([^A-Z0-9]|$)','i'),c=catModels().filter(m=>m[0]===A.vb&&re.test(m[1])&&(!MODEL_CC[m[1]]||A.cc==='Any'||String(MODEL_CC[m[1]])===String(A.cc))).map(m=>m[1]).sort((a,b)=>a.length-b.length);
+  if(c.length){A.vm=c[0];A.cc=MODEL_CC[c[0]]?String(MODEL_CC[c[0]]):'Any';}else A.vm='Any';A.ed='Any';A.yr='Any';A.vv='Any';}}if(p.cat){if(A.vm==='Any'&&p.cat!=='All'){const se=catSplitE(A.vb),ss=se.map(e=>catSplitCat(e,p.cat));if(ss.includes(1))return {loading:{loading:'find',q:p.cat,pend:se.filter((e,i)=>ss[i]===1).map(e=>e.vb)}};var cfail=se.filter((e,i)=>ss[i]===3).map(e=>e.vb);}const sc=catScope(A);if(!sc)return {list:[],none:1,fail:cfail};if(sc.loading)return {loading:sc};
   let list=sc.rows;if(p.cat!=='All')list=list.filter(r=>m2CatOf(r)===p.cat);return {list:m2Uniq(list),label:sc.label,fail:cfail};}   /* 13f: failed brands are shown with Try again */
  const c=catSearch({...A,lim:1e6});if(!c)return {list:[],none:1};if(c.loading)return {loading:c};
  if(!c.hits.length&&!(c.pend||[]).length&&A.q&&fpIsPn(A.q)){for(const al of altAll(A.q)){let c2=catSearch({...A,q:al.alt,lim:1e6});if(c2&&!c2.loading&&!c2.hits.length&&A.vb!=='Any')c2=catSearch({...m2A({q:al.alt}),lim:600});if(c2&&c2.loading)return {loading:c2};if(c2&&c2.hits.length)return {list:c2.hits,c:c2,label:c2.label,alt:al};}
@@ -5296,8 +5310,8 @@ function fpSubs(x){if(!x||!x.part||!fpBillTo())return '';const me=m2Shop(x),seen
  return out.length?`<div class="stack" style="gap:6px"><span class="cap"><b>Same part in stock</b></span>${out.slice(0,3).map(y=>`<div class="row" style="gap:8px"><span class="grow">${esc(y.brand)} <b class="num">${esc(y.pn)}</b><span class="cap"> · ${freeQ(y.id)} in stock · ${invInr(y.price)}</span></span>${fpBillB(y.id)}</div>`).join('')}</div>`:'';}
 const fpBillBar=()=>{const to=fpBillTo(),inv=S.ui.inv;if(!to||!inv)return '';const n=Object.values(inv.items||{}).reduce((a,q)=>a+(+q||0),0);return n?`<button class="row" style="background:#121212;color:#fff;border:0;width:100%;padding:10px 16px;gap:8px;flex:none;text-align:left;font-weight:700" onclick="go('${to}')">${ic('cart','s18')}<span class="grow">Bill: ${n} pc${n===1?'':'s'}${inv.reg?' · '+esc(inv.reg):''}</span><span style="color:var(--y)">${inr(invTot(inv,inv.party==='mech'))} · Open bill</span></button>`:'';};
 /* 24zc: a row of many bikes says the bike picked ("chain kit splendor plus" said Destini 110) */
-const fpWhere=r=>{const c=(cur().p||{}).vm,vm=c&&c!=='Any'&&(r.vms||[]).includes(c)?c:r.vm;return [vm&&!/^(Kits|Other)/.test(vm)?vm:'',catNice(r.asm||'')||catFigNm(r.fig)].filter(Boolean).join(' · ');};
-const catFigNm=f=>/^\s*fig\.?\s*0*\s*$/i.test(f||'')?'Other Parts':f||'';
+const fpWhere=r=>{const c=(cur().p||{}).vm,vm=c&&c!=='Any'&&(r.vms||[]).includes(c)?c:r.vm;const sec=catNice(r.asm||'')||catFigNm(r.fig);return [vm&&!/^(Kits|Other)/.test(vm)&&!sec.toLowerCase().startsWith(vm.toLowerCase()+' ·')?vm:'',sec].filter(Boolean).join(' · ');};
+const catFigNm=f=>/^\s*fig\.?\s*(0*|all parts?)\s*$/i.test(f||'')?'Other Parts':f||'';
 /* the searched number: the best line (a book line before a price-list line) on top */
 /* 19v (Sam 2026-11-11, B44H350003): a Yamaha number is the same with or without its last '00' (B44H350003 = B44H35000300): the typed number's own part is the top card */
 const ymSame=(a,b)=>a.length===12&&b.length===10?a===b+'00':a.length===10&&b.length===12&&b===a+'00';
@@ -5316,7 +5330,7 @@ function fpPnCard(r){if(kitHead(r))r=r;const N=fpNos(r),s=fpStock(r),K=kitsOf(r)
  ${typeof sameRow==='function'?sameRow(r):''}
  ${L.length?`<div class="row wrap" style="gap:6px;align-items:center"><span class="cap" style="font-weight:700">Fits</span>${L.slice(0,8).map(v=>`<span class="chip">${esc(v)}</span>`).join('')}${L.length>8?`<span class="cap">+${L.length-8} more</span>`:''}</div>`:''}
  <div class="row wrap" style="gap:8px">${fpAddB(r,1)}<button class="btn y" onclick="m2Part(${r.i})">Open part (diagram)</button>${!s.x&&r.part&&typeof invFpAdd==='function'?'':''}</div></div>`;}
-function fpOthers(L){if(!L.length)return '';return `<div class="sec"><h3 class="h2">Other results for this number</h3><span class="cap">${L.length}</span></div><div class="fp-tw"><table class="fp-t"><thead><tr><th>Part no.</th><th>Part name</th><th>Where</th><th>MRP</th></tr></thead><tbody>${L.slice(0,40).map(r=>`<tr onclick="m2Part(${r.i})"><td class="num fp-b">${esc(r.part||'—')}</td><td>${esc(catNice(r.desc))}</td><td class="cap">${esc([r.vb,r.vm,r.fig].filter(Boolean).join(' · '))}</td><td class="num"><b>${r.mrp?inr(r.mrp):'—'}</b></td></tr>`).join('')}</tbody></table></div>`;}
+function fpOthers(L){if(!L.length)return '';return `<div class="sec"><h3 class="h2">Other results for this number</h3><span class="cap">${L.length}</span></div><div class="fp-tw"><table class="fp-t"><thead><tr><th>Part no.</th><th>Part name</th><th>Where</th><th>MRP</th></tr></thead><tbody>${L.slice(0,40).map(r=>`<tr onclick="m2Part(${r.i})"><td class="num fp-b">${esc(r.part||'—')}</td><td>${esc(catNice(r.desc))}</td><td class="cap">${esc([r.vb,/^(Kits|Other)/.test(r.vm||'')?'':r.vm,catNice(r.asm||'')||catFigNm(r.fig)].filter(Boolean).join(' · '))}</td><td class="num"><b>${r.mrp?inr(r.mrp):'—'}</b></td></tr>`).join('')}</tbody></table></div>`;}
 /* name search: Part name | Part no. | New / Old / Alternate | MRP | Stock | Add (a phone: one card a part) */
 function fpNosTxt(r){const N=fpNos(r),K=kitHead(r)?null:kitsOf(r),out=[];const mo=a=>a[0]+(a.length>1?' +'+(a.length-1)+' more':'');/* 19x: a part with several old numbers says so */if(N.a.length)out.push(['New',mo(N.a),'b']);if(N.o.length)out.push(['Old',mo(N.o),'']);if(N.al.length)out.push(['Alt',mo(N.al),'g']);
  if(kitHead(r)){const L=kitParts(r),t=kitSep(L);out.push(['Kit',L.length+' parts'+(t&&r.mrp&&t>r.mrp?' · saves '+inr(t-r.mrp):''),'g']);}else if(K&&K.length)out.push(['In kit',K[0].part,'y']);return out;}

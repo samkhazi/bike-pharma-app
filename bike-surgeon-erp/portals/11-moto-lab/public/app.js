@@ -119,9 +119,12 @@ async function run(path,body,after){const d=await api('POST',path,body);if(!d)re
 // ---------- shell
 const NAV=[['today','Today','home'],['newbill','New bill','plus'],['bills','Bills & returns','receipt'],['orders','Customer orders','bag'],['warranty','Warranty','shield'],['customers','Customer sizes','ruler'],['stock','Stock','box'],['purchases','Purchase budget','budget'],['closing','Day closing','lock'],['reports','Reports','chart']];
 function badge(k){if(!S.orders)return 0;if(k==='orders')return S.orders.filter(o=>o.st==='arrived'||(o.st==='ordered'&&daysAgo(o.eta)>0)).length;if(k==='warranty')return S.claims.filter(c=>cReady(c)||cLate(c)).length;if(k==='stock')return S.items.filter(it=>it.stock===0&&it.s30>0).length;return 0;}
+// New bill is also a menu item: inside the one screen only the menu (nav) shows, the panel's own side bar is hidden (Sam 29 Nov:
+// "bill create karne ka option nahi dikh raha")
+const canBill=()=>STAFF&&(!LIVE||BILL.on||OWNER);
 function sidebar(){return `<aside class="side ${UI.nav?'open':''}"><button class="brand" data-go="today">${logo('#FFFFFF')}<small>Premium accessories · a Bike Surgeon brand</small></button>
- ${STAFF&&(!LIVE||BILL.on||OWNER)?`<button class="newinv" data-go="newbill">${ic('plus')} New bill</button>`:''}
- <nav class="navg"><h4>MENU</h4>${NAV.filter(n=>n[0]!=='newbill').map(n=>{const b=badge(n[0]);return `<button class="nav ${UI.page===n[0]?'on':''}" data-go="${n[0]}">${ic(n[2])}<span>${n[1]}</span>${b?`<span class="badge">${b}</span>`:''}</button>`;}).join('')}</nav>
+ ${canBill()?`<button class="newinv" data-go="newbill">${ic('plus')} New bill</button>`:''}
+ <nav class="navg"><h4>MENU</h4>${NAV.filter(n=>n[0]!=='newbill'||canBill()).map(n=>{const b=badge(n[0]);return `<button class="nav ${UI.page===n[0]?'on':''}" data-go="${n[0]}">${ic(n[2])}<span>${n[1]}</span>${b?`<span class="badge">${b}</span>`:''}</button>`;}).join('')}</nav>
  <button class="me" data-act="logout"><span class="avatar">${initials(UI.me)}</span><span><b>${esc(UI.me)}</b><span>${esc(ME_.roleLabel||'')} · Sign out</span></span></button></aside>`;}
 function alerts(){const L=[];
  S.orders.filter(o=>o.st==='arrived').forEach(o=>L.push({t:'ok',go:'orders',txt:`${o.what} for ${o.cust} has arrived. Call and make the bill (advance ${inr(o.adv)}).`,at:dshort(o.arr)}));

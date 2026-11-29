@@ -28,8 +28,8 @@
     if (vr && !vr.on) n.push(me.owner ? 'VR Garage is not connected yet. Once, on the server as root: <code>bash /root/bs-erp-update.sh vrgarage</code> (it asks the VR Garage login and password there; never send them in a chat). The job cards of each vehicle show already.'
       : 'VR Garage is not connected yet: the job cards of each vehicle show already. The owner connects VR Garage.');
     else if (vr && vr.err) n.push(me.owner ? `VR Garage: ${esc(vr.err)}` : 'VR Garage is not answering just now. Try again in a minute.');
-    if (link && link.on && !link.ok && link.at) n.push(me.owner ? `The billing's job cards could not be read just now: ${esc(link.err)}` : 'The job cards could not be read just now.');
-    else if (link && !link.on) n.push(me.owner ? 'The billing\'s job cards are not connected here yet: run the update on the server.' : 'The job cards are not connected yet.');
+    if (link && link.on && !link.ok && link.at) n.push(me.owner ? `The job cards could not be read just now: ${esc(link.err)}` : 'The job cards could not be read just now.');
+    else if (link && !link.on) n.push(me.owner ? 'The job cards are not connected here yet: run the update on the server.' : 'The job cards are not connected yet.');
     $('vrnote').hidden = !n.length; $('vrnote').innerHTML = n.join('<br>');
     if (me.owner && vr && vr.on && vr.today != null) { $('stat').hidden = false; $('stat').textContent = `VR Garage searches: ${vr.today} today · ${vr.month} this month · ${vr.saved} vehicles kept`; }
   }
@@ -58,7 +58,7 @@
       F('Fuel', d.fuel), F('Colour', d.colour), F('CC', d.cc), F('Class', d.category), F('Insurance', ins), F('PUC up to', d.pucUpto), F('RC status', d.status), F('Owner (RC)', d.owner)].join('');
     const hist = h.length ? `<div class="list hist">${h.map(j => `<div class="li"><span class="c"><b>${esc(j.date || '—')}</b><small>Job card ${esc(j.jc)}${j.st ? ' · ' + esc(j.st.toLowerCase()) : ''}</small></span>
         <span class="c"><b>${esc(j.cust || '—')}</b><small>${esc(fmtPh(j.ph))}</small></span><span class="c"><span>${esc(j.model || '—')}</span></span></div>`).join('')}</div>`
-      : '<p class="muted">No job card of this vehicle in the billing yet.</p>';
+      : '<p class="muted">No job card of this vehicle yet.</p>';
     return `<section class="card">
       <div class="head"><span class="plate lg">${esc(v.show)}</span><div class="what"><b>${esc(model || 'Model not known yet')}</b><span class="muted">${esc(name || '')}</span></div></div>
       <div class="head" style="gap:8px">${src}${again}${cat}</div>
@@ -69,7 +69,7 @@
       </form>
       <small class="muted" id="emsg">${s && s.editedBy ? `Name and model saved by ${esc(s.editedBy)}, ${esc(when(s.editedAt))}` : found ? 'Change the name or the model if the customer says so: it is kept for this vehicle.' : ''}</small>
       ${grid ? `<div class="grid">${grid}</div>` : ''}
-      <div class="card-h"><h2>Job cards of this vehicle</h2><small class="muted">${h.length ? `${v.visits} in the billing${v.visits > h.length ? `, newest ${h.length}` : ''}` : ''}</small></div>
+      <div class="card-h"><h2>Job cards of this vehicle</h2><small class="muted">${h.length ? `${v.visits} in all${v.visits > h.length ? `, newest ${h.length}` : ''}` : ''}</small></div>
       ${hist}
     </section>`;
   }
@@ -111,7 +111,7 @@
           <span class="c"><span><span class="plate">${esc(c.valid ? show(c.plate) : c.plate || '—')}</span></span><small>Job card ${esc(c.jc)} · ${esc(c.date)}</small></span>
           <span class="c"><b>${esc(c.cust || '—')}</b><small>${esc(c.model)}${c.ph ? ' · ' + esc(fmtPh(c.ph)) : ''}</small></span>
           <span class="vr">${vrCell(c)}</span></button>`).join('')
-        : `<p class="muted">${d.link && d.link.ok ? 'No job card in the billing yet.' : 'The job cards show here once the billing is read.'}</p>`;
+        : `<p class="muted">${d.link && d.link.ok ? 'No job card yet.' : 'The job cards show here once they are read.'}</p>`;
     } catch (e) { if (!lastSig) $('rlist').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
   }
 

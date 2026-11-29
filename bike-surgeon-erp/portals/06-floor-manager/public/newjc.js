@@ -293,11 +293,11 @@ function vehicleInfo() {
   else if (vr && sv && sv.found === 0) out.push('<div class="nj-info"><span class="nj-tag">VR Garage</span><span>This number is not in the RC records. Type the make and the model.</span></div>');
   else if (L.vr && L.vr.err) out.push(`<div class="nj-info"><span class="nj-tag">VR Garage</span><span>${esc(L.vr.err)}</span></div>`);
   // the billing: earlier job cards of this vehicle
-  if (L.billBusy) out.push(`<div class="nj-info">${ico('spin', 'i nj-spin')}<span>Looking in the billing…</span></div>`);
+  if (L.billBusy) out.push(`<div class="nj-info">${ico('spin', 'i nj-spin')}<span>Looking up…</span></div>`);
   else if (bill && bill.cards.length) {
     const l = bill.cards[0];
-    out.push(`<div class="nj-info ok"><span class="nj-tag">Billing</span><span><b>${bill.cards.length >= 8 ? '8+' : bill.cards.length} earlier job card${bill.cards.length === 1 ? '' : 's'}</b> · last #${l.id}${l.at ? ' · ' + esc(String(l.at).slice(0, 10)) : ''}${l.km ? ` · ${esc(l.km)} km` : ''}<br><small>${esc([l.n, l.ph ? '••••' + l.ph.slice(-4) : '', [l.mk, l.mo].filter(Boolean).join(' ')].filter(Boolean).join(' · '))}</small></span></div>`);
-  } else if (bill) out.push('<div class="nj-info"><span class="nj-tag">Billing</span><span>First visit of this vehicle.</span></div>');
+    out.push(`<div class="nj-info ok"><span class="nj-tag">History</span><span><b>${bill.cards.length >= 8 ? '8+' : bill.cards.length} earlier job card${bill.cards.length === 1 ? '' : 's'}</b> · last #${l.id}${l.at ? ' · ' + esc(String(l.at).slice(0, 10)) : ''}${l.km ? ` · ${esc(l.km)} km` : ''}<br><small>${esc([l.n, l.ph ? '••••' + l.ph.slice(-4) : '', [l.mk, l.mo].filter(Boolean).join(' ')].filter(Boolean).join(' · '))}</small></span></div>`);
+  } else if (bill) out.push('<div class="nj-info"><span class="nj-tag">History</span><span>First visit of this vehicle.</span></div>');
   if (bill && bill.open && bill.open.length) out.push(`<div class="warnbox nj-open">Job card ${bill.open.map(id => `<b>#${id}</b>`).join(', ')} of this vehicle is still being made. ${bill.open.map(id => `<button class="link" data-nj="cont" data-id="${id}">Go on with #${id}</button>`).join(' ')}</div>`);
   if (bill && bill.free) out.push(freeLine(bill.free));
   return `<div class="nj-infos">${out.join('')}</div>`;
@@ -310,7 +310,7 @@ function freeLine(f) {
 }
 function p1() {
   const f = S.f, c = S.cust, ro = S.id ? 'readonly' : '';
-  const custNote = !c || c.phone !== f.phone ? '' : c.busy ? 'Looking for this number…' : c.err ? esc(c.err) : c.found ? `In the billing: <b>${esc(c.name || 'no name')}</b>` : 'A new customer (not in the billing yet).';
+  const custNote = !c || c.phone !== f.phone ? '' : c.busy ? 'Looking for this number…' : c.err ? esc(c.err) : c.found ? `Known customer: <b>${esc(c.name || 'no name')}</b>` : 'A new customer.';
   const bikes = c && c.found && c.bikes && c.bikes.length ? `<div class="chips nj-bikes">${c.bikes.map((b, i) => `<button class="chip ${regKey(f.reg) === b.p ? 'on' : ''}" data-nj="bike" data-i="${i}">${esc(b.p)} <i>${esc([b.mk, b.mo].filter(Boolean).join(' '))}</i></button>`).join('')}</div>` : '';
   const open = c && c.found && c.open && c.open.length && !S.id ? `<div class="warnbox nj-open">This customer has a job card that is still being made: ${c.open.map(o => `<button class="link" data-nj="cont" data-id="${o.id}">#${o.id} ${esc(o.p)}</button>`).join(' ')}</div>` : '';
   return `${stepper()}
@@ -406,12 +406,12 @@ function pDone() {
   return `<section class="card nj-donec"><div class="nj-big">✓</div><h2>Job card #${d.id} is made</h2>
    <p class="muted"><span class="mono">${esc(c.p || '')}</span>${[c.mk, c.mo].filter(Boolean).length ? ' · ' + esc([c.mk, c.mo].filter(Boolean).join(' ')) : ''}${c.name ? ' · ' + esc(c.name) : ''}</p>
    <div class="nj-infos">${wa}${sms}</div>
-   <p class="note">It waits for its mechanic and bay in the mechanic portal, like every job card. The cashier and the billing have it already.</p>
+   <p class="note">It waits for its mechanic and bay in the mechanic portal, like every job card. The cashier has it already.</p>
    <div class="nj-acts"><button class="btn pri" data-go="jc" data-param="${d.id}">Open job card #${d.id}</button><button class="btn" data-nj="another">${ic('plus')}Another new job card</button></div></section>`;
 }
 function page() {
   const head = (sub) => B.top(S.id ? `New job card <span class="mono">#${S.id}</span>` : 'New job card', sub, ['today', 'Today']);
-  if (!B.jcOn()) return head('') + `<div class="warnbox">New job card is not switched on on this server yet. <a href="https://service.bikesurgeon.online/app/service-book.php" target="_blank" rel="noopener">Make it in the service app</a>.</div>`;
+  if (!B.jcOn()) return head('') + `<div class="warnbox">New job card is not switched on on this server yet.</div>`;
   if (!BOOT || S.loading) return head('') + (S.err && !BOOT ? errBox() : '<div class="card"><div class="empty">Opening…</div></div>');
   if (S.done) return head('Done') + pDone();
   if (S.id && !S.editable) return head('') + `<div class="warnbox">Job card #${S.id} is already with the mechanic (or closed), so it is not changed here.</div><div><button class="btn pri" data-go="jc" data-param="${S.id}">Open job card #${S.id}</button></div>`;

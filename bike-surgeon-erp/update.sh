@@ -17,6 +17,9 @@
 # or Mechanic, Create invoice, then the items inside (search or scan), the customer, Bill To, payment (cash, UPI, card, split)
 # and lock, saved in the billing's own tables with its own number series, the way its PHP does (checked row by row on a copy).
 # While the switch is OFF the ERP makes no bill.  bash /root/bs-erp-update.sh billing  (once) makes the backup and the login.
+# 29 Nov update 16b (Sam: the ERP still said the bills come from the billing software, and Open billing opened the old
+# site): no page of the ERP says where its data comes from any more, and no button opens the old billing, the service app or
+# the Moto Lab site (Cashier, admin panel, Moto Lab, Inventory, Service floor, Vehicle number).
 # 29 Nov update 15 (Sam: "live streaming me koi video dikhai nahi de raha"): the Live floor page shows the real bays of the
 # billing (the mechanic panel's bay table), the job card and mechanic in each bay now, and plays the bay's camera inside the
 # ERP: the admin panel fetches the camera (http) and hands it over the ERP's own https, in a small player page (hls.js).

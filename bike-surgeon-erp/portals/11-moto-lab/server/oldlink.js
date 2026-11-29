@@ -53,7 +53,7 @@ function billOf(v) {
   const sub = r2(M.sum(lines, l => l[1] * l[2]));
   let fit = r2(v.fit), disc = r2(sub + fit - r2(v.net));
   if (disc < 0) { fit = r2(v.net - sub); disc = 0; }   // more than the items and labour (rare): shown as the labour
-  const b = { no: String(v.no), date: v.date, at: v.at || '', cust: v.cust || 'Walk-in', ph: v.ph || '', lines, fit, disc, mode: v.mode || 'Cash', by: v.by || '', src: 'billing' };
+  const b = { no: String(v.no), ...(Number(v.id) > 0 ? { id: Number(v.id) } : {}), date: v.date, at: v.at || '', cust: v.cust || 'Walk-in', ph: v.ph || '', lines, fit, disc, mode: v.mode || 'Cash', by: v.by || '', src: 'billing' };
   if (b.mode === 'Split') b.cash = r2(v.cash);
   return b;
 }

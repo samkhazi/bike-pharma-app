@@ -140,7 +140,7 @@ function nextNo(b){const pre=b==='bs'?'BS-':'ML-';const n=Math.max(0,...S.invoic
 const NAV_ALL=[
  ['Today',[['today','Today','home']]],
  ['Sales',[['invoices','Invoices','receipt',()=>todays().filter(v=>v.st==='pending'||v.st==='draft').length],['invoice-new','New invoice','plus'],['finalize','Finalize job card','check'],['quotations','Quotations','doc'],['returns','Returns','undo'],['coupons','Coupons','tag'],['closing','Daily closing','wallet',()=>S.closings.some(x=>x.date===TODAY)?0:1]],'receipt'],
- ['Workshop',[['service','Service floor','wrench',()=>S.jobs.filter(j=>j.st==='delayed').length],['live-floor','Live floor','cam'],['mechanics','Mechanics','users'],['delivery','Delivery','check',()=>S.jobs.filter(j=>j.st==='done'&&!jx(j.jc).del).length],['spares-wait','Waiting for spares','clock',()=>S.spareWait.filter(s=>s.overdue).length],['parts-requests','Parts requests','bell',()=>S.partsReq.filter(p=>p.st==='overdue').length],['free-service','Free service','star'],['calls','Feedback calls','phone',()=>S.feedback.filter(f=>f.st==='pending').length],['whatsapp','WhatsApp','msg']],'wrench'],
+ ['Workshop',[['service','Service floor','wrench',()=>S.jobs.filter(j=>j.st==='delayed').length],['live-floor','Live floor','cam'],['mechanics','Mechanics','users'],['delivery','Delivery','check',()=>S.jobs.filter(j=>j.st==='done'&&!jx(j.jc).del).length],['spares-wait','Waiting for spares','clock',()=>S.spareWait.filter(s=>s.overdue).length],['parts-requests','Parts requests','bell',()=>bwOn()?BWN.n:S.partsReq.filter(p=>p.st==='overdue').length],['free-service','Free service','star'],['calls','Feedback calls','phone',()=>S.feedback.filter(f=>f.st==='pending').length],['whatsapp','WhatsApp','msg']],'wrench'],
  ['Customers',[['customers','Customers','users'],['mechanic-sales','Mechanic sales','wallet'],['credit','Credit','wallet',()=>LIVE?dlBadge():S.credit.filter(c=>credDue(c)>0.5&&credOld(c)>30).length]],'users'],
  ['Stock',[['inventory','Inventory','box'],['low-stock','Low stock','alert',()=>lowStock().length],['dead-stock','Dead stock','clock'],['item-new','Add item','plus'],['order-sheet','Order sheet','cart'],['vendors','Vendors','truck'],['transfer','Transfer','swap'],['pending-images','Photos','page'],['catalogue','Catalogue','search'],['export','Export','download'],['gst','GST rates','shield']],'box'],
  ['Reports',[['sales','Sales report','chart'],['targets','Manager targets','target',()=>tgtAll().filter(t=>t.status[1]!=='green').length],['daily-report','Daily meeting','cal'],['expenses','Profit & loss','chart'],['ca-export','Export for CA','download'],['counter-reports','Bike Pharma counter','box',()=>ctrOpen()+offWait().length],['history','Change history','clock']],'chart'],
@@ -280,7 +280,7 @@ function pInvoiceNew(){if(LIVE)return pInvoiceNewLive();const d=UI.draft||{b:UI.
   <button class="btn pri" type="submit">${ic('receipt')} Create invoice</button></form>
  ${card("Today's drafts and open bills",table(['Bill','Customer','Status','Amount'],todays().filter(v=>v.st!=='paid').map(v=>`<tr class="click" data-go="invoice" data-param="${v.no}"><td><b class="mono">${v.no}</b></td><td>${esc(v.cust||'Not set')}</td><td>${pill(ST[v.st][0],ST[v.st][1])}</td>${R(v.items.length?inr(total(v),2):'—')}</tr>`),420,'No open bills today.'))}</div>`;}
 
-function pFinalize(){if(LIVE)return topbar('Finalize job card','Join a parts bill and its job card into the final service memo')+card('Finalize job card','<div class="empty">Finalize Memo comes with the service bills, in the next step.</div>');const open=S.invoices.filter(v=>v.jc&&v.svc!=='Finalized'&&v.st!=='returned');
+function pFinalize(){if(LIVE)return pFinalizeLive();const open=S.invoices.filter(v=>v.jc&&v.svc!=='Finalized'&&v.st!=='returned');
  return topbar('Finalize job card','Join a parts bill and its job card into the final service memo')+`
  <div class="grid g2e"><form class="card" data-form="finalize" style="gap:14px"><h2 style="font-size:17px">Finalize and print</h2>
   <label class="field">Bill<select class="sel" id="fInv">${open.map(v=>`<option value="${v.no}">${v.no} · ${esc(v.cust)} · JC #${v.jc} · ${v.plate}</option>`).join('')||'<option value="">No open job card bills</option>'}</select></label>
@@ -327,14 +327,14 @@ function pService(){const tab=tabOf('svc','today');const js=S.jobs.filter(j=>tab
  <div class="grid g2">${card('Service advisors',table(['Advisor','Today','In progress','Done','Late','Status'],ADVS().map(a=>{const x=S.jobs.filter(j=>j.adv===a&&!OLDJ(j));return `<tr><td><div class="row">${av(initials(a),ADV_COL[a])}<b>${a}</b></div></td><td><b>${x.length}</b></td><td>${x.filter(j=>j.st==='ongoing').length}</td><td>${x.filter(j=>j.st==='done').length}</td><td>${x.filter(j=>j.st==='delayed').length}</td><td>${pill('Active','green')}</td></tr>`;}),520))}
  ${card('Quick vehicle search',`<div class="row">${searchBox('sq3','Vehicle no., customer, phone, JC')}</div><div class="list">${(q('sq3')?S.jobs.filter(j=>has('sq3',j.jc,j.plate,j.cust,j.ph)):[]).map(j=>`<div class="between"><div class="cell2"><b class="mono">${j.plate} · JC #${j.jc}</b><small>${j.model} · ${esc(j.cust)} · ${j.adv}</small></div>${pill(JST[j.st][0],JST[j.st][1])}</div>`).join('')||'<small class="muted">Type to find any vehicle, including old job cards.</small>'}</div>`)}</div>`;}
 
-function pPartsReq(){const tab=tabOf('pr','all');const list=S.partsReq.filter(p=>tab==='all'||p.st===tab);const days=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];const staff=S.users.filter(u=>u.role==='Inventory staff').map(u=>u.name);
+function pPartsReq(){if(bwOn())return pPartsLive();const tab=tabOf('pr','all');const list=S.partsReq.filter(p=>tab==='all'||p.st===tab);const days=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];const staff=S.users.filter(u=>u.role==='Inventory staff').map(u=>u.name);
  return topbar('Parts requests','Service Notifications: parts asked for by mechanics, with a 15 minute response time')+oldNote()+`
  ${tabs('pr',[['all','All today',S.partsReq.length],['overdue','Overdue',S.partsReq.filter(p=>p.st==='overdue').length],['progress','Being picked',S.partsReq.filter(p=>p.st==='progress').length],['done','Done',S.partsReq.filter(p=>p.st==='done').length]],'all')}
  <div class="grid g2">${list.map(p=>`<section class="card" style="${p.st==='overdue'?'border:2px solid var(--orange)':''}"><div class="between"><div class="cell2"><b><span class="plate">${p.plate}</span> · Bay ${p.bay}</b><small>${p.model} · JC #${p.jc} · ${esc(p.cust)}</small></div>${p.st==='overdue'?pill('Overdue','orange'):p.st==='done'?pill('Done '+p.time,'green'):pill('Being picked','blue')}</div>
   <div class="list">${p.parts.map(x=>`<div class="row">${ic('box')}<b>${esc(x)}</b><small class="muted" style="margin-left:auto">${(()=>{const it=S.inventory.find(i=>i.name.toLowerCase().includes(x.toLowerCase().split(' ')[0]));return it?`Rack ${it.rack} · ${it.stock} in stock`:'Not in stock list';})()}</small></div>`).join('')}</div>
   ${LIVE?(p.by?`<small class="muted">Attended by ${esc(p.by)}</small>`:''):`<div class="row" style="flex-wrap:wrap">${p.st!=='done'?`<button class="btn pri" data-act="pr-done" data-id="${p.id}">${ic('check')} ${p.st==='overdue'?'Attend now':'Handed to mechanic'}</button>`:`<button class="btn" data-go="invoices">Open bill</button>`}<button class="btn" data-act="pr-del" data-id="${p.id}">${ic('x')} Delete</button></div>`}</section>`).join('')||'<section class="card"><div class="empty">No requests here.</div></section>'}</div>
- <div class="grid g2"><form class="card" data-form="schedule"><h2 style="font-size:17px">Who handles requests each day</h2><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px">${days.map(d=>`<label class="field">${d}${d==='Mon'?' (today)':''}<select class="sel" id="sch${d}">${staff.map(s=>`<option ${S.schedule[d]===s?'selected':''}>${s}</option>`).join('')}</select></label>`).join('')}</div><button class="btn pri" type="submit">Save weekly schedule</button></form>
- <form class="card" data-form="override"><h2 style="font-size:17px">One-day change</h2><div class="row" style="flex-wrap:wrap"><select class="sel" id="ovStaff">${staff.map(s=>`<option>${s}</option>`).join('')}</select><input class="inp" type="date" id="ovDate" required><button class="btn" type="submit">${ic('plus')} Assign</button></div><div class="list">${S.overrides.map(o=>`<div class="between"><span>${o[1]}</span><b>${o[0]}</b></div>`).join('')||'<small class="muted">No one-day changes.</small>'}</div></form></div>`;}
+ ${LIVE?'':`<div class="grid g2"><form class="card" data-form="schedule"><h2 style="font-size:17px">Who handles requests each day</h2><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px">${days.map(d=>`<label class="field">${d}${d==='Mon'?' (today)':''}<select class="sel" id="sch${d}">${staff.map(s=>`<option ${S.schedule[d]===s?'selected':''}>${s}</option>`).join('')}</select></label>`).join('')}</div><button class="btn pri" type="submit">Save weekly schedule</button></form>
+ <form class="card" data-form="override"><h2 style="font-size:17px">One-day change</h2><div class="row" style="flex-wrap:wrap"><select class="sel" id="ovStaff">${staff.map(s=>`<option>${s}</option>`).join('')}</select><input class="inp" type="date" id="ovDate" required><button class="btn" type="submit">${ic('plus')} Assign</button></div><div class="list">${S.overrides.map(o=>`<div class="between"><span>${o[1]}</span><b>${o[0]}</b></div>`).join('')||'<small class="muted">No one-day changes.</small>'}</div></form></div>`}`;}
 
 function pFree(){const list=S.freeSvc.filter(f=>has('fq',f.plate,f.cust,f.ph));const used=f=>f.s.filter(Boolean).length;
  return topbar('Free service tracker','3 free general services per vehicle for new customers. General service labour ₹0, other labour and parts charged.')+oldNote()+`
@@ -1585,28 +1585,38 @@ const bwDs0=v=>v.customer.special>0?String(v.customer.specialRaw):'';
 const bwCust=v=>document.getElementById('bwPh')?{ph:val('bwPh'),nm:val('bwNm'),ds:val('bwDs')}:UI.bwc&&UI.bwc.id===v.id?UI.bwc:{ph:v.customer.phone,nm:v.customer.name,ds:bwDs0(v)};
 const bwCustOk=c=>{if(!/^[0-9]{10}$/.test(c.ph)){toast('Enter a valid 10-digit phone number');return false;}if(!c.nm){toast('Enter the customer name');return false;}return true;};
 
-function pInvoiceNewLive(){const head=topbar('New invoice','Bike Surgeon counter bill: pick the customer type, create the invoice, then add the items inside it',['invoices','Invoices']);
+function pInvoiceNewLive(){const head=topbar('New invoice','A counter bill: pick the customer type and create it. A service bill: find the vehicle number and create the bill of its job card.',['invoices','Invoices']);
  if(ME.business==='ml')return head+card('New invoice','<div class="empty">Your login is for The Moto Lab. Its bills are made in The Moto Lab panel.</div>');
  const s=jget('/api/bill/state');if(!s.data)return head+bWait(s,'the bill switch');
- if(!s.data.on)return head+card('Bills in the ERP are off',`<div class="empty">No bill is made here while the switch is off.${ME.role==='owner'?'':' The owner can switch it on.'}</div>${ME.role==='owner'?`<div class="row"><button class="btn pri" data-go="bill-settings">${ic('gear')} Settings · Bills in the ERP</button></div>`:''}`);
- const t=jget('/api/bill/today'),L=(t.data&&t.data.list)||[];
- const rows=L.map(v=>{const st=BWST[v.st]||[v.st||'—','gray'];return `<tr${v.jc?'':` class="click" data-go="bill" data-param="${v.id}"`}><td><b class="mono">${esc(v.no)}</b><small class="muted" style="display:block">${esc(v.time)}</small></td>
+ if(!s.data.on)return head+bwOffCard();
+ const t=jget('/api/bill/today'),L=(t.data&&t.data.list)||[],me=t.data&&t.data.me,busy=UI.bwBusy?'disabled':'';
+ const rows=L.map(v=>{const st=BWST[v.st]||[v.st||'—','gray'];return `<tr class="click" data-go="bill" data-param="${v.id}"><td><b class="mono">${esc(v.no)}</b><small class="muted" style="display:block">${esc(v.time)}</small></td>
   <td><div class="cell2"><b>${v.cust?esc(v.cust):'<span class="muted">Not set</span>'}</b><small class="mono">${v.ph?fmtPh(v.ph):'—'} · ${esc(v.type)}</small></div></td>
   <td>${pill(st[0],st[1])}${v.jc?`<small class="muted" style="display:block">Job card #${v.jc}</small>`:''}</td>${R(v.n?R2(v.amt):'—')}<td><small class="muted">${esc(v.by)}</small></td></tr>`;});
- return head+`<div class="grid g2e"><form class="card" data-form="bw-new" style="gap:16px"><h2 style="font-size:17px">Create invoice</h2>
+ // create-invoice.php: the vehicle number finds its job cards; each opens its bill, or creates it
+ const J=UI.bwJ,jrows=J?J.list.map(j=>{const b=j.bill,bs=b?BWST[b.st]||[b.st||'—','gray']:null;return `<tr><td><div class="cell2"><span class="plate">${esc(j.plate)}</span><small class="muted">JC #${j.id}${j.date?' · '+esc(j.date):''}</small></div></td>
+  <td><div class="cell2"><b>${esc([j.make,j.model].filter(Boolean).join(' ')||'—')}</b><small class="muted">${esc(j.service||'')}</small></div></td>
+  <td><div class="cell2"><b>${esc(j.name||'—')}</b><small class="mono">${j.phone?fmtPh(j.phone):'—'}</small></div></td><td>${jcPill(j.status)}</td>
+  <td>${b?`<div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn" data-go="bill" data-param="${b.id}">${ic('receipt')} Open ${esc(b.no)}</button>${pill(bs[0],bs[1])}</div>`:`<button class="btn pri" data-act="bw-jcnew" data-jc="${j.id}" ${busy}>${ic('plus')} Create invoice</button>`}</td></tr>`;}):[];
+ const svc=`<section class="card"><div class="card-h"><h2>Service bill<span class="sub">Find the vehicle number: the bill takes the job card’s customer and labour, the parts are added inside it</span></h2></div>
+  <form class="row" data-form="bw-jcs" style="flex-wrap:wrap"><input class="inp mono" id="bwJq" placeholder="Vehicle number, like KA17EM1234" value="${esc(UI.q.bwJq||'')}" autocomplete="off" style="flex:1;min-width:200px;text-transform:uppercase"><button class="btn pri" type="submit">${ic('search')} Search</button></form>
+  ${J?(J.list.length?table(['Vehicle','Bike','Customer','Job card','Bill'],jrows,720,''):`<small class="muted">No job card found for “${esc(J.q)}”.</small>`):''}</section>`;
+ // inventory staff do not create counter bills in the billing (add-invoice-process.php)
+ const counter=me&&me.role==='inventory_staff'?'':`<form class="card" data-form="bw-new" style="gap:16px"><h2 style="font-size:17px">Create invoice</h2>
   <label class="field">Customer type<select class="sel" id="bwType" required><option value="">Select type</option>${Object.entries(BWT).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select></label>
   <label class="field">Date<input class="inp" value="${TODAY}" disabled></label>
-  <button class="btn pri" type="submit" ${UI.bwBusy?'disabled':''}>${ic('receipt')} Create invoice</button>
-  <small class="muted">Saved at once, with the next Bike Surgeon number. The items, the customer and the payment are added inside the bill.</small></form>
-  ${card("Today's bills",(t.err?`<small style="color:var(--orangeT)">${esc(t.err)}</small>`:'')+table(['Bill','Customer','Status','Amount','Made by'],rows,560,t.data?'No bills today yet.':'Reading today’s bills…'),'',`${L.length} today · open a pending one to go on`)}</div>`;}
+  <button class="btn pri" type="submit" ${busy}>${ic('receipt')} Create invoice</button>
+  <small class="muted">Saved at once, with the next Bike Surgeon number. The items, the customer and the payment are added inside the bill.</small></form>`;
+ const today=card("Today's bills",(t.err?`<small style="color:var(--orangeT)">${esc(t.err)}</small>`:'')+table(['Bill','Customer','Status','Amount','Made by'],rows,560,t.data?'No bills today yet.':'Reading today’s bills…'),'',`${L.length} today · open a pending one to go on`);
+ return head+svc+(counter?`<div class="grid g2e">${counter}${today}</div>`:today);}
 
 function pBill(){const id=+UI.param||0,head=(a,b)=>topbar(a,b,['invoice-new','New invoice']);
  if(!LIVE||ME.business==='ml')return head('Bill','')+card('Bill','<div class="empty">Bike Surgeon bills are made here when the database is linked.</div>');
  const st=jget('/api/bill/'+id),v=st.data;if(!v)return head('Bill','')+bWait(st,'the bill');
- const m=v.money||{},s2=BWST[v.status]||[v.status||'—','gray'],busy=UI.bwBusy?'disabled':'';
- const title=`${esc(v.no)} · ${esc(v.typeLabel)}`,subT=`Bike Surgeon · ${esc(v.date)}, ${esc(v.time)}${v.by?` · made by ${esc(v.by)}`:''}`;
- const warn=st.err?`<section class="card"><b style="color:var(--orangeT)">${esc(st.err)}</b></section>`:'';
- if(!v.counter)return head(title,subT)+warn+card('Job card bill',`<div class="empty">This bill belongs to a job card. Service bills come in the next step.</div><div class="row" style="flex-wrap:wrap">${bwPrint(v.id)}</div>`);
+ const m=v.money||{},s2=BWST[v.status]||[v.status||'—','gray'],busy=UI.bwBusy?'disabled':'',J=v.jc&&!v.jc.missing?v.jc:null;
+ const title=`${esc(v.no)} · ${v.jc?'Job card #'+v.jc.id:esc(v.typeLabel)}`,subT=`Bike Surgeon · ${esc(v.date)}, ${esc(v.time)}${v.by?` · made by ${esc(v.by)}`:''}`;
+ const warn=(st.err?`<section class="card"><b style="color:var(--orangeT)">${esc(st.err)}</b></section>`:'')+(v.jc&&v.jc.missing?`<section class="card"><b style="color:var(--orangeT)">Job card #${v.jc.id} of this bill is not in the job cards.</b></section>`:'');
+ const L2=(l,x,big)=>`<div class="between"><span class="${big?'':'muted'}">${big?`<b>${l}</b>`:l}</span><b class="mono"${big?' style="font-size:20px"':''}>${x}</b></div>`;
  const res=UI.bwRes&&UI.bwRes.id===v.id?UI.bwRes:null;
  const found=res&&res.list.length?`<div class="list" style="gap:4px;max-height:360px;overflow:auto">${res.list.map(p=>`<button type="button" data-act="bw-add" data-pid="${p.id}" ${p.stock>0&&!UI.bwBusy?'':'disabled'} style="display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;text-align:left;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card)"><span class="cell2"><b>${esc(p.name)}</b><small class="muted mono">${esc([p.brand,p.part,p.model].filter(Boolean).join(' · '))}</small></span><span class="cell2" style="text-align:right;flex:none"><b class="mono">${R2(p.price)}</b><small style="color:${p.stock>0?'var(--greenT)':'var(--redT)'}">${p.stock>0?'Stock '+p.stock:'Out of stock'}</small></span></button>`).join('')}${res.more?'<small class="muted">The first 50. Type more to find the others.</small>':''}</div>`:res&&res.q?`<small class="muted">No part found for “${esc(res.q)}”.</small>`:'';
  const search=v.can.edit?`<form class="row" data-form="bw-scan" style="flex-wrap:wrap"><input class="inp" id="bwq" placeholder="Scan a barcode, or type a part number or name" value="${esc(UI.q.bwq||'')}" autocomplete="off" style="flex:1;min-width:220px"><button class="btn pri" type="submit" ${busy}>${ic('plus')} Add</button></form>${found}`:'';
@@ -1615,16 +1625,19 @@ function pBill(){const id=+UI.param||0,head=(a,b)=>topbar(a,b,['invoice-new','Ne
   <td>${v.can.edit?`<input class="inp mono" type="number" min="1" step="1" value="${i.qty}" data-act="bw-qty" data-item="${i.id}" style="width:74px" ${busy}>`:i.qty}</td>
   ${num(R2(i.mrp))}${num(i.disc?'− '+R2(i.disc):'—',i.disc?i.pct+'%':'')}${num(R2(i.gst),i.rate+'%')}${R(R2(i.total))}
   <td>${v.can.edit?`<button class="iconbtn" style="width:30px;height:30px" data-act="bw-del" data-item="${i.id}" aria-label="Remove" ${busy}>${ic('x')}</button>`:''}</td></tr>`);
- const L2=(l,x,big)=>`<div class="between"><span class="${big?'':'muted'}">${big?`<b>${l}</b>`:l}</span><b class="mono"${big?' style="font-size:20px"':''}>${x}</b></div>`;
- const canPay=v.can.pay&&v.items.length>0&&!UI.bwBusy;
+ const canPay=v.can.pay&&(v.items.length>0||!!v.jc&&(m.labour||0)>0)&&!UI.bwBusy;   // a service bill can be labour only
  const pay=v.can.pay?`<div class="row" style="flex-wrap:wrap;gap:8px">${[['cash','Cash'],['upi','UPI'],['card','Card']].map(([k,l])=>`<button class="btn pri" data-act="bw-pay" data-type="${k}" ${canPay?'':'disabled'}>${ic('check')} ${l}</button>`).join('')}<button class="btn" data-act="bw-split" ${canPay?'':'disabled'}>${ic('wallet')} Split</button></div><small class="muted">The customer’s phone and name are saved with the payment.</small>`:'';
- const paid=v.status==='PAID'&&v.paid?`<div class="list" style="gap:4px">${L2('Paid by',esc(String(v.paid.method||'').toUpperCase()))}${v.paid.method==='split'?[['Cash',v.paid.cash],['UPI',v.paid.upi],['Card',v.paid.card]].filter(x=>x[1]>0).map(x=>L2(x[0],R2(x[1]))).join(''):''}${v.paid.by?L2('Collected by',esc(v.paid.by)+(v.paid.at?` · <span class="mono">${esc(v.paid.at.slice(11,16))}</span>`:'')):''}</div><div class="row" style="flex-wrap:wrap;gap:8px">${bwPrint(v.id)}</div>`:'';
+ const prints=v.jc?`<a class="btn" href="/api/billing/print/bill?id=${v.id}" target="_blank" rel="noopener">${ic('printer')} Print bill</a>`:bwPrint(v.id);
+ const paid=v.status==='PAID'&&v.paid?`<div class="list" style="gap:4px">${L2('Paid by',esc(String(v.paid.method||'').toUpperCase()))}${v.paid.method==='split'?[['Cash',v.paid.cash],['UPI',v.paid.upi],['Card',v.paid.card]].filter(x=>x[1]>0).map(x=>L2(x[0],R2(x[1]))).join(''):''}${v.paid.by?L2('Collected by',esc(v.paid.by)+(v.paid.at?` · <span class="mono">${esc(v.paid.at.slice(11,16))}</span>`:'')):''}</div><div class="row" style="flex-wrap:wrap;gap:8px">${prints}</div>`:'';
  const wa=v.wa?`<small style="font-weight:700;color:${v.wa.ok?'var(--greenT)':'var(--orangeT)'}">${v.wa.ok?'✓ WhatsApp bill sent':'⚠ WhatsApp bill not sent'+(ME.role==='owner'?': '+esc(v.wa.why):'')} · ${esc(String(v.wa.at).slice(11))}</small>`:'';
  const lock=v.can.lock?`<button class="btn" data-act="bw-lock" data-on="${v.locked?0:1}" ${busy}>${ic('lock')} ${v.locked?'Unlock bill':'Lock bill'}</button>`:'';
+ // Finalize Memo (bill-details.php, reception or the owner): the service invoice of this bill and its job card
+ const fin=J?(J.finalized?`<div class="row" style="flex-wrap:wrap;gap:8px"><b style="color:var(--greenT)">✓ Job card finalized</b><a class="btn" href="/api/billing/print/service?id=${J.finalized}" target="_blank" rel="noopener">${ic('printer')} Print service invoice</a></div>`
+  :J.can.finalize?`<button class="btn" data-act="bw-fin" ${busy}>${ic('check')} Finalize Memo</button>`:'<small class="muted">Finalize Memo is made by reception or the owner.</small>'):'';
  const bill=`<section class="card"><div class="between"><h2 style="font-size:17px">Bill</h2><div class="row" style="gap:6px">${pill(s2[0],s2[1])}${v.locked?pill('Locked','gray'):''}</div></div><div class="list" style="gap:6px">
-  ${L2(`MRP · ${m.qty||0} item${m.qty===1?'':'s'}`,R2(m.mrp||0))}${m.discount?L2(`${esc(v.typeLabel)} discount`,'− '+R2(m.discount)):''}${L2('Taxable value',R2(m.taxable||0))}${L2('GST',R2(m.gst||0))}${L2('Parts total',R2(m.parts||0))}
+  ${L2(`MRP · ${m.qty||0} item${m.qty===1?'':'s'}`,R2(m.mrp||0))}${m.discount?L2(`${esc(v.typeLabel)} discount`,'− '+R2(m.discount)):''}${L2('Taxable value',R2(m.taxable||0))}${L2('GST',R2(m.gst||0))}${L2('Parts total',R2(m.parts||0))}${v.jc?L2('Labour',R2(m.labour||0)):''}
   ${m.special?L2('Special discount','− '+R2(m.special)):''}${m.coupon?L2('Coupon','− '+R2(m.coupon)):''}${m.wallet?L2('Wallet','− '+R2(m.wallet)):''}${m.round?L2('Round off',(m.round<0?'− ':'+ ')+R2(Math.abs(m.round))):''}
-  ${L2('Net payable',R2(m.net||0),1)}</div>${pay}${paid}${wa}${lock}</section>`;
+  ${L2('Net payable',R2(m.net||0),1)}</div>${pay}${paid}${wa}${lock}${fin}</section>`;
  const c=UI.bwc&&UI.bwc.id===v.id?UI.bwc:{ph:v.customer.phone,nm:v.customer.name,ds:bwDs0(v)};
  const cust=card('Customer',v.can.edit?`<form class="grid" data-form="bw-cust" style="gap:10px">
   <label class="field">Phone<input class="inp mono" id="bwPh" inputmode="numeric" maxlength="10" placeholder="10-digit phone" value="${esc(c.ph)}" autocomplete="off"></label>
@@ -1638,7 +1651,45 @@ function pBill(){const id=+UI.param||0,head=(a,b)=>topbar(a,b,['invoice-new','Ne
   <label class="field">Address<textarea class="inp" id="bwBa" rows="2" maxlength="500" placeholder="Address" style="border-radius:10px;padding:9px 12px;font:inherit;resize:vertical">${esc(b.a)}</textarea></label>
   <label class="field">Customer GSTIN<input class="inp mono" id="bwBg" maxlength="15" placeholder="29ABCDE1234F1Z5" value="${esc(b.g)}" autocomplete="off" style="text-transform:uppercase"></label>
   <button class="btn" type="submit" ${busy}>${ic('check')} Save Bill To</button></form>`);
- return head(title,subT)+warn+`<div class="grid g21"><div class="grid">${card('Items',search+table(['Part','Qty','Price (MRP)','Discount','GST','Amount',''],rows,680,v.can.edit?'No items yet. Scan or search a part above.':'No items.'),'',`${v.items.length} line${v.items.length===1?'':'s'}`)}</div><div class="grid">${bill}${cust}${billTo}</div></div>`;}
+ const items=card('Items',search+table(['Part','Qty','Price (MRP)','Discount','GST','Amount',''],rows,680,v.can.edit?'No items yet. Scan or search a part above.':'No items.'),'',`${v.items.length} line${v.items.length===1?'':'s'}`);
+ return head(title,subT)+warn+`<div class="grid g21"><div class="grid">${J?bwJcCard(J)+items+bwLabour(J,L2)+bwParts(J,busy)+bwTray(J,v.id,busy):items}</div><div class="grid">${bill}${cust}${billTo}</div></div>`;}
+
+// ---- the job card parts of a service bill (update 17, bill-details.php): the bike, the labour, the parts asked for, the tray
+const ORD={1:'1st',2:'2nd',3:'3rd'};
+const bayTxt=n=>/^bay\b/i.test(String(n||'').trim())?String(n).trim():'Bay '+n;
+const jcPill=s=>pill(s||'—',/^(COMPLETED|DELIVERED|CLOSED)$/i.test(s||'')?'green':/CANCEL/i.test(s||'')?'gray':'blue');
+const tIST=s=>{const x=String(s||'');return /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d/.test(x)?Date.parse(x.slice(0,19).replace(' ','T')+'+05:30'):NaN;};
+const bwDT=s=>{const x=String(s||'');return x.length>=16?`${x.slice(11,16)}, ${x.slice(8,10)}-${x.slice(5,7)}`:x;};
+// the billing's 15 minute clocks: counting down, then up in red ("+3:20") until the part is marked
+const cdText=end=>{if(!isFinite(end))return '—';const r=Math.round((end-Date.now())/1000),a=Math.abs(r);return (r>0?'':'+')+Math.floor(a/60)+':'+String(a%60).padStart(2,'0');};
+const cdCol=end=>{const r=(end-Date.now())/1000;return r>540?'var(--greenT)':r>225?'var(--orangeT)':'var(--redT)';};
+const cd=end=>`<b class="mono" data-cd="${end}" style="color:${cdCol(end)}">${cdText(end)}</b>`;
+setInterval(()=>{document.querySelectorAll('[data-cd]').forEach(el=>{const end=+el.dataset.cd;el.textContent=cdText(end);el.style.color=cdCol(end);});},1000);
+const BW_ARR=[[2,'2 hours'],[3,'3 hours'],[8,'8 hours'],[24,'1 day'],[48,'2 days'],[72,'3 days']];
+function bwJcCard(J){return `<section class="card" style="gap:10px"><div class="between" style="gap:10px;flex-wrap:wrap"><div class="cell2"><b style="font-size:16px"><span class="plate">${esc(J.plate)}</span> ${esc([J.make,J.model].filter(Boolean).join(' '))}</b><small class="muted">Job card #${J.id}${J.service?' · '+esc(J.service):''}</small></div><div class="row" style="gap:6px;flex-wrap:wrap">${jcPill(J.status)}${J.free?pill((ORD[J.free]||J.free+'th')+' free service','green'):''}</div></div>
+ <div class="row" style="gap:18px;flex-wrap:wrap"><span class="row" style="gap:6px">${ic('user')} ${esc(J.name||'—')}</span><span class="row mono" style="gap:6px">${ic('phone')} ${J.phone?fmtPh(J.phone):'—'}</span>${J.bay?`<span class="row" style="gap:6px">${ic('wrench')} ${esc(bayTxt(J.bay.name))}</span>`:''}${J.mech?`<span class="row" style="gap:6px">${ic('users')} ${esc(J.mech)}</span>`:''}</div></section>`;}
+function bwLabour(J,L2){const rows=J.labour.map((l,i)=>`<tr><td class="muted">${i+1}</td><td>${esc(l.name)}${l.custom?' '+pill('Custom','green'):''}</td>${l.free?`<td class="mono" style="text-align:right">${l.original>0?`<s class="muted">${R2(l.original)}</s> `:''}<b style="color:var(--greenT)">0.00 FREE</b></td>`:R(R2(l.price))}</tr>`);
+ return card('Labour',(J.free?`<small style="color:var(--greenT);font-weight:700">${ORD[J.free]||J.free+'th'} free service: General Servicing labour is ₹0 for this visit · ${J.free} of 3 used. Other labour and parts are charged as usual.</small>`:'')
+  +table(['#','Labour','Amount'],rows,420,'No labour items found for this job card.')+(J.freeSaved>0?L2('Free service discount (General Servicing)','− '+R2(J.freeSaved)):'')+L2('Total labour',R2(J.labourTotal),1),'','From the job card');}
+function bwParts(J,busy){const rq=J.request;if(!rq)return '';const pushed=tIST(rq.at);
+ const row=it=>{const mins=(it.st==='in_stock'||it.st==='arranged')&&it.resolved&&isFinite(pushed)?Math.max(0,Math.round((tIST(it.resolved)-pushed)/60000)):null,tm=mins!=null?` <small class="muted">· ${mins} min from the push</small>`:'';let state,acts='';
+  if(it.st==='in_stock')state=`<b style="color:var(--greenT)">✓ In stock</b>${tm}`;
+  else if(it.st==='arranged')state=`<b style="color:var(--greenT)">✓ Arranged</b>${tm}`;
+  else if(it.st==='arranging'){state=`<b style="color:var(--orangeT)">Arranging${it.label?' ('+esc(it.label)+')':''}</b>${it.until?` <small class="muted">· due by ${esc(bwDT(it.until))}</small>`:''}`;acts=`<button class="btn" data-act="bw-part" data-what="arranged" data-item="${it.id}" ${busy}>${ic('check')} Arranged (arrived)</button>`;}
+  else if(it.st==='checking'){state=it.started?`Checking · ${cd(tIST(it.started)+900000)}`:'Checking · <span class="muted">the clock starts once a part is added to the bill</span>';
+   acts=`<button class="btn" data-act="bw-part" data-what="in_stock" data-item="${it.id}" ${busy}>${ic('check')} In stock</button><select class="sel" data-act="bw-arr" data-item="${it.id}" ${busy} style="width:auto"><option value="">Not available: arrives in…</option>${BW_ARR.map(([h,l])=>`<option value="${h}">${l}</option>`).join('')}</select>`;}
+  else{state='<span class="muted">Not checked yet</span>';acts=`<button class="btn" data-act="bw-part" data-what="check" data-item="${it.id}" ${busy}>${ic('search')} Checking</button>`;}
+  return `<div class="between" style="gap:10px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--line)"><div class="cell2" style="min-width:180px;flex:1"><b>${esc(it.name)}</b><span style="font-size:13px">${state}</span></div>${J.can.parts&&acts?`<div class="row" style="gap:6px;flex-wrap:wrap">${acts}</div>`:''}</div>`;};
+ const open=!rq.by&&['pending','missed'].includes(rq.status),ready=rq.items.filter(i=>i.st==='in_stock'||i.st==='arranged').length;
+ return card('Parts requested',`<div class="row" style="gap:14px;flex-wrap:wrap"><small class="muted">Pushed ${esc(bwDT(rq.at))}${rq.by?` · attended by ${esc(rq.by)}`:''}</small>${open?`<small>Time to attend: ${cd(pushed+900000)}</small>`:''}${rq.missed?pill('Overdue','orange'):''}</div>`
+  +(rq.items.length?rq.items.map(row).join(''):`<div class="list">${rq.products.map(p=>`<div class="row" style="gap:6px">${ic('box')}<b>${esc(p)}</b></div>`).join('')}</div>`)
+  +(J.can.parts?'':'<small class="muted">Inventory staff, the manager or the owner mark the parts.</small>'),'',rq.items.length?`${ready} of ${rq.items.length} ready`:'');}
+function bwTray(J,id,busy){if(!J.tray)return '';const th=UI.bwTh===id?jget(`/api/bill/${id}/tray`):null;
+ const hist=th?th.data?(th.data.list.length?`<div class="list" style="gap:6px">${th.data.list.map(x=>`<div class="between" style="gap:8px;flex-wrap:wrap"><span class="row" style="gap:6px">${pill('Tray '+x.tray,'yel')}${esc(x.notes||'—')}</span><small class="muted">${esc(x.by)} · ${esc(bwDT(x.at))} · ${esc(x.st)}</small></div>`).join('')}</div>`:'<small class="muted">No tray pushed yet.</small>')
+  :`<small class="muted">${th.err?esc(th.err):'Reading…'}</small>`:'';
+ return card('Tray dispatch',`<small class="muted"><span class="plate">${esc(J.plate)}</span> · ${esc(bayTxt(J.tray.bay))} · Tray ${J.tray.no} (auto-assigned)</small>
+  ${J.can.tray?`<form class="row" data-form="bw-tray" style="flex-wrap:wrap"><input class="inp" id="bwTn" maxlength="500" placeholder="Notes (optional), like chain kit, oil filter, brake pads" value="${esc(UI.q.bwTn||'')}" autocomplete="off" style="flex:1;min-width:200px"><button class="btn pri" type="submit" ${busy}>${ic('box')} Push Tray ${J.tray.no}</button></form>`:''}${hist}`,
+  `<button class="btn" data-act="bw-trayh">${ic('clock')} ${UI.bwTh===id?'Hide history':'History'}</button>`);}
 
 // the split box: the three parts must add up to the amount to collect (like the billing's split box)
 const bwSplitVals=()=>{const g=k=>((document.getElementById(k)||{}).value||'').trim();return {cash:g('bwsCash'),upi:g('bwsUpi'),card:g('bwsCard')};};
@@ -1666,7 +1717,7 @@ function pBillSettings(){const head=topbar('Bills in the ERP','The switch for ma
 
 let BWQT=0;
 async function bwAct(id,act,body,ok){if(UI.bwBusy)return null;UI.bwBusy=true;render();
- try{const r=await api(`/api/bill/${id}/${act}`,body);JG['/api/bill/'+id]={rev:REV,data:r.bill,err:''};delete JG['/api/bill/today'];UI.bwBusy=false;render();if(ok)toast(typeof ok==='function'?ok(r):ok);return r;}
+ try{const r=await api(`/api/bill/${id}/${act}`,body);JG['/api/bill/'+id]={rev:REV,data:r.bill,err:''};delete JG['/api/bill/today'];for(const k of Object.keys(JG))if(/^\/api\/bill\/(ongoing|parts)/.test(k))delete JG[k];UI.bwBusy=false;render();if(ok)toast(typeof ok==='function'?ok(r):ok);return r;}
  catch(e){UI.bwBusy=false;render();toast(e.message);return null;}}
 async function bwSet(body,msg){try{const r=await api('/api/bill/settings',body);for(const k of Object.keys(JG))if(k.startsWith('/api/bill/'))delete JG[k];JG['/api/bill/settings']={rev:REV,data:r,err:''};render();if(msg)toast(msg);}catch(e){toast(e.message);render();}}
 document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]');if(!t||t.tagName==='INPUT'||t.tagName==='SELECT')return;const a=t.dataset.act;if(!/^bw-/.test(a))return;const id=+UI.param||0;
@@ -1708,7 +1759,115 @@ document.addEventListener('submit',async e=>{const f=e.target.dataset.form||'';i
   if(bb.gstin&&!/^[0-9A-Z]{15}$/.test(bb.gstin)){toast('GSTIN must be 15 letters/digits');return;}
   if(await bwAct(id,'bill-to',bb,'Bill To saved'))UI.bwt=null;render();}});
 
-function fromHash(){const h=(location.hash||'').slice(1);if(!h)return false;if(ROUTES[h]){UI.route=h;UI.param='';return true;}const m=h.match(/^(bill|invoice|customer|quotations|returns|vendor|dealer)-(.+)$/);if(m&&ROUTES[m[1]]){UI.route=m[1];UI.param=m[2];return true;}if(ROUTES[h]){UI.route=h;UI.param='';return true;}return false;}
+// ---- update 17: Finalize job card, Parts requests and the job card route, with the switch ON (the billing's own pages:
+// pending-invoices.php, service-notifications.php). With the switch OFF these pages stay as they were: read only.
+const bwOffCard=()=>card('Bills in the ERP are off',`<div class="empty">No bill is made here while the switch is off.${ME.role==='owner'?'':' The owner can switch it on.'}</div>${ME.role==='owner'?`<div class="row"><button class="btn pri" data-go="bill-settings">${ic('gear')} Settings · Bills in the ERP</button></div>`:''}`);
+function pFinalizeLive(){const head=topbar('Finalize job card','The open service bills: open one, add the parts, take the payment, then Finalize Memo');
+ if(ME.business==='ml')return head+card('Finalize job card','<div class="empty">Your login is for The Moto Lab.</div>');
+ const s=jget('/api/bill/state');if(!s.data)return head+bWait(s,'the bill switch');
+ if(!s.data.on)return head+bwOffCard();
+ const o=jget('/api/bill/ongoing'),L=(o.data&&o.data.list)||[];
+ const rows=L.map(r=>`<tr class="click" data-go="bill" data-param="${r.id}"><td><b class="mono">${esc(r.no)}</b><small class="muted" style="display:block">${esc(r.date)} · ${esc(r.time)}</small></td>
+  <td><div class="cell2"><span class="plate">${esc(r.plate||'—')}</span><small class="muted">JC #${r.jc}${r.model?' · '+esc(r.model):''}</small></div></td>
+  <td><div class="cell2"><b>${esc(r.cust||'—')}</b><small class="mono">${r.ph?fmtPh(r.ph):'—'}</small></div></td>${R(r.n?R2(r.parts):'—')}
+  <td>${jcPill(r.jst)}${r.si?'<small style="display:block;color:var(--greenT);font-weight:700">✓ Memo made</small>':''}</td></tr>`);
+ return head+card('Ongoing service bills',(o.err?`<small style="color:var(--orangeT)">${esc(o.err)}</small>`:'')+table(['Bill','Vehicle','Customer','Parts','Job card'],rows,640,o.data?'No open service bill.':'Reading the open service bills…'),'',`${L.length} not paid yet`);}
+
+const PR_ST={pending:['New','orange'],seen:['Attended','blue'],missed:['Overdue','red'],done:['Done','green']};
+const IT_ST={in_stock:['In stock','green'],arranged:['Arranged','green'],arranging:['Arranging','orange'],checking:['Checking','blue']};
+const BW_WEEK=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+const bprUrl=()=>'/api/bill/parts'+(UI.tab.prm?'?missed='+encodeURIComponent(UI.tab.prm):'');
+function pPartsLive(){const head=topbar('Parts requests','Parts asked for by the mechanics: attend within 15 minutes, then the parts go into the vehicle’s bill');
+ const st=jget(bprUrl()),D=st.data;if(!D)return head+bWait(st,'the parts requests');
+ const L=D.list,tab=tabOf('prl','open'),busy=UI.bwBusy?'disabled':'';
+ const grp={open:L.filter(r=>r.st==='pending'||r.st==='seen'),missed:L.filter(r=>r.st==='missed'),done:L.filter(r=>r.st==='done')},list=tab==='all'?L:grp[tab]||[];
+ const one=r=>{const s=PR_ST[r.st]||[r.st||'—','gray'],ret=r.type==='return',open=r.st==='pending'||r.st==='missed';
+  const when=r.st==='pending'?`Pushed ${esc(r.at.slice(11,16))} · ${cd(tIST(r.at)+900000)} to attend`:r.st==='missed'?`Pushed ${esc(bwDT(r.at))} · overdue since ${esc(bwDT(r.missedAt))}`
+   :`Pushed ${esc(r.at.slice(11,16))}${r.by?` · attended by ${esc(r.by)}${r.atd?' at '+esc(r.atd.slice(11,16)):''}`:''}`;
+  const parts=r.items.length?r.items.map(x=>{const t=IT_ST[x.st];return `<div class="between" style="gap:8px"><span class="row" style="gap:6px">${ic('box')}<b>${esc(x.name)}</b></span>${t?pill(x.st==='arranging'&&x.label?'Arranging, '+x.label:t[0],t[1]):'<small class="muted">Not checked yet</small>'}</div>`;}).join('')
+   :r.parts.map(p=>`<div class="row" style="gap:6px">${ic('box')}<b>${esc(p)}</b></div>`).join('');
+  const a=[];
+  if(D.act&&open)a.push(ret?`<button class="btn pri" data-act="bpr-ret" data-id="${r.id}" ${busy}>${ic('check')} Approve return</button>`:`<button class="btn pri" data-act="bpr-att" data-id="${r.id}" data-jc="${r.jc}" ${busy}>${ic('check')} Attend</button>`);
+  if(r.bill)a.push(`<button class="btn" data-go="bill" data-param="${r.bill.id}">${ic('receipt')} Open ${esc(r.bill.no)}</button>`);
+  else if(D.act&&!ret&&r.jc>0&&r.st==='seen')a.push(`<button class="btn" data-act="bpr-bill" data-jc="${r.jc}" ${busy}>${ic('receipt')} Create invoice</button>`);
+  if(D.act&&r.st==='seen'&&r.allDone)a.push(`<button class="btn" data-act="bpr-done" data-id="${r.id}" ${busy}>${ic('check')} Mark done</button>`);
+  if(r.jc>0)a.push(`<button class="btn" data-act="bpr-hist" data-jc="${r.jc}">${ic('clock')} History</button>`);
+  if(D.owner)a.push(`<button class="btn" data-act="bpr-del" data-id="${r.id}" ${busy}>${ic('x')} Delete</button>`);
+  return `<section class="card" style="gap:10px;${r.st==='pending'?'border:2px solid var(--orange)':r.st==='missed'?'border:2px solid var(--red)':''}"><div class="between" style="gap:8px"><div class="cell2"><b><span class="plate">${esc(r.plate)}</span>${r.bay?' · '+esc(bayTxt(r.bay)):''}</b><small>${esc([r.make,r.model].filter(Boolean).join(' '))}${r.jc>0?' · JC #'+r.jc:''}${r.cust?' · '+esc(r.cust):''}</small></div><div class="row" style="gap:6px">${ret?pill('Return','violet'):''}${pill(s[0],s[1])}</div></div>
+   <small class="muted">${when}</small><div class="list" style="gap:6px">${parts}</div>${r.total?`<small class="muted">${r.resolved} of ${r.total} parts ready</small>`:''}${a.length?`<div class="row" style="gap:6px;flex-wrap:wrap">${a.join('')}</div>`:''}</section>`;};
+ const md=`<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center"><small class="muted">Overdue of the date</small><input class="inp" type="date" data-act="bpr-md" value="${esc(D.md)}" max="${esc(D.today)}" style="width:auto">${D.missedDates.slice(0,7).map(x=>`<button class="chip ${x.d===D.md?'on':''}" data-act="bpr-mdset" data-d="${esc(x.d)}">${esc(x.d.slice(8,10)+'-'+x.d.slice(5,7))} <i>${x.n}</i></button>`).join('')}</div>`;
+ const who=D.manager?bprWho(D,busy):`<section class="card"><small class="muted">${D.me.role==='inventory_staff'?(D.assigned?'You are on the requests today: the red count and the popup come to you.':'You are not on the requests today: they go to the staff given today.'):'The red count goes to the owner, the manager and the staff given the day.'}</small></section>`;
+ return head+(st.err?`<section class="card"><b style="color:var(--orangeT)">${esc(st.err)}</b></section>`:'')+tabs('prl',[['open','Open',grp.open.length],['missed','Overdue',grp.missed.length],['done','Done',grp.done.length],['all','All',L.length]],'open')
+  +(tab==='missed'||tab==='all'?md:'')+`<div class="grid g2">${list.map(one).join('')||'<section class="card"><div class="empty">No requests here.</div></section>'}</div>`+who;}
+// the owner / the manager: who gets the requests on each weekday, and on a date
+function bprWho(D,busy){const opt=sel=>`<option value="">No one</option>${D.staff.map(s=>`<option value="${s.id}" ${sel===s.id?'selected':''}>${esc(s.name)}</option>`).join('')}`;
+ const tw=D.weekly&&D.weekly[D.dow],ta=(D.upcoming||[]).filter(x=>x.date===D.today),d3=x=>`${x.slice(8,10)}-${x.slice(5,7)}-${x.slice(0,4)}`;
+ return `<div class="grid g2"><form class="card" data-form="bpr-week" style="gap:12px"><h2 style="font-size:17px">Who gets the requests each day</h2><small class="muted">The staff of the day gets the red count and the popup. The owner and the manager always get the count.</small>
+  <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px">${BW_WEEK.map(d=>`<label class="field">${d}${d===D.dow?' (today)':''}<select class="sel" id="bprW${d}">${opt(UI.bprW&&d in UI.bprW?+UI.bprW[d]||0:D.weekly&&D.weekly[d]?D.weekly[d].sid:0)}</select></label>`).join('')}</div><button class="btn pri" type="submit" ${busy}>${ic('check')} Save the week</button></form>
+  <form class="card" data-form="bpr-assign" style="gap:12px"><h2 style="font-size:17px">One date</h2><small class="muted">Today: ${ta.length?ta.map(x=>esc(x.name)).join(', '):tw?esc(tw.name)+' (weekly)':'no one given'}</small>
+  <div class="row" style="flex-wrap:wrap;gap:8px"><select class="sel" id="bprS" style="width:auto">${D.staff.map(s=>`<option value="${s.id}" ${+UI.bprS===s.id?'selected':''}>${esc(s.name)}</option>`).join('')}</select><input class="inp" type="date" id="bprD" min="${esc(D.today)}" value="${esc(UI.bprD||D.today)}" style="width:auto"><button class="btn" type="submit" ${busy}>${ic('plus')} Give the date</button></div>
+  <div class="list" style="gap:6px">${(D.upcoming||[]).map(x=>`<div class="between"><span><b class="mono">${esc(d3(x.date))}</b> · ${esc(x.name)}</span><button type="button" class="btn" data-act="bpr-unassign" data-id="${x.id}" ${busy}>${ic('x')} Remove</button></div>`).join('')||'<small class="muted">No dates given.</small>'}</div></form></div>`;}
+XOV.bprhist=()=>`<div class="scrim" data-act="close-ov"><div class="modal" data-stop role="dialog" aria-label="Requests of the job card" style="max-width:520px"><div class="between"><h2 style="font-size:18px">Job card #${OV.jc} · every request</h2><button type="button" class="btn" data-act="close-ov">${ic('x')}</button></div>
+ ${OV.err?`<b style="color:var(--redT)">${esc(OV.err)}</b>`:!OV.list?'<div class="empty">Reading…</div>':OV.list.length?`<div class="list" style="gap:10px">${OV.list.map(h=>{const s=PR_ST[h.st]||[h.st||'—','gray'];return `<div class="cell2" style="gap:4px;border-top:1px solid var(--line);padding-top:8px"><div class="between"><b>${esc(bwDT(h.at))}</b><span class="row" style="gap:6px">${h.type==='return'?pill('Return','violet'):''}${pill(s[0],s[1])}</span></div><small>${h.parts.map(esc).join(', ')||'—'}</small>${h.by?`<small class="muted">Attended by ${esc(h.by)}${h.atd?' · '+esc(bwDT(h.atd)):''}</small>`:''}</div>`;}).join('')}</div>`:'<div class="empty">No requests.</div>'}</div></div>`;
+// a job card's bill from another page or panel (the Cashier's Make bill): its bill opens, or is created
+function pJcOpen(){const jid=+UI.param||0,head=topbar('Service bill','The bill of the job card',['invoice-new','New invoice']);
+ if(!LIVE||ME.business==='ml')return head+card('Service bill','<div class="empty">Bike Surgeon bills are made here when the database is linked.</div>');
+ const s=jget('/api/bill/state');if(!s.data)return head+bWait(s,'the bill switch');
+ if(!s.data.on)return head+bwOffCard();
+ const e=UI.jcErr&&UI.jcErr.id===jid?UI.jcErr.msg:'';
+ if(!e&&jid>0&&UI.jcOpen!==jid){UI.jcOpen=jid;api('/api/bill/jc',{jc:jid}).then(r=>{delete JG['/api/bill/today'];if(UI.route!=='jc'||+UI.param!==jid)return;UI.route='bill';UI.param=String(r.id);try{history.replaceState(null,'','#bill-'+r.id);}catch(x){}render();toast(r.existing?'The bill of this job card':`${r.no} created`);})
+  .catch(x=>{UI.jcErr={id:jid,msg:x.message};render();});}
+ return head+card('Service bill',e?`<div class="empty"><b style="color:var(--redT)">${esc(e)}</b></div>`:`<div class="empty">Opening the bill of job card #${jid}…</div>`);}
+ROUTES.jc=pJcOpen;
+async function bwOpenJc(jc){if(!(jc>0)||UI.bwBusy)return;UI.bwBusy=true;render();
+ try{const r=await api('/api/bill/jc',{jc});UI.bwBusy=false;delete JG['/api/bill/today'];UI.bwc=null;UI.bwt=null;UI.bwRes=null;UI.q.bwq='';go('bill',String(r.id));toast(r.existing?'The bill of this job card':`${r.no} created`);}
+ catch(e){UI.bwBusy=false;render();toast(e.message);}}
+async function bprPost(act,body,ok){if(UI.bwBusy)return null;UI.bwBusy=true;render();
+ try{const r=await api('/api/bill/parts/'+act,{...body,missed:UI.tab.prm||''});JG[bprUrl()]={rev:REV,data:r,err:''};UI.bwBusy=false;render();if(ok)toast(ok);bwCount();return r;}
+ catch(e){UI.bwBusy=false;render();toast(e.message);return null;}}
+// the red count of Parts requests, and a popup when a new one comes (the shell shows it while this panel is not on screen)
+let BWN={n:0,last:0,init:false};
+let BWNT=0;
+async function bwCount(){if(!LIVE||ME.business==='ml')return;const sw=JG['/api/bill/state'];if(!sw||!sw.data){jget('/api/bill/state');if(BWNT++<10)setTimeout(bwCount,3000);return;}if(!bwOn())return;try{const d=await (await fetch('/api/bill/parts-count',{cache:'no-store'})).json();if(!d||!d.on)return;const lid=d.last?d.last.id:0,was=BWN.n;
+ if(BWN.init&&d.n>0&&lid>BWN.last){const txt=`${d.last.bike}: ${d.last.parts.join(', ')}`;toast('New parts request · '+txt);try{if(parent!==window)parent.postMessage({bsNag:{title:'New parts request',text:txt,button:'Open Parts requests',route:'parts-requests'}},location.origin);}catch(e){}}
+ BWN={n:d.n,last:Math.max(lid,BWN.last),init:true};if(d.n!==was)render();}catch(e){}}
+setTimeout(bwCount,2500);setInterval(()=>{if(!document.hidden)bwCount();},30000);
+// another panel of this screen opens a page here (the Cashier's Make bill: jc-<job card>)
+addEventListener('message',e=>{if(e.origin!==location.origin||!e.data||typeof e.data.bsGo!=='string'||!/^[a-z0-9-]{1,40}$/.test(e.data.bsGo))return;const r=e.data.bsGo;
+ if(location.hash==='#'+r){if(fromHash()){OV=null;render();}}else location.hash=r;});
+document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]');if(!t||t.tagName==='INPUT'||t.tagName==='SELECT')return;const a=t.dataset.act;
+ if(a==='bw-jcnew')bwOpenJc(+t.dataset.jc);
+ if(a==='bw-fin'){const v=bwBill(UI.param);if(!v||!v.jc)return;if(!confirm(`Finalize Job Card #${v.jc.id} with Invoice ${v.no}?`))return;bwAct(+UI.param,'finalize',{},r=>r.already?'This job card was finalized already':'Job card finalized');}
+ if(a==='bw-part'){const w=t.dataset.what;bwAct(+UI.param,'part',{item_id:+t.dataset.item,what:w},{check:'Checking',in_stock:'Marked in stock',arranged:'Marked arranged'}[w]);}
+ if(a==='bw-trayh'){UI.bwTh=UI.bwTh===+UI.param?0:+UI.param;delete JG[`/api/bill/${UI.param}/tray`];render();}
+ if(!/^bpr-/.test(a))return;
+ if(a==='bpr-att'){if(!await bprPost('attend',{ids:[+t.dataset.id]},'Attended'))return;bwOpenJc(+t.dataset.jc);}
+ if(a==='bpr-bill')bwOpenJc(+t.dataset.jc);
+ if(a==='bpr-ret'){if(confirm('Approve this return?\n\nRemember to remove the item from the invoice manually.'))bprPost('return',{id:+t.dataset.id},'Return approved');}
+ if(a==='bpr-done')bprPost('done',{id:+t.dataset.id},'Marked done');
+ if(a==='bpr-del'){if(confirm('Delete this request and its parts list?'))bprPost('delete',{id:+t.dataset.id},'Request deleted');}
+ if(a==='bpr-unassign')bprPost('unassign',{id:+t.dataset.id},'Removed');
+ if(a==='bpr-mdset'){UI.tab.prm=t.dataset.d;render();}
+ if(a==='bpr-hist'){const jc=+t.dataset.jc;OV={t:'bprhist',jc,list:null};render();
+  try{const r=await fetch('/api/bill/parts/history?jc='+jc),d=await r.json();if(OV&&OV.t==='bprhist'&&OV.jc===jc){OV.list=d.list||[];OV.err=r.ok?'':d.error||'This could not be read.';render();}}catch(err){if(OV&&OV.t==='bprhist'){OV.err='No connection.';render();}}}});
+document.addEventListener('change',e=>{const t=e.target,a=t.dataset.act;
+ if(a==='bw-arr'&&t.value){const h=+t.value,l=(BW_ARR.find(x=>x[0]===h)||[0,''])[1];if(!confirm(`Not available: it arrives in ${l}. Save?`)){t.value='';return;}bwAct(+UI.param,'part',{item_id:+t.dataset.item,what:'arranging',hours:h},`Arranging, ${l}`);}
+ if(a==='bpr-md'&&t.value){UI.tab.prm=t.value;render();}
+ if(/^bprW/.test(t.id))UI.bprW={...(UI.bprW||{}),[t.id.slice(4)]:t.value};
+ if(t.id==='bprS')UI.bprS=t.value;
+ if(t.id==='bprD')UI.bprD=t.value;});
+let BWJT=0;
+const bwJcs=s=>fetch('/api/bill/jc-search?q='+encodeURIComponent(s)).then(async r=>{const d=await r.json();if(!r.ok)throw new Error(d.error||'This could not be read.');if((UI.q.bwJq||'').trim().toUpperCase()!==s)return;UI.bwJ={q:s,list:d.list||[]};render();});
+document.addEventListener('input',e=>{const t=e.target;
+ if(t.id==='bwJq'){UI.q.bwJq=t.value;clearTimeout(BWJT);const s=t.value.trim().toUpperCase();if(s.replace(/[^A-Z0-9]/g,'').length<3){if(UI.bwJ){UI.bwJ=null;render();}return;}BWJT=setTimeout(()=>bwJcs(s).catch(()=>{}),300);}
+ if(t.id==='bwTn')UI.q.bwTn=t.value;});
+document.addEventListener('submit',async e=>{const f=e.target.dataset.form||'';if(!/^(bw-jcs|bw-tray|bpr-)/.test(f))return;e.preventDefault();
+ if(f==='bw-jcs'){const s=val('bwJq').toUpperCase();if(s.replace(/[^A-Z0-9]/g,'').length<3){toast('Type at least 3 letters or digits of the vehicle number');return;}UI.q.bwJq=s;bwJcs(s).catch(x=>toast(x.message));}
+ if(f==='bw-tray'){const id=+UI.param;const r=await bwAct(id,'tray',{notes:val('bwTn')},r=>r.msg||'Tray pushed');if(r){UI.q.bwTn='';delete JG[`/api/bill/${id}/tray`];render();}}
+ if(f==='bpr-assign'){const sid=+val('bprS'),d=val('bprD');if(!sid||!d){toast('Pick the staff and the date');return;}if(await bprPost('assign',{staff_id:sid,date:d},'Date given')){UI.bprS='';UI.bprD='';render();}}
+ if(f==='bpr-week'){const b={};BW_WEEK.forEach(d=>{b['week_'+d.toLowerCase()]=val('bprW'+d);});if(await bprPost('weekly',b,'Week saved')){UI.bprW=null;render();}}});
+
+function fromHash(){const h=(location.hash||'').slice(1);if(!h)return false;if(ROUTES[h]){UI.route=h;UI.param='';return true;}const m=h.match(/^(bill|invoice|customer|quotations|returns|vendor|dealer|jc)-(.+)$/);if(m&&ROUTES[m[1]]){UI.route=m[1];UI.param=m[2];if(m[1]==='jc'){UI.jcOpen=0;UI.jcErr=null;}return true;}if(ROUTES[h]){UI.route=h;UI.param='';return true;}return false;}
 fromHash();
 window.addEventListener('hashchange',()=>{if(fromHash()){OV=null;UI.menu=false;render();window.scrollTo(0,0);}});
 render();

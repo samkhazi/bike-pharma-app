@@ -38,7 +38,7 @@
   function makeFrame(g) {
     if (g.frame) return;
     const f = document.createElement('iframe');
-    f.title = g.name; f.src = `/p/${g.key}/`;
+    f.title = g.name; f.src = `/p/${g.key}/` + (g.go ? '#' + g.go : ''); g.go = '';
     f.addEventListener('load', () => watch(g));
     g.frame = f; $('frames').append(f);
     if (g.key === cur) f.classList.add('show');
@@ -130,6 +130,17 @@
     if (e.origin === location.origin && e.data && typeof e.data.bsCat === 'string' && toolOf('cat')) {
       const [k, v] = e.data.bsCat.split('='), val = String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 30);
       if ((k === 'reg' || k === 'vin') && val.length >= 4) show('cat', k + '=' + val);
+      return;
+    }
+    // a panel opens a page of another panel (the Cashier's Make bill: the Admin panel's jc-<job card>); a login without
+    // that panel is told so
+    if (e.origin === location.origin && e.data && e.data.bsOpen && typeof e.data.bsOpen === 'object') {
+      const key = String(e.data.bsOpen.panel || ''), route = String(e.data.bsOpen.route || '');
+      if (!/^[a-z0-9-]{1,30}$/.test(key) || !/^[a-z0-9-]{1,40}$/.test(route) || !G.some(x => x.frame && x.frame.contentWindow === e.source)) return;
+      const g = G.find(x => x.key === key);
+      if (!g) { try { e.source.postMessage({ bsOpenNo: key }, location.origin); } catch { /* frame gone */ } return; }
+      if (!g.frame) { g.go = route; show(g.key); return; }
+      show(g.key); try { g.frame.contentWindow.postMessage({ bsGo: route }, location.origin); } catch { /* frame gone */ }
       return;
     }
     if (e.origin !== location.origin || !e.data || !e.data.bsNag) return;

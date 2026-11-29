@@ -18,6 +18,18 @@
 // read Rs 1), a scanned part keeps who added it and the bill's totals like a searched one, and paying keeps the GSTIN
 // (the PHP's payment step cleared it). The bill's header totals are also worked out again after a quantity change or a
 // removed item, the same way as after an added item. A paid, dealer-credit or locked bill is never changed.
+// Part 2 + 3 (update 17, Sam 29 Nov "OK start"): the Bike Surgeon service bill and the parts requests, the same way:
+//   create-invoice.php            the vehicle number search; Create Invoice for a job card (type U, name + phone from it)
+//   bill-details.php              a job card bill: its labour (job_labour_items + labour_charges, free service), the last
+//                                 parts request with a status per part, Tray Dispatch, Finalize Memo
+//   ajax/finalize_job_card.php    Finalize Memo: a service_invoice row and the job card COMPLETED
+//   pay.php                       a job card bill: service_payments, the service_invoice row, the WhatsApp service bill
+//   ajax/add_to_invoice.php       a part added to a job card bill closes that job card's open parts requests
+//   ajax/parts-item-action.php    checking / in stock / arranging (2 h to 3 days) / arranged, the 15 minute clock
+//   service-notifications.php     today's requests, missed after 15 minutes, Attend, Mark done, return approved, delete
+//                                 (owner), who handles the requests on a date or a weekday (owner / manager)
+//   ajax/tray-push.php            the tray of the bike's bay pushed to the floor
+// FIX told to Sam: a scanned part closes the open requests like a searched one (the PHP's scan only started the clock).
 // .env: BILL_DB_USER + BILL_DB_PASS (a login that may change only the bill tables: bash /root/bs-erp-update.sh billing
 // makes it), the billing lines OLD_DB_HOST, OLD_DB_PORT, OLD_DB_BS, OLD_DB_PUBKEY, MYSQL_BIN; for the WhatsApp bill
 // SMARTPING_API_KEY (+ BILL_WA_NODE, BILL_WA_RENDER, BILL_WA_DIR, BILL_WA_PUBLIC, BILL_WA_SITE when not the billing's own).
@@ -63,11 +75,12 @@ function gstSplit(price, rate, incl) {
   return { base, cgst, sgst, tax, fin };
 }
 // date() of the billing (Asia/Kolkata)
+const DOW = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 function now() {
-  const d = C.now(), h = d.getHours();
-  return { dmy: C.dmy(d), dd: pad(d.getDate()), mm: pad(d.getMonth() + 1), yy: String(d.getFullYear()),
+  const d = C.now(), h = d.getHours(), hms = `${pad(h)}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return { dmy: C.dmy(d), ymd: C.ymd(d), dd: pad(d.getDate()), mm: pad(d.getMonth() + 1), yy: String(d.getFullYear()),
     his: `${pad(((h + 11) % 12) + 1)}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${h < 12 ? 'am' : 'pm'}`,   // date('h:i:sa')
-    ymdHis: `${C.ymd(d)} ${pad(h)}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`, month: d.getMonth() + 1, year: d.getFullYear(), unix: Math.floor(d.getTime() / 1000) };
+    hms, ymdHis: `${C.ymd(d)} ${hms}`, dow: DOW[d.getDay()], month: d.getMonth() + 1, year: d.getFullYear(), unix: Math.floor(d.getTime() / 1000) };   // date('H:i:s'), date('l')
 }
 
 /* ============================== the billing, with the bill login ============================== */
@@ -98,7 +111,8 @@ const one = async sql => (await rows(sql))[0] || null;
 const cells = out => { const l = out.split('\n').filter(x => x !== '').pop() || ''; return l.split('\t').map(x => (x === 'NULL' ? null : x)); };
 let COLS = { at: 0, map: null };
 const TABLES = ['invoice', 'invoice_items', 'cms_products', 'user', 'mechanic_profiles', 'system_users', 'customers', 'job_card', 'service_invoice',
-  'job_labour_items', 'labour_charges', 'service_parts_request', 'service_parts_request_items'];
+  'job_labour_items', 'labour_charges', 'service_parts_request', 'service_parts_request_items', 'service_payments', 'bay', 'mechanic', 'tray_requests',
+  'notification_assignments', 'notification_weekly'];
 async function cols(t) {
   if (!COLS.map || Date.now() - COLS.at > 600000) {
     const out = await mysql(`SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${TABLES.map(x => `'${x}'`).join(',')}) ORDER BY TABLE_NAME, ORDINAL_POSITION;`);
@@ -149,8 +163,14 @@ async function need(me, what) {
   if (!st) throw fail(403, 'Your login is not linked to a billing staff name yet. The owner links it in Settings > Bills in the ERP.');
   if (what === 'create' && st.r === 'inventory_staff') throw fail(403, `${st.n} is inventory staff in the billing: inventory staff do not create invoices there.`);
   if (what === 'lock' && !['owner', 'manager'].includes(st.r)) throw fail(403, 'Only the billing\'s owner or manager can lock or unlock a bill.');
+  if (what === 'finalize' && !['reception', 'owner'].includes(st.r)) throw fail(403, `Finalize Memo is for reception or the owner (${st.n} is ${st.r || 'staff'}).`);
+  if (what === 'parts' && !['manager', 'owner', 'inventory_staff'].includes(st.r)) throw fail(403, 'Parts requests are handled by inventory staff, the manager or the owner.');
+  if (what === 'assign' && !['manager', 'owner'].includes(st.r)) throw fail(403, 'Only the manager or the owner sets who handles the requests.');
+  if (what === 'owner' && st.r !== 'owner') throw fail(403, 'Only the owner can delete a request.');
   return st;
 }
+const can = (st, what) => !!st && ({ finalize: ['reception', 'owner'], parts: ['manager', 'owner', 'inventory_staff'], see: ['manager', 'owner', 'inventory_staff', 'staff'],
+  assign: ['manager', 'owner'], owner: ['owner'] })[what].includes(st.r);
 
 /* ============================== reading one bill ============================== */
 const idOf = v => { const n = iv(v); if (!(n > 0)) throw fail(400, 'No such bill.'); return n; };
@@ -161,9 +181,10 @@ async function invRow(id) {
   return r;
 }
 const isCounter = inv => iv(inv.job_card_id ?? 0) <= 0 && (empty(inv.identifier) || !/^\d+$/.test(String(inv.identifier ?? '')));
+// bill-details.php / pay.php: the bill's job card = invoice.job_card_id, else intval(invoice.identifier)
+const jcOf = inv => { const j = iv(inv.job_card_id ?? 0); return j > 0 ? j : (!empty(inv.identifier) ? Math.max(0, iv(inv.identifier)) : 0); };
 const editable = inv => !['PAID', 'CREDIT'].includes(String(inv.payment_status ?? '')) && iv(inv.is_locked ?? 0) === 0;
 function guard(inv) {
-  if (!isCounter(inv)) throw fail(409, 'This bill belongs to a job card. Service bills come in the next step; open it in the service flow.');
   const st = String(inv.payment_status ?? '');
   if (st === 'PAID') throw fail(409, 'Invoice already paid');
   if (st === 'CREDIT') throw fail(409, 'This bill is on dealer credit — it cannot be changed');
@@ -177,9 +198,27 @@ async function calcOf(id, inv) {
   T.cms_products = pids.length ? await rows(`SELECT ${J(['id', 'name', 'serial_no', 'hsn', 'tax_rate', 'brand', 'stock'])} FROM \`cms_products\` WHERE id IN (${pids.join(',')});`) : [];
   T.service_invoice = await rows(`SELECT ${J(['id', 'invoice_id', 'job_card_id', 'date'])} FROM \`service_invoice\` WHERE invoice_id = ${q(String(id))};`);
   T.job_card = []; T.job_labour_items = []; T.labour_charges = [];
+  // a service bill: its job card (the calculation takes it from service_invoice first, then job_card_id / identifier), its
+  // labour lines, the labour price list, and the job cards flagged as free service (their count gives the free visit number)
+  const ids = new Set([...T.service_invoice.map(r => iv(r.job_card_id)), iv(inv.job_card_id ?? 0),
+    /^\d+$/.test(String(inv.identifier ?? '')) ? iv(inv.identifier) : 0].filter(n => n > 0));
+  if (ids.size) {
+    const list = [...ids].join(','), has = async (t, want) => { const c = await cols(t); return want.filter(x => c.includes(x)); };
+    const jcs = await rows(`SELECT ${J(await has('job_card', JC_COLS))} FROM \`job_card\` WHERE id IN (${list});`);
+    if (jcs.length) {
+      const flagged = (await cols('job_card')).includes('is_free_service_claim')
+        ? await rows(`SELECT ${J(['id', 'vehicle_number', 'is_free_service_claim'])} FROM \`job_card\` WHERE is_free_service_claim = 1 AND id NOT IN (${list});`) : [];
+      T.job_card = [...jcs, ...flagged];
+      if ((await cols('job_labour_items')).length) T.job_labour_items = await rows(`SELECT ${J(await has('job_labour_items', ['id', 'job_card_id', 'labour_name', 'labour_price', 'is_custom']))} FROM \`job_labour_items\` WHERE job_card_id IN (${list});`);
+      if ((await cols('labour_charges')).length) T.labour_charges = await rows(`SELECT ${J(await has('labour_charges', LC_COLS))} FROM \`labour_charges\`;`);
+    }
+  }
   const calc = B.bsEngine(T).get(id);
   return { calc, T };
 }
+const JC_COLS = ['id', 'user_id', 'phone', 'name', 'vehicle_number', 'make', 'model', 'service_type', 'service_package', 'estimated_cost', 'is_free_service_claim',
+  'identifier', 'approval', 'status', 'dd', 'mm', 'yy', 'mechanic_id', 'bay_id', 'created_at', 'completed_at'];
+const LC_COLS = ['id', 'category', 'job_description', 'price_110cc', 'price_125cc', 'price_150cc', 'price_200cc', 'price_300cc', 'price_650cc', 'is_active'];
 const TYPE = { U: 'Customer', W: 'Wholeseller', M: 'Mechanic' };
 async function view(id, me) {
   if (!isOn()) throw fail(409, 'Bills in the ERP are switched off.');
@@ -197,26 +236,80 @@ async function view(id, me) {
       gst: c ? c.gst : R(fl(r.cgst) + fl(r.sgst)), rate: c ? c.gst_rate : 0, total: c ? c.total : R(fl(r.selling_price)), stock: p.stock == null ? null : iv(p.stock), by: String(r.added_by_name ?? '') };
   });
   const status = String(inv.payment_status ?? '');
+  const jid = jcOf(inv), jc = jid ? await jcView(id, jid, calc, T, st) : null;
   return {
-    id, no: String(inv.invoice_no ?? '') || 'BS2627/' + id, type: String(inv.type ?? ''), typeLabel: TYPE[inv.type] || String(inv.type ?? ''),
+    jc, id, no: String(inv.invoice_no ?? '') || 'BS2627/' + id, type: String(inv.type ?? ''), typeLabel: TYPE[inv.type] || String(inv.type ?? ''),
     date: String(inv.date ?? ''), time: String(inv.time ?? ''), status, locked: iv(inv.is_locked ?? 0) !== 0, counter: isCounter(inv), by: String(inv.created_by_name ?? ''),
-    customer: { name: String(inv.customer_name ?? ''), phone: String(inv.customer_phone ?? ''), special: fl(inv.special_discount ?? 0), specialRaw: inv.special_discount == null ? '' : String(inv.special_discount) },
+    // bill-details.php: an empty name or phone on a job card bill is the job card's
+    customer: { name: String(!empty(inv.customer_name) ? inv.customer_name : jc && !jc.missing ? jc.name : ''), phone: String(!empty(inv.customer_phone) ? inv.customer_phone : jc && !jc.missing ? jc.phone : ''),
+      special: fl(inv.special_discount ?? 0), specialRaw: inv.special_discount == null ? '' : String(inv.special_discount) },
     billTo: { name: String(inv.bill_to_name ?? ''), address: String(inv.bill_to_address ?? ''), gstin: upA(ptrim(String(inv.customer_gstin ?? ''))) },
     items,
     money: calc ? { mrp: calc.parts_sum.mrp, discount: calc.parts_sum.discount, taxable: calc.parts_sum.taxable, gst: calc.parts_sum.gst, parts: calc.parts_sum.total, qty: calc.parts_sum.qty,
+      labour: calc.labour_sum.total, labourGst: calc.labour_sum.gst, free: calc.free_service ? calc.free_slot : 0, freeSaved: calc.labour_sum.free_saved,
       special: calc.special_discount, coupon: calc.coupon_discount, wallet: calc.wallet_used, gross: calc.gross_total, round: calc.round_off, net: calc.net_payable,
       advance: calc.advance, toCollect: calc.balance_due, collected: calc.collected, method: calc.payment_method } : null,
     paid: status === 'PAID' ? { method: String(inv.payment_method ?? ''), date: String(inv.paid_date ?? ''), by: String(inv.collected_by_name ?? ''), at: String(inv.collected_at ?? ''),
       cash: fl(inv.split_cash ?? 0), upi: fl(inv.split_upi ?? 0), card: fl(inv.split_card ?? 0) } : null,
-    can: { edit: editable(inv) && isCounter(inv), pay: editable(inv) && isCounter(inv), lock: !!st && ['owner', 'manager'].includes(st.r) },
+    can: { edit: editable(inv), pay: editable(inv), lock: !!st && ['owner', 'manager'].includes(st.r) },
     me: st ? { name: st.n, role: st.r } : null, wa: WA.get(id) || null,
   };
+}
+// the job card part of a bill page (bill-details.php): the bike, the labour, Finalize Memo, the last parts request, the tray
+async function jcView(id, jid, calc, T, st) {
+  let jc = T.job_card.find(r => iv(r.id) === jid);
+  if (!jc) jc = await one(`SELECT ${J((await cols('job_card')).filter(c => JC_COLS.includes(c)))} FROM \`job_card\` WHERE id = ${jid};`);
+  if (!jc) return { id: jid, missing: true };
+  const bay = !empty(jc.bay_id) && (await cols('bay')).length ? await one(`SELECT ${J(['id', 'name'])} FROM \`bay\` WHERE id = ${q(String(jc.bay_id))} LIMIT 1;`) : null;
+  const mech = !empty(jc.mechanic_id) && (await cols('mechanic')).includes('name') ? await one(`SELECT JSON_OBJECT('n', CAST(name AS CHAR)) FROM \`mechanic\` WHERE id = ${q(String(jc.mechanic_id))} LIMIT 1;`) : null;
+  const si = cells(await mysql(`SELECT id FROM service_invoice WHERE invoice_id=${id} AND job_card_id=${jid} LIMIT 1;`))[0];
+  const lab = calc && iv(calc.job_card_id) === jid ? calc.labour : [];
+  return {
+    id: jid, plate: String(jc.vehicle_number ?? ''), make: String(jc.make ?? ''), model: String(jc.model ?? ''), name: String(jc.name ?? ''), phone: String(jc.phone ?? ''),
+    service: String(jc.service_type ?? ''), status: String(jc.status ?? ''), cc: String(jc.service_package ?? ''), est: String(jc.estimated_cost ?? ''),
+    bay: bay ? { id: iv(bay.id), name: String(bay.name ?? '') || String(bay.id) } : null, mech: mech ? String(mech.n ?? '') : '',
+    free: calc && calc.free_service ? calc.free_slot : 0,
+    labour: lab.map(l => ({ name: l.name, price: l.price, free: l.free, original: l.original, custom: l.is_custom })),
+    labourTotal: calc ? calc.labour_sum.total : 0, freeSaved: calc ? calc.labour_sum.free_saved : 0,
+    finalized: si != null && iv(si) > 0 ? iv(si) : 0,
+    request: await lastRequest(jid),
+    tray: !empty(jc.bay_id) && iv(jc.bay_id) > 0 ? { no: iv(jc.bay_id), bay: bay ? String(bay.name ?? '') || String(jc.bay_id) : String(jc.bay_id) } : null,
+    can: { finalize: can(st, 'finalize'), parts: can(st, 'parts'), tray: !!st },
+  };
+}
+// bill-details.php: the job card's last request (not a return); its parts get a row each the first time it is shown
+async function lastRequest(jid) {
+  if (!(await cols('service_parts_request')).length) return null;
+  const pc = await cols('service_parts_request');
+  const r = await one(`SELECT ${J(pc)} FROM \`service_parts_request\` WHERE job_card_id=${jid} AND request_type != 'return' ORDER BY pushed_at DESC LIMIT 1;`);
+  if (!r) return null;
+  let list; try { list = JSON.parse(String(r.products ?? '')); } catch { list = null; }
+  if (!Array.isArray(list)) list = [r.products];
+  const ic = await cols('service_parts_request_items');
+  let items = [];
+  if (ic.length) {
+    const n = iv(cells(await mysql(`SELECT COUNT(*) FROM service_parts_request_items WHERE request_id=${iv(r.id)};`))[0]);
+    if (n === 0) {
+      const w = list.map(p => (p == null ? '' : typeof p === 'object' ? '' : ptrim(String(p)))).filter(p => p !== '')
+        .map(p => `INSERT INTO service_parts_request_items (request_id, product_name) VALUES (${iv(r.id)}, ${q(p)});`);
+      if (w.length) { try { await mysql(w.join('\n')); } catch (e) { console.error('bill: parts request items of', r.id, e.message); } }
+    }
+    items = await rows(`SELECT ${J(ic)} FROM \`service_parts_request_items\` WHERE request_id=${iv(r.id)} ORDER BY id ASC;`);
+  }
+  return { id: iv(r.id), at: String(r.pushed_at ?? ''), status: String(r.status ?? ''), by: String(r.attended_by ?? ''), missed: iv(r.is_missed ?? 0) === 1,
+    products: list.map(p => (p == null ? '' : typeof p === 'object' ? JSON.stringify(p) : String(p))),
+    items: items.map(x => ({ id: iv(x.id), name: String(x.product_name ?? ''), st: String(x.item_status ?? ''), until: String(x.arranging_until ?? ''), label: String(x.arranging_label ?? ''),
+      started: String(x.checking_started_at ?? ''), resolved: String(x.resolved_at ?? '') })) };
 }
 
 /* ============================== add-invoice-process.php ============================== */
 async function create(me, type) {
   const st = await need(me, 'create');
   if (!['U', 'M', 'W'].includes(type)) throw fail(400, 'Pick Customer, Wholeseller or Mechanic.');
+  return newBill(me, st, type, 0, '', '');
+}
+// a new PENDING bill; for a job card (?job_card_id=) its name and phone come from the job card
+async function newBill(me, st, type, jid, cname, cphone) {
   const t = now();
   const fy = t.month >= 4 ? pad(t.year % 100) + pad((t.year + 1) % 100) : pad((t.year - 1) % 100) + pad(t.year % 100);
   const prefix = 'BS' + fy + '/';
@@ -233,11 +326,11 @@ async function create(me, type) {
           \`date\`, \`time\`, \`dd\`, \`mm\`, \`yy\`, \`wallet_used\`, \`special_discount\`,
           \`created_by_email\`, \`created_by_name\`, \`job_card_id\`, \`invoice_no\`)
          VALUES
-         (NULL, '', '', ${q(type)}, '0',
+         (NULL, ${q(cname)}, ${q(cphone)}, ${q(type)}, '0',
           '0', '0', '0', 'PENDING',
           ${q(t.dmy)}, ${q(t.his)}, ${q(t.dd)}, ${q(t.mm)}, ${q(t.yy)}, '0', NULL,
           ${q(st.e)}, ${q(st.n)},
-          NULL,
+          ${jid > 0 ? jid : 'NULL'},
           ${q(no)});
 SELECT LAST_INSERT_ID();`);
   const id = iv(cells(out)[0]);
@@ -246,9 +339,44 @@ SELECT LAST_INSERT_ID();`);
   const dup = cells(await mysql(`SELECT COUNT(*) FROM invoice WHERE invoice_no = ${q(no)} AND id < ${id};`))[0];
   let final = no;
   if (iv(dup) > 0) { final = await numOf(); if (final === no) final = prefix + String(iv(no.slice(prefix.length)) + 1).padStart(3, '0'); await mysql(`UPDATE invoice SET invoice_no = ${q(final)} WHERE id = ${id};`); }
-  audit(me, 'bill created', `${final} (${TYPE[type]}) as ${st.n}`);
+  audit(me, 'bill created', `${final} (${jid > 0 ? 'job card #' + jid : TYPE[type]}) as ${st.n}`);
   soon();
   return { id, no: final };
+}
+// create-invoice.php: Create Invoice for a job card (type U). The job card's latest bill opens instead when it has one
+// (the billing's own rule when a request is attended), so one job card never gets two bills by a double click.
+async function createJc(me, jcId) {
+  const st = await need(me, 'edit');
+  const jid = iv(jcId);
+  if (!(jid > 0)) throw fail(400, 'No such job card.');
+  const ex = iv(cells(await mysql(`SELECT id FROM invoice WHERE job_card_id=${jid} ORDER BY id DESC LIMIT 1;`))[0]);
+  if (ex > 0) return { id: ex, existing: true };
+  const jc = await one(`SELECT ${J(['name', 'phone'])} FROM job_card WHERE id=${jid};`);
+  if (!jc) throw fail(404, 'Job card not found.');
+  return newBill(me, st, 'U', jid, String(jc.name ?? ''), String(jc.phone ?? ''));
+}
+// create-invoice.php fetch_by_bike: the number without spaces, - and _; the 20 newest job cards, each with its latest bill
+async function jcSearch(me, text) {
+  if (!isOn()) throw fail(409, 'Bills in the ERP are switched off.');
+  await sqlMode();
+  const clean = String(text ?? '').trim().replace(/[^A-Za-z0-9]/g, '');
+  if (clean === '') return { q: '', list: [] };
+  const c = await cols('job_card');
+  const use = ['id', 'vehicle_number', 'make', 'model', 'name', 'phone', 'status', 'approval', 'service_type', 'estimated_cost', 'dd', 'mm', 'yy'].filter(x => c.includes(x));
+  const jobs = await rows(`SELECT ${J(use)}
+            FROM job_card
+            WHERE REPLACE(REPLACE(REPLACE(vehicle_number,' ',''),'-',''),'_','')
+                  LIKE ${q('%' + clean + '%')}
+            ORDER BY id DESC LIMIT 20;`);
+  const ids = jobs.map(j => iv(j.id)).filter(n => n > 0);
+  const bills = ids.length ? await rows(`SELECT JSON_OBJECT('jc', CAST(job_card_id AS CHAR), 'id', id, 'st', CAST(payment_status AS CHAR), 'no', CAST(invoice_no AS CHAR))
+      FROM invoice WHERE id IN (SELECT MAX(id) FROM invoice WHERE job_card_id IN (${ids.join(',')}) GROUP BY job_card_id);`) : [];
+  const by = new Map(bills.map(b => [iv(b.jc), b]));
+  const str = v => String(v ?? '');
+  return { q: clean, list: jobs.map(j => { const b = by.get(iv(j.id));
+    return { id: iv(j.id), plate: str(j.vehicle_number), make: str(j.make), model: str(j.model), name: str(j.name), phone: str(j.phone), status: str(j.status),
+      service: str(j.service_type), date: [j.dd, j.mm, j.yy].every(x => !empty(x)) ? `${j.dd}-${j.mm}-${j.yy}` : '',
+      bill: b ? { id: iv(b.id), st: str(b.st), no: str(b.no) || '#' + iv(b.id) } : null }; }) };
 }
 
 /* ============================== items ============================== */
@@ -307,8 +435,33 @@ async function addItem(me, id, productId, scan) {
   }
   await mysql(`START TRANSACTION;\n${w}\nUPDATE cms_products SET stock=stock-1 WHERE id=${pid};\nCOMMIT;`);
   await totals(id);
+  await afterAdd(inv);
   soon();
   return { added: String(prod.name ?? '') };
+}
+// A part added to a job card bill: that job card's open parts requests are done (ajax/add_to_invoice.php: the bill's
+// job_card_id; FIX: a scanned part too), and its parts marked Checking start their 15 minute clock (bill-details.php and
+// parts-item-action.php start_pending_checking_timers: the bill's job card). Never stops the added part.
+async function afterAdd(inv) {
+  const jc = iv(inv.job_card_id ?? 0), jb = jcOf(inv);
+  if (!(jb > 0)) return;
+  try {
+    if (jc > 0 && (await cols('service_parts_request')).length) await mysql(`UPDATE service_parts_request
+        SET status='done'
+        WHERE job_card_id=${jc} AND status IN ('pending','seen') AND request_type='request';`);
+  } catch (e) { console.error('bill: parts requests of job card', jc, e.message); }
+  try { await startTimers(jb); } catch (e) { console.error('bill: checking clock of job card', jb, e.message); }
+}
+async function startTimers(jb) {
+  if (!(await cols('service_parts_request_items')).length) return [];
+  const ids = (await mysql(`SELECT spri.id
+        FROM service_parts_request_items spri
+        JOIN service_parts_request spr ON spr.id = spri.request_id
+        WHERE spr.job_card_id = ${jb}
+          AND spri.item_status = 'checking'
+          AND spri.checking_started_at IS NULL;`)).split('\n').map(x => iv(x)).filter(n => n > 0);
+  if (ids.length) await mysql(`UPDATE service_parts_request_items SET checking_started_at=${q(now().ymdHis)} WHERE id IN (${ids.join(',')});`);
+  return ids;
 }
 // bill-details.php ?bar=: one exact barcode / part number with stock is added at once; else the list to pick from
 async function scan(me, id, code) {
@@ -427,7 +580,6 @@ const PHONE = p => String(p ?? '').replace(/\s+/g, '');
 async function customer(me, id, b) {
   await need(me, 'edit');
   const inv = await invRow(id);
-  if (!isCounter(inv)) throw fail(409, 'This bill belongs to a job card. Service bills come in the next step.');
   const phone = PHONE(b.phone), name = ptrim(b.name ?? '');
   if (!/^[0-9]{10}$/.test(phone)) throw fail(400, 'Enter a valid 10-digit phone number.');
   if (!name) throw fail(400, 'Enter the customer name.');
@@ -444,7 +596,6 @@ async function customer(me, id, b) {
 async function billTo(me, id, b) {
   await need(me, 'edit');
   const inv = await invRow(id);
-  if (!isCounter(inv)) throw fail(409, 'This bill belongs to a job card. Service bills come in the next step.');
   const have = await cols('invoice');
   if (!have.includes('bill_to_name') || !have.includes('bill_to_address')) throw fail(409, 'The billing has no Bill To yet: open one bill in the billing once, then try again.');
   const name = mbCut(ptrim(String(b.name ?? '').replace(WS, ' ')), 200), addr = mbCut(ptrim(String(b.address ?? '').replace(/\r/g, '')), 500);
@@ -504,19 +655,335 @@ async function pay(me, id, b) {
   const paidNow = await invRow(id);
   if (String(paidNow.payment_status ?? '') !== 'PAID' || String(paidNow.collected_at ?? '') !== t.ymdHis && have.has('collected_at')) throw fail(409, 'This bill was paid in the billing a moment ago.');
   const w = [];
+  let paidCalc = null;
   try {
-    const { calc } = await calcOf(id, paidNow);
-    if (calc && have.has('net_payable') && have.has('round_off')) w.push(`UPDATE invoice SET net_payable = ${ps(fl(calc.net_payable))},
-                                 round_off = ${ps(fl(calc.round_off))} WHERE id = ${id};`);
+    paidCalc = (await calcOf(id, paidNow)).calc;
+    if (paidCalc && have.has('net_payable') && have.has('round_off')) w.push(`UPDATE invoice SET net_payable = ${ps(fl(paidCalc.net_payable))},
+                                 round_off = ${ps(fl(paidCalc.round_off))} WHERE id = ${id};`);
   } catch (e) { console.error('bill pay: net payable snapshot of', id, e.message); }
   const cu = cells(await mysql(`SELECT COUNT(*) FROM user WHERE userphone=${q(String(paidNow.customer_phone ?? ''))};`))[0];
   w.push(iv(cu) === 0 ? `INSERT INTO user (userphone, username) VALUES (${q(String(paidNow.customer_phone ?? ''))},${q(String(paidNow.customer_name ?? ''))});`
     : `UPDATE user SET username=${q(String(paidNow.customer_name ?? ''))} WHERE userphone=${q(String(paidNow.customer_phone ?? ''))};`);
   await mysql(w.join('\n'));
+  // a job card bill: the service payment row (when the job card is already finalized) and its service invoice
+  let si = 0;
+  const jid = jcOf(inv);
+  if (jid > 0) {
+    try { await servicePay(id, jid, paidNow, paidCalc, { split: isSplit, type, cash, upi, card, date: t.dmy, st }); } catch (e) { console.error('bill pay: service payment of', id, e.message); }
+    try { si = await ensureSi(id, jid); } catch (e) { console.error('bill pay: service invoice of', id, e.message); }
+  }
   audit(me, 'bill paid', `${paidNow.invoice_no || id} ${isSplit ? 'split' : type} as ${st.n}`);
   await settle();
-  if (waOn()) waBill(id).catch(e => { WA.set(id, { ok: false, why: String(e.message).slice(0, 160), at: C.stamp(C.now()) }); console.error('bill WhatsApp', id, e.message); });
+  if (waOn()) waBill(id, si).catch(e => { WA.set(id, { ok: false, why: String(e.message).slice(0, 160), at: C.stamp(C.now()) }); console.error('bill WhatsApp', id, e.message); });
   return {};
+}
+// pay.php: a job card bill whose job card has a service invoice gets one service_payments row (labour, parts, total)
+async function servicePay(id, jid, inv, calc, p) {
+  const spc = await cols('service_payments');
+  if (!spc.length) return;
+  const si = await one(`SELECT JSON_OBJECT('id', si.id, 'v', CAST(jc.vehicle_number AS CHAR))
+             FROM service_invoice si
+             JOIN job_card jc ON jc.id = si.job_card_id
+             WHERE si.invoice_id = ${id} OR si.job_card_id = ${jid}
+             ORDER BY si.id DESC LIMIT 1;`);
+  if (!si) return;
+  if (iv(cells(await mysql(`SELECT id FROM service_payments WHERE invoice_id=${id} LIMIT 1;`))[0]) > 0) return;
+  const parts = calc ? calc.parts_sum.total : 0, labour = calc ? calc.labour_sum.total : 0, amount = calc ? calc.net_payable : 0;
+  const card = spc.includes('split_card');
+  const sc = p.split ? (!card && p.card > 0 ? p.cash + p.card : p.cash) : 0, su = p.split ? p.upi : 0, sk = p.split ? p.card : 0;
+  await mysql(`INSERT INTO service_payments
+                        (service_invoice_id, job_card_id, invoice_id, customer_name, customer_phone,
+                         vehicle_number, payment_method, split_cash, split_upi${card ? ', split_card' : ''}, labour_amount,
+                         parts_amount, total_amount, date, time, collected_by_name, collected_by_role)
+                        VALUES (${iv(si.id)}, ${jid}, ${id}, ${q(String(inv.customer_name ?? ''))}, ${q(String(inv.customer_phone ?? ''))},
+                        ${q(String(si.v ?? ''))}, ${q(p.split ? 'split' : p.type)}, ${ps(sc)}, ${ps(su)}${card ? ', ' + ps(sk) : ''}, ${ps(labour)}, ${ps(parts)},
+                        ${ps(amount)}, ${q(p.date)}, ${q(now().hms)}, ${q(p.st.n)}, ${q(p.st.r)});`);
+}
+// pay.php bikesurgeon_ensure_service_invoice: the job card bill's service invoice (made here when it is missing), whose
+// print (with the labour) is the bill sent on WhatsApp
+async function ensureSi(id, jid) {
+  const ex = iv(cells(await mysql(`SELECT id FROM service_invoice WHERE invoice_id=${q(String(id))} OR job_card_id=${q(String(jid))} ORDER BY id DESC LIMIT 1;`))[0]);
+  if (ex > 0) return ex;
+  const out = await mysql(`INSERT INTO service_invoice
+        (invoice_id, job_card_id, date)
+        VALUES (${q(String(id))}, ${q(String(jid))}, ${q(now().dmy)});
+SELECT LAST_INSERT_ID();`);
+  return iv(cells(out)[0]);
+}
+
+/* ============================== Finalize Memo (ajax/finalize_job_card.php) ============================== */
+// the job card's service invoice (the columns the table has) and the job card COMPLETED; a second time only COMPLETED again
+async function finalize(me, id) {
+  const st = await need(me, 'finalize');
+  const inv = await invRow(id), jid = jcOf(inv);
+  if (!(jid > 0)) throw fail(409, 'This bill has no job card.');
+  const jc = await one(`SELECT ${J(['name', 'phone'])} FROM job_card WHERE id=${jid};`) || {};
+  const ex = iv(cells(await mysql(`SELECT id FROM service_invoice WHERE invoice_id=${id} AND job_card_id=${jid} LIMIT 1;`))[0]);
+  if (ex > 0) {
+    await mysql(`UPDATE job_card SET status='COMPLETED' WHERE id=${jid};`);
+    audit(me, 'job card finalized again', `#${jid} bill ${inv.invoice_no || id} as ${st.n}`);
+    soon();
+    return { si: ex, already: true };
+  }
+  const t = now(), c = await cols('service_invoice');
+  const f = ['invoice_id', 'job_card_id'], v = [q(String(id)), q(String(jid))];
+  if (c.includes('date')) { f.push('date'); v.push(q(t.dmy)); }
+  if (c.includes('time')) { f.push('time'); v.push(q(t.his)); }
+  if (c.includes('customer_name')) { f.push('customer_name'); v.push(q(String(jc.name ?? ''))); }
+  if (c.includes('customer_phone')) { f.push('customer_phone'); v.push(q(String(jc.phone ?? ''))); }
+  const si = iv(cells(await mysql(`INSERT INTO service_invoice (${f.join(',')}) VALUES (${v.join(',')});\nSELECT LAST_INSERT_ID();`))[0]);
+  if (!(si > 0)) throw fail(424, 'The billing did not give the service invoice its number.');
+  await mysql(`UPDATE job_card SET status='COMPLETED' WHERE id=${jid};`);
+  audit(me, 'job card finalized', `#${jid} bill ${inv.invoice_no || id} memo ${si} as ${st.n}`);
+  soon();
+  return { si };
+}
+
+/* ============================== parts requests (service-notifications.php, ajax/parts-item-action.php) ============================== */
+// The mechanic panel pushes a request (service_parts_request: products, job card, bike, pushed_at). Who sees it: the owner,
+// the manager, inventory staff and staff (staff only look); who acts: the owner, the manager and inventory staff. The red
+// count: the owner and the manager always, inventory staff on a date or a weekday they are given.
+const PR_ROLE_NO = 'Parts requests are for inventory staff, staff, the manager and the owner in the billing.';
+async function prReady() {
+  if (!(await cols('service_parts_request')).length) throw fail(409, 'The billing has no parts requests yet.');
+  await prMark();
+}
+// service-notifications.php, first thing on every open and every action: 15 minutes after the push an open request is overdue
+async function prMark() { try { await mysql(MISSED); } catch (e) { console.error('bill: parts requests overdue mark', e.message); } }
+async function seeing(me) {
+  if (!isOn()) throw fail(409, 'Bills in the ERP are switched off.');
+  await sqlMode();
+  const st = await staffOf(me);
+  if (!st) throw fail(403, 'Your login is not linked to a billing staff name yet. The owner links it in Settings > Bills in the ERP.');
+  if (!can(st, 'see')) throw fail(403, PR_ROLE_NO);
+  await prReady();
+  return st;
+}
+async function assignedToday(st, t) {
+  if (st.r !== 'inventory_staff') return false;
+  const a = (await cols('notification_assignments')).length
+    ? iv(cells(await mysql(`SELECT id FROM notification_assignments WHERE staff_id=${st.id} AND assign_date=${q(t.ymd)} LIMIT 1;`))[0]) : 0;
+  if (a > 0) return true;
+  return (await cols('notification_weekly')).length
+    ? iv(cells(await mysql(`SELECT id FROM notification_weekly WHERE staff_id=${st.id} AND day_of_week=${q(t.dow)} LIMIT 1;`))[0]) > 0 : false;
+}
+// sidebar.php: the number of pending requests, for the owner / manager and for inventory staff given today
+async function partsCount(me) {
+  if (!isOn()) return { on: false, n: 0 };
+  await sqlMode();
+  const st = await staffOf(me);
+  if (!st || !(await cols('service_parts_request')).length) return { on: true, n: 0 };
+  const show = ['manager', 'owner'].includes(st.r) || await assignedToday(st, now());
+  if (!show) return { on: true, n: 0 };
+  const r = await rows(`SELECT JSON_OBJECT('id', id, 'bike', CAST(bike_number AS CHAR), 'p', CAST(SUBSTRING(products, 1, 300) AS CHAR)) FROM service_parts_request WHERE status='pending' ORDER BY id DESC;`);
+  return { on: true, n: r.length, last: r[0] ? { id: iv(r[0].id), bike: String(r[0].bike ?? ''), parts: prodList(r[0].p).slice(0, 4) } : null };
+}
+const prodList = raw => { let l; try { l = JSON.parse(String(raw ?? '')); } catch { l = null; } if (!Array.isArray(l)) l = [raw];
+  return l.map(p => (p == null ? '' : typeof p === 'object' ? JSON.stringify(p) : ptrim(String(p)))).filter(p => p !== ''); };
+const MISSED = `UPDATE \`service_parts_request\`
+    SET is_missed=1, missed_at=NOW(), status='missed'
+    WHERE status IN ('pending','seen') AND is_missed=0
+    AND TIMESTAMPDIFF(MINUTE, pushed_at, NOW()) >= 15;`;
+// the page: today's requests (pending, in progress, done) and the overdue ones of a date, the overdue dates, who handles them
+async function requests(me, missedDate) {
+  const st = await seeing(me), t = now();
+  const md = /^\d{4}-\d{2}-\d{2}$/.test(String(missedDate ?? '')) ? String(missedDate) : t.ymd;
+  const list = await rows(`SELECT JSON_OBJECT('id', spr.id, 'jc', spr.job_card_id, 'bike', CAST(spr.bike_number AS CHAR), 'products', CAST(spr.products AS CHAR), 'st', CAST(spr.status AS CHAR),
+        'at', CAST(spr.pushed_at AS CHAR), 'type', CAST(spr.request_type AS CHAR), 'missed', spr.is_missed, 'missedAt', CAST(spr.missed_at AS CHAR),
+        'by', CAST(spr.attended_by AS CHAR), 'atd', CAST(spr.attended_at AS CHAR), 'make', CAST(jc.make AS CHAR), 'model', CAST(jc.model AS CHAR),
+        'plate', CAST(jc.vehicle_number AS CHAR), 'cust', CAST(jc.name AS CHAR), 'ph', CAST(jc.phone AS CHAR), 'bay', CAST(jc.bay_id AS CHAR), 'bayName', CAST(b.name AS CHAR))
+        FROM \`service_parts_request\` spr
+        LEFT JOIN \`job_card\` jc ON jc.id = spr.job_card_id
+        LEFT JOIN \`bay\` b ON b.id = jc.bay_id
+        WHERE (
+            (spr.status IN ('pending','seen','done') AND DATE(spr.pushed_at) = ${q(t.ymd)})
+            OR
+            (spr.status = 'missed' AND DATE(spr.missed_at) = ${q(md)})
+        )
+        ORDER BY CASE spr.status WHEN 'pending' THEN 1 WHEN 'seen' THEN 2 WHEN 'missed' THEN 3 ELSE 4 END, spr.pushed_at DESC;`);
+  const ids = list.map(r => iv(r.id)).filter(n => n > 0), jcs = [...new Set(list.map(r => iv(r.jc)).filter(n => n > 0))];
+  const items = ids.length && (await cols('service_parts_request_items')).length
+    ? await rows(`SELECT ${J(['id', 'request_id', 'product_name', 'item_status', 'arranging_label', 'arranging_until'])} FROM service_parts_request_items WHERE request_id IN (${ids.join(',')}) ORDER BY id ASC;`) : [];
+  const bills = jcs.length ? await rows(`SELECT JSON_OBJECT('jc', CAST(job_card_id AS CHAR), 'id', id, 'no', CAST(invoice_no AS CHAR), 'st', CAST(payment_status AS CHAR))
+      FROM invoice WHERE id IN (SELECT MAX(id) FROM invoice WHERE job_card_id IN (${jcs.join(',')}) GROUP BY job_card_id);`) : [];
+  const billOf = new Map(bills.map(b => [iv(b.jc), b]));
+  const md2 = await rows(`SELECT JSON_OBJECT('d', CAST(DATE(missed_at) AS CHAR), 'n', COUNT(*)) FROM service_parts_request WHERE status='missed' AND missed_at IS NOT NULL GROUP BY DATE(missed_at) ORDER BY DATE(missed_at) DESC LIMIT 30;`);
+  const str = v => String(v ?? '');
+  const out = {
+    now: t.ymdHis, today: t.ymd, dow: t.dow, md, me: { name: st.n, role: st.r }, act: can(st, 'parts'), manager: can(st, 'assign'), owner: st.r === 'owner',
+    assigned: await assignedToday(st, t),
+    list: list.map(r => {
+      const its = items.filter(x => iv(x.request_id) === iv(r.id)), done = its.filter(x => ['in_stock', 'arranged'].includes(String(x.item_status ?? ''))).length;
+      const b = billOf.get(iv(r.jc));
+      return { id: iv(r.id), jc: iv(r.jc), bike: str(r.bike), plate: str(r.plate) || str(r.bike), make: str(r.make), model: str(r.model), cust: str(r.cust), ph: str(r.ph),
+        bay: str(r.bayName) || str(r.bay), st: str(r.st), type: str(r.type) || 'request', at: str(r.at), missed: iv(r.missed) === 1, missedAt: str(r.missedAt), by: str(r.by), atd: str(r.atd),
+        parts: prodList(r.products), items: its.map(x => ({ id: iv(x.id), name: str(x.product_name), st: str(x.item_status), label: str(x.arranging_label), until: str(x.arranging_until) })),
+        total: its.length, resolved: done, allDone: its.length > 0 && done === its.length, bill: b ? { id: iv(b.id), no: str(b.no) || '#' + iv(b.id), st: str(b.st) } : null };
+    }),
+    missedDates: md2.map(x => ({ d: str(x.d), n: iv(x.n) })),
+  };
+  if (out.manager) {
+    out.staff = (await rows(`SELECT JSON_OBJECT('id', id, 'n', CAST(full_name AS CHAR)) FROM system_users WHERE status='active' AND role='inventory_staff' ORDER BY full_name ASC;`)).map(x => ({ id: iv(x.id), name: str(x.n) }));
+    out.upcoming = (await cols('notification_assignments')).length ? (await rows(`SELECT JSON_OBJECT('id', na.id, 'sid', na.staff_id, 'd', CAST(na.assign_date AS CHAR), 'n', CAST(su.full_name AS CHAR))
+        FROM notification_assignments na JOIN system_users su ON su.id=na.staff_id WHERE na.assign_date>=CURDATE() ORDER BY na.assign_date ASC;`)).map(x => ({ id: iv(x.id), sid: iv(x.sid), date: str(x.d), name: str(x.n) })) : [];
+    const wk = (await cols('notification_weekly')).length ? await rows(`SELECT JSON_OBJECT('day', CAST(nw.day_of_week AS CHAR), 'sid', nw.staff_id, 'n', CAST(su.full_name AS CHAR))
+        FROM notification_weekly nw JOIN system_users su ON su.id=nw.staff_id;`) : [];
+    out.weekly = Object.fromEntries(WEEK.map(d => { const x = wk.find(w => String(w.day) === d); return [d, x ? { sid: iv(x.sid), name: str(x.n) } : null]; }));
+  }
+  return out;
+}
+const WEEK = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const idList = v => [...new Set((Array.isArray(v) ? v : String(v ?? '').split(',')).map(x => iv(x)).filter(n => n > 0))].slice(0, 100);
+// Attend: one push or several (seen, by whom, when); being overdue never stops it
+async function attend(me, ids) {
+  const st = await need(me, 'parts'); await prReady();
+  const L = idList(ids);
+  if (!L.length) throw fail(400, 'No items selected');
+  const t = now();
+  await mysql(`UPDATE \`service_parts_request\` SET status='seen', attended_at=${q(t.ymdHis)}, attended_by=${q(st.n)} WHERE id IN (${L.join(',')});`);
+  audit(me, 'parts request attended', L.join(',') + ' as ' + st.n);
+  return {};
+}
+// Mark done: only when every part of the push is In stock or Arranged
+async function markDone(me, id) {
+  await need(me, 'parts'); await prReady();
+  const rid = iv(id);
+  const [total, resolved] = cells(await mysql(`SELECT
+            COUNT(*),
+            SUM(CASE WHEN item_status IN ('in_stock','arranged') THEN 1 ELSE 0 END)
+            FROM service_parts_request_items WHERE request_id=${rid};`)).map(x => iv(x));
+  if (total === 0 || resolved < total) throw fail(409, `Not all parts are resolved yet (${resolved}/${total})`);
+  await mysql(`UPDATE \`service_parts_request\` SET status='done' WHERE id=${rid};`);
+  return {};
+}
+// a returned part (request_type return): approved = done, by whom, when
+async function approveReturn(me, id) {
+  const st = await need(me, 'parts'); await prReady();
+  await mysql(`UPDATE \`service_parts_request\` SET status='done', attended_at=${q(now().ymdHis)}, attended_by=${q(st.n)} WHERE id=${iv(id)};`);
+  audit(me, 'parts return approved', String(iv(id)) + ' as ' + st.n);
+  return {};
+}
+// the owner only: a request and its part rows go
+async function delRequest(me, id) {
+  const st = await need(me, 'owner'); await prReady();
+  const rid = iv(id);
+  if (!(rid > 0)) throw fail(400, 'Missing id');
+  const w = [];
+  if ((await cols('service_parts_request_items')).length) w.push(`DELETE FROM service_parts_request_items WHERE request_id=${rid};`);
+  w.push(`DELETE FROM service_parts_request WHERE id=${rid};`);
+  await mysql(w.join('\n'));
+  audit(me, 'parts request deleted', String(rid) + ' as ' + st.n);
+  return {};
+}
+// a job card's every push (get_history)
+async function prHistory(me, jcId) {
+  await seeing(me);
+  const jid = iv(jcId);
+  if (!jid) throw fail(400, 'Missing job_card_id');
+  const h = await rows(`SELECT ${J(['id', 'products', 'status', 'request_type', 'pushed_at', 'attended_by', 'attended_at', 'is_missed', 'missed_at'])}
+                                      FROM service_parts_request WHERE job_card_id=${jid} ORDER BY pushed_at DESC;`);
+  return { list: h.map(x => ({ id: iv(x.id), parts: prodList(x.products), st: String(x.status ?? ''), type: String(x.request_type ?? '') || 'request', at: String(x.pushed_at ?? ''),
+    by: String(x.attended_by ?? ''), atd: String(x.attended_at ?? ''), missed: iv(x.is_missed) === 1, missedAt: String(x.missed_at ?? '') })) };
+}
+// the owner / manager: who handles the requests on a date, or on every week's day
+async function assign(me, b) {
+  const st = await need(me, 'assign'); await prReady();
+  if (!(await cols('notification_assignments')).length) throw fail(409, 'The billing has no request schedule yet: open Service Notifications in the billing once.');
+  const sid = iv(b.staff_id), d = String(b.date ?? '');
+  if (!(sid > 0)) throw fail(400, 'Pick the staff.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) throw fail(400, 'Pick the date.');
+  await mysql(`INSERT INTO notification_assignments (staff_id, assign_date, assigned_by) VALUES (${sid}, ${q(d)}, ${st.id}) ON DUPLICATE KEY UPDATE assigned_by=${st.id}, created_at=NOW();`);
+  audit(me, 'parts requests: staff for a date', `${sid} ${d}`);
+  return {};
+}
+async function unassign(me, id) {
+  await need(me, 'assign'); await prReady();
+  await mysql(`DELETE FROM notification_assignments WHERE id=${iv(id)};`);
+  return {};
+}
+async function weekly(me, b) {
+  const st = await need(me, 'assign'); await prReady();
+  if (!(await cols('notification_weekly')).length) throw fail(409, 'The billing has no request schedule yet: open Service Notifications in the billing once.');
+  const w = [];
+  for (const day of WEEK) {
+    const key = 'week_' + day.toLowerCase();
+    if (!Object.hasOwn(b, key)) continue;
+    const sid = iv(b[key]);
+    w.push(sid > 0 ? `INSERT INTO notification_weekly (staff_id, day_of_week, assigned_by) VALUES (${sid}, '${day}', ${st.id}) ON DUPLICATE KEY UPDATE staff_id=${sid}, assigned_by=${st.id}, updated_at=NOW();`
+      : `DELETE FROM notification_weekly WHERE day_of_week='${day}';`);
+  }
+  if (w.length) await mysql(w.join('\n'));
+  audit(me, 'parts requests: weekly staff', '');
+  return {};
+}
+// a part of the request on the bill page: Checking (the clock waits for a part added to the bill), In stock, Arranging
+// (2 hours to 3 days), Arranged. The part must belong to this bill's job card.
+const ARRANGING = { 2: '2 hours', 3: '3 hours', 8: '8 hours', 24: '1 day', 48: '2 days', 72: '3 days' };
+async function itemAct(me, id, b) {
+  await need(me, 'parts');
+  if (!(await cols('service_parts_request')).length) throw fail(409, 'The billing has no parts requests yet.');
+  const inv = await invRow(id), jb = jcOf(inv), item = iv(b.item_id);
+  if (!(jb > 0)) throw fail(409, 'This bill has no job card.');
+  const ic = await cols('service_parts_request_items');
+  if (!ic.includes('resolved_at')) throw fail(409, 'The billing\'s parts list is older: open a job card bill in the billing once, then try again.');
+  const owner = iv(cells(await mysql(`SELECT spr.job_card_id FROM service_parts_request_items spri JOIN service_parts_request spr ON spr.id = spri.request_id WHERE spri.id=${item} LIMIT 1;`))[0]);
+  if (!(item > 0) || owner !== jb) throw fail(404, 'Item not found');
+  const t = now(), what = String(b.what ?? '');
+  if (what === 'check') await mysql(`UPDATE service_parts_request_items SET item_status='checking', checking_started_at=NULL WHERE id=${item};`);
+  else if (what === 'in_stock') await mysql(`UPDATE service_parts_request_items SET item_status='in_stock', resolved_at=${q(t.ymdHis)} WHERE id=${item};`);
+  else if (what === 'arranged') await mysql(`UPDATE service_parts_request_items SET item_status='arranged', resolved_at=${q(t.ymdHis)} WHERE id=${item};`);
+  else if (what === 'arranging') {
+    const h = iv(b.hours);
+    if (!Object.hasOwn(ARRANGING, h)) throw fail(400, 'Invalid duration');
+    await mysql(`UPDATE service_parts_request_items
+        SET item_status='arranging', arranging_until=DATE_ADD(NOW(), INTERVAL ${h} HOUR), arranging_label='${ARRANGING[h]}'
+        WHERE id=${item};`);
+  } else throw fail(400, 'Unknown action');
+  return {};
+}
+
+/* ============================== Tray Dispatch (ajax/tray-push.php) ============================== */
+// the tray of the bike's bay (auto: tray number = bay) pushed to the floor, with a note
+async function trayPush(me, id, notes) {
+  const st = await need(me, 'tray');
+  if (!(await cols('tray_requests')).length) throw fail(409, 'The billing has no tray dispatch yet.');
+  const inv = await invRow(id), jb = jcOf(inv);
+  const jc = jb > 0 ? await one(`SELECT ${J(['vehicle_number', 'bay_id'])} FROM job_card WHERE id=${jb} LIMIT 1;`) : null;
+  if (!jc) throw fail(404, 'Job card not found');
+  const tray = iv(jc.bay_id ?? 0);
+  if (!(tray > 0)) throw fail(400, 'Invalid job card or tray number');
+  const veh = String(jc.vehicle_number ?? '');
+  await mysql(`INSERT INTO tray_requests 
+        (job_card_id, vehicle_number, bay_id, tray_number, pushed_by, pushed_by_name, pushed_at, status, notes)
+        VALUES (${jb}, ${q(veh)}, ${q(String(jc.bay_id ?? ''))}, ${tray}, ${q(st.e)}, ${q(st.n)}, ${q(now().ymdHis)}, 'PENDING', ${q(String(notes ?? '').slice(0, 500))});`);
+  audit(me, 'tray pushed', `Tray ${tray} ${veh} as ${st.n}`);
+  return { msg: `Tray ${tray} pushed for ${veh}` };
+}
+async function trayHistory(me, id) {
+  if (!isOn()) throw fail(409, 'Bills in the ERP are switched off.');
+  await sqlMode();
+  if (!(await cols('tray_requests')).length) return { list: [] };
+  const inv = await invRow(id), jb = jcOf(inv);
+  const r = jb > 0 ? await rows(`SELECT ${J(['id', 'tray_number', 'notes', 'pushed_by_name', 'pushed_at', 'status'])} FROM tray_requests WHERE job_card_id=${jb} ORDER BY id DESC LIMIT 20;`) : [];
+  return { list: r.map(x => ({ id: iv(x.id), tray: iv(x.tray_number), notes: String(x.notes ?? ''), by: String(x.pushed_by_name ?? ''), at: String(x.pushed_at ?? ''), st: String(x.status ?? '') })) };
+}
+
+/* ============================== ongoing job card bills (pending-invoices.php) ============================== */
+async function ongoing(me) {
+  if (!isOn()) return { on: false, list: [] };
+  await sqlMode();
+  const st = await staffOf(me), t = now();
+  const onlyToday = st && st.r === 'inventory_staff';
+  const list = await rows(`SELECT JSON_OBJECT('id', i.id, 'no', CAST(i.invoice_no AS CHAR), 'date', CAST(i.date AS CHAR), 'time', CAST(i.time AS CHAR), 'cust', CAST(i.customer_name AS CHAR),
+      'ph', CAST(i.customer_phone AS CHAR), 'jc', i.job_card_id, 'plate', CAST(jc.vehicle_number AS CHAR), 'make', CAST(jc.make AS CHAR), 'model', CAST(jc.model AS CHAR), 'jst', CAST(jc.status AS CHAR),
+      'si', (SELECT MAX(si.id) FROM service_invoice si WHERE si.invoice_id = i.id),
+      'items', CAST(COALESCE((SELECT SUM(CAST(ii.selling_price AS DECIMAL(12,2))) FROM invoice_items ii WHERE ii.invoice_id = i.id), 0) AS CHAR),
+      'n', (SELECT COUNT(*) FROM invoice_items ii WHERE ii.invoice_id = i.id))
+    FROM invoice i LEFT JOIN job_card jc ON jc.id = i.job_card_id
+    WHERE i.payment_status = 'PENDING' AND i.job_card_id > 0${onlyToday ? ` AND i.date = ${q(t.dmy)}` : ''} ORDER BY i.id DESC LIMIT 300;`);
+  const str = v => String(v ?? '');
+  return { on: true, list: list.map(r => ({ id: iv(r.id), no: str(r.no) || '#' + r.id, date: str(r.date), time: str(r.time), cust: str(r.cust), ph: str(r.ph), jc: iv(r.jc),
+    plate: str(r.plate), model: [str(r.make), str(r.model)].filter(Boolean).join(' '), jst: str(r.jst), si: iv(r.si), parts: fl(r.items), n: iv(r.n) })) };
 }
 
 /* ============================== lock ============================== */
@@ -533,13 +1000,13 @@ async function lock(me, id, on) {
 async function today(me) {
   if (!isOn()) return { on: false, list: [] };
   await sqlMode();
-  const t = now();
+  const t = now(), st = await staffOf(me).catch(() => null);
   const list = await rows(`SELECT JSON_OBJECT('id', i.id, 'no', CAST(i.invoice_no AS CHAR), 'time', CAST(i.time AS CHAR), 'cust', CAST(i.customer_name AS CHAR), 'ph', CAST(i.customer_phone AS CHAR),
       'type', CAST(i.type AS CHAR), 'st', CAST(i.payment_status AS CHAR), 'total', CAST(i.total_amount AS CHAR), 'jc', CAST(i.job_card_id AS CHAR), 'by', CAST(i.created_by_name AS CHAR),
       'items', CAST(COALESCE((SELECT SUM(CAST(ii.selling_price AS DECIMAL(12,2))) FROM invoice_items ii WHERE ii.invoice_id = i.id), 0) AS CHAR),
       'n', (SELECT COUNT(*) FROM invoice_items ii WHERE ii.invoice_id = i.id))
     FROM invoice i WHERE i.date = ${q(t.dmy)} ORDER BY i.id DESC;`);
-  return { on: true, date: t.dmy, list: list.map(r => ({ id: iv(r.id), no: String(r.no ?? '') || '#' + r.id, time: String(r.time ?? ''), cust: String(r.cust ?? ''), ph: String(r.ph ?? ''),
+  return { on: true, date: t.dmy, me: st ? { name: st.n, role: st.r } : null, list: list.map(r => ({ id: iv(r.id), no: String(r.no ?? '') || '#' + r.id, time: String(r.time ?? ''), cust: String(r.cust ?? ''), ph: String(r.ph ?? ''),
     type: TYPE[r.type] || String(r.type ?? ''), st: String(r.st ?? ''), amt: fl(r.items) > 0 ? fl(r.items) : fl(r.total), jc: iv(r.jc), by: String(r.by ?? ''), n: iv(r.n) })) };
 }
 
@@ -567,13 +1034,14 @@ function postJson(url, body) {
     r.on('error', reject); r.end(data);
   });
 }
-async function waBill(id) {
+async function waBill(id, si = 0) {
   const ok = waReady();
   if (!ok.ok) { WA.set(id, { ok: false, why: ok.why, at: C.stamp(C.now()) }); return; }
   const c = WAC(), inv = await invRow(id), { calc } = await calcOf(id, inv);
   const no = !empty(inv.invoice_no) ? String(inv.invoice_no) : 'BS2627/' + id;
   const file = `bill_${id}_${now().unix}.jpg`, out = path.join(c.dir, file);
-  await new Promise(resolve => execFile(c.node, [c.script, `${c.site}/print-thermal.php?id=${id}`, out], { timeout: 90000 }, () => resolve()));
+  const page = si > 0 ? `${c.site}/print-invoice-service.php?id=${si}` : `${c.site}/print-thermal.php?id=${id}`;   // a job card bill: the service bill with its labour
+  await new Promise(resolve => execFile(c.node, [c.script, page, out], { timeout: 90000 }, () => resolve()));
   if (!fs.existsSync(out)) throw new Error('the bill picture was not made');
   const phone = '+91' + String(inv.customer_phone ?? '').replace(/[^0-9]/g, ''), cname = String(inv.customer_name ?? '');
   const r = await postJson(c.url, { apiKey: waKey(), campaignName: 'bill_receipt_live', destination: phone, userName: cname, source: 'post-payment',
@@ -621,5 +1089,6 @@ async function saveSettings(me, b) {
 const state = () => ({ on: isOn(), ready: ready() });
 
 module.exports = { isOn, ready, state, settings, saveSettings, create, view, addItem, scan, search, setQty, removeItem, nameOf, customer, billTo, pay, lock, today,
+  createJc, jcSearch, finalize, ongoing, partsCount, requests, attend, markDone, approveReturn, delRequest, prHistory, assign, unassign, weekly, itemAct, trayPush, trayHistory,
   // for the tests
   gstSplit, unitOf, le0, R, ps };

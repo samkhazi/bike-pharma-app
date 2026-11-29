@@ -50,7 +50,13 @@ let RAW=BOOT.state,REV=BOOT.rev;
 const CLK=BOOT.clock,RULES=BOOT.rules,DEMO=!!BOOT.demo,ME=BOOT.me;
 // Real data (Sam, 6 Nov): bills and job cards come from the billing software within seconds (27 Nov); bills are made there, not here
 const LIVE=!!BOOT.live;
-const billBtn=()=>pill('No bill yet','gray');
+// update 17: Make bill opens the job card's bill in this screen's Admin panel (made there, in the same database; with
+// Bills in the ERP switched off the Admin panel says so and makes nothing)
+const billBtn=r=>r&&/^\d+$/.test(String(r.jc))?`<button class="btn pri" data-act="mkbill" data-jc="${esc(String(r.jc))}">${ic('doc')} Make bill</button>`:pill('No bill yet','gray');
+document.addEventListener('click',e=>{const b=e.target.closest('[data-act="mkbill"]');if(!b)return;
+ if(parent===window){toast('Open the Cashier from the ERP screen to make the bill.');return;}
+ parent.postMessage({bsOpen:{panel:'admin',route:'jc-'+b.dataset.jc}},location.origin);});
+addEventListener('message',e=>{if(e.origin===location.origin&&e.data&&e.data.bsOpenNo)toast('Your login has no Admin panel: reception or the owner makes the bill there.');});
 const CASHIER=ME.role==='cashier'; // only the cashier sends reminders and marks Paytm got (the server says so too); other logins do not see those buttons (round 5)
 const TODAY=CLK.today, TODAY_L=CLK.short;
 const nowT=()=>CLK.frozen?CLK.now:new Date().toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit',hour12:true,timeZone:'Asia/Kolkata'}).toLowerCase().replace(/\s+/g,' ');
@@ -164,7 +170,7 @@ const R=x=>`<td class="mono" style="text-align:right">${x}</td>`;
 // ---------- pages
 function pToday(){const t=totals();const rq=sum(S.ready,toCollect);const back=S.vinv.filter(v=>v.st==='back');const held=S.advs.filter(a=>a.st==='open');
  const todo=[];
- canBill().forEach(r=>todo.push(`<div class="row arow"><span class="avatar p-green" style="border-radius:10px">${ic('cash')}</span><div class="cell2" style="flex:1"><b><span class="plate">${r.plate}</span> · ${esc(r.model)}</b><small>${r.jc} · ${esc(r.cust)} · ready ${r.readyAt}${r.here?' · customer is here':''}</small>${vrLine(r.plate)}</div>${LIVE?billBtn():`<b class="mono">${inr(toCollect(r))}</b><button class="btn pri" data-go="pay/${r.jc}">Collect</button>`}</div>`));
+ canBill().forEach(r=>todo.push(`<div class="row arow"><span class="avatar p-green" style="border-radius:10px">${ic('cash')}</span><div class="cell2" style="flex:1"><b><span class="plate">${r.plate}</span> · ${esc(r.model)}</b><small>${r.jc} · ${esc(r.cust)} · ready ${r.readyAt}${r.here?' · customer is here':''}</small>${vrLine(r.plate)}</div>${LIVE?billBtn(r):`<b class="mono">${inr(toCollect(r))}</b><button class="btn pri" data-go="pay/${r.jc}">Collect</button>`}</div>`));
  if(LIVE)unpaidBills().forEach(b=>todo.push(`<div class="row arow"><span class="avatar p-orange" style="border-radius:10px">${ic('clock')}</span><div class="cell2" style="flex:1"><b>Not paid · ${esc(b.no)} · <span class="plate">${esc(b.plate)}</span></b><small>${esc(b.cust)} · ${dshort(b.date)} ${esc(b.at)}. Payment not taken yet.</small></div><b class="mono">${inr(b.amount)}</b><button class="btn" data-act="bill" data-no="${esc(b.no)}">Open</button></div>`));
  pendBills().forEach(b=>todo.push(`<div class="row arow"><span class="avatar p-orange" style="border-radius:10px">${ic('clock')}</span><div class="cell2" style="flex:1"><b>UPI pending · ${b.no} · <span class="plate">${b.plate}</span></b><small>${esc(b.cust)} · ref ${b.upiPend.ref} · since ${b.upiPend.at}. Check Paytm.</small></div><b class="mono">${inr(upiOf(b))}</b><button class="btn" data-act="gotupi" data-no="${b.no}" ${CASHIER?'':'hidden'}>Got in Paytm</button></div>`));
  S.fixes.filter(f=>f.st==='ok').forEach(f=>todo.push(`<div class="row arow"><span class="avatar p-violet" style="border-radius:10px">${ic('tag')}</span><div class="cell2" style="flex:1"><b>Bill correction ${f.no} · <span class="plate">${f.plate}</span></b><small>${f.bill} · ${esc(f.why)} · OK by ${esc(f.okBy)}</small></div><b class="mono">${f.diff>0?'Collect ':'Return '}${inr(Math.abs(f.diff))}</b><button class="btn pri" data-act="fix" data-no="${f.no}">${f.diff>0?'Collect':'Return'}</button></div>`));
@@ -183,7 +189,7 @@ function pToday(){const t=totals();const rq=sum(S.ready,toCollect);const back=S.
 function pCollectLive(){const R2=canBill(),U=unpaidBills();
  return topbar('Ready vehicles','Work done, no bill yet.')+
  `<div class="kpis">${kpi('Ready, no bill',String(R2.length),'Work done, no bill yet')}${kpi('Not paid bills',String(U.length),inr(sum(U,b=>b.amount)))}${kpi('Collected today',inr(totals().got),`${S.bills.length} bills`)}</div>`+
- card('Ready, no bill yet',table(['Vehicle','Customer','Advisor','Mechanic','Done',''],R2.map(r=>`<tr><td><div class="cell2"><span class="plate">${esc(r.plate)}</span><small>${esc(r.jc)} · ${esc(r.model)}</small>${vrLine(r.plate)}</div></td><td><div class="cell2"><b>${esc(r.cust)}</b><small>${fmtPh(r.ph)}</small></div></td><td>${esc(r.adv)}</td><td>${esc(r.mech)}</td><td>${esc(r.readyAt)}</td><td>${billBtn()}</td></tr>`),760,'Every finished vehicle has its bill.'))+
+ card('Ready, no bill yet',table(['Vehicle','Customer','Advisor','Mechanic','Done',''],R2.map(r=>`<tr><td><div class="cell2"><span class="plate">${esc(r.plate)}</span><small>${esc(r.jc)} · ${esc(r.model)}</small>${vrLine(r.plate)}</div></td><td><div class="cell2"><b>${esc(r.cust)}</b><small>${fmtPh(r.ph)}</small></div></td><td>${esc(r.adv)}</td><td>${esc(r.mech)}</td><td>${esc(r.readyAt)}</td><td>${billBtn(r)}</td></tr>`),760,'Every finished vehicle has its bill.'))+
  card('Bills not paid yet',table(['Bill','Vehicle','Customer','Amount',''],U.map(b=>`<tr class="click" data-act="bill" data-no="${esc(b.no)}"><td><div class="cell2"><b class="mono">${esc(b.no)}</b><small>${dshort(b.date)} · ${esc(b.at)}</small></div></td><td><div class="cell2"><span class="plate">${esc(b.plate)}</span><small>${esc(b.jc)} · ${esc(b.model)}</small></div></td><td><div class="cell2"><b>${esc(b.cust)}</b><small>${fmtPh(b.ph)}</small></div></td>${R('<b>'+inr(b.amount)+'</b>')}<td>${pill('Not paid','orange')}</td></tr>`),700,'No bill is waiting for payment.'),'','payment not taken yet');}
 function pCollect(){if(LIVE)return pCollectLive();const f=tabOf('col','ready');
  return topbar('Collect payment','Vehicles that passed QC. Open one, take the money, and the bill goes on WhatsApp.')+

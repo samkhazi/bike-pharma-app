@@ -11,7 +11,14 @@
 #               bash /root/bs-erp-update.sh jobcard    (New job card in the Service floor: the billing's job card login, the photo
 #                                                       folder, WhatsApp + SMS with the service app's keys, once)
 #               bash /root/bs-erp-update.sh billing    (Bills in the ERP: a backup of the billing database, the bill login and the
-#                                                       WhatsApp bill, once; the switch stays OFF until the owner turns it on)
+#                                                       WhatsApp bill, and the Moto Lab bill login with its own backup, once; the
+#                                                       switches stay OFF until the owner turns them on)
+# 29 Nov update 17 (Sam: bill steps 2, 3 and 4 together): the service bill by vehicle number (also "Make bill" from the
+# Cashier's Ready vehicles), the parts requests with their notification to the staff assigned for the day or week, the tray
+# push, and the Moto Lab bills made in the Moto Lab panel itself (New bill: its own ML number series, items by search or
+# scan, labour, customer, cash / UPI / card / split, the A4 print), each saved the way the billing's PHP does (checked row by
+# row on a copy). Both stay OFF until the owner switches them on.  bash /root/bs-erp-update.sh billing  (again, once) adds
+# the rights of the bill login and makes the Moto Lab bill login.
 # 29 Nov update 16 (Sam: a Settings switch to make the bills in the ERP, saved the same way in the same database): Settings >
 # Bills in the ERP (owner only, OFF until he turns it on) and New invoice for the Bike Surgeon counter: Customer, Wholeseller
 # or Mechanic, Create invoice, then the items inside (search or scan), the customer, Bill To, payment (cash, UPI, card, split)
@@ -478,16 +485,23 @@ JS
   echo "FAILED  the Service floor did not switch New job card on. Send me a screenshot of this."; exit 1
 fi
 if [ "$MODE" = billing ]; then
-  # Bills in the ERP (update 16), once (again any time: what works is kept). Nothing secret is printed. The switch itself stays
-  # OFF: only the owner turns it on, in Settings > Bills in the ERP.
+  # Bills in the ERP (update 16, 17), once (again any time: what works is kept). Nothing secret is printed. The switches stay
+  # OFF: only the owner turns them on, in Settings > Bills in the ERP and in the Moto Lab panel's New bill > Bill settings.
   # 1 a backup of the whole billing database (mysqldump, gzip: /root/bs-billing-backup-<date>.sql.gz) before the ERP makes its
   #   first bill; one made in the last 12 hours is kept instead of a second one. No backup is ever deleted.
   # 2 the bill login of the billing (bs_billing, at the same hosts as the panels' read login): it reads like the read login and
-  #   may only add or change bills and their items, a part's stock count, customers and mechanics: no job card, service bill,
-  #   staff or other table, and it can never delete a bill. Its password is made here and kept only in the admin panel's .env.
+  #   may only add or change bills and their items, a part's stock count, customers and mechanics, add a job card's service bill
+  #   and its payment, set a job card's status, mark and clear the parts requests, keep the parts-request staff lists and push a
+  #   tray: no other table or column (no staff, no job card details), and it can never delete a bill or a job card. Its password
+  #   is made here and kept only in the admin panel's .env.
   # 3 the WhatsApp bill the billing's way: its bill picture maker and its bills folder (an ACL entry on that folder only; the
   #   folders above it only let the panel pass through), with the SmartPing key that  bash /root/bs-erp-update.sh jobcard  put
   #   in the Service floor's .env
+  # 4 the Moto Lab bills (update 17): a backup of the Moto Lab billing database (/root/ml-billing-backup-<date>.sql.gz) and its
+  #   own bill login (ml_billing): it reads the bills, their items and labour, the products and customers and only the names
+  #   of the Moto Lab staff (never a password), and may only add or change Moto Lab bills, their items and labour, a product's
+  #   stock count and customers; it can never delete a bill. Its password is kept only in the Moto Lab panel's .env. A Moto
+  #   Lab problem is told and leaves the Moto Lab bills off; the Bike Surgeon part still goes on.
   command -v setfacl >/dev/null || { echo "setfacl is not on this server. Type this once, then this line again:  apt install -y acl   Nothing changed."; exit 1; }
   ADM=$(dirof 3040 "$PANEL")
   [ -n "$ADM" ] && [ -f "$ADM/server/billwrite.js" ] && [ -f "$ADM/.env" ] || { echo "Run the update first:  bash $ME   Nothing changed."; exit 1; }
@@ -507,26 +521,27 @@ if [ "$MODE" = billing ]; then
 
   echo "== 1. A backup of the billing database"
   okdump() { gzip -t "$1" 2>/dev/null && zcat "$1" | tail -c 400 | grep -q 'Dump completed'; }
-  BK=$(find /root -maxdepth 1 -name 'bs-billing-backup-*.sql.gz' -mmin -720 -size +1k 2>/dev/null | sort | tail -1)
-  if [ -n "$BK" ] && okdump "$BK"; then echo "OK      the backup of the last hours is kept: $BK ($(du -h "$BK" | cut -f1))"
-  else
+  # dbbackup DB NAME WHAT: a backup of the database DB in /root/NAME-<date>.sql.gz, or the one of the last 12 hours; sets BKF
+  dbbackup() { local db=$1 nm=$2 what=$3 x MD MB GT SZ FREE
+    BKF=$(find /root -maxdepth 1 -name "$nm-*.sql.gz" -mmin -720 -size +1k 2>/dev/null | sort | tail -1)
+    if [ -n "$BKF" ] && okdump "$BKF"; then echo "OK      the backup of the last hours is kept: $BKF ($(du -h "$BKF" | cut -f1))"; return 0; fi
     MD=""; MB=$(dirname "$(command -v "$MYSQL" 2>/dev/null || echo /usr/bin/mysql)")
     for x in "$MB/mysqldump" "$MB/mariadb-dump" "$(command -v mysqldump || true)" "$(command -v mariadb-dump || true)"; do
       [ -n "$x" ] && [ -f "$x" ] && [ -x "$x" ] && { MD=$x; break; }; done
-    [ -n "$MD" ] || { echo "FAILED  mysqldump is not on this server. Nothing changed. Send me a screenshot of this."; exit 1; }
+    [ -n "$MD" ] || { echo "FAILED  mysqldump is not on this server."; return 1; }
     GT=(); "$MD" --version 2>/dev/null | grep -qi mariadb || GT=(--set-gtid-purged=OFF)
-    SZ=$(rsql -e "SELECT COALESCE(SUM(DATA_LENGTH + INDEX_LENGTH), 0) DIV 1024 FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$DBN';" </dev/null 2>/dev/null)
+    SZ=$(rsql -e "SELECT COALESCE(SUM(DATA_LENGTH + INDEX_LENGTH), 0) DIV 1024 FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$db';" </dev/null 2>/dev/null)
     FREE=$(df -Pk /root | awk 'NR == 2 { print $4 }')
-    [[ "$SZ" =~ ^[0-9]+$ && "$FREE" =~ ^[0-9]+$ ]] || { echo "FAILED  the size of the billing database or the free disk could not be read. Nothing changed. Send me a screenshot of this."; exit 1; }
-    [ "$FREE" -gt $((SZ + 2097152)) ] || { echo "FAILED  not enough free disk for a backup (the database $((SZ / 1024)) MB, free $((FREE / 1024)) MB; 2 GB stays free). Nothing changed. Send me a screenshot of this."; exit 1; }
-    BK=/root/bs-billing-backup-$(TZ=Asia/Kolkata date +%Y%m%d-%H%M).sql.gz; [ ! -e "$BK" ] || BK=/root/bs-billing-backup-$(TZ=Asia/Kolkata date +%Y%m%d-%H%M)-$$.sql.gz
+    [[ "$SZ" =~ ^[0-9]+$ && "$FREE" =~ ^[0-9]+$ ]] || { echo "FAILED  the size of $what or the free disk could not be read."; return 1; }
+    [ "$FREE" -gt $((SZ + 2097152)) ] || { echo "FAILED  not enough free disk for a backup ($what $((SZ / 1024)) MB, free $((FREE / 1024)) MB; 2 GB stays free)."; return 1; }
+    BKF=/root/$nm-$(TZ=Asia/Kolkata date +%Y%m%d-%H%M).sql.gz; [ ! -e "$BKF" ] || BKF=/root/$nm-$(TZ=Asia/Kolkata date +%Y%m%d-%H%M)-$$.sql.gz
     rdump() { if [ -n "$RPW" ]; then MYSQL_PWD="$RPW" "$MD" "${RA[@]}" "$@"; else env -u MYSQL_PWD "$MD" "${RA[@]}" "$@"; fi; }
     echo "        (a big database takes a few minutes)"
-    if ( umask 077; set -o pipefail; rdump "${GT[@]}" --single-transaction --quick --routines --triggers --no-tablespaces --default-character-set=utf8mb4 "$DBN" </dev/null 2>"$T/err" | gzip -6 > "$BK" ) && okdump "$BK"; then
-      chmod 600 "$BK"; echo "OK      backup of the whole billing database: $BK ($(du -h "$BK" | cut -f1))"
-    else echo "FAILED  the backup did not work: $(grep -iv warning "$T/err" | grep -m1 . | head -c 200)"; [ ! -f "$BK" ] || unlink "$BK"
-      echo "        Nothing changed. Send me a screenshot of this."; exit 1; fi
-  fi
+    if ( umask 077; set -o pipefail; rdump "${GT[@]}" --single-transaction --quick --routines --triggers --no-tablespaces --default-character-set=utf8mb4 "$db" </dev/null 2>"$T/err" | gzip -6 > "$BKF" ) && okdump "$BKF"; then
+      chmod 600 "$BKF"; echo "OK      backup of $what: $BKF ($(du -h "$BKF" | cut -f1))"; return 0; fi
+    echo "FAILED  the backup did not work: $(grep -iv warning "$T/err" | grep -m1 . | head -c 200)"; [ ! -f "$BKF" ] || unlink "$BKF"; return 1; }
+  dbbackup "$DBN" bs-billing-backup "the whole billing database" || { echo "        Nothing changed. Send me a screenshot of this."; exit 1; }
+  BK=$BKF
 
   echo "== 2. The bill login of the billing"
   WU=bs_billing; WP=$(getenv "$ADM/.env" BILL_DB_PASS); NEWP=1
@@ -535,6 +550,11 @@ if [ "$MODE" = billing ]; then
   [ $NEWP = 1 ] && WP="$("$B/node" -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("base64url"))')Bl9-"
   [[ "$WP" =~ ^[A-Za-z0-9_-]{20,}$ ]] || { echo "FAILED  the new login's password could not be made. Nothing changed."; exit 1; }
   case "$VER" in *MariaDB*) IDW="IDENTIFIED BY";; *) case "$PLUG" in mysql_native_password|caching_sha2_password) IDW="IDENTIFIED WITH $PLUG BY";; *) IDW="IDENTIFIED BY";; esac;; esac
+  # update 17 (the service bill and the parts requests): only the tables and columns this billing has
+  COLS=$(rsql -e "SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = '$DBN' AND TABLE_NAME IN ('job_card', 'service_parts_request', 'service_parts_request_items');" </dev/null 2>/dev/null)
+  has() { grep -qx "$1" <<<"$TBL"; }
+  ucol() { local t=$1 c l=""; shift; for c in "$@"; do if grep -qx "$t.$c" <<<"$COLS"; then l="$l${l:+, }\`$c\`"; fi; done
+    if [ -n "$l" ]; then echo "GRANT UPDATE ($l) ON \`$DBN\`.\`$t\` TO $A;"; fi; }
   ( umask 077; : > "$T/sql" )
   while read -r h; do [[ "$h" =~ ^[A-Za-z0-9_.%:-]+$ ]] || continue; A="'$WU'@'$h'"
     { echo "CREATE USER IF NOT EXISTS $A $IDW '$WP';"; [ $NEWP = 1 ] && echo "ALTER USER $A $IDW '$WP';"
@@ -543,22 +563,47 @@ if [ "$MODE" = billing ]; then
       echo "GRANT INSERT, UPDATE, DELETE ON \`$DBN\`.\`invoice_items\` TO $A;"
       echo "GRANT UPDATE (\`stock\`) ON \`$DBN\`.\`cms_products\` TO $A;"
       echo "GRANT INSERT, UPDATE ON \`$DBN\`.\`user\` TO $A;"
-      if grep -qx mechanic_profiles <<<"$TBL"; then echo "GRANT INSERT, UPDATE ON \`$DBN\`.\`mechanic_profiles\` TO $A;"; fi; } >> "$T/sql"
+      if has mechanic_profiles; then echo "GRANT INSERT, UPDATE ON \`$DBN\`.\`mechanic_profiles\` TO $A;"; fi
+      if has job_card; then ucol job_card status; fi
+      if has service_invoice; then echo "GRANT INSERT ON \`$DBN\`.\`service_invoice\` TO $A;"; fi
+      if has service_payments; then echo "GRANT INSERT ON \`$DBN\`.\`service_payments\` TO $A;"; fi
+      if has service_parts_request; then echo "GRANT DELETE ON \`$DBN\`.\`service_parts_request\` TO $A;"
+        ucol service_parts_request status attended_at attended_by is_missed missed_at; fi
+      if has service_parts_request_items; then echo "GRANT INSERT, DELETE ON \`$DBN\`.\`service_parts_request_items\` TO $A;"
+        ucol service_parts_request_items item_status checking_started_at arranging_until arranging_label resolved_at; fi
+      if has notification_assignments; then echo "GRANT INSERT, UPDATE, DELETE ON \`$DBN\`.\`notification_assignments\` TO $A;"; fi
+      if has notification_weekly; then echo "GRANT INSERT, UPDATE, DELETE ON \`$DBN\`.\`notification_weekly\` TO $A;"; fi
+      if has tray_requests; then echo "GRANT INSERT ON \`$DBN\`.\`tray_requests\` TO $A;"; fi; } >> "$T/sql"
   done <<<"$HOSTS"
+  NOPE=""; for t in service_invoice service_payments service_parts_request service_parts_request_items notification_assignments notification_weekly tray_requests; do
+    has "$t" || NOPE="$NOPE $t"; done
   if ! rsql < "$T/sql" >/dev/null 2>"$T/err"; then : > "$T/sql"
     echo "FAILED  the bill login could not be made: $(head -c 200 "$T/err" | sed "s/$WP/***/g")"; echo "        Nothing changed in the panel. Send me a screenshot of this."; exit 1; fi
   : > "$T/sql"
   # the login as the panel uses it: it reads the bills and may change them (nothing is changed: WHERE 1 = 0, then ROLLBACK) ...
   if ! wsql 'SELECT COUNT(*) FROM invoice; START TRANSACTION; UPDATE invoice SET is_locked = is_locked WHERE 1 = 0; UPDATE invoice_items SET invoice_id = invoice_id WHERE 1 = 0; DELETE FROM invoice_items WHERE 1 = 0; UPDATE cms_products SET stock = stock WHERE 1 = 0; UPDATE `user` SET username = username WHERE 1 = 0; ROLLBACK;' >/dev/null; then
     echo "FAILED  the bill login does not work: $(head -c 200 "$T/err" | sed "s/$WP/***/g")"; echo "        Nothing changed in the panel. Send me a screenshot of this."; exit 1; fi
-  # ... and nothing more: a job card, deleting a bill or any other column of a part must be refused
-  for s in 'UPDATE job_card SET name = name WHERE 1 = 0' 'DELETE FROM invoice WHERE 1 = 0' 'UPDATE cms_products SET id = id WHERE 1 = 0'; do
+  # ... the service bill and the parts requests (update 17), on the tables this billing has (an insert of no rows) ...
+  W17=""; if grep -qx job_card.status <<<"$COLS"; then W17="$W17 UPDATE job_card SET status = status WHERE 1 = 0;"; fi
+  for t in service_invoice service_payments tray_requests service_parts_request_items notification_assignments notification_weekly; do
+    if has "$t"; then W17="$W17 INSERT INTO \`$t\` SELECT * FROM \`$t\` WHERE 1 = 0;"; fi; done
+  for t in service_parts_request service_parts_request_items notification_assignments notification_weekly; do
+    if has "$t"; then W17="$W17 DELETE FROM \`$t\` WHERE 1 = 0;"; fi; done
+  if grep -qx service_parts_request.status <<<"$COLS"; then W17="$W17 UPDATE service_parts_request SET status = status WHERE 1 = 0;"; fi
+  if grep -qx service_parts_request_items.item_status <<<"$COLS"; then W17="$W17 UPDATE service_parts_request_items SET item_status = item_status WHERE 1 = 0;"; fi
+  if [ -n "$W17" ] && ! wsql "START TRANSACTION;$W17 ROLLBACK;" >/dev/null; then
+    echo "FAILED  the bill login cannot make service bills or handle the parts requests: $(head -c 200 "$T/err" | sed "s/$WP/***/g")"; echo "        Nothing changed in the panel. Send me a screenshot of this."; exit 1; fi
+  # ... and nothing more: a job card's details, deleting a bill or a job card, any other column of a part must be refused
+  NO=('UPDATE job_card SET name = name WHERE 1 = 0' 'DELETE FROM job_card WHERE 1 = 0' 'DELETE FROM invoice WHERE 1 = 0' 'UPDATE cms_products SET id = id WHERE 1 = 0')
+  if has service_invoice; then NO+=('DELETE FROM service_invoice WHERE 1 = 0'); fi
+  for s in "${NO[@]}"; do
     if wsql "START TRANSACTION; $s; ROLLBACK;" >/dev/null; then WN2="it was allowed"
     elif ! grep -qi denied "$T/err"; then WN2=$(head -c 160 "$T/err" | sed "s/$WP/***/g"); else continue; fi
     echo "FAILED  the bill login must not do this, and it was not refused ($s): $WN2"
     echo "        Nothing changed in the panel. Send me a screenshot of this."; exit 1; done
-  if [ $NEWP = 1 ]; then echo "OK      bill login $WU made (it may only add or change bills, their items, a part's stock count and customers; its password is kept only in the admin panel's .env)"
-  else echo "OK      bill login $WU works (kept as it is)"; fi
+  if [ $NEWP = 1 ]; then echo "OK      bill login $WU made (it may only add or change bills, their items, a part's stock count and customers, service bills, parts requests and trays; its password is kept only in the admin panel's .env)"
+  else echo "OK      bill login $WU works, with the service bill and parts request rights (kept as it is)"; fi
+  [ -z "$NOPE" ] || echo "WARN    this billing has no table$NOPE: that part of the service bill or parts requests waits. Send me a screenshot of this."
 
   echo "== 3. The WhatsApp bill"
   FLD=$(dirof 3026 "$PANEL/portals/06-floor-manager"); WAK=""
@@ -588,12 +633,67 @@ if [ "$MODE" = billing ]; then
     if [ -n "$TD" ]; then [ ! -f "$TD/t.jpg" ] || unlink "$TD/t.jpg"; rmdir "$TD" 2>/dev/null || true; fi
   fi
 
-  echo "== 4. Ready for the switch"
+  echo "== 4. The Moto Lab bills"
+  MOK=0; MLD=$(dirof 3031 "$PANEL/portals/11-moto-lab"); MDB=$(getenv "$ADM/.env" OLD_DB_ML); MRU=$(getenv "$ADM/.env" OLD_ML_USER); [ -n "$MRU" ] || MRU=$RU
+  if [ -z "$MLD" ] || [ ! -f "$MLD/server/mlwrite.js" ] || [ ! -f "$MLD/.env" ]; then
+    echo "FAILED  the Moto Lab panel does not have the new code yet: run the update first ( bash $ME ), then this line again. Moto Lab bills stay off."
+  elif [ -z "$MDB" ]; then echo "FAILED  the admin panel's .env has no Moto Lab billing database (OLD_DB_ML): Moto Lab bills stay off. Send me a screenshot of this."
+  elif ! [[ "$MDB" =~ ^[A-Za-z0-9_$-]+$ && "$MRU" =~ ^[A-Za-z0-9_.@-]+$ ]]; then echo "FAILED  unusual Moto Lab database name or login in the admin panel's .env: Moto Lab bills stay off. Send me a screenshot of this."
+  else
+    MHOSTS=$(rsql -e "SELECT Host FROM mysql.user WHERE User = '$MRU';" </dev/null 2>/dev/null)
+    MPLUG=$(rsql -e "SELECT plugin FROM mysql.user WHERE User = '$MRU' LIMIT 1;" </dev/null 2>/dev/null)
+    MTBL=$(rsql -e "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$MDB';" </dev/null 2>/dev/null)
+    MSU=$(rsql -e "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = '$MDB' AND TABLE_NAME = 'system_users';" </dev/null 2>/dev/null)
+    MISS=""; for t in invoice invoice_items cms_products user system_users ml_invoice_labour; do grep -qx "$t" <<<"$MTBL" || MISS="$MISS $t"; done
+    for c in id full_name email role status; do grep -qx "$c" <<<"$MSU" || MISS="$MISS system_users.$c"; done
+    if [ -z "$MHOSTS" ]; then echo "FAILED  the Moto Lab read login ($MRU) is not in the database: Moto Lab bills stay off. Send me a screenshot of this."
+    elif [ -n "$MISS" ]; then echo "FAILED  the Moto Lab billing has no$MISS: Moto Lab bills stay off. Send me a screenshot of this."
+    elif ! dbbackup "$MDB" ml-billing-backup "the whole Moto Lab billing database"; then echo "        Moto Lab bills stay off. Send me a screenshot of this."
+    else
+      MBK=$BKF; MWU=ml_billing; MWP=$(getenv "$MLD/.env" ML_BILL_PASS); MNEW=1
+      msql() { MYSQL_PWD="$MWP" "$MYSQL" -h "$DH" -P "$DP" -u "$MWU" "${PKA[@]}" --batch --raw --skip-column-names "$MDB" -e "$1" </dev/null 2>"$T/err"; }
+      [ -n "$MWP" ] && [ "$(getenv "$MLD/.env" ML_BILL_USER)" = "$MWU" ] && msql 'SELECT 1' >/dev/null && MNEW=0
+      [ $MNEW = 1 ] && MWP="$("$B/node" -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("base64url"))')Ml9-"
+      case "$VER" in *MariaDB*) MIDW="IDENTIFIED BY";; *) case "$MPLUG" in mysql_native_password|caching_sha2_password) MIDW="IDENTIFIED WITH $MPLUG BY";; *) MIDW="IDENTIFIED BY";; esac;; esac
+      ( umask 077; : > "$T/sql" )
+      if [[ "$MWP" =~ ^[A-Za-z0-9_-]{20,}$ ]]; then
+        while read -r h; do [[ "$h" =~ ^[A-Za-z0-9_.%:-]+$ ]] || continue; A="'$MWU'@'$h'"
+          { echo "CREATE USER IF NOT EXISTS $A $MIDW '$MWP';"; [ $MNEW = 1 ] && echo "ALTER USER $A $MIDW '$MWP';"
+            echo "GRANT SELECT, INSERT, UPDATE ON \`$MDB\`.\`invoice\` TO $A;"
+            echo "GRANT SELECT, INSERT, UPDATE, DELETE ON \`$MDB\`.\`invoice_items\` TO $A;"
+            echo "GRANT SELECT, UPDATE (\`stock\`) ON \`$MDB\`.\`cms_products\` TO $A;"
+            echo "GRANT SELECT, INSERT, UPDATE ON \`$MDB\`.\`user\` TO $A;"
+            echo "GRANT SELECT, INSERT, DELETE ON \`$MDB\`.\`ml_invoice_labour\` TO $A;"
+            echo "GRANT SELECT (\`id\`, \`full_name\`, \`email\`, \`role\`, \`status\`) ON \`$MDB\`.\`system_users\` TO $A;"
+            if grep -qx customers <<<"$MTBL"; then echo "GRANT SELECT ON \`$MDB\`.\`customers\` TO $A;"; fi; } >> "$T/sql"
+        done <<<"$MHOSTS"
+      fi
+      if [ ! -s "$T/sql" ]; then echo "FAILED  the Moto Lab bill login could not be made (no password or no host). Moto Lab bills stay off."
+      elif ! rsql < "$T/sql" >/dev/null 2>"$T/err"; then echo "FAILED  the Moto Lab bill login could not be made: $(head -c 200 "$T/err" | sed "s/$MWP/***/g"). Moto Lab bills stay off. Send me a screenshot of this."
+      # the login as the panel uses it (nothing is changed: no rows, WHERE 1 = 0, then ROLLBACK) ...
+      elif ! msql 'SELECT COUNT(*) FROM invoice; SELECT id, full_name, email, role, status FROM system_users LIMIT 1; START TRANSACTION; UPDATE invoice SET payment_status = payment_status WHERE 1 = 0; INSERT INTO invoice SELECT * FROM invoice WHERE 1 = 0; UPDATE invoice_items SET quantity = quantity WHERE 1 = 0; INSERT INTO invoice_items SELECT * FROM invoice_items WHERE 1 = 0; DELETE FROM invoice_items WHERE 1 = 0; UPDATE invoice_items ii JOIN cms_products p ON p.id = ii.product_id SET ii.rate = p.net_cost_price WHERE 1 = 0; UPDATE cms_products SET stock = stock WHERE 1 = 0; UPDATE `user` SET username = username WHERE 1 = 0; INSERT INTO `user` SELECT * FROM `user` WHERE 1 = 0; INSERT INTO ml_invoice_labour SELECT * FROM ml_invoice_labour WHERE 1 = 0; DELETE FROM ml_invoice_labour WHERE 1 = 0; ROLLBACK;' >/dev/null; then
+        echo "FAILED  the Moto Lab bill login does not work: $(head -c 200 "$T/err" | sed "s/$MWP/***/g"). Moto Lab bills stay off. Send me a screenshot of this."
+      else
+        # ... and nothing more: deleting a bill, any other column of a product, a staff password or a staff change must be refused
+        MBAD=""; for s in 'DELETE FROM invoice WHERE 1 = 0' 'UPDATE cms_products SET id = id WHERE 1 = 0' 'SELECT password FROM system_users LIMIT 0' 'UPDATE system_users SET role = role WHERE 1 = 0'; do
+          if msql "START TRANSACTION; $s; ROLLBACK;" >/dev/null; then MBAD="$s: it was allowed"; break
+          elif ! grep -qi denied "$T/err"; then MBAD="$s: $(head -c 160 "$T/err" | sed "s/$MWP/***/g")"; break; fi; done
+        if [ -n "$MBAD" ]; then echo "FAILED  the Moto Lab bill login must not do this, and it was not refused ($MBAD). Moto Lab bills stay off. Send me a screenshot of this."
+        else MOK=1
+          if [ $MNEW = 1 ]; then echo "OK      Moto Lab bill login $MWU made (it may only add or change Moto Lab bills, their items and labour, a product's stock count and customers; its password is kept only in the Moto Lab panel's .env)"
+          else echo "OK      Moto Lab bill login $MWU works (kept as it is)"; fi
+        fi
+      fi
+      : > "$T/sql"
+    fi
+  fi
+
+  echo "== 5. Ready for the switches"
   VT=$(mktemp); chmod 600 "$VT"
   { grep -vE '^(BILL_DB_USER|BILL_DB_PASS|BILL_BACKUP|SMARTPING_API_KEY|BILL_WA_DIR)=' "$ADM/.env" || true
     echo "BILL_DB_USER=$WU"; echo "BILL_DB_PASS=$WP"; echo "BILL_BACKUP=\"$BK ($(TZ=Asia/Kolkata date -r "$BK" '+%d-%m-%Y %H:%M') IST)\""
     [ -z "$WAK" ] || echo "SMARTPING_API_KEY=\"$WAK\""; [ -z "$BWD" ] || echo "BILL_WA_DIR=$BWD"; } > "$VT" && cat "$VT" > "$ADM/.env"
-  : > "$VT"; unlink "$VT"; unset WP RPW WAK
+  : > "$VT"; unlink "$VT"; unset WP WAK
   [ "$(stat -c %U "$ADM/.env")" = "$PU" ] && chmod 600 "$ADM/.env"
   OLDPID=$(pidof_port 3040); restart "$ADM" 3040 || echo "FAILED  restart of the admin panel"
   UP=0; for i in $(seq 1 40); do sleep 2; NEWPID=$(pidof_port 3040)
@@ -601,8 +701,24 @@ if [ "$MODE" = billing ]; then
   if [ $UP = 1 ]; then
     echo "OK      the admin panel has the bill login: Settings > Bills in the ERP says it is ready"
     echo "        The switch is still OFF. The owner turns it on there, and checks who makes the bills (each login's billing name)."
-    echo "All done."; exit 0; fi
-  echo "FAILED  the admin panel did not come back after its restart. Send me a screenshot of this."; exit 1
+  else echo "FAILED  the admin panel did not come back after its restart. Send me a screenshot of this."; fi
+  MUP=0
+  if [ $MOK = 1 ]; then
+    VT=$(mktemp); chmod 600 "$VT"
+    { grep -vE '^(ML_BILL_USER|ML_BILL_PASS)=' "$MLD/.env" || true; echo "ML_BILL_USER=$MWU"; echo "ML_BILL_PASS=$MWP"; } > "$VT" && cat "$VT" > "$MLD/.env"
+    : > "$VT"; unlink "$VT"
+    [ "$(stat -c %U "$MLD/.env")" = "$PU" ] && chmod 600 "$MLD/.env"
+    OLDPID=$(pidof_port 3031); restart "$MLD" 3031 || echo "FAILED  restart of the Moto Lab panel"
+    for i in $(seq 1 40); do sleep 2; NEWPID=$(pidof_port 3031)
+      [ -n "$NEWPID" ] && [ "$NEWPID" != "$OLDPID" ] && curl -s -m 3 http://127.0.0.1:3031/healthz | grep -q '"ok":true' && { MUP=1; break; }; done
+    if [ $MUP = 1 ]; then
+      echo "OK      the Moto Lab panel has its bill login (backup $MBK): New bill > Bill settings says it is ready"
+      echo "        The switch is still OFF. The owner turns it on there, and checks who makes the bills (each login's Moto Lab staff name)."
+    else echo "FAILED  the Moto Lab panel did not come back after its restart. Send me a screenshot of this."; fi
+  fi
+  unset MWP RPW
+  if [ $UP = 1 ] && [ $MUP = 1 ]; then echo "All done."; exit 0; fi
+  [ $UP = 1 ] && echo "The Bike Surgeon part is done; the Moto Lab bills stay off (see above)."; exit 1
 fi
 
 # the name-wise logins run only the first time (no name-wise login yet) or when asked (names); else the logins stay as they are
@@ -676,7 +792,7 @@ cpenv() { local k l; for k in $DBK; do l=$(grep "^$k=" "$ADM/.env" | tail -1)
 ML=1   # 0 = the Moto Lab panel is on real data
 ADM=$(dirof 3040 "$PANEL"); MLD=$(dirof 3031 "$PANEL/portals/11-moto-lab")
 PF="01-admin-panel/server/oldbill.js 01-admin-panel/server/routes.js 01-admin-panel/server/billing.js 01-admin-panel/server/billwrite.js 01-admin-panel/public/app.js 01-admin-panel/public/hls.light.min.js 11-moto-lab/server/oldlink.js 11-moto-lab/server/motolab.js
-  11-moto-lab/server/routes.js 11-moto-lab/server/links.js 11-moto-lab/server/index.js 11-moto-lab/public/app.js 11-moto-lab/server/mldb.js"
+  11-moto-lab/server/routes.js 11-moto-lab/server/links.js 11-moto-lab/server/index.js 11-moto-lab/public/app.js 11-moto-lab/server/mldb.js 11-moto-lab/server/mlwrite.js"
 dst() { case "$1" in 01-admin-panel/*) echo "$ADM/${1#01-admin-panel/}";; *) echo "$MLD/${1#11-moto-lab/}";; esac; }
 put() { local f d; for f in $PF; do case "$f" in "$1"/*) d=$(dst "$f")
   install -m 644 -o "$(stat -c %U "$(dirname "$d")")" -g "$(stat -c %G "$(dirname "$d")")" "$CODE/portals/$f" "$d" || return 1;; esac; done; }

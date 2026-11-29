@@ -738,12 +738,31 @@ router.get('/bill/today', bwRun(req => bw.today(req.me)));
 router.get('/bill/search', bwRun(req => bw.search(req.me, String(req.query.q || '').slice(0, 80))));
 router.get('/bill/name', bwRun(req => bw.nameOf(req.me, String(req.query.phone || ''))));
 router.post('/bill/new', bwRun((req, b) => bw.create(req.me, String(b.type || ''))));
+// update 17: the service bill (vehicle number -> job card -> bill), the parts requests and the tray, the same way as the billing
+router.get('/bill/jc-search', bwRun(req => bw.jcSearch(req.me, String(req.query.q || '').slice(0, 30))));
+router.post('/bill/jc', bwRun((req, b) => bw.createJc(req.me, b.jc)));
+router.get('/bill/ongoing', bwRun(req => bw.ongoing(req.me)));
+router.get('/bill/parts-count', bwRun(req => bw.partsCount(req.me)));
+router.get('/bill/parts', bwRun(req => bw.requests(req.me, String(req.query.missed || '').slice(0, 10))));
+router.get('/bill/parts/history', bwRun(req => bw.prHistory(req.me, req.query.jc)));
+const PARTS_ACTS = {
+  attend: (me, b) => bw.attend(me, b.ids), done: (me, b) => bw.markDone(me, b.id), 'return': (me, b) => bw.approveReturn(me, b.id), 'delete': (me, b) => bw.delRequest(me, b.id),
+  assign: (me, b) => bw.assign(me, b), unassign: (me, b) => bw.unassign(me, b.id), weekly: (me, b) => bw.weekly(me, b),
+};
+router.post('/bill/parts/:act', bwRun(async (req, b) => {
+  const f = Object.hasOwn(PARTS_ACTS, req.params.act) ? PARTS_ACTS[req.params.act] : null;
+  if (!f) throw Object.assign(new Error('Unknown action.'), { status: 404 });
+  await f(req.me, b);
+  return bw.requests(req.me, String(b.missed || '').slice(0, 10));
+}));
+router.get('/bill/:id/tray', bwRun(req => bw.trayHistory(req.me, billId(req.params.id))));
 router.get('/bill/:id', bwRun(req => bw.view(billId(req.params.id), req.me)));
 const BILL_ACTS = {
   add: (me, id, b) => bw.addItem(me, id, b.product_id, false), scan: (me, id, b) => bw.scan(me, id, String(b.code || '').slice(0, 80)),
   qty: (me, id, b) => bw.setQty(me, id, b.item_id, b.qty), remove: (me, id, b) => bw.removeItem(me, id, b.item_id),
   customer: (me, id, b) => bw.customer(me, id, b), 'bill-to': (me, id, b) => bw.billTo(me, id, b), pay: (me, id, b) => bw.pay(me, id, b),
   lock: (me, id, b) => bw.lock(me, id, b.lock === true || b.lock === 'lock'),
+  finalize: (me, id) => bw.finalize(me, id), part: (me, id, b) => bw.itemAct(me, id, b), tray: (me, id, b) => bw.trayPush(me, id, b.notes),
 };
 router.post('/bill/:id/:act', bwRun(async (req, b) => {
   const id = billId(req.params.id), f = Object.hasOwn(BILL_ACTS, req.params.act) ? BILL_ACTS[req.params.act] : null;

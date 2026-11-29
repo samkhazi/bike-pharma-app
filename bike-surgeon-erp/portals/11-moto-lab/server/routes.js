@@ -10,6 +10,7 @@ const notify = require('./notify');
 const links = require('./links');
 const oldlink = require('./oldlink');
 const { seed } = require('./seed');
+const mw = require('./mlwrite');
 
 const router = express.Router();
 const { httpError } = store;
@@ -99,7 +100,7 @@ router.post('/logout', (req, res) => {
 
 // ---- data ----------------------------------------------------------------
 router.get('/me', wrap(req => ({ me: actor(req), clock: clock() })));
-router.get('/state', wrap(req => { const me = actor(req); if (me.via) throw httpError(403, 'Other portals use the feed routes.'); return { me, clock: clock(), rules: rules(), demo: demo(), live: oldlink.live(), liveSec: oldlink.speed(), billing: oldlink.BILLING_URL(), state: stateFor(me), ...extra(), rev: store.revision() }; }));
+router.get('/state', wrap(req => { const me = actor(req); if (me.via) throw httpError(403, 'Other portals use the feed routes.'); return { me, clock: clock(), rules: rules(), demo: demo(), live: oldlink.live(), liveSec: oldlink.speed(), billing: oldlink.BILLING_URL(), bill: { ready: mw.ready(), on: mw.isOn() }, state: stateFor(me), ...extra(), rev: store.revision() }; }));
 router.get('/rev', wrap(req => { actor(req); return { rev: store.revision(), today: clock().today }; }));
 router.post('/me/pin', wrap(req => {
   const me = actor(req); if (!me.id) throw httpError(400, 'Only a signed-in person can change a PIN.');
@@ -231,6 +232,40 @@ router.get('/feed/sales', wrap(req => {
   const d = /^\d{2}-\d{2}-\d{4}$/.test(String(req.query.date || '')) ? req.query.date : K.today();
   return { date: d, totals: K.totals(d), month: d === K.today() ? K.month() : undefined, bills: store.read('bills').filter(b => b.date === d), returns: store.read('rets').filter(r => r.date === d) };
 }));
+
+// ---- Moto Lab bills made in this panel (update 17, Sam 29 Nov): mlwrite.js, behind the owner's switch on New bill ----------
+const mwRun = (roles, fn) => wrap(async req => {
+  const me = actor(req);
+  if (me.via) throw httpError(403, 'Other portals use the feed routes.');
+  if (!roles.includes(me.role)) throw httpError(403, `Only ${auth.roleText(roles)} can do this.`);
+  return fn(req, me, req.body || {});
+});
+router.get('/mlbill/state', mwRun([...STAFF, 'accountant'], (req, me) => mw.state(me)));
+router.get('/mlbill/settings', mwRun(['owner'], () => mw.settings()));
+router.post('/mlbill/settings', mwRun(['owner'], (req, me, b) => mw.saveSettings(me, b)));
+router.get('/mlbill/pending', mwRun(STAFF, (req, me) => mw.pending(me)));
+router.get('/mlbill/search', mwRun(STAFF, (req, me) => mw.search(me, String(req.query.q || '').slice(0, 80))));
+router.get('/mlbill/name', mwRun(STAFF, (req, me) => mw.nameOf(me, String(req.query.phone || '').slice(0, 20))));
+router.post('/mlbill/new', mwRun(STAFF, (req, me, b) => mw.create(me, String(b.type || ''))));
+// the A4 tax invoice (print_invoice.php): its own page rules, one inline script with this answer's nonce
+router.get('/mlbill/print', async (req, res) => {
+  let me = null;
+  try { me = actor(req); } catch { /* answered below */ }
+  if (!me || me.via) return res.status(401).type('text/plain').send('Please sign in.');
+  if (![...STAFF, 'accountant'].includes(me.role)) return res.status(403).type('text/plain').send('Your login cannot print bills.');
+  try {
+    const out = await mw.print(String(req.query.id || ''), req.query.autoprint === '1');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'nonce-${out.nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`);
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.type('html').send(out.html);
+  } catch (e) {
+    if (!(e.status < 500)) console.error('Moto Lab bill print:', e.message);
+    res.status(e.status && e.status < 500 ? e.status : 502).type('text/plain').send(String(e.message || 'The bill could not be read.').slice(0, 220));
+  }
+});
+router.get('/mlbill/:id', mwRun(STAFF, (req, me) => mw.view(mw.idOf(req.params.id), me)));
+router.post('/mlbill/:id/:act', mwRun(STAFF, (req, me, b) => mw.act(me, mw.idOf(req.params.id), String(req.params.act), b)));
 
 // ---- sample data -----------------------------------------------------------------
 router.post('/reset', wrap(req => {

@@ -54,6 +54,7 @@ const CLK=BOOT.clock,RULES=BOOT.rules,DEMO=!!BOOT.demo,ME_=BOOT.me,ME=ME_.name;
 // real data (Sam 27 Nov): bills, returns, stock in and prices are made in the Moto Lab billing site and show here within
 // seconds (the server checks the billing's database every LIVE_SEC seconds, this screen asks the server as often)
 const LIVE=!!BOOT.live,LIVE_SEC=Number(BOOT.liveSec)||60;
+let BILL=BOOT.bill||{ready:false,on:false};   // Moto Lab bills made here: the owner's switch (update 17)
 const liveEvery=()=>LIVE_SEC<60?`every ${LIVE_SEC} seconds`:'every minute';
 const OWNER=ME_.role==='owner', STAFF=ME_.role==='manager'||OWNER; // the accountant only reads
 const TODAY=CLK.today, TODAY_L=CLK.short;
@@ -63,7 +64,7 @@ const toD=d=>{const [a,b,c]=d.split('-').map(Number);return new Date(c,b-1,a);};
 const daysAgo=d=>Math.round((toD(TODAY)-toD(d))/864e5);
 const dshort=d=>!d?'—':d===TODAY?'Today':daysAgo(d)===1?'Yesterday':`${+d.slice(0,2)} ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+d.slice(3,5)-1]}`;
 const S={};let TARGET=0;
-function setState(d){RAW=d.state;if(d.rev!=null)REV=d.rev;if(d.totals)TOT=d.totals;if(d.month)MON=d.month;if(d.committed!=null)COM=d.committed;Object.assign(S,RAW);TARGET=MON.target||0;}
+function setState(d){if(d.bill)BILL=d.bill;RAW=d.state;if(d.rev!=null)REV=d.rev;if(d.totals)TOT=d.totals;if(d.month)MON=d.month;if(d.committed!=null)COM=d.committed;Object.assign(S,RAW);TARGET=MON.target||0;}
 setState(BOOT);
 const UI={me:ME,page:'today',tab:{},q:'',f:{q:'',brand:'',model:'',cc:'',year:'',cat:''},cart:null};
 let OV=null,BUSY=false;
@@ -104,7 +105,7 @@ const CST={Received:'gray','Sent to brand':'blue',Replaced:'green',Repaired:'gre
 const cReady=c=>['Replaced','Repaired','Rejected'].includes(c.st);
 const cSince=c=>c.steps[c.steps.length-1][1];
 const cLate=c=>c.st==='Sent to brand'&&daysAgo(cSince(c))>14;
-async function reloadState(){try{const r=await fetch('/api/state');if(r.status===401){location.reload();return;}const d=await r.json();if(d.clock&&d.clock.today!==TODAY){location.reload();return;}setState(d);render();}catch(e){}}
+async function reloadState(){try{const r=await fetch('/api/state');if(r.status===401){location.reload();return;}const d=await r.json();if(d.clock&&d.clock.today!==TODAY){location.reload();return;}setState(d);mbStale();render();}catch(e){}}
 setInterval(async()=>{if(BUSY||OV||document.hidden)return;try{const r=await fetch('/api/rev');if(r.status===401){location.reload();return;}const d=await r.json();if(d.today&&d.today!==TODAY){location.reload();return;}if(d.rev!==REV)reloadState();}catch(e){}},LIVE?Math.min(15,LIVE_SEC)*1000:15000);
 async function api(method,path,body){if(BUSY)return null;BUSY=true;
  try{const r=await fetch('/api'+path,{method,headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
@@ -119,7 +120,7 @@ async function run(path,body,after){const d=await api('POST',path,body);if(!d)re
 const NAV=[['today','Today','home'],['newbill','New bill','plus'],['bills','Bills & returns','receipt'],['orders','Customer orders','bag'],['warranty','Warranty','shield'],['customers','Customer sizes','ruler'],['stock','Stock','box'],['purchases','Purchase budget','budget'],['closing','Day closing','lock'],['reports','Reports','chart']];
 function badge(k){if(!S.orders)return 0;if(k==='orders')return S.orders.filter(o=>o.st==='arrived'||(o.st==='ordered'&&daysAgo(o.eta)>0)).length;if(k==='warranty')return S.claims.filter(c=>cReady(c)||cLate(c)).length;if(k==='stock')return S.items.filter(it=>it.stock===0&&it.s30>0).length;return 0;}
 function sidebar(){return `<aside class="side ${UI.nav?'open':''}"><button class="brand" data-go="today">${logo('#FFFFFF')}<small>Premium accessories · a Bike Surgeon brand</small></button>
- ${STAFF&&!LIVE?`<button class="newinv" data-go="newbill">${ic('plus')} New bill</button>`:''}
+ ${STAFF&&(!LIVE||BILL.on||OWNER)?`<button class="newinv" data-go="newbill">${ic('plus')} New bill</button>`:''}
  <nav class="navg"><h4>MENU</h4>${NAV.filter(n=>n[0]!=='newbill').map(n=>{const b=badge(n[0]);return `<button class="nav ${UI.page===n[0]?'on':''}" data-go="${n[0]}">${ic(n[2])}<span>${n[1]}</span>${b?`<span class="badge">${b}</span>`:''}</button>`;}).join('')}</nav>
  <button class="me" data-act="logout"><span class="avatar">${initials(UI.me)}</span><span><b>${esc(UI.me)}</b><span>${esc(ME_.roleLabel||'')} · Sign out</span></span></button></aside>`;}
 function alerts(){const L=[];
@@ -170,7 +171,7 @@ const vendIn=(id,cur='')=>`<input class="inp" id="${id}" list="vendl" value="${e
 const ordRow=c=>{const o=c.advNo&&order(c.advNo);return o?`<div class="between" style="background:var(--soft);border-radius:12px;padding:10px 12px"><span class="cell2"><b>${esc(o.what)}${o.qty>1?' × '+o.qty:''}</b><small>Order ${o.no} · price ${inr(o.total)}</small></span><b class="mono">${inr(o.total)}</b></div>`:'';};
 function pNewbill(){const c=UI.cart||(UI.cart=newCart());const f=UI.f;const O=bikeOpts();const list=S.items.filter(matches).sort((a,b)=>(a.fits==='all')-(b.fits==='all'));const bike=f.brand||f.model||f.cc||f.year;const models=bike?[...new Set(list.filter(it=>it.fits!=='all').flatMap(it=>it.fits.map(x=>x[1])))].length:0;
  if(!STAFF)return topbar('New bill','Only Mehek or the owner makes bills.');
- if(LIVE)return topbar('New bill','Moto Lab bills are made here in a later step')+card('Not here yet',`<p class="muted" style="margin:0">An order with an advance: once its bill is made, open the order here and type the bill number, so the advance comes off it.</p>`);const cs=cartSum(c);const cu=c.ph.length===10&&custOf(c.ph);const theirSz=it=>{const k=szKind(it);const v=k&&cu&&cu.sizes&&cu.sizes[k];return !v?'':v===it.size?pill('Their size','green'):`<small class="muted">wears ${esc(v)}</small>`;};const past=cu?S.bills.filter(b=>b.ph===c.ph):[];const openO=c.ph.length===10?S.orders.filter(o=>o.ph===c.ph&&o.st==='arrived'):[];const credits=c.ph.length===10?S.rets.filter(r=>r.ph===c.ph&&r.kind==='exchange'&&r.st==='open'):[];
+ if(LIVE)return pMlNew();const cs=cartSum(c);const cu=c.ph.length===10&&custOf(c.ph);const theirSz=it=>{const k=szKind(it);const v=k&&cu&&cu.sizes&&cu.sizes[k];return !v?'':v===it.size?pill('Their size','green'):`<small class="muted">wears ${esc(v)}</small>`;};const past=cu?S.bills.filter(b=>b.ph===c.ph):[];const openO=c.ph.length===10?S.orders.filter(o=>o.ph===c.ph&&o.st==='arrived'):[];const credits=c.ph.length===10?S.rets.filter(r=>r.ph===c.ph&&r.kind==='exchange'&&r.st==='open'):[];
  const findCard=card('Find item',`<div class="row" style="flex-wrap:wrap;gap:10px"><label class="field" style="flex:2 1 220px;min-width:0">Item name / SKU<input class="inp" id="fq" value="${esc(f.q)}" placeholder="e.g. helmet, crash guard, AX-STR"></label>${sel('cat','Category',CATS,f.cat,'All')}</div>
   <div class="row" style="flex-wrap:wrap;gap:10px">${sel('brand','Bike brand',O.B,f.brand,'Any')}${sel('model','Model',O.M,f.model,'Any')}${sel('cc','CC',O.C,f.cc,'Any')}${sel('year','Year',O.Y,f.year,'Any')}</div>
   <div class="between"><span class="muted" style="font-size:12.5px">${list.length} items${bike?` · universal items (fit all bikes) are shown too`:''}</span><span class="row">${bike||f.q||f.cat?`<button class="link" data-act="fclear">Clear</button>`:''}<button class="btn" data-act="scan">${ic('scan')} Scan barcode</button></span></div>
@@ -267,7 +268,7 @@ function overlay(){if(!OV)return '';
  let inner='';
  if(OV.t==='bill'){const b=S.bills.find(x=>x.no===OV.no);const r=retOf(b.no);const done=retIdx(b);const canRet=!LIVE&&STAFF&&(daysAgo(b.date)<RETURN_DAYS||OWNER)&&done.size<b.lines.length;
   inner=`<div class="between"><h2>Bill ${b.no}</h2>${modePill(b)}</div><div class="list"><div class="between"><span>Customer</span><b>${esc(b.cust)} · ${fmtPh(b.ph)}</b></div>${b.lines.map((l,i)=>{const it={name:l[3],wty:(b.wty||{})[i]||0};const u=it.wty?addMon(b.date,it.wty):'';return `<div class="between"><span class="cell2"><span>${esc(nameOf(it))}${l[1]>1?' × '+l[1]:''}</span>${u?`<small class="muted">Warranty ${it.wty} months, till ${dlong(u)}${daysAgo(u)>0?' (ended)':''}</small>`:''}</span><b class="mono">${inr(l[1]*l[2])}</b></div>`;}).join('')}${b.fit?`<div class="between"><span>Fitting</span><b class="mono">${inr(b.fit)}</b></div>`:''}${b.disc?`<div class="between"><span>Discount</span><b class="mono">− ${inr(b.disc)}</b></div>`:''}<div class="between"><b>Bill total</b><b class="mono" style="font-size:18px">${inr(amtOf(b))}</b></div>${b.adv?`<div class="between"><span>Advance ${b.advNo}</span><b class="mono">− ${inr(b.adv)}</b></div>`:''}${b.credit?`<div class="between"><span>Exchange credit ${b.exchNo}</span><b class="mono">− ${inr(b.credit)}</b></div>`:''}<div class="between"><span>Received ${dshort(b.date)} ${b.at}${b.mode==='Split'?` · cash ${inr(b.cash)} + UPI ${inr(recv(b)-b.cash)}`:''}</span><b class="mono">${inr(recv(b))}</b></div>${r.map(x=>`<div class="between"><span>${x.no} ${x.kind==='exchange'?'size exchange':'money back '+x.mode}: ${esc(x.why)}</span>${pill(inr(x.amt),'orange')}</div>`).join('')}</div>
-  <div class="row" style="justify-content:flex-end;flex-wrap:wrap">${warranties().some(w=>w.bill===b.no&&w.left>=0&&!w.claim)?`<button class="btn" data-act="newclaim" data-key="${b.no}">${ic('shield')} Warranty claim</button>`:''}${canRet?`<button class="btn" data-act="ret" data-no="${b.no}">${ic('ret')} Return or exchange</button>`:''}<button class="btn pri" data-act="wa" data-ph="${b.ph}" data-text="${esc(`The Moto Lab bill ${b.no}: ${b.lines.map(lineName).join(', ')}. Total ${inr(amtOf(b))}. Thank you!`)}">${ic('msg')} Send again on WhatsApp</button></div>${LIVE?`<small class="muted">${b.by?'Made by '+esc(b.by)+'. ':''}Returns and exchanges are not made in the ERP yet.</small>`:!canRet&&STAFF&&done.size<b.lines.length?`<small class="muted">Returns only within ${RETURN_DAYS} days of the bill.</small>`:''}`;}
+  <div class="row" style="justify-content:flex-end;flex-wrap:wrap">${warranties().some(w=>w.bill===b.no&&w.left>=0&&!w.claim)?`<button class="btn" data-act="newclaim" data-key="${b.no}">${ic('shield')} Warranty claim</button>`:''}${LIVE&&STAFF&&BILL.on&&b.id?`<button class="btn" data-go="mlbill-${b.id}">${ic('receipt')} Open bill</button>`:''}${canRet?`<button class="btn" data-act="ret" data-no="${b.no}">${ic('ret')} Return or exchange</button>`:''}<button class="btn pri" data-act="wa" data-ph="${b.ph}" data-text="${esc(`The Moto Lab bill ${b.no}: ${b.lines.map(lineName).join(', ')}. Total ${inr(amtOf(b))}. Thank you!`)}">${ic('msg')} Send again on WhatsApp</button></div>${LIVE?`<small class="muted">${b.by?'Made by '+esc(b.by)+'. ':''}Returns and exchanges are not made in the ERP yet.</small>`:!canRet&&STAFF&&done.size<b.lines.length?`<small class="muted">Returns only within ${RETURN_DAYS} days of the bill.</small>`:''}`;}
  if(OV.t==='ret'){const b=S.bills.find(x=>x.no===OV.no);const k=OV.kind||'exchange';const m=OV.mode||'Cash';const pick=OV.pick||(OV.pick={});const done=retIdx(b);const share=subOf(b)?1-(b.disc||0)/subOf(b):1;const amt=Math.round(sum(b.lines.filter((l,i)=>pick[i]),l=>l[1]*l[2])*share);
   inner=`<h2>Return or exchange · ${b.no}</h2><p class="muted" style="margin:0">${esc(b.cust)} · bill ${dshort(b.date)}. The items go back to stock.</p><div>${b.lines.map((l,i)=>done.has(i)?`<div class="check"><span class="c"></span><span class="muted">${esc(lineName(l))} · already returned</span></div>`:`<button class="check ${pick[i]?'ok':''}" data-act="rpick" data-i="${i}"><span class="c">${pick[i]?'<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>':''}</span><span>${esc(lineName(l))}${l[1]>1?' × '+l[1]:''} · ${inr(l[1]*l[2])}</span></button>`).join('')}</div>
   <div class="field">How<div class="seg"><button class="${k==='exchange'?'on':''}" data-act="rkind" data-k="exchange">Size / item exchange</button><button class="${k==='refund'?'on':''}" data-act="rkind" data-k="refund">Money back</button></div></div>${k==='refund'?`<div class="field">Give back by<div class="seg">${['Cash','UPI'].map(x=>`<button class="${m===x?'on':''}" data-act="rmode" data-m="${x}">${x}</button>`).join('')}</div></div>`:'<small class="muted">The amount becomes credit for this customer. Make the new bill and tick "Use exchange credit".</small>'}
@@ -314,17 +315,103 @@ function overlay(){if(!OV)return '';
  if(OV.t==='setbudget'){inner=`<h2>Purchase budget for ${CLK.monthName}</h2><label class="field">Accessories budget (₹)<input class="inp mono" id="bamt" inputmode="numeric" value="${S.budget.amt||''}"></label><small class="muted">Mehek plans her buying within it. Above it waits for your OK. The accountant sees what is left.</small><div class="row" style="justify-content:flex-end"><button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="budgetsave">Save</button></div>`;}
  if(OV.t==='settarget'){inner=`<h2>Sale target for ${CLK.monthName}</h2><label class="field">Target (₹)<input class="inp mono" id="tamt" inputmode="numeric" value="${TARGET||''}"></label><div class="row" style="justify-content:flex-end"><button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="targetsave">Save</button></div>`;}
  if(OV.t==='pno'){const p=S.plans.find(x=>x.id===OV.id);inner=`<h2>Not approve: ${esc(p.what)}</h2><p class="muted" style="margin:0">${esc(p.vendor)} · ${inr(p.amt)}</p><label class="field">Why<input class="inp" id="pwhy" placeholder="e.g. Buy next month"></label><div class="row" style="justify-content:flex-end"><button class="btn" data-act="close">Back</button><button class="btn pri" data-act="pnosave">Send</button></div>`;}
+ if(OV.t==='mbpick'){inner=`<h2>${OV.list.length} items found</h2><p class="muted" style="margin:0">Scanned: <b class="mono">${esc(OV.code)}</b></p>${table(['Item','Stock','Price',''],OV.list.map(p=>`<tr><td><div class="cell2"><b>${esc(p.name)}</b><small class="mono">${esc([p.serial,p.brand,p.model].filter(Boolean).join(' · '))||'—'}</small></div></td><td class="mono">${p.stock>0?p.stock:0}</td>${R(inr2(p.price))}<td>${p.stock>0?`<button class="btn pri" data-act="mb-add" data-id="${p.id}" ${UI.mbBusy?'disabled':''}>Add</button>`:'<small class="muted">Out of stock</small>'}</td></tr>`),420)}<div class="row" style="justify-content:flex-end"><button class="btn" data-act="close">Close</button></div>`;}
  return `<div class="scrim" data-act="close"><div class="modal ${OV.wide?'wide':''}" data-stop="1">${inner}</div></div>`;}
 
+
+// ---------- Moto Lab bills made in this panel (update 17, Sam 29 Nov): behind the owner's switch on New bill, saved in the
+// Moto Lab billing database with its own ML number series (server/mlwrite.js). Reads come later (mget), each change is one POST.
+const MB={};
+function mget(u){let c=MB[u];if(!c||(c.stale&&!c.busy)){const old=c;c=MB[u]={data:old?old.data:null,err:'',busy:true,stale:false};
+ fetch('/api'+u,{cache:'no-store'}).then(async r=>{if(r.status===401){location.reload();return;}const d=await r.json().catch(()=>({}));if(r.ok){c.data=d;c.err='';}else c.err=d.error||'Could not read it. Try again.';})
+  .catch(()=>{c.err='No connection. Try again.';}).finally(()=>{c.busy=false;render();});}return c;}
+function mbStale(){for(const k in MB)MB[k].stale=true;}
+const inr2=n=>(n<0?'−':'')+'₹'+Math.abs(Number(n||0)).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+const mbWait=(c,what)=>c.err?`<div class="empty" style="color:var(--redT)">${esc(c.err)} <button class="link" data-act="mb-retry">Try again</button></div>`:`<div class="empty">Reading ${what}…</div>`;
+async function mbPost(path,body){if(UI.mbBusy)return null;UI.mbBusy=true;render();
+ try{const r=await fetch('/api/mlbill'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+  if(r.status===401){location.reload();return null;}const d=await r.json().catch(()=>({}));
+  if(!r.ok){toast(d.error||'Could not save. Try again.');return null;}return d;}
+ catch(e){toast('No connection. Nothing was saved, try again.');return null;}
+ finally{UI.mbBusy=false;mbStale();render();}}
+const MLT=[['U','Regular User'],['M','Mechanic'],['W','Wholeseller']];
+function pMlNew(){const head=topbar('New bill','Pick the customer type and create the bill. Items, labour, the customer and the payment are added inside it.');
+ const st=mget('/mlbill/state');if(!st.data)return head+card('New bill',mbWait(st,'the bill switch'));const s=st.data,busy=UI.mbBusy?'disabled':'';
+ const set=OWNER?mbSettings():'';
+ if(!s.on)return head+card('Bills are switched off',`<p class="muted" style="margin:0">${s.ready?'Making Moto Lab bills here is switched off.':'Moto Lab bills are not set up on this server yet.'}${OWNER?' The switch is below in Bill settings.':' The owner switches them on here.'}</p>`)+set;
+ const me=s.me;
+ const create=me?`<section class="card" style="display:flex;flex-direction:column;gap:14px"><h2 style="font-size:17px;margin:0">Create bill</h2>
+  <label class="field">Customer type<select class="sel" id="mbType"><option value="">Select type</option>${MLT.map(([k,l])=>`<option value="${k}" ${UI.mbType===k?'selected':''}>${l}</option>`).join('')}</select></label>
+  <label class="field">Date<input class="inp" value="${TODAY}" disabled></label>
+  <button class="btn pri" data-act="mb-new" ${busy}>${ic('plus')} Create bill</button>
+  <small class="muted">Saved at once with the next Moto Lab number (ML…). You make it as ${esc(me.n)}.</small></section>`
+  :card('Create bill',`<p class="muted" style="margin:0">${s.error?esc(s.error):`Your login is not linked to a Moto Lab staff name yet.${OWNER?' Link it below in Bill settings.':' The owner links it on this page.'}`}</p>`);
+ const p=mget('/mlbill/pending'),L=p.data?p.data.list:[];
+ const rows=L.map(v=>`<tr class="click" data-go="mlbill-${v.id}"><td><b class="mono">${esc(v.no)}</b><small class="muted" style="display:block">${esc(v.date)} ${esc(v.time)}</small></td><td><div class="cell2"><b>${v.cust?esc(v.cust):'<span class="muted">Not set</span>'}</b><small class="mono">${v.ph?fmtPh(v.ph):'—'} · ${esc(v.type)}</small></div></td><td>${v.n} item${v.n===1?'':'s'}</td>${R(inr2(v.net))}<td><small class="muted">${esc(v.by)}</small></td></tr>`);
+ const pend=card('Pending bills',p.data?table(['Bill','Customer','Items','Amount','Made by'],rows,560,'No pending bills.'):mbWait(p,'the pending bills'),'','The latest 15 not paid yet · open one to go on');
+ return head+`<div class="grid g2e">${create}${pend}</div>`+(set?`<div style="margin-top:16px">${set}</div>`:'');}
+function mbMapNow(s){const m={};for(const a of s.accounts){const k=String(a.id),v=UI.mbMap&&k in UI.mbMap?UI.mbMap[k]:Object.prototype.hasOwnProperty.call(s.map,k)?String(s.map[k]):'';if(v!=='')m[k]=v;}return m;}
+function mbSettings(){const c=mget('/mlbill/settings');if(!c.data)return card('Bill settings',mbWait(c,'the settings'));const s=c.data,busy=UI.mbBusy?'disabled':'';
+ const act=s.staff.filter(x=>x.s==='active'),cur=mbMapNow(s);
+ const rows=s.accounts.map(a=>{const k=String(a.id),v=k in cur?String(cur[k]):'',auto=act.find(x=>x.id===s.auto[a.id]);
+  return `<tr><td><div class="cell2"><b>${esc(a.name)}</b><small>${a.role==='owner'?'Owner':'Manager'}</small></div></td><td><select class="sel" data-mbmap="${k}" style="min-width:230px"><option value="" ${v===''?'selected':''}>Same name${auto?': '+esc(auto.n):' (none found)'}</option><option value="0" ${v==='0'?'selected':''}>Makes no bills</option>${act.map(x=>`<option value="${x.id}" ${v===String(x.id)?'selected':''}>${esc(x.n)} (${esc(x.r)})</option>`).join('')}</select></td></tr>`;});
+ return card('Bill settings',`<div class="between"><div class="cell2" style="flex:1;min-width:240px"><b>Make Moto Lab bills here: ${s.ready&&s.on?'<span style="color:var(--greenT)">ON</span>':'OFF'}</b><small>${s.ready&&s.on?'New bill makes real Moto Lab bills: the same ML number series, rows, stock and payments as always.':'Nothing is made here. New bill says the switch is off.'}</small></div>
+  ${s.ready?`<button class="btn ${s.on?'':'pri'}" data-act="mb-switch" data-on="${s.on?0:1}" ${busy}>${s.on?'Switch OFF':'Switch ON'}</button>`:''}</div>
+  ${s.ready?'':`<small style="color:var(--orangeT);font-weight:700">Before ON, run once on the server: <span class="mono">bash /root/bs-erp-update.sh billing</span>. It makes the Moto Lab bill login and takes a backup of the database.</small>`}
+  ${s.error?`<small style="color:var(--redT)">${esc(s.error)}</small>`:''}
+  ${s.ready&&!s.error?`<h3 style="font-size:14px;margin:16px 0 8px">Who makes the bills</h3>${table(['Login','Staff name on the bills'],rows,420,'No manager or owner logins.')}<div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn pri" data-act="mb-map" ${busy}>Save links</button></div>`:''}`,'','Owner only');}
+function pMlBill(){const id=UI.mbId,c=mget('/mlbill/'+id),v=c.data;
+ const head=topbar(v?`Bill ${esc(v.no)}`:'Bill',v?`${esc(v.typeLabel)} · ${esc(v.date)} ${esc(v.time)}${v.by?' · made by '+esc(v.by):''}`:'Reading the bill…',`<button class="btn" data-go="newbill">${ic('plus')} New bill</button>`);
+ if(!v)return head+card('Bill',mbWait(c,'the bill'));
+ const m=v.m,busy=UI.mbBusy?'disabled':'',can=v.can.edit;
+ if(!UI.mb||UI.mb.id!==id)UI.mb={id,q:'',qs:'',lab:[],labDirty:false,custDirty:false,cash:'',split:false};
+ const U=UI.mb;
+ if(!U.custDirty){U.ph=v.cust.phone;U.name=v.cust.name;U.disc=v.cust.disc;U.gst=v.cust.gst;}
+ if(!U.labDirty)U.lab=v.labour.length?v.labour.map(l=>({name:l.name,amt:String(l.amt)})):[{name:'',amt:''}];
+ // add items: the search (name, part no., brand, model, barcode); Enter or a barcode scanner = the bar scan
+ const sr=can&&U.qs.length>=2?mget('/mlbill/search?q='+encodeURIComponent(U.qs)):null;
+ const srows=sr&&sr.data?sr.data.list.map(p=>`<tr><td><div class="cell2"><b>${esc(p.name)}</b><small class="mono">${esc([p.serial,p.brand,p.model].filter(Boolean).join(' · '))||'—'}</small></div></td><td class="mono" style="text-align:center"><b style="color:var(${p.stock>0?'--greenT':'--redT'})">${p.stock>0?p.stock:0}</b></td>${R(inr2(p.mrp))}${R(inr2(p.price))}<td>${p.stock>0?`<button class="btn pri" data-act="mb-add" data-id="${p.id}" ${busy}>${ic('plus')} Add</button>`:'<button class="btn" disabled>Out of stock</button>'}</td></tr>`):[];
+ const find=can?card('Add items',`<input class="inp" id="mbq" value="${esc(U.q)}" placeholder="Search item, part no., brand or model, or scan a barcode" autocomplete="off" style="width:100%;margin-bottom:10px">
+  ${U.qs.length>=2?(sr.data?table(['Item','Stock','MRP','Price',''],srows,560,`No products found for “${esc(U.qs)}”.`):mbWait(sr,'the items')):'<small class="muted">Type 2 letters to search. A barcode scanner adds the item at once (Enter in the box does the same).</small>'}`):'';
+ const irows=v.items.map((it,i)=>`<tr><td class="mono">${i+1}</td><td><div class="cell2"><b>${esc(it.name)}</b>${it.desc?`<small>${esc(it.desc)}</small>`:''}</div></td><td class="mono" style="text-align:center"><b>${it.qty}</b></td>${R(inr2(it.mrp))}${R(inr2(it.unit))}${R(it.pct+'%')}${R('<b>'+inr2(it.amount)+'</b>')}<td>${can?`<button class="btn" data-act="mb-rm" data-id="${it.id}" ${busy}>Remove</button>`:'<small class="muted">Paid</small>'}</td></tr>`);
+ const items=card(`Items (${v.items.length})`,table(['#','Item','Qty','MRP','Price','Margin','Amount',''],irows,680,can?'No items in this bill yet. Search above to add.':'No items.'),'',v.paid?'Prices saved at the payment':'Today’s prices: they are saved on the bill at the payment');
+ const lt=U.lab.reduce((t,l)=>t+(parseFloat(l.amt)||0),0);
+ const lab=card('Labour',can?`${U.lab.map((l,i)=>`<div class="row" style="gap:8px;margin-bottom:8px;flex-wrap:wrap"><input class="inp" id="mbL${i}n" data-mblab="${i}" data-k="name" value="${esc(l.name)}" placeholder="Labour name (e.g. Front Guard Repair)" style="flex:2 1 200px"><input class="inp mono" id="mbL${i}a" data-mblab="${i}" data-k="amt" value="${esc(l.amt)}" inputmode="decimal" placeholder="Amount ₹" style="flex:1 1 110px;max-width:170px"><button class="btn" data-act="mb-labrm" data-i="${i}" aria-label="Remove this labour">✕</button></div>`).join('')}
+  <div class="between" style="margin-top:4px"><button class="btn" data-act="mb-labadd">${ic('plus')} Add another labour</button><b class="mono">Labour total: ${inr2(lt)}</b></div>
+  <div class="row" style="justify-content:flex-end;margin-top:10px">${U.labDirty?'<small class="muted">Not saved yet</small>':''}<button class="btn pri" data-act="mb-labsave" ${busy}>Save labour</button></div>`
+  :(v.labour.length?table(['Labour','Amount'],v.labour.map(l=>`<tr><td>${esc(l.name)}</td>${R(inr2(l.amt))}</tr>`),360):'<div class="empty">No labour on this bill.</div>'),'','Shown on the printed bill');
+ const L2=(a,b,big)=>`<div class="between"><span>${a}</span><b class="mono" ${big?'style="font-size:18px"':''}>${b}</b></div>`;
+ const PM={cash:'Cash',upi:'UPI',card:'Card',split:'Split'};
+ const saved=/^\d{10}$/.test(v.cust.phone)&&v.cust.name.trim()!=='',has=v.items.length>0||m.labour>0;
+ const pay=v.can.pay?(!saved?'<small class="muted">Save the customer (10-digit phone and name) to take the payment.</small>':!has?'<small class="muted">Add an item or labour to take the payment.</small>'
+  :`<div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:8px"><button class="btn pri" data-act="mb-pay" data-type="cash" ${busy}>Cash</button><button class="btn pri" data-act="mb-pay" data-type="upi" ${busy}>UPI</button><button class="btn" data-act="mb-pay" data-type="card" ${busy}>Card</button><button class="btn" data-act="mb-split" ${busy}>Split (cash + UPI)</button></div>
+  ${U.split?`<div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end"><label class="field" style="flex:1 1 110px">Cash ₹<input class="inp mono" id="mbCash" value="${esc(U.cash)}" inputmode="decimal" placeholder="0.00"></label><div class="cell2" style="flex:1 1 110px"><small>UPI (the rest)</small><b class="mono">${inr2(Math.max(0,m.net-(parseFloat(U.cash)||0)))}</b></div><button class="btn pri" data-act="mb-pay" data-type="split" ${busy}>Confirm split</button></div>`:''}`)
+  :v.paid?'':'<small class="muted">The payment is taken by reception, the manager or the owner.</small>';
+ const paid=v.pay?`<div class="cell2" style="background:var(--soft);border-radius:12px;padding:10px 12px"><b>Paid · ${PM[v.pay.method]||esc(v.pay.method)}</b><small>${v.pay.method==='split'?`Cash ${inr2(v.pay.cash)} + UPI ${inr2(v.pay.upi)} · `:''}${esc(v.pay.at)}${v.pay.by?' · '+esc(v.pay.by):''}</small></div>`:'';
+ const bill=card('Bill',`<div class="grid" style="gap:10px">${L2('Items total',inr2(m.parts))}${m.sd>0?L2(`Special discount (${m.sdPct}%)`,'− '+inr2(m.sd)):''}${m.wallet>0?L2('Old credits used','− '+inr2(m.wallet)):''}${m.labour>0?L2('Labour','+ '+inr2(m.labour)):''}${L2('<b>Net payable</b>',inr2(m.net),1)}${paid}${pay}
+  <div class="row" style="flex-wrap:wrap;gap:8px"><a class="btn" href="/api/mlbill/print?id=${v.id}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">${ic('receipt')} Print bill</a></div></div>`,v.paid?pill('PAID','green'):pill(v.st,'orange'));
+ const cust=v.can.pay||v.can.gst?card('Customer',`<div class="grid" style="gap:10px">
+  ${v.paid?`<div class="cell2"><b>${esc(v.cust.name||'Walk-in Customer')}</b><small class="mono">${v.cust.phone?fmtPh(v.cust.phone):'—'}</small></div>`
+   :`<label class="field">Customer phone<input class="inp mono" id="mbPh" value="${esc(U.ph)}" maxlength="10" inputmode="numeric" placeholder="10 digit phone number" autocomplete="off"></label>
+  <label class="field">Customer name<input class="inp" id="mbName" value="${esc(U.name)}" placeholder="${U.found===''?'New customer: enter the name':'Customer name'}" autocomplete="off"></label>${U.found===true?'<small style="color:var(--greenT)">✓ Existing customer found</small>':U.found===''?'<small class="muted">New customer: enter the name</small>':''}
+  <label class="field">Special discount (%)<input class="inp mono" id="mbDisc" value="${esc(U.disc)}" inputmode="decimal" placeholder="e.g. 5 for 5%"></label>`}
+  <label class="field">Customer GST number (optional)<input class="inp mono" id="mbGst" value="${esc(U.gst)}" maxlength="15" placeholder="e.g. 29ABCDE1234F1Z5" autocomplete="off"></label>
+  <div class="row" style="justify-content:flex-end;gap:10px">${U.custDirty?'<small class="muted">Not saved yet</small>':''}<button class="btn ${v.paid?'':'pri'}" data-act="mb-cust" ${busy}>${v.paid?'Update GST number only':'Save customer'}</button></div></div>`)
+  :card('Customer',`<div class="cell2"><b>${esc(v.cust.name||'Not set')}</b><small class="mono">${v.cust.phone?fmtPh(v.cust.phone):'—'}${v.cust.gst?' · GSTIN '+esc(v.cust.gst):''}</small></div>`);
+ const note=v.me?'':card('Read only',`<p class="muted" style="margin:0">Your login is not linked to a Moto Lab staff name, so this bill is shown read only. The owner links it on New bill.</p>`);
+ return head+note+`<div class="grid g2"><div class="grid">${find}${items}${lab}</div><div class="grid">${bill}${cust}</div></div>`;}
+async function mbScan(code){const c=MB['/mlbill/'+UI.mbId];if(!c||!c.data||!c.data.can.edit)return;const d=await mbPost(`/${UI.mbId}/scan`,{code});if(!d)return;
+ if(d.pick){OV={t:'mbpick',list:d.pick,code,wide:true};render();return;}toast(d.msg||'Added');if(!d.none&&UI.mb){UI.mb.q='';UI.mb.qs='';render();}}
+async function mbName(ph){try{const r=await fetch('/api/mlbill/name?phone='+ph,{cache:'no-store'});const d=await r.json();const U=UI.mb;if(!U||U.ph!==ph)return;if(d&&d.name){U.name=d.name;U.found=true;}else U.found='';render();}catch(e){}}
 
 // ---------- render + events
 const root=document.getElementById('root');let toastT;
 function toast(m){let t=document.querySelector('.toast');if(!t){t=document.createElement('div');t.className='toast';document.body.appendChild(t);}t.textContent=m;clearTimeout(toastT);toastT=setTimeout(()=>t.remove(),3200);}
-function render(){const P={today:pToday,newbill:pNewbill,bills:pBills,orders:pOrders,warranty:pWarranty,customers:pCustomers,stock:pStock,purchases:pPurchases,closing:pClosing,reports:pReports}[UI.page]||pToday;
+function render(){const P={today:pToday,newbill:pNewbill,mlbill:pMlBill,bills:pBills,orders:pOrders,warranty:pWarranty,customers:pCustomers,stock:pStock,purchases:pPurchases,closing:pClosing,reports:pReports}[UI.page]||pToday;
  const fid=document.activeElement&&document.activeElement.id;
  root.innerHTML=`<div class="mobilebar">${logo('#FFFFFF','logo')}<div class="row"><button data-act="search" aria-label="Search">${ic('search')}</button><button data-act="menu" aria-label="Menu">${ic('menu')}</button></div></div><div class="app">${sidebar()}<main class="main">${DEMO?`<div class="demo between"><span>Sample day: the clock is frozen at ${CLK.long}, ${CLK.now}.</span>${OWNER||ME_.role==='manager'?'<button class="link" data-act="reset">Reset sample data</button>':''}</div>`:''}${P()}</main></div>${overlay()}`;
  if(fid){const el=document.getElementById(fid);if(el){el.focus();const v=el.value||'';try{el.setSelectionRange(v.length,v.length);}catch(e){}}}}
-function go(p){UI.page=NAV.some(n=>n[0]===p)?p:'today';UI.nav=false;UI.nf=false;OV=null;if(location.hash.slice(1)!==UI.page)history.replaceState(null,'','#'+UI.page);render();window.scrollTo(0,0);}
+function go(p){const mb=/^mlbill-(\d+)$/.exec(p||'');UI.page=mb?'mlbill':NAV.some(n=>n[0]===p)?p:'today';if(mb)UI.mbId=+mb[1];UI.nav=false;UI.nf=false;OV=null;const h=mb?p:UI.page;if(location.hash.slice(1)!==h)history.replaceState(null,'','#'+h);render();window.scrollTo(0,0);}
 const val=id=>(document.getElementById(id)||{}).value||'';
 function addLine(id){const it=item(id);const c=UI.cart||(UI.cart=newCart());const l=c.lines.find(x=>x[0]===it.id);const inCart=l?l[1]:0;if(inCart>=it.stock){toast(`Only ${Math.max(0,it.stock)} in stock.`);return false;}if(l)l[1]++;else c.lines.push([it.id,1,it.sp]);if(it.fit&&!+c.fit)c.fit=it.fit;return true;}
 function saveBill(){const c=UI.cart;const cs=cartSum(c);
@@ -437,6 +524,49 @@ let scanBuf='',scanAt=0;
 document.addEventListener('keydown',e=>{if(LIVE||UI.page!=='newbill'||OV)return;const tag=(e.target.tagName||'').toLowerCase();if(tag==='input'||tag==='textarea'||tag==='select')return;
  const n=Date.now();if(n-scanAt>80)scanBuf='';scanAt=n;if(e.key==='Enter'&&scanBuf.length>=6){const it=S.items.find(x=>x.bar===scanBuf||x.sku===scanBuf.toUpperCase());scanBuf='';if(it){if(addLine(it.id)){render();toast(`Scanned ${nameOf(it)}`);}}else toast('No item with this barcode.');return;}
  if(e.key.length===1)scanBuf+=e.key;});
+// Moto Lab bills made in this panel (update 17): clicks, typing, the barcode scanner
+document.addEventListener('click',async e=>{const el=e.target.closest('[data-act^="mb-"]');if(!el)return;const a=el.dataset.act,U=UI.mb,id=UI.mbId,v=MB['/mlbill/'+id]&&MB['/mlbill/'+id].data;
+ if(a==='mb-retry'){mbStale();render();return;}
+ if(a==='mb-new'){const t=val('mbType');if(!t){toast('Please select customer type!');return;}const d=await mbPost('/new',{type:t});if(d){UI.mbType='';toast(`${d.no} created`);go('mlbill-'+d.id);}return;}
+ if(a==='mb-switch'){const on=el.dataset.on==='1';if(!confirm(on?'Switch ON making Moto Lab bills here?\n\nNew bill then makes real Moto Lab bills with the next ML number.':'Switch OFF making Moto Lab bills here?\n\nNothing is made here then.'))return;
+  const d=await mbPost('/settings',{on});if(d){BILL={ready:!!d.ready,on:!!(d.ready&&d.on)};toast(BILL.on?'Moto Lab bills are ON.':'Moto Lab bills are OFF.');render();}return;}
+ if(a==='mb-map'){const s=MB['/mlbill/settings']&&MB['/mlbill/settings'].data;if(!s)return;const d=await mbPost('/settings',{map:mbMapNow(s)});if(d){UI.mbMap=null;toast('Links saved.');}return;}
+ if(!v)return;
+ if(a==='mb-add'){const d=await mbPost(`/${id}/item`,{product:+el.dataset.id});if(d){OV=null;toast(`${d.added} added`);if(U){U.q='';U.qs='';}render();}return;}
+ if(a==='mb-rm'){if(!confirm('Remove this item from the bill?\n\nIts stock comes back.'))return;const d=await mbPost(`/${id}/remove`,{item:+el.dataset.id});if(d)toast('Item removed.');return;}
+ if(!U)return;
+ if(a==='mb-labadd'){U.lab.push({name:'',amt:''});U.labDirty=true;render();document.getElementById(`mbL${U.lab.length-1}n`)?.focus();return;}
+ if(a==='mb-labrm'){const i=+el.dataset.i;if(U.lab.length<=1)U.lab=[{name:'',amt:''}];else U.lab.splice(i,1);U.labDirty=true;render();return;}
+ if(a==='mb-labsave'){const bad=U.lab.findIndex(l=>l.amt.trim()!==''&&!/^\d{1,7}(\.\d{1,2})?$/.test(l.amt.trim()));if(bad>=0){toast(`Labour row ${bad+1}: the amount must be rupees, like 150 or 99.50.`);return;}
+  const d=await mbPost(`/${id}/labour`,{rows:U.lab.map(l=>({name:l.name,amt:l.amt.trim()}))});if(d){U.labDirty=false;toast(d.msg||'Labour saved.');render();}return;}
+ if(a==='mb-cust'){const g=(U.gst||'').trim().toUpperCase();if(g&&g.length!==15){toast('GST number must be exactly 15 characters.');return;}
+  if(!v.paid){if(!/^\d{10}$/.test(U.ph||'')){toast('Phone must be exactly 10 digits!');return;}if(!(U.name||'').trim()){toast('Please enter customer name!');return;}}
+  const d=await mbPost(`/${id}/customer`,v.paid?{gst:g}:{phone:U.ph,name:U.name,disc:(U.disc||'').trim(),gst:g});if(d){U.custDirty=false;U.found=undefined;toast(d.msg||'Saved.');render();}return;}
+ if(a==='mb-split'){U.split=!U.split;render();if(U.split)document.getElementById('mbCash')?.focus();return;}
+ if(a==='mb-pay'){const t=el.dataset.type;if(U.custDirty){toast('Save the customer first.');return;}if(U.labDirty){toast('Save the labour first.');return;}
+  const cash=parseFloat(U.cash)||0;if(t==='split'&&!(cash>0)){toast('Please enter the cash amount.');return;}
+  const how={cash:'cash',upi:'UPI',card:'card',split:`split: cash ${inr2(cash)} + UPI ${inr2(Math.max(0,v.m.net-cash))}`}[t];
+  if(!confirm(`Take the payment of ${inr2(v.m.net)} by ${how}?\n\nToday's prices are saved on the bill, and it cannot be changed after this.`))return;
+  const d=await mbPost(`/${id}/pay`,{type:t,cash:t==='split'?U.cash.trim():''});if(d){U.split=false;U.cash='';toast(d.msg||'Paid.');render();}return;}
+});
+let mbT=0,mbBuf='',mbAt=0;
+document.addEventListener('input',e=>{const t=e.target,U=UI.mb;
+ if(t.id==='mbType'){UI.mbType=t.value;return;}
+ if(!U||UI.page!=='mlbill')return;
+ if(t.id==='mbq'){U.q=t.value;clearTimeout(mbT);mbT=setTimeout(()=>{U.qs=U.q.trim();render();},300);return;}
+ if(t.dataset.mblab!=null){const r=U.lab[+t.dataset.mblab];if(r){r[t.dataset.k]=t.value;U.labDirty=true;render();}return;}
+ if(t.id==='mbPh'){U.ph=t.value.replace(/\D/g,'').slice(0,10);U.custDirty=true;U.found=undefined;if(U.ph.length===10)mbName(U.ph);render();return;}
+ if(t.id==='mbName'){U.name=t.value;U.custDirty=true;render();return;}
+ if(t.id==='mbDisc'){U.disc=t.value.replace(/[^\d.]/g,'');U.custDirty=true;render();return;}
+ if(t.id==='mbGst'){U.gst=t.value.toUpperCase().replace(/[^0-9A-Z]/g,'').slice(0,15);U.custDirty=true;render();return;}
+ if(t.id==='mbCash'){U.cash=t.value.replace(/[^\d.]/g,'');render();return;}});
+document.addEventListener('change',e=>{const t=e.target;
+ if(t.id==='mbType'){UI.mbType=t.value;return;}
+ if(t.dataset.mbmap!=null){UI.mbMap={...(UI.mbMap||{}),[t.dataset.mbmap]:t.value};return;}});
+document.addEventListener('keydown',e=>{if(UI.page!=='mlbill'||OV)return;const t=e.target;
+ if(t.id==='mbq'&&e.key==='Enter'){e.preventDefault();const code=t.value.trim();if(code)mbScan(code);return;}
+ const tag=(t.tagName||'').toLowerCase();if(tag==='input'||tag==='textarea'||tag==='select')return;
+ const n=Date.now();if(n-mbAt>80)mbBuf='';mbAt=n;if(e.key==='Enter'&&mbBuf.length>=4){const code=mbBuf;mbBuf='';mbScan(code);return;}if(e.key.length===1)mbBuf+=e.key;});
 window.addEventListener('hashchange',()=>go(location.hash.slice(1)));
 go(location.hash.slice(1)||'today');
 };

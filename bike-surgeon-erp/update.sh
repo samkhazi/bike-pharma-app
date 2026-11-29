@@ -13,6 +13,9 @@
 #               bash /root/bs-erp-update.sh billing    (Bills in the ERP: a backup of the billing database, the bill login and the
 #                                                       WhatsApp bill, and the Moto Lab bill login with its own backup, once; the
 #                                                       switches stay OFF until the owner turns them on)
+# 29 Nov update 18 (Sam: Saniya and the counter staff get the parts requests): their name-wise login gets the Admin panel as
+# a bill desk login (reception that has only New invoice, the bills, Finalize job card and Parts requests, with the popup of a
+# new request; every other page and list is closed to it). Made by  bash /root/bs-erp-update.sh names  (passwords + PINs kept).
 # 29 Nov update 17 (Sam: bill steps 2, 3 and 4 together): the service bill by vehicle number (also "Make bill" from the
 # Cashier's Ready vehicles), the parts requests with their notification to the staff assigned for the day or week, the tray
 # push, and the Moto Lab bills made in the Moto Lab panel itself (New bill: its own ML number series, items by search or

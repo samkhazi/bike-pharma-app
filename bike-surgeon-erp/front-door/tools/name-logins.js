@@ -27,10 +27,12 @@ const gate = require('../server/index');
 // ---------------- who works where (from each panel's own staff list in the zip) ----------------------------------------
 // from: ['admin' | 'staff', id in the attendance app, a word that must be in that name]; sample: the demo phone of the zip.
 // panels: [panel, role in that panel, extra columns], in the order of the menu (the first one opens after sign in).
+// desk: a bill desk login of the Admin panel (Sam 29 Nov: Saniya and the counter staff get the parts requests): a reception
+// login that has only the bills and the parts requests there (its number goes on the Admin panel's setting bill_desk).
 const C1 = 'C1', C2 = 'C2', C3 = 'C3', C4 = 'C4';
 const counterStaff = (key, name, id, word, sample, ctr, alias = []) => ({ key, name, from: ['staff', id, word], sample, alias,
   panels: [['counter', 'staff', { counter: ctr }], ['inventory', 'counter', { ctr }], ['maintainer', 'counter', { ctr }],
-    ['supervisor', 'staff', { counter: ctr }], ['accounts', 'cashier', { business: 'bs' }]] });
+    ['supervisor', 'staff', { counter: ctr }], ['accounts', 'cashier', { business: 'bs' }], ['admin', 'reception', { business: 'bs', desk: true }]] });
 const OWNER_PANELS = [['admin', 'owner', { business: 'both' }], ['cashier', 'owner'], ['inventory', 'owner'], ['floor', 'owner'],
   ['maintainer', 'as:sultan'], ['desk', 'as:ganesh'], ['accounts', 'owner', { business: 'both' }], ['counter', 'owner'],
   ['spares', 'owner'], ['supervisor', 'owner'], ['motolab', 'owner']];   // as: the Maintainer and Workshop desk have no owner role
@@ -58,10 +60,10 @@ const PEOPLE = [
     panels: [['maintainer', 'maintainer'], ['inventory', 'store']] },
   { key: 'saniya', name: 'Saniya', from: ['staff', 48, 'saniya'], sample: '9741100222', alias: [],
     panels: [['desk', 'desk'], ['maintainer', 'desk'], ['cashier', 'desk'], ['counter', 'staff', { counter: 'WS' }], ['supervisor', 'staff', { counter: 'WS' }],
-      ['accounts', 'cashier', { business: 'bs' }]] },
+      ['accounts', 'cashier', { business: 'bs' }], ['admin', 'reception', { business: 'bs', desk: true }]] },
   { key: 'shoukat', name: 'Shoukat', from: ['staff', 17, 'showkhath'], sample: '9741100227', alias: ['showkhath'],
     panels: [['counter', 'staff', { counter: C2 }], ['inventory', 'counter', { ctr: C2 }], ['desk', 'backup'], ['maintainer', 'counter', { ctr: C2 }],
-      ['supervisor', 'staff', { counter: C2 }], ['accounts', 'cashier', { business: 'bs' }]] },
+      ['supervisor', 'staff', { counter: C2 }], ['accounts', 'cashier', { business: 'bs' }], ['admin', 'reception', { business: 'bs', desk: true }]] },
   counterStaff('radhika', 'Radhika', 70, 'radhika', '9741100225', C1),
   counterStaff('manjula', 'Manjula', 52, 'manjula', '9741100226', C2, ['majula']),
   counterStaff('taslim', 'Taslim', 56, 'taslim', '9741100228', C3, ['thaslim']),
@@ -385,7 +387,19 @@ for (const portal of Object.keys(ALL)) {
             moves.push([portal, p.phone, p.phone]);
             peopleRows.push([portal, p.phone, name, p.sample && (how === 'demo' || demo || link) ? p.sample : a && a.phone !== p.phone ? a.phone : '']);
             const what = !a ? 'added' : how === 'demo' ? 'demo account made theirs' : 'their account updated';
-            note(p, portal, true, `${ALL[portal].name}${ALL[portal].hidden ? ' (in the menu later)' : ''}: ${what} as ${name}, ${role}${extra.counter || extra.ctr ? ' ' + (extra.counter || extra.ctr) : ''}${demo ? ' (demo account switched off)' : ''}${linkNote}`);
+            note(p, portal, true, `${ALL[portal].name}${ALL[portal].hidden ? ' (in the menu later)' : ''}: ${what} as ${name}, ${role}${extra.counter || extra.ctr ? ' ' + (extra.counter || extra.ctr) : ''}${extra.desk ? ' (only the bills and the parts requests)' : ''}${demo ? ' (demo account switched off)' : ''}${linkNote}`);
+          }
+          // the Admin panel's bill desk logins (desk above): their numbers, in the same change as their accounts. A number stays
+          // on the list until its person is in the Admin panel with another role here, so a desk person who is missing from the
+          // attendance app this time never gets more than the bills.
+          if (portal === 'admin' && hasTable(D, 'settings')) {
+            const isDesk = p => !!((p.panels.find(x => x[0] === 'admin') || [])[2] || {}).desk;
+            const row = D.prepare("SELECT value FROM settings WHERE key = 'bill_desk'").get();
+            let was = []; try { was = JSON.parse(row ? row.value : '[]'); } catch { was = []; }
+            const other = new Set(who.filter(p => !isDesk(p)).map(p => p.phone));
+            const made = who.filter(p => isDesk(p) && (results[p.key] || []).some(x => x.portal === portal && x.ok)).map(p => p.phone);
+            const list = [...new Set([...(Array.isArray(was) ? was.map(String) : []), ...made])].filter(x => !other.has(x)).sort();
+            if (!DRY) D.prepare("INSERT INTO settings (key, value) VALUES ('bill_desk', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(list));
           }
           if (!DRY) D.exec('COMMIT');
         } catch (e) { if (!DRY) D.exec('ROLLBACK'); throw e; }

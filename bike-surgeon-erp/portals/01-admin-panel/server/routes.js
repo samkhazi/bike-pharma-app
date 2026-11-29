@@ -425,6 +425,19 @@ router.post('/import/discounts', (req, res) => {
 
 router.use(requireUser);
 
+// Bill desk logins (Sam 29 Nov: Saniya and the counter staff, for the parts requests): reception logins that see only the
+// bills (New invoice, the service bill, Finalize job card, the payment, the bill prints) and the parts requests. Their
+// phone numbers are the setting bill_desk, kept by the front door's name-wise logins (bash /root/bs-erp-update.sh names).
+// Their page gets empty lists, and every other route is refused.
+const deskSet = () => { try { const l = JSON.parse(db.setting('bill_desk', '[]') || '[]'); return new Set(Array.isArray(l) ? l.map(String) : []); } catch { return new Set(); } };
+const DESK_OK = [/^\/me$/, /^\/me\/pin$/, /^\/state$/, /^\/rev$/, /^\/bill(\/|$)/, /^\/billing\/print\/(bill|invoice|service|thermal)$/];
+router.use((req, res, next) => {
+  if (!req.me || req.me.role !== 'reception' || !deskSet().has(String(req.me.phone))) return next();
+  req.me.desk = true; req.me.roleLabel = 'Reception (bills)';
+  if (DESK_OK.some(r => r.test(req.path))) return next();
+  res.status(403).json({ error: 'Your login is for the bills and the parts requests only.' });
+});
+
 router.get('/me', (req, res) => res.json({ me: req.me, clock: clock() }));
 
 router.post('/me/pin', (req, res) => {
@@ -440,7 +453,9 @@ router.post('/me/pin', (req, res) => {
 router.get('/state', (req, res) => {
   let have = null;
   try { const h = req.query.have ? JSON.parse(String(req.query.have)) : null; if (h && typeof h === 'object' && !Array.isArray(h)) have = h; } catch { /* full state */ }
-  res.json({ me: req.me, clock: clock(), ...store.snapshot(req.me, have) });
+  const snap = store.snapshot(req.me, have);
+  if (req.me.desk) { for (const k of Object.keys(snap.state)) snap.state[k] = Array.isArray(snap.state[k]) ? [] : {}; snap.can = []; }
+  res.json({ me: req.me, clock: clock(), ...snap });
 });
 router.get('/rev', (req, res) => res.json({ rev: store.revision(), today: clock().today }));
 router.post('/sync', (req, res) => {

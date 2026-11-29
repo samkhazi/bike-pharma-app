@@ -100,7 +100,7 @@ const save=()=>{const ch={},js={};for(const k in S){const j=JSON.stringify(S[k])
   finally{pending--;}});};
 const api=(url,body)=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}).then(async r=>{const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Could not do that.');return d;});
 setInterval(async()=>{if(pending)return;if(RETRY){RETRY=false;save();return;}if(OV||document.hidden)return;try{const d=await (await fetch('/api/rev')).json();if(d.today&&d.today!==TODAY){location.reload();return;}if(d.rev!==REV)reloadState();}catch(e){}},3000);
-let UI={route:'today',param:'',authed:false,biz:'all',menu:false,tab:{},q:{},draft:null};
+let UI={route:BOOT.me&&BOOT.me.desk?'invoice-new':'today',param:'',authed:false,biz:'all',menu:false,tab:{},q:{},draft:null};
 UI.authed=true;
 let OV=null;
 
@@ -155,14 +155,16 @@ const NAV_ROLES={transfer:['owner','manager'],salary:['owner','accountant'],adva
  motolab:['owner','accountant','manager']};
 // The service manager (Sultan Yattina Halli) has the workshop pages only: no Stock section, transfers or Bike Pharma counter reports (Sam, 16 Oct)
 const NO_SVC=new Set(['inventory','low-stock','dead-stock','item-new','order-sheet','vendors','vendor','transfer','pending-images','catalogue','export','gst','counter-reports','mechanic-sales']);
-const navOk=r=>(!NAV_ROLES[r]||NAV_ROLES[r].includes(ME.role))&&!(ME.role==='service'&&NO_SVC.has(r));
+// A bill desk login (Saniya and the counter staff, Sam 29 Nov) has only the bills and the parts requests; the server sends it empty lists
+const DESK=new Set(['invoice-new','bill','jc','finalize','parts-requests']);
+const navOk=r=>ME.desk?DESK.has(r):(!NAV_ROLES[r]||NAV_ROLES[r].includes(ME.role))&&!(ME.role==='service'&&NO_SVC.has(r));
 // cost prices are not shown to reception (round 4; the server leaves them out of its data too). Reception may still type a cost on a new item.
 const CP=()=>ME.role!=='reception';
 const NAV=NAV_ALL.map(g=>[g[0],g[1].filter(i=>navOk(i[0])),...g.slice(2)]).filter(g=>g[1].length);
 const ACTIVE={bill:'invoice-new',invoice:'invoices',customer:'customers',quote:'quotations',vendor:'vendors',dealers:'credit',dealer:'credit'};
 const secOf=r=>NAV.find(([,items])=>items.some(x=>x[0]===r))||NAV[0];
 function sidebar(){const a=ACTIVE[UI.route]||UI.route;const cur=secOf(a);
- return `<aside class="side ${UI.menu?'open':''}" id="side"><button class="brand" data-go="today">${logo('#FFFFFF')}<small>Admin · Bike Surgeon &amp; The Moto Lab</small></button>
+ return `<aside class="side ${UI.menu?'open':''}" id="side"><button class="brand" data-go="${ME.desk?'invoice-new':'today'}">${logo('#FFFFFF')}<small>Admin · Bike Surgeon &amp; The Moto Lab</small></button>
  ${LIVE&&!bwOn()?'':`<button class="newinv" data-go="invoice-new">${ic('plus')}<span>New invoice</span></button>`}
  <nav class="navg" aria-label="Main">${NAV.map(sec=>{const [g,items,icn]=sec;const n=items.reduce((t,x)=>t+(x[3]?x[3]():0),0);return `<button class="nav ${sec===cur?'on':''}" data-go="${items[0][0]}">${ic(icn||items[0][2])}<span>${g}</span>${n?`<span class="badge">${n}</span>`:''}</button>`;}).join('')}</nav>
  <button class="me" data-act="logout" title="Sign out">${av(initials(ME.name),'yel',36).replace('p-yel','')}<span><b>${esc(ME.name)}</b><span>${esc(ME.roleLabel)} · Sign out</span></span></button></aside>`;}
@@ -170,8 +172,8 @@ function subnav(){const a=ACTIVE[UI.route]||UI.route;const [g,items]=secOf(a);if
  return `<nav class="subnav" aria-label="${g}">${items.map(([r,l,i,b])=>{const n=b?b():0;return `<button class="${a===r?'on':''}" data-go="${r}">${l}${n?`<span class="sb">${n}</span>`:''}</button>`;}).join('')}</nav>`;}
 function bizSeg(){return `<div class="seg" role="group" aria-label="Business">${[['all','Both'],['bs','Bike Surgeon'],['ml','Moto Lab']].map(s=>`<button class="${UI.biz===s[0]?'on':''}" data-act="biz" data-f="${s[0]}">${s[1]}</button>`).join('')}</div>`;}
 function topbar(title,subT,crumb,right=''){
- return `<div class="top"><div>${crumb?`<button class="crumb" data-go="${crumb[0]}">‹ ${crumb[1]}</button>`:''}<h1>${title}</h1><p>${subT}</p></div>
- <div class="tools"><button class="search" data-act="search">${ic('search')}<span>Search bill, vehicle no., phone, part…</span><span class="kbd">Ctrl K</span></button>${brSel()}${bizSeg()}</div></div>${subnav()}${right}`;}
+ return `<div class="top"><div>${crumb&&(!ME.desk||navOk(crumb[0]))?`<button class="crumb" data-go="${crumb[0]}">‹ ${crumb[1]}</button>`:''}<h1>${title}</h1><p>${subT}</p></div>
+ <div class="tools">${ME.desk?'':`<button class="search" data-act="search">${ic('search')}<span>Search bill, vehicle no., phone, part…</span><span class="kbd">Ctrl K</span></button>`}${brSel()}${bizSeg()}</div></div>${subnav()}${right}`;}
 const card=(title,body,extra='',subT='')=>`<section class="card"><div class="card-h"><h2>${title}${subT?`<span class="sub">${subT}</span>`:''}</h2>${extra}</div>${body}</section>`;
 const kpi=(l,v,n='',style='',go='')=>`<${go?'button':'div'} class="kpi" ${go?`data-go="${go}"`:''}><span class="l">${l}</span><span class="v" ${style?`style="${style}"`:''}>${v}</span>${n?`<span class="n">${n}</span>`:''}</${go?'button':'div'}>`;
 const table=(heads,rows,min=640,empty='Nothing here yet.')=>`<div class="tablewrap"><table style="min-width:${min}px"><thead><tr>${heads.map(h=>`<th${/^(Amount|Total|Parts|Labour|Price|Selling|Cost|Value|Sales|Balance|Wallet|Spent|This month|Last month|Overall)/.test(h)?' style="text-align:right"':''}>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')||`<tr><td colspan="${heads.length}"><div class="empty">${empty}</div></td></tr>`}</tbody></table></div>`;
@@ -621,8 +623,8 @@ function pMotoLab(){const s=ML(),m=mlMonth(),td=mlToday(),bills=mlBills();
 const ROUTES={bill:pBill,'bill-settings':pBillSettings,motolab:pMotoLab,today:pToday,alerts:pAlerts,'invoice-new':pInvoiceNew,invoices:pInvoices,invoice:pInvoice,finalize:pFinalize,quotations:pQuotations,returns:pReturns,coupons:pCoupons,service:pService,'parts-requests':pPartsReq,'free-service':pFree,calls:pCalls,customers:pCustomers,customer:pCustomer,'mechanic-sales':pMechSales,inventory:pInventory,'item-new':pItemNew,'low-stock':pLow,'pending-images':pPendingImg,catalogue:pCatalogue,'order-sheet':pOrders,vendors:pVendors,vendor:pVendor,dealers:pCredit,dealer:pDealer,transfer:pTransfer,'counter-reports':pCounterRep,export:pExport,gst:pGst,sales:pSales,'daily-report':pDaily,'staff-report':pStaff,targets:pTargets,users:pUsers,'all-options':pAll,closing:pClosing,credit:pCredit,expenses:pExpenses,whatsapp:pWhatsapp,approvals:pApprovals,history:pHistory,commission:pCommission,'live-floor':pLive,mechanics:pMechanics,delivery:pDelivery,'spares-wait':pSparesWait,'dead-stock':pDead,'ca-export':pCaExport,attendance:pAttendance,salary:pSalary,advances:pAdvances};
 const root=document.getElementById('root');
 function render(){const focusId=document.activeElement&&document.activeElement.id;const pos=focusId&&document.activeElement.selectionStart;
- const page=(navOk(UI.route)&&ROUTES[UI.route]||pToday)();
- root.innerHTML=`<div class="mobilebar">${logo('#FFFFFF','logo')}<div class="row"><button data-act="search" aria-label="Search">${ic('search')}</button><button data-act="menu" aria-label="Menu">${ic('menu')}</button></div></div><div class="app">${sidebar()}<main class="main">${page}</main></div>${overlay()}`;
+ const page=(navOk(UI.route)&&ROUTES[UI.route]||(ME.desk?pInvoiceNew:pToday))();
+ root.innerHTML=`<div class="mobilebar">${logo('#FFFFFF','logo')}<div class="row">${ME.desk?'':`<button data-act="search" aria-label="Search">${ic('search')}</button>`}<button data-act="menu" aria-label="Menu">${ic('menu')}</button></div></div><div class="app">${sidebar()}<main class="main">${page}</main></div>${overlay()}`;
  if(focusId){const el=document.getElementById(focusId);if(el&&el.tagName==='INPUT'&&el.type!=='date'&&el.type!=='number'){el.focus();try{if(pos!=null)el.setSelectionRange(pos,pos)}catch(e){}}}
  if(OV&&OV.t==='search'){const s=document.getElementById('sq');if(s&&document.activeElement!==s){s.focus();s.setSelectionRange(s.value.length,s.value.length);}}
  camMount();}
@@ -734,7 +736,7 @@ document.addEventListener('submit',e=>{e.preventDefault();const f=e.target.datas
    else{const b=u&&/Moto/.test(u.biz)?'ml':'bs';const id=Math.max(0,...S.targets.map(x=>x.id))+1;S.targets.push({id,mgr:name,b,role:'Manager',...vals,past:{sales:[],labour:[],vehicles:[]},rated:0});OV=null;UI.param=String(id);done('Target set for '+name);}}}
  if(f==='user'){S.users.push({id:Math.max(0,...S.users.map(u=>u.id))+1,name:val('unName'),email:val('unEmail'),role:val('unRole'),biz:val('unBiz'),last:'Never',active:true});OV=null;done('User added');}});
 document.addEventListener('keydown',e=>{
- if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&UI.authed){e.preventDefault();OV={t:'search',q:'',sel:0};render();return;}
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&UI.authed&&!ME.desk){e.preventDefault();OV={t:'search',q:'',sel:0};render();return;}
  if(e.key==='Escape'&&(OV||UI.menu)){OV=null;UI.menu=false;render();return;}
  if(OV&&OV.t==='search'&&OV.flat){if(e.key==='ArrowDown'){e.preventDefault();OV.sel=Math.min(OV.flat.length-1,OV.sel+1);render();}if(e.key==='ArrowUp'){e.preventDefault();OV.sel=Math.max(0,OV.sel-1);render();}if(e.key==='Enter'){e.preventDefault();pick(OV.sel);}}
  if(/^pin\d$/.test(e.target.id)&&e.key==='Backspace'&&!e.target.value){const i=+e.target.id[3];if(i>0)document.getElementById('pin'+(i-1)).focus();}});

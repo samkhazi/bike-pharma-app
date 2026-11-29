@@ -10,6 +10,15 @@
 #               bash /root/bs-erp-update.sh catalogue  (all Bike Pharma catalogues in the menu: the key both servers share, once)
 #               bash /root/bs-erp-update.sh jobcard    (New job card in the Service floor: the billing's job card login, the photo
 #                                                       folder, WhatsApp + SMS with the service app's keys, once)
+# 29 Nov update 14 (Sam: "same database ... bike pharma section ... vendors ... credit note ... same invoice format ... the
+# numbering of the sales number should be very accurate ... profit and loss, margin ... graph in the new dashboard"): the admin
+# panel works out the billing's own pages from the same database, read only, the way the billing's PHP does (checked against it
+# bill by bill): Sales report with the Bike Pharma counter as its own business, All invoices (the same filters, bill numbers,
+# totals and prints: thermal, A5 tax invoice, service invoice), Zoho Invoices + Payments Excel (the same file), Vendors (bills,
+# items, payments, balance, the vendor Zoho file), Dealer credit with its credit notes, Profit & loss (the Business report and
+# its Excel, with the profit and margin of each business and a number check), a 30-day and 12-month sales graph on the
+# dashboard, Export for CA with the month's real files, and a bill numbers check. Receiving a payment and entering a vendor
+# bill stay in the billing for now.
 # 28 Nov update 13 (Sam: "new job card service.bikesurgeon.online pe nahi jana chahiye ... naye steps, nayi UI ... WhatsApp
 # automation same, SmartPing same"): New job card inside the Service floor (in its menu and its top bar), phone first, in 3
 # steps: (1) the vehicle number fills in what VR Garage and the billing know (the last customer, make, model and CC); (2) the
@@ -521,7 +530,7 @@ cpenv() { local k l; for k in $DBK; do l=$(grep "^$k=" "$ADM/.env" | tail -1)
   rm -f "$T/env"; done; }
 ML=1   # 0 = the Moto Lab panel is on real data
 ADM=$(dirof 3040 "$PANEL"); MLD=$(dirof 3031 "$PANEL/portals/11-moto-lab")
-PF="01-admin-panel/server/oldbill.js 01-admin-panel/server/routes.js 01-admin-panel/public/app.js 11-moto-lab/server/oldlink.js 11-moto-lab/server/motolab.js
+PF="01-admin-panel/server/oldbill.js 01-admin-panel/server/routes.js 01-admin-panel/server/billing.js 01-admin-panel/public/app.js 11-moto-lab/server/oldlink.js 11-moto-lab/server/motolab.js
   11-moto-lab/server/routes.js 11-moto-lab/server/links.js 11-moto-lab/server/index.js 11-moto-lab/public/app.js 11-moto-lab/server/mldb.js"
 dst() { case "$1" in 01-admin-panel/*) echo "$ADM/${1#01-admin-panel/}";; *) echo "$MLD/${1#11-moto-lab/}";; esac; }
 put() { local f d; for f in $PF; do case "$f" in "$1"/*) d=$(dst "$f")
@@ -548,7 +557,7 @@ else
     echo "FAILED  the admin panel has no ALERT_KEY in its .env: not changed"
   else
     printf 'X-Alert-Key: %s\n' "$AK" > "$T/hdr"
-    tar -C "$ADM" -czf "$BK/admin-code.tgz" server/oldbill.js server/routes.js public/app.js && tar -C "$MLD" -czf "$BK/motolab-code.tgz" server public .env \
+    tar -C "$ADM" -czf "$BK/admin-code.tgz" server/oldbill.js server/routes.js public/app.js $([ -f "$ADM/server/billing.js" ] && echo server/billing.js) && tar -C "$MLD" -czf "$BK/motolab-code.tgz" server public .env \
       && chmod 600 "$BK"/*.tgz || { echo "FAILED  backup of the panels in $BK: not changed"; NEWA=x; }
     if [ "$NEWA" = 1 ]; then   # the admin panel first: it gives the Moto Lab items and bills
       OLDPID=$(pidof_port 3040); put 01-admin-panel && restart "$ADM" 3040 || echo "FAILED  copy or restart of the admin panel"

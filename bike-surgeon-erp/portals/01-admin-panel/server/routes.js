@@ -573,4 +573,71 @@ router.get('/export/:kind.csv', (req, res) => {
   res.send(csv(rows));
 });
 
+// ---- the old billing's own reports, worked out exactly like its PHP (server/billing.js, update 14) -------------------
+// Read-only: every number comes from the billing's tables (same login as the live link), nothing is written there.
+const billing = require('./billing');
+const BILL_ROLES = { sales: ['owner', 'accountant', 'manager'], invoices: ['owner', 'accountant', 'manager', 'reception', 'service', 'advisor'],
+  vendors: ['owner', 'accountant'], vendor: ['owner', 'accountant'],
+  dealers: ['owner', 'accountant', 'manager', 'reception'], dealer: ['owner', 'accountant', 'manager', 'reception'], pnl: ['owner', 'accountant', 'manager'], chart: ['owner', 'accountant', 'manager'] };
+// the Zoho Books files of All invoices (zoho-bulk-export.php): Excel (or CSV), exactly the bills filtered on the page.
+// The billing saves where the payment numbering stopped in its own bs_settings; the ERP never writes there, so it keeps its own copy.
+router.get('/billing/zoho', async (req, res) => {
+  if (!['owner', 'accountant', 'manager'].includes(req.me.role)) return res.status(403).json({ error: 'Your login cannot download this.' });
+  if (!billing.on()) return res.status(409).json({ error: 'The billing link is off.' });
+  try {
+    const out = await billing.zoho(req.query, { role: req.me.role });
+    if (out.error) return res.status(out.status || 400).type('text/plain').send(out.error);
+    if (out.html) return res.type('html').send(out.html);
+    if (out.nextPay > 0) db.setSetting('zoho_next_payment_no', out.nextPay);
+    res.setHeader('Content-Type', out.type);
+    res.setHeader('Content-Disposition', `attachment; filename="${out.name}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(out.body);
+  } catch (e) { console.error('zoho file:', e.message); res.status(502).type('text/plain').send('The billing database could not be read: ' + String(e.message).slice(0, 160)); }
+});
+// the Zoho Books bills file of a vendor (vendor_zoho_export.php): every bill of one vendor (?vendor_id=&all=1) or one bill (?bill_id=)
+router.get('/billing/vendor-zoho', async (req, res) => {
+  if (!BILL_ROLES.vendor.includes(req.me.role)) return res.status(403).json({ error: 'Your login cannot download this.' });
+  if (!billing.on()) return res.status(409).json({ error: 'The billing link is off.' });
+  try {
+    const out = await billing.vendorFile(req.query);
+    res.setHeader('Content-Type', out.type);
+    res.setHeader('Content-Disposition', `attachment; filename="${out.name}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(out.body);
+  } catch (e) { console.error('vendor zoho file:', e.message); res.status(502).type('text/plain').send('The billing database could not be read: ' + String(e.message).slice(0, 160)); }
+});
+// the Excel of the Profit & loss page = the billing's Business report Excel (business-report.php?export=excel), 10 sheets
+router.get('/billing/pnl-excel', async (req, res) => {
+  if (!BILL_ROLES.pnl.includes(req.me.role)) return res.status(403).json({ error: 'Your login cannot download this.' });
+  if (!billing.on()) return res.status(409).json({ error: 'The billing link is off.' });
+  try {
+    const out = await billing.pnlFile(req.query);
+    res.setHeader('Content-Type', out.type);
+    res.setHeader('Content-Disposition', `attachment; filename="${out.name}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(out.body);
+  } catch (e) { console.error('pnl excel:', e.message); res.status(502).type('text/plain').send('The billing database could not be read: ' + String(e.message).slice(0, 160)); }
+});
+// the dealer pages to print: a credit note (dealer-credit-note.php) and a dealer's statement (his ledger page, printed);
+// the bill prints of All invoices: thermal (print-thermal.php), invoice (print_invoice.php, A5), service (print-invoice-service.php), bill (the one All invoices opens)
+const BILL_PRINTS = { 'credit-note': ['creditNote', BILL_ROLES.dealer], dealer: ['dealerStatement', BILL_ROLES.dealer], thermal: ['printThermal', BILL_ROLES.invoices],
+  invoice: ['printInvoice', BILL_ROLES.invoices], service: ['printService', BILL_ROLES.invoices], bill: ['printBill', BILL_ROLES.invoices] };
+router.get('/billing/print/:kind', async (req, res) => {
+  const p = Object.hasOwn(BILL_PRINTS, req.params.kind) ? BILL_PRINTS[req.params.kind] : null;
+  if (!p) return res.status(404).type('text/plain').send('No such print.');
+  if (!p[1].includes(req.me.role)) return res.status(403).type('text/plain').send('Your login cannot print this.');
+  if (!billing.on()) return res.status(409).type('text/plain').send('The billing link is off.');
+  try { const out = await billing[p[0]](req.query, { role: req.me.role }); res.setHeader('Cache-Control', 'no-store'); res.status(out.status || 200).type('html').send(out.html); }
+  catch (e) { console.error('billing print:', e.message); res.status(502).type('text/plain').send('The billing database could not be read: ' + String(e.message).slice(0, 160)); }
+});
+router.get('/billing/:what', async (req, res) => {
+  const what = req.params.what;
+  if (!Object.hasOwn(BILL_ROLES, what)) return res.status(404).json({ error: 'No such report.' });
+  if (!BILL_ROLES[what].includes(req.me.role)) return res.status(403).json({ error: 'Your login cannot see this.' });
+  if (!billing.on()) return res.json({ off: true });
+  try { res.json(await billing.api(what, req.query, { role: req.me.role, nextPay: db.setting('zoho_next_payment_no', '') })); }
+  catch (e) { console.error('billing report:', e.message); res.status(e.status || 502).json({ error: e.status ? e.message : 'The billing database could not be read: ' + String(e.message).slice(0, 160) }); }
+});
+
 module.exports = { router, EXPORTS, csv };

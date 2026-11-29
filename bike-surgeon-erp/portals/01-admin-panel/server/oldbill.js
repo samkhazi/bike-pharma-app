@@ -724,4 +724,4 @@ function start() {
 }
 const lastStatus = () => { try { return JSON.parse(db.setting('old_last', '') || 'null'); } catch { return null; } };
 
-module.exports = { FROM_OLD, linked, pull, start, build, lastStatus, on, motolab, mlCalc, mlFeed };
+module.exports = { FROM_OLD, linked, pull, start, build, lastStatus, on, motolab, mlCalc, mlFeed, q, run };

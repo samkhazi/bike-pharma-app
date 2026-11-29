@@ -88,6 +88,9 @@ const group = (list, k) => { const m = new Map(); for (const x of list || []) { 
 // the old pages' tab of a job card, decided by MySQL itself
 const TAB = "CASE WHEN approval='PENDING' AND status='PENDING' THEN 'p' WHEN approval='APPROVED' AND status='ONGOING' THEN 'o' " +
   "WHEN status IN ('COMPLETED','STREAM_STOPPED') THEN 'c' WHEN status='NOT_APPROVED' THEN 'n' ELSE 'x' END";
+// the mechanic portal's own lists (mechanic.bikesurgeon.online/app/admin/index.php): Ongoing = status 'ONGOING' (any approval),
+// Paused = 'STREAM_STOPPED', Completed = 'COMPLETED' (Sameer's pages, update 19)
+const MS = "CASE WHEN status='ONGOING' THEN 'o' WHEN status='STREAM_STOPPED' THEN 's' WHEN status='COMPLETED' THEN 'c' ELSE '' END";
 const BOOKING = "CASE WHEN status='pending' THEN 'pending' WHEN status='confirmed' THEN 'confirmed' WHEN status='converted' THEN 'converted' " +
   "WHEN status='cancelled' THEN 'cancelled' ELSE '' END";
 // today as scheduled.php asks it: dd, mm (two digits) and yy (the year, four digits), Indian time
@@ -99,7 +102,7 @@ function sources(x) {
       n: sub('name', 80), ph: sub('phone', 20), svc: sub('service_type', 200), pkg: sub('service_package', 12), est: sub('estimated_cost', 14),
       km: sub('odo_reading', 12), st: sub('status', 24), ap: sub('approval', 16), at: sub('created_at', 30), done: sub('completed_at', 30),
       go: sub('mechanic_assigned_at', 30), due: sub('delivery_time', 30), mech: 'mechanic_id', bay: 'bay_id', by: 'created_by',
-      byn: sub('created_by_name', 40), free: 'is_free_service_claim', tab: TAB,
+      byn: sub('created_by_name', 40), free: 'is_free_service_claim', tab: TAB, ms: MS,
       td: `CASE WHEN dd='${x.dd}' AND mm='${x.mm}' AND yy='${x.yy}' THEN 1 ELSE 0 END` })} FROM \`job_card\`` },
     mech: { tables: ['mechanic'], sql: `SELECT ${J({ id: 'id', n: sub('name', 60), st: sub('status', 20) })} FROM \`mechanic\`` },
     bay: { tables: ['bay'], sql: `SELECT ${J({ id: 'id', n: sub('name', 30) })} FROM \`bay\`` },
@@ -118,6 +121,10 @@ function sources(x) {
     pri: { tables: ['service_parts_request_items'], sql: `SELECT ${J({ rid: 'request_id', st: sub('item_status', 16), cs: sub('checking_started_at', 30) })} FROM \`service_parts_request_items\`` },
     cl: { tables: ['job_card_checklist'], sql: `SELECT ${J({ jc: 'job_card_id', st: 'status', n: 'COUNT(*)' })} FROM \`job_card_checklist\` GROUP BY job_card_id, status` },
     qc: { tables: ['job_card_qc'], sql: `SELECT ${J({ jc: 'job_card_id', lv: 'level', st: sub('status', 16), at: sub('checked_at', 30) })} FROM \`job_card_qc\`` },
+    // the trays of the mechanic portal (ajax/tray-action.php): every one waiting or accepted, and the newest 300
+    tr: { tables: ['tray_requests'], sql: `SELECT ${J({ id: 'id', jc: 'job_card_id', p: sub('vehicle_number', 24), bay: 'bay_id', no: 'tray_number', by: sub('pushed_by_name', 60),
+      at: sub('pushed_at', 30), st: sub('status', 16), notes: sub('notes', 300), acc: sub('accepted_at', 30), done: sub('done_at', 30) })} FROM \`tray_requests\` ` +
+      "WHERE status IN ('PENDING','ACCEPTED') OR id > (SELECT IFNULL(MAX(t2.id), 0) - 300 FROM `tray_requests` t2)" },
     rem: { tables: ['next_service_reminders'], sql: `SELECT ${J({ a: 'advisor_id', n: 'COUNT(*)' })} FROM \`next_service_reminders\` WHERE booked = 0 ` +
       'AND next_service_due <= CURDATE() AND (next_call_due IS NULL OR next_call_due <= CURDATE()) GROUP BY advisor_id' },
     quo: { tables: ['quotations'], sql: `SELECT ${J({ n: 'COUNT(*)' })} FROM \`quotations\`` },
@@ -221,7 +228,8 @@ function view() {
       at: when(j.at), go: when(j.go), done: when(j.done), due: when(j.due),
       mech: m ? s(m.n, 60) : (num(j.mech) ? `Mechanic ${num(j.mech)}` : ''), mid: num(j.mech) || 0,
       bay: b ? s(b.n, 30) : (num(j.bay) ? `Bay ${num(j.bay)}` : ''),
-      by: s(j.byn, 40) || (a ? s(a.n, 40) : ''), bid: num(j.by) || 0, free: num(j.free) === 1 };
+      by: s(j.byn, 40) || (a ? s(a.n, 40) : ''), bid: num(j.by) || 0, free: num(j.free) === 1,
+      ms: ['o', 's', 'c'].includes(j.ms) ? j.ms : '', bi: num(j.bay) || 0 };
     if (bill) c.bill = { no: s(bill.no, 30), st: up(bill.st) };
     if (pr) {
       // as job-cards.php: nobody attended yet = status exactly 'pending'; a part being checked = item_status exactly 'checking'
@@ -255,8 +263,13 @@ function view() {
   for (const r of R.rem || []) rem[String(num(r.a))] = num(r.n);
   const mechs = (R.mech || []).map(m => ({ id: num(m.id), n: s(m.n, 60), st: up(m.st) })).sort((a, b) => a.n.localeCompare(b.n));
   const advisors = (R.adv || []).map(a => ({ id: num(a.id), n: s(a.n, 60), active: up(a.st) !== 'INACTIVE' }));
-  return { at: Date.now(), today, cards, tabs, bookings, bk, rem, quotes: num(((R.quo || [])[0] || {}).n), mechs, advisors,
-    has: { bk: !L.warn.bk && !!R.bk, pr: !L.warn.pr && !!R.pr, cl: !L.warn.cl && !!R.cl, qc: !L.warn.qc && !!R.qc, rem: !L.warn.rem && !!R.rem, bill: !L.warn.inv && !!R.inv } };
+  // the mechanic manager's trays (tray-notifications.php), newest first, and the bays in the order of their names
+  const trays = (R.tr || []).map(t => { const b = bays.get(String(num(t.bay))); return { id: num(t.id), jc: num(t.jc), p: plate(t.p), bay: b ? s(b.n, 30) : '', bi: num(t.bay),
+    no: num(t.no), by: s(t.by, 60), at: when(t.at), st: up(t.st), notes: s(t.notes, 300), acc: when(t.acc), done: when(t.done) }; }).sort((a, b) => b.id - a.id);
+  const bayList = (R.bay || []).map(b => ({ id: num(b.id), n: s(b.n, 30) })).filter(b => b.id > 0).sort((a, b) => a.n.localeCompare(b.n, 'en', { numeric: true }));
+  return { at: Date.now(), today, cards, tabs, bookings, bk, rem, quotes: num(((R.quo || [])[0] || {}).n), mechs, advisors, trays, bayList,
+    has: { bk: !L.warn.bk && !!R.bk, pr: !L.warn.pr && !!R.pr, cl: !L.warn.cl && !!R.cl, qc: !L.warn.qc && !!R.qc, rem: !L.warn.rem && !!R.rem, bill: !L.warn.inv && !!R.inv,
+      tr: !L.warn.tr && !!R.tr } };
 }
 
 // the login's advisor row of the old app: the same mobile number, else the same name
@@ -270,7 +283,7 @@ function advisorOf(user) {
   return a ? { id: a.id, name: a.n } : null;
 }
 const status = () => ({ on: L.on, ok: L.ok, err: L.err, at: L.at ? new Date(L.at).toISOString() : '', fast: L.fast, warn: Object.keys(L.warn) });
-const CARD_KEYS = ['id', 'p', 'mk', 'mo', 'n', 'ph', 'svc', 'pkg', 'est', 'km', 'st', 'ap', 'tab', 'td', 'at', 'go', 'done', 'due', 'mech', 'mid', 'bay', 'by', 'bid', 'free', 'bill', 'pr', 'cl', 'qc'];
+const CARD_KEYS = ['id', 'p', 'mk', 'mo', 'n', 'ph', 'svc', 'pkg', 'est', 'km', 'st', 'ap', 'tab', 'td', 'at', 'go', 'done', 'due', 'mech', 'mid', 'bay', 'by', 'bid', 'free', 'bill', 'pr', 'cl', 'qc', 'ms', 'bi'];
 
 // GET /api/live: the counts of every tab and page, the open job cards (pending, ongoing, other status), today's and the last
 // 3 days' finished ones, the bookings and the mechanics
@@ -298,7 +311,20 @@ function live(user, rev) {
       doneToday: doneToday.filter(c => c.tab === 'c' && !paused(c)).length, naToday: doneToday.filter(c => c.tab === 'n').length,
       paused: V.cards.filter(paused).length,
       bk: V.bk, quotes: V.quotes, rem: { mine: me ? V.rem[String(me.id)] || 0 : 0, all: Object.values(V.rem).reduce((a, n) => a + n, 0) } },
-    cards, bookings: V.bookings.slice(0, 300), mechs: V.mechs, advisors: V.advisors, has: V.has };
+    cards, bookings: V.bookings.slice(0, 300), mechs: V.mechs, advisors: V.advisors, has: V.has,
+    ...(user && (user.mech || user.role === 'owner') ? { mm: mmView() } : {}) };
+}
+// the mechanic manager's floor (index.php): the counts of its own lists, the trays and each bay with its ongoing job cards. A
+// bay is busy with an ongoing job card of today or yesterday; older ones that were never closed are counted apart (Live floor)
+function mmView() {
+  const today = V.today, yest = C.ymd(C.addDays(C.now(), -1)), recent = c => (c.go || c.at).slice(0, 10) >= yest;
+  const ong = V.cards.filter(c => c.ms === 'o');
+  const bays = V.bayList.map(b => { const here = ong.filter(c => c.bi === b.id); return { id: b.id, n: b.n, old: here.filter(c => !recent(c)).length,
+    now: here.filter(recent).map(c => ({ id: c.id, p: c.p, mo: c.mo, mech: c.mech, go: c.go, due: c.due })) }; });
+  const t = V.trays;
+  return { counts: { n: V.tabs.p, o: ong.length, s: V.cards.filter(c => c.ms === 's').length, c: V.cards.filter(c => c.ms === 'c' && (c.done || c.at).slice(0, 10) === today).length,
+    tp: t.filter(x => x.st === 'PENDING').length, ta: t.filter(x => x.st === 'ACCEPTED').length, td: t.filter(x => x.st === 'DONE' && x.done.slice(0, 10) === today).length },
+    trays: t.slice(0, 100), bays, has: !!V.has.tr };
 }
 
 // GET /api/live/list: one tab (or every job card), searched like the old app (vehicle number, name or phone), newest first,

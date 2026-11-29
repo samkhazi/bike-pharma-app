@@ -575,4 +575,5 @@ function routes(app, requireUser) {
   app.post('/api/newjc/:id/resend', requireUser, wrap(req => resend(req.user, req.params.id)));
 }
 
-module.exports = { on, routes, _: { params, smsText, freeStatus, slotOf, fuelLabel, q, dmyA, dMYA, cut } };
+// db: the job card login's helpers, also for the mechanic manager's buttons (server/mech.js, update 19)
+module.exports = { on, routes, db: { mysql, rows, insertId, ready, q, J, sub }, POINTS, POINT_ST, _: { params, smsText, freeStatus, slotOf, fuelLabel, q, dmyA, dMYA, cut } };

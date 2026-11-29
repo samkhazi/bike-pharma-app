@@ -12,6 +12,8 @@ const live = require('./billing');
 // 28 Nov 2026 (Sam: "new job card ... naya portal, naye steps"): the job card is made here and saved in the billing like the
 // service app's own steps (server/newjc.js); it has a login of its own that may change only the job card tables
 const newjc = require('./newjc');
+// 29 Nov 2026 (Sam: "Sameer ka portal"): the mechanic manager's pages, saved like the old mechanic portal (server/mech.js)
+const mech = require('./mech');
 
 function createApp() {
   const app = express();
@@ -32,19 +34,23 @@ function createApp() {
     if (origin && new URL(origin).host !== req.headers.host) return res.status(403).json({ error: 'Cross-site request blocked.' });
     next();
   });
-  app.get('/healthz', (req, res) => res.json({ ok: true, newjc: newjc.on() }));   // newjc: New job card is switched on (update.sh asks)
+  // newjc: New job card is switched on, mm: the mechanic manager's buttons (update.sh asks)
+  app.get('/healthz', (req, res) => res.json({ ok: true, newjc: newjc.on(), mm: mech.on() }));
   if (live.on()) {
     // the pages read the billing (server/billing.js); the design's sample floor (its own tables) is never shown or sent
     const wrapA = fn => (req, res, next) => Promise.resolve().then(() => fn(req, res)).then(v => { if (!res.headersSent) res.json(v); }, next);
-    app.get('/api/live', auth.requireUser, wrapA(req => live.live(req.user, (req.query || {}).rev)));
-    app.get('/api/live/list', auth.requireUser, wrapA(req => {
+    // the signed-in user, marked when the login is the mechanic manager's (its number on the setting mech_mgr)
+    const requireUser = (req, res, next) => auth.requireUser(req, res, () => { mech.flag(req.user); next(); });
+    app.get('/api/live', requireUser, wrapA(req => live.live(req.user, (req.query || {}).rev)));
+    app.get('/api/live/list', requireUser, wrapA(req => {
       const q = req.query || {}, tab = ['p', 'o', 'c', 'n', 'x', 'all'].includes(q.tab) ? q.tab : 'all';
       const age = ['today', 'week', 'old'].includes(q.age) ? q.age : '';
       return live.list({ tab, q: String(q.q || ''), mine: q.mine === '1', age, before: Number(q.before) || 0, n: Number(q.n) || 100 }, req.user);
     }));
-    app.get('/api/live/jc/:id', auth.requireUser, wrapA(req => live.card(req.params.id)));
-    app.get('/api/state', auth.requireUser, (req, res) => res.json({ live: true, me: req.user, newjc: newjc.on() }));
-    if (newjc.on()) newjc.routes(app, auth.requireUser);
+    app.get('/api/live/jc/:id', requireUser, wrapA(req => live.card(req.params.id)));
+    app.get('/api/state', requireUser, (req, res) => res.json({ live: true, me: req.user, newjc: newjc.on(), mm: mech.on() }));
+    if (newjc.on()) newjc.routes(app, requireUser);
+    if (mech.on()) mech.routes(app, requireUser);
     // read only until switch day: approvals, bookings and mechanics are changed in the service app (the billing); a new job
     // card is made above (/api/newjc). Sign in, sign out, a PIN change and the other panels' feeds still work.
     app.use('/api', (req, res, next) => {

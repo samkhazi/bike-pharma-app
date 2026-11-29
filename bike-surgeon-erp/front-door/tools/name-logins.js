@@ -26,9 +26,12 @@ const gate = require('../server/index');
 
 // ---------------- who works where (from each panel's own staff list in the zip) ----------------------------------------
 // from: ['admin' | 'staff', id in the attendance app, a word that must be in that name]; sample: the demo phone of the zip.
+// An id 0 = found by the word alone: the one person of the attendance app (switched on) whose name has it (two = no login).
 // panels: [panel, role in that panel, extra columns], in the order of the menu (the first one opens after sign in).
 // desk: a bill desk login of the Admin panel (Sam 29 Nov: Saniya and the counter staff get the parts requests): a reception
 // login that has only the bills and the parts requests there (its number goes on the Admin panel's setting bill_desk).
+// mech: the mechanic manager of the Service floor (Sam 29 Nov: "Sameer ka portal"): its own pages there (Mechanic floor,
+// Trays, Bays and the mechanic manager's buttons of a job card; its number goes on the Service floor's setting mech_mgr).
 const C1 = 'C1', C2 = 'C2', C3 = 'C3', C4 = 'C4';
 const counterStaff = (key, name, id, word, sample, ctr, alias = []) => ({ key, name, from: ['staff', id, word], sample, alias,
   panels: [['counter', 'staff', { counter: ctr }], ['inventory', 'counter', { ctr }], ['maintainer', 'counter', { ctr }],
@@ -69,6 +72,9 @@ const PEOPLE = [
   counterStaff('taslim', 'Taslim', 56, 'taslim', '9741100228', C3, ['thaslim']),
   counterStaff('yaseenkhatib', 'Yaseen Khatib', 10, 'khatib', '9741100229', C3),
   counterStaff('nazneen', 'Nazneen', 30, 'nazneen', '9741100221', C4, ['nazeen']),
+  // the mechanic manager: Samiulla does the mechanic manager's checks (Level 2) in the old mechanic portal; his number in the
+  // attendance app is not known here, so he is found by name
+  { key: 'samiulla', name: 'Samiulla', from: ['staff', 0, 'samiulla'], sample: '', alias: [], panels: [['floor', 'service_advisor', { mech: true }]] },
   { key: 'mehek', name: 'Mehek Taj', from: ['staff', 24, 'meh'], sample: '9845000333', alias: ['mehek', 'mehak', 'mehak taj'],
     panels: [['motolab', 'manager'], ['inventory', 'store'], ['accounts', 'manager', { business: 'ml' }]] },
 ];
@@ -259,8 +265,13 @@ if (!DRY && (!out || !backupDir)) stop('Give --out FILE (for the new passwords) 
 const people = [], problems = [];
 for (const p of PEOPLE) {
   const list = p.from[0] === 'admin' ? src.admins || [] : src.users || [];
-  const r = list.find(x => Number(x.id) === p.from[1]);
-  const why = !r ? 'not in the attendance staff list' : !words(r.name).includes(p.from[2]) ? 'the attendance staff list has another name at that place'
+  const isOn = x => (p.from[0] === 'admin' ? String(x.is_active) === '1' : String(x.status) === 'active');
+  let r, many = false;
+  if (p.from[1] === 0) {   // by the name alone: the one person switched on with this word in the name
+    const m = list.filter(x => words(x.name).includes(p.from[2])), on = m.filter(isOn);
+    r = on.length === 1 ? on[0] : on.length ? null : m[0]; many = on.length > 1;
+  } else r = list.find(x => Number(x.id) === p.from[1]);
+  const why = many ? `more than one person in the attendance staff list is called ${p.name} (tell me which one)` : !r ? 'not in the attendance staff list' : !words(r.name).includes(p.from[2]) ? 'the attendance staff list has another name at that place'
     : (p.from[0] === 'admin' ? String(r.is_active) !== '1' : String(r.status) !== 'active') ? 'switched off in the attendance app'
     : !phone10(p.from[0] === 'admin' ? r.phone : r.mobile) ? 'no proper 10-digit mobile number in the attendance app' : '';
   if (why) { problems.push(`${p.name}: ${why}. No login made.`); continue; }
@@ -387,7 +398,7 @@ for (const portal of Object.keys(ALL)) {
             moves.push([portal, p.phone, p.phone]);
             peopleRows.push([portal, p.phone, name, p.sample && (how === 'demo' || demo || link) ? p.sample : a && a.phone !== p.phone ? a.phone : '']);
             const what = !a ? 'added' : how === 'demo' ? 'demo account made theirs' : 'their account updated';
-            note(p, portal, true, `${ALL[portal].name}${ALL[portal].hidden ? ' (in the menu later)' : ''}: ${what} as ${name}, ${role}${extra.counter || extra.ctr ? ' ' + (extra.counter || extra.ctr) : ''}${extra.desk ? ' (only the bills and the parts requests)' : ''}${demo ? ' (demo account switched off)' : ''}${linkNote}`);
+            note(p, portal, true, `${ALL[portal].name}${ALL[portal].hidden ? ' (in the menu later)' : ''}: ${what} as ${name}, ${role}${extra.counter || extra.ctr ? ' ' + (extra.counter || extra.ctr) : ''}${extra.desk ? ' (only the bills and the parts requests)' : ''}${extra.mech ? ' (with the mechanic manager pages)' : ''}${demo ? ' (demo account switched off)' : ''}${linkNote}`);
           }
           // the Admin panel's bill desk logins (desk above): their numbers, in the same change as their accounts. A number stays
           // on the list until its person is in the Admin panel with another role here, so a desk person who is missing from the
@@ -400,6 +411,13 @@ for (const portal of Object.keys(ALL)) {
             const made = who.filter(p => isDesk(p) && (results[p.key] || []).some(x => x.portal === portal && x.ok)).map(p => p.phone);
             const list = [...new Set([...(Array.isArray(was) ? was.map(String) : []), ...made])].filter(x => !other.has(x)).sort();
             if (!DRY) D.prepare("INSERT INTO settings (key, value) VALUES ('bill_desk', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(list));
+          }
+          // the Service floor's mechanic manager logins (mech above): the ones made now; when none could be made this time
+          // (missing from the attendance app), the list stays as it was
+          if (portal === 'floor' && hasTable(D, 'settings')) {
+            const isMech = p => !!((p.panels.find(x => x[0] === 'floor') || [])[2] || {}).mech;
+            const made = who.filter(p => isMech(p) && (results[p.key] || []).some(x => x.portal === portal && x.ok)).map(p => p.phone).sort();
+            if (made.length && !DRY) D.prepare("INSERT INTO settings (key, value) VALUES ('mech_mgr', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(made));
           }
           if (!DRY) D.exec('COMMIT');
         } catch (e) { if (!DRY) D.exec('ROLLBACK'); throw e; }

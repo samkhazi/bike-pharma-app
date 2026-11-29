@@ -13,6 +13,16 @@
 #               bash /root/bs-erp-update.sh billing    (Bills in the ERP: a backup of the billing database, the bill login and the
 #                                                       WhatsApp bill, and the Moto Lab bill login with its own backup, once; the
 #                                                       switches stay OFF until the owner turns them on)
+#               bash /root/bs-erp-update.sh mechanic   (the mechanic manager's buttons in the Service floor: the rights of the job
+#                                                       card login on the old mechanic portal's tables, once)
+# 29 Nov update 19 (Sam: "Sameer ka portal", the mechanic manager): the Service floor gets the old mechanic portal's own pages
+# for the mechanic manager's login and the owner: Mechanic floor (the new job cards to give a mechanic, the ongoing, paused
+# and today's completed ones), Trays (Accept, then Received), Bays (which vehicle with which mechanic), a new mechanic, and in
+# each job card: mechanic + bay + delivery time (the service starts and the customer's app says so), pause (the mechanic is
+# free), the parts estimate, a parts request, a part given back, the customer's issues Done / Not done, the 23 bike check
+# points and the 3-level check (Level 1 and 2 there, Level 3 with the test ride on the advisors' job card page). Saved in the
+# same tables the same way as the old mechanic portal, which keeps working next to it. Samiulla gets the mechanic manager's
+# login by  bash /root/bs-erp-update.sh names  (passwords + PINs kept); the buttons go on with  bash /root/bs-erp-update.sh mechanic
 # 29 Nov update 18 (Sam: Saniya and the counter staff get the parts requests): their name-wise login gets the Admin panel as
 # a bill desk login (reception that has only New invoice, the bills, Finalize job card and Parts requests, with the popup of a
 # new request; every other page and list is closed to it). Made by  bash /root/bs-erp-update.sh names  (passwords + PINs kept).
@@ -138,7 +148,7 @@ PU=bikesurgeon-panel
 MODE=${1:-}
 
 [ "$(id -u)" = 0 ] || { echo "Run this as root (type su - first, then this line). Nothing changed."; exit 1; }
-case "$MODE" in ""|undo|old-off|names|vrgarage|catalogue|jobcard|billing) ;; *) echo "Unknown word: $MODE (use nothing, names, undo, old-off, vrgarage, catalogue, jobcard or billing). Nothing changed."; exit 1;; esac
+case "$MODE" in ""|undo|old-off|names|vrgarage|catalogue|jobcard|billing|mechanic) ;; *) echo "Unknown word: $MODE (use nothing, names, undo, old-off, vrgarage, catalogue, jobcard, billing or mechanic). Nothing changed."; exit 1;; esac
 
 # ---- 0. the newest code from GitHub; a newer copy of this script takes over --------------------------------------------
 if [ "${BS_ERP_FRESH:-}" != 1 ]; then
@@ -486,6 +496,66 @@ JS
   NJ=0; for i in $(seq 1 40); do sleep 2; curl -s -m 3 http://127.0.0.1:3026/healthz | grep -q '"newjc":true' && { NJ=1; break; }; done
   if [ $NJ = 1 ]; then echo "OK      New job card is on: Service floor > New job card (reload the page once)"; echo "All done."; exit 0; fi
   echo "FAILED  the Service floor did not switch New job card on. Send me a screenshot of this."; exit 1
+fi
+if [ "$MODE" = mechanic ]; then
+  # The mechanic manager's buttons in the Service floor (update 19), once (again any time: what works is kept). The job card
+  # login of the billing (bs_jobcard, made by  bash $ME jobcard ) may then also do what the old mechanic portal does, in the
+  # same tables: give a job card its mechanic (the mechanic Busy, free again after a pause), mark a customer's issue, ask for
+  # parts or give one back, accept and receive a tray, add a mechanic, save the 3-level check and the customer's app message
+  # "Service started". It still cannot touch a bill, the stock, a payment or the staff. Nothing secret is printed.
+  FLD=$(dirof 3026 "$PANEL/portals/06-floor-manager")
+  [ -n "$FLD" ] && [ -f "$FLD/server/mech.js" ] && [ -f "$FLD/.env" ] || { echo "Run the update first:  bash $ME   Nothing changed."; exit 1; }
+  DBN=$(getenv "$FLD/.env" OLD_DB_BS); DH=$(getenv "$FLD/.env" OLD_DB_HOST); DP=$(getenv "$FLD/.env" OLD_DB_PORT)
+  MYSQL=$(getenv "$FLD/.env" MYSQL_BIN); [ -n "$MYSQL" ] || MYSQL=mysql; [ -n "$DH" ] || DH=127.0.0.1; [ -n "$DP" ] || DP=3306
+  PKA=(); [ "$(getenv "$FLD/.env" OLD_DB_PUBKEY)" = 0 ] || PKA=(--get-server-public-key)
+  JU=$(getenv "$FLD/.env" JC_DB_USER); JP=$(getenv "$FLD/.env" JC_DB_PASS)
+  [ "$JU" = bs_jobcard ] && [ -n "$JP" ] || { echo "New job card is not switched on yet. First:  bash $ME jobcard   then this line again. Nothing changed."; exit 1; }
+  [[ "$DBN" =~ ^[A-Za-z0-9_$-]+$ ]] || { echo "Unusual database name in the Service floor's .env. Nothing changed. Send me a screenshot of this."; exit 1; }
+  jsql() { MYSQL_PWD="$JP" "$MYSQL" -h "$DH" -P "$DP" -u "$JU" "${PKA[@]}" --batch --raw --skip-column-names "$DBN" -e "$1" </dev/null 2>"$T/err"; }
+  jsql 'SELECT 1' >/dev/null || { echo "FAILED  the job card login does not answer: $(head -c 200 "$T/err" | sed "s/$JP/***/g")"; echo "        Nothing changed. Send me a screenshot of this."; exit 1; }
+
+  echo "== 1. The rights of the job card login"
+  rootdb
+  TBL=$(rsql -e "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$DBN';" </dev/null 2>/dev/null)
+  HOSTS=$(rsql -e "SELECT Host FROM mysql.user WHERE User = '$JU';" </dev/null 2>/dev/null)
+  [ -n "$HOSTS" ] || { echo "FAILED  the job card login $JU is not in the database. Nothing changed. Send me a screenshot of this."; exit 1; }
+  for t in mechanic job_card_checklist service_parts_request job_card_qc a_notification tray_requests; do
+    grep -qx "$t" <<<"$TBL" || { echo "FAILED  the billing has no table $t. Nothing changed. Send me a screenshot of this."; exit 1; }; done
+  ( umask 077; : > "$T/sql" )
+  while read -r h; do [[ "$h" =~ ^[A-Za-z0-9_.%:-]+$ ]] || continue; A="'$JU'@'$h'"
+    { echo "GRANT INSERT, UPDATE ON \`$DBN\`.\`mechanic\` TO $A;"
+      echo "GRANT UPDATE ON \`$DBN\`.\`job_card_checklist\` TO $A;"
+      echo "GRANT INSERT ON \`$DBN\`.\`service_parts_request\` TO $A;"
+      echo "GRANT INSERT ON \`$DBN\`.\`job_card_qc\` TO $A;"
+      echo "GRANT INSERT ON \`$DBN\`.\`a_notification\` TO $A;"
+      echo "GRANT UPDATE ON \`$DBN\`.\`tray_requests\` TO $A;"; } >> "$T/sql"
+  done <<<"$HOSTS"
+  if ! rsql < "$T/sql" >/dev/null 2>"$T/err"; then : > "$T/sql"
+    echo "FAILED  the rights could not be given: $(head -c 200 "$T/err")"; echo "        Nothing changed in the panel. Send me a screenshot of this."; exit 1; fi
+  : > "$T/sql"
+  # the login as the panel uses it, on each of these tables (nothing is changed: WHERE 1 = 0, then ROLLBACK)
+  if ! jsql 'START TRANSACTION; UPDATE mechanic SET status = status WHERE 1 = 0; INSERT INTO mechanic (name) SELECT name FROM mechanic WHERE 1 = 0;
+      UPDATE job_card_checklist SET status = status WHERE 1 = 0; UPDATE tray_requests SET status = status WHERE 1 = 0;
+      INSERT INTO service_parts_request (job_card_id) SELECT job_card_id FROM service_parts_request WHERE 1 = 0;
+      INSERT INTO job_card_qc (job_card_id) SELECT job_card_id FROM job_card_qc WHERE 1 = 0;
+      INSERT INTO a_notification (title) SELECT title FROM a_notification WHERE 1 = 0; ROLLBACK;' >/dev/null; then
+    echo "FAILED  the job card login cannot use these tables: $(head -c 200 "$T/err" | sed "s/$JP/***/g")"; echo "        Nothing changed in the panel. Send me a screenshot of this."; exit 1; fi
+  echo "OK      the job card login may also give mechanics and bays, trays, the 3-level check, parts requests and the app message (no bill, stock, payment or staff)"
+
+  echo "== 2. Switching the buttons on"
+  setenv "$FLD/.env" MECH_WRITE 1
+  [ "$(stat -c %U "$FLD/.env")" = "$PU" ] && chmod 600 "$FLD/.env"
+  unset JP
+  restart "$FLD" 3026 || echo "FAILED  restart of the Service floor"
+  MM=0; for i in $(seq 1 40); do sleep 2; curl -s -m 3 http://127.0.0.1:3026/healthz | grep -q '"mm":true' && { MM=1; break; }; done
+  [ $MM = 1 ] || { echo "FAILED  the Service floor did not switch the buttons on. Send me a screenshot of this."; exit 1; }
+  echo "OK      the mechanic manager's buttons are on: Service floor > Mechanic floor, Trays, Bays and inside each job card (reload the page once)"
+  FLDB=$(getenv "$FLD/.env" DB_FILE); case "$FLDB" in "") FLDB=$FLD/data/portal.db;; /*) ;; *) FLDB=$FLD/$FLDB;; esac
+  NMM=$("$B/node" --disable-warning=ExperimentalWarning -e 'let n=0;try{const d=new (require("node:sqlite").DatabaseSync)(process.argv[1],{readOnly:true});
+    const r=d.prepare("SELECT value FROM settings WHERE key=?").get("mech_mgr");const l=JSON.parse(r?r.value:"[]");n=Array.isArray(l)?l.length:0;d.close()}catch{}console.log(n)' "$FLDB")
+  if [ "${NMM:-0}" -gt 0 ] 2>/dev/null; then echo "OK      the mechanic manager's own login is there (its password is in $OUT); the owner has these pages too"
+  else echo "NEXT    the mechanic manager's own login (Samiulla):  bash $ME names"; fi
+  echo "All done."; exit 0
 fi
 if [ "$MODE" = billing ]; then
   # Bills in the ERP (update 16, 17), once (again any time: what works is kept). Nothing secret is printed. The switches stay
@@ -1121,6 +1191,12 @@ if [ $FLM = 1 ]; then
   if [ -z "$(getenv "$FLD/.env" JC_DB_USER)" ]; then echo "NEXT    New job card in the Service floor (saved in the billing like the service app, the same WhatsApp + SMS): once,  bash $ME jobcard"
   else NJ=0; for i in $(seq 1 30); do curl -s -m 3 http://127.0.0.1:3026/healthz | grep -q '"newjc":true' && { NJ=1; break; }; sleep 2; done
     if [ $NJ = 1 ]; then echo "OK      New job card is on in the Service floor"; else echo "WARN    New job card is not on: once more,  bash $ME jobcard"; fi; fi
+fi
+# the mechanic manager's buttons (update 19): on once the job card login has the old mechanic portal's tables (bash $ME mechanic)
+if [ $FLM = 1 ] && [ -n "$(getenv "$FLD/.env" JC_DB_USER)" ]; then
+  if [ "$(getenv "$FLD/.env" MECH_WRITE)" != 1 ]; then echo "NEXT    The mechanic manager's buttons in the Service floor (give mechanic and bay, trays, the 3-level check): once,  bash $ME mechanic"
+  else MM=0; for i in $(seq 1 30); do curl -s -m 3 http://127.0.0.1:3026/healthz | grep -q '"mm":true' && { MM=1; break; }; sleep 2; done
+    if [ $MM = 1 ]; then echo "OK      The mechanic manager's buttons are on in the Service floor"; else echo "WARN    The mechanic manager's buttons are not on: once more,  bash $ME mechanic"; fi; fi
 fi
 
 echo "== 4. Front door: the new code (sign-in page, one screen, Vehicle number page)"

@@ -807,7 +807,9 @@ async function requests(me, missedDate) {
   const bills = jcs.length ? await rows(`SELECT JSON_OBJECT('jc', CAST(job_card_id AS CHAR), 'id', id, 'no', CAST(invoice_no AS CHAR), 'st', CAST(payment_status AS CHAR))
       FROM invoice WHERE id IN (SELECT MAX(id) FROM invoice WHERE job_card_id IN (${jcs.join(',')}) GROUP BY job_card_id);`) : [];
   const billOf = new Map(bills.map(b => [iv(b.jc), b]));
-  const md2 = await rows(`SELECT JSON_OBJECT('d', CAST(DATE(missed_at) AS CHAR), 'n', COUNT(*)) FROM service_parts_request WHERE status='missed' AND missed_at IS NOT NULL GROUP BY DATE(missed_at) ORDER BY DATE(missed_at) DESC LIMIT 30;`);
+  // the overdue dates: grouped in an inner select exactly as the billing's PHP does it (the live MySQL refuses a CAST of the
+  // grouped DATE() in the same select: ONLY_FULL_GROUP_BY, ERROR 1055, 29 Nov)
+  const md2 = await rows(`SELECT JSON_OBJECT('d', CAST(md.missed_date AS CHAR), 'n', md.cnt) FROM (SELECT DATE(missed_at) as missed_date, COUNT(*) as cnt FROM service_parts_request WHERE status='missed' AND missed_at IS NOT NULL GROUP BY DATE(missed_at)) AS md ORDER BY md.missed_date DESC LIMIT 30;`);
   const str = v => String(v ?? '');
   const out = {
     now: t.ymdHis, today: t.ymd, dow: t.dow, md, me: { name: st.n, role: st.r }, act: can(st, 'parts'), manager: can(st, 'assign'), owner: st.r === 'owner',

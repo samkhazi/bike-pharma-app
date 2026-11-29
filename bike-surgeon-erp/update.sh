@@ -10,6 +10,13 @@
 #               bash /root/bs-erp-update.sh catalogue  (all Bike Pharma catalogues in the menu: the key both servers share, once)
 #               bash /root/bs-erp-update.sh jobcard    (New job card in the Service floor: the billing's job card login, the photo
 #                                                       folder, WhatsApp + SMS with the service app's keys, once)
+#               bash /root/bs-erp-update.sh billing    (Bills in the ERP: a backup of the billing database, the bill login and the
+#                                                       WhatsApp bill, once; the switch stays OFF until the owner turns it on)
+# 29 Nov update 16 (Sam: a Settings switch to make the bills in the ERP, saved the same way in the same database): Settings >
+# Bills in the ERP (owner only, OFF until he turns it on) and New invoice for the Bike Surgeon counter: Customer, Wholeseller
+# or Mechanic, Create invoice, then the items inside (search or scan), the customer, Bill To, payment (cash, UPI, card, split)
+# and lock, saved in the billing's own tables with its own number series, the way its PHP does (checked row by row on a copy).
+# While the switch is OFF the ERP makes no bill.  bash /root/bs-erp-update.sh billing  (once) makes the backup and the login.
 # 29 Nov update 15 (Sam: "live streaming me koi video dikhai nahi de raha"): the Live floor page shows the real bays of the
 # billing (the mechanic panel's bay table), the job card and mechanic in each bay now, and plays the bay's camera inside the
 # ERP: the admin panel fetches the camera (http) and hands it over the ERP's own https, in a small player page (hls.js).
@@ -118,7 +125,7 @@ PU=bikesurgeon-panel
 MODE=${1:-}
 
 [ "$(id -u)" = 0 ] || { echo "Run this as root (type su - first, then this line). Nothing changed."; exit 1; }
-case "$MODE" in ""|undo|old-off|names|vrgarage|catalogue|jobcard) ;; *) echo "Unknown word: $MODE (use nothing, names, undo, old-off, vrgarage, catalogue or jobcard). Nothing changed."; exit 1;; esac
+case "$MODE" in ""|undo|old-off|names|vrgarage|catalogue|jobcard|billing) ;; *) echo "Unknown word: $MODE (use nothing, names, undo, old-off, vrgarage, catalogue, jobcard or billing). Nothing changed."; exit 1;; esac
 
 # ---- 0. the newest code from GitHub; a newer copy of this script takes over --------------------------------------------
 if [ "${BS_ERP_FRESH:-}" != 1 ]; then
@@ -243,33 +250,8 @@ sha() { sha256sum < "$1" | cut -d' ' -f1; }
 restart() { local pid n; pid=$(pidof_port "$2")
   n=$(su - "$PU" -c "$NODE; cd $PANEL && npx pm2 jlist 2>/dev/null" | "$B/node" "$CODE/front-door/tools/pm2-name.js" "$1" "${pid:-0}")
   [ -n "$n" ] && su - "$PU" -c "$NODE; cd $PANEL && npx pm2 restart '$n' >/dev/null"; }
-if [ "$MODE" = jobcard ]; then
-  # New job card in the Service floor (update 13), once (again any time: what works is kept):
-  # 1 the job card login of the Bike Surgeon billing (bs_jobcard, at the same hosts as the panels' read login): it reads like
-  #   the read login and may only add or change job cards, their labour lines and issue lists, customers and customers' bikes,
-  #   and log a WhatsApp (no bill, stock, payment or staff table); its password is made here and kept only in the floor's .env
-  # 2 the service app's photo folder (app/uploads/jc): the panel may write there (an ACL entry on that folder only; the folders
-  #   above it only let it pass through)
-  # 3 WhatsApp (SmartPing) and SMS (Fast2SMS) with the service app's own keys and campaigns, read from its files on this server
-  #   when the owner says yes here. Nothing secret is printed.
-  FLD=$(dirof 3026 "$PANEL/portals/06-floor-manager")
-  [ -n "$FLD" ] && [ -f "$FLD/server/newjc.js" ] && [ -f "$FLD/.env" ] || { echo "Run the update first:  bash $ME   Nothing changed."; exit 1; }
-  DBN=$(getenv "$FLD/.env" OLD_DB_BS); RU=$(getenv "$FLD/.env" OLD_DB_USER); DH=$(getenv "$FLD/.env" OLD_DB_HOST); DP=$(getenv "$FLD/.env" OLD_DB_PORT)
-  MYSQL=$(getenv "$FLD/.env" MYSQL_BIN); [ -n "$MYSQL" ] || MYSQL=mysql; [ -n "$DH" ] || DH=127.0.0.1; [ -n "$DP" ] || DP=3306
-  PKA=(); [ "$(getenv "$FLD/.env" OLD_DB_PUBKEY)" = 0 ] || PKA=(--get-server-public-key)
-  [ -n "$DBN" ] && [ -n "$RU" ] || { echo "The Service floor is not on the billing yet: run the update first ( bash $ME ). Nothing changed."; exit 1; }
-  [[ "$DBN" =~ ^[A-Za-z0-9_$-]+$ && "$RU" =~ ^[A-Za-z0-9_.@-]+$ ]] || { echo "Unusual database name or login in the Service floor's .env. Nothing changed. Send me a screenshot of this."; exit 1; }
-  command -v setfacl >/dev/null || { echo "setfacl is not on this server. Type this once, then this line again:  apt install -y acl   Nothing changed."; exit 1; }
-  # the photo folder of the service app's job card page (service-book-process4.php saves into uploads/jc next to itself)
-  JCD=$(getenv "$FLD/.env" JC_PHOTO_DIR)
-  [ -n "$JCD" ] && [ -d "$JCD" ] || JCD=$(ls -d /home/*/htdocs/service.bikesurgeon.online/app/uploads/jc 2>/dev/null | head -1)
-  if [ -z "$JCD" ]; then F=$(ls /home/*/htdocs/*/app/service-book-process4.php 2>/dev/null | head -1); [ -n "$F" ] && [ -d "$(dirname "$F")/uploads/jc" ] && JCD=$(dirname "$F")/uploads/jc; fi
-  [ -n "$JCD" ] && [ -d "$JCD" ] || { echo "The service app's photo folder (app/uploads/jc) was not found in /home/*/htdocs. Nothing changed. Send me a screenshot of this."; exit 1; }
-  JCD=$(readlink -f "$JCD"); APPD=$(dirname "$(dirname "$JCD")")
-  [[ "$JCD" =~ ^/home/[A-Za-z0-9._/-]+/uploads/jc$ ]] || { echo "Unusual photo folder: $JCD. Nothing changed. Send me a screenshot of this."; exit 1; }
-  echo "OK      the service app's photo folder: $JCD"
-
-  echo "== 1. The job card login of the billing"
+# the database's root (for jobcard and billing): sets RA + RPW and rsql; it ends the script when no way in works
+rootdb() {
   # the database's root, tried in turn (nothing secret is printed): its socket (or /root/.my.cnf); Debian's maintenance
   # login; CloudPanel's master login from  clpctl db:show:master-credentials, else from a copy of CloudPanel's own data file
   cat > "$T/mc.js" <<'JS'
@@ -367,6 +349,35 @@ JS
     echo "FAILED  the database could not be opened as its root. Tried:"; for w in "${WHY[@]}"; do echo "        $w"; done
     echo "        Nothing changed. Send me a screenshot of this (it shows no password)."; exit 1; fi
   echo "OK      the database opens as its root (the password is not shown)"
+}
+if [ "$MODE" = jobcard ]; then
+  # New job card in the Service floor (update 13), once (again any time: what works is kept):
+  # 1 the job card login of the Bike Surgeon billing (bs_jobcard, at the same hosts as the panels' read login): it reads like
+  #   the read login and may only add or change job cards, their labour lines and issue lists, customers and customers' bikes,
+  #   and log a WhatsApp (no bill, stock, payment or staff table); its password is made here and kept only in the floor's .env
+  # 2 the service app's photo folder (app/uploads/jc): the panel may write there (an ACL entry on that folder only; the folders
+  #   above it only let it pass through)
+  # 3 WhatsApp (SmartPing) and SMS (Fast2SMS) with the service app's own keys and campaigns, read from its files on this server
+  #   when the owner says yes here. Nothing secret is printed.
+  FLD=$(dirof 3026 "$PANEL/portals/06-floor-manager")
+  [ -n "$FLD" ] && [ -f "$FLD/server/newjc.js" ] && [ -f "$FLD/.env" ] || { echo "Run the update first:  bash $ME   Nothing changed."; exit 1; }
+  DBN=$(getenv "$FLD/.env" OLD_DB_BS); RU=$(getenv "$FLD/.env" OLD_DB_USER); DH=$(getenv "$FLD/.env" OLD_DB_HOST); DP=$(getenv "$FLD/.env" OLD_DB_PORT)
+  MYSQL=$(getenv "$FLD/.env" MYSQL_BIN); [ -n "$MYSQL" ] || MYSQL=mysql; [ -n "$DH" ] || DH=127.0.0.1; [ -n "$DP" ] || DP=3306
+  PKA=(); [ "$(getenv "$FLD/.env" OLD_DB_PUBKEY)" = 0 ] || PKA=(--get-server-public-key)
+  [ -n "$DBN" ] && [ -n "$RU" ] || { echo "The Service floor is not on the billing yet: run the update first ( bash $ME ). Nothing changed."; exit 1; }
+  [[ "$DBN" =~ ^[A-Za-z0-9_$-]+$ && "$RU" =~ ^[A-Za-z0-9_.@-]+$ ]] || { echo "Unusual database name or login in the Service floor's .env. Nothing changed. Send me a screenshot of this."; exit 1; }
+  command -v setfacl >/dev/null || { echo "setfacl is not on this server. Type this once, then this line again:  apt install -y acl   Nothing changed."; exit 1; }
+  # the photo folder of the service app's job card page (service-book-process4.php saves into uploads/jc next to itself)
+  JCD=$(getenv "$FLD/.env" JC_PHOTO_DIR)
+  [ -n "$JCD" ] && [ -d "$JCD" ] || JCD=$(ls -d /home/*/htdocs/service.bikesurgeon.online/app/uploads/jc 2>/dev/null | head -1)
+  if [ -z "$JCD" ]; then F=$(ls /home/*/htdocs/*/app/service-book-process4.php 2>/dev/null | head -1); [ -n "$F" ] && [ -d "$(dirname "$F")/uploads/jc" ] && JCD=$(dirname "$F")/uploads/jc; fi
+  [ -n "$JCD" ] && [ -d "$JCD" ] || { echo "The service app's photo folder (app/uploads/jc) was not found in /home/*/htdocs. Nothing changed. Send me a screenshot of this."; exit 1; }
+  JCD=$(readlink -f "$JCD"); APPD=$(dirname "$(dirname "$JCD")")
+  [[ "$JCD" =~ ^/home/[A-Za-z0-9._/-]+/uploads/jc$ ]] || { echo "Unusual photo folder: $JCD. Nothing changed. Send me a screenshot of this."; exit 1; }
+  echo "OK      the service app's photo folder: $JCD"
+
+  echo "== 1. The job card login of the billing"
+  rootdb
   VER=$(rsql -e 'SELECT VERSION();' </dev/null 2>/dev/null)
   HOSTS=$(rsql -e "SELECT Host FROM mysql.user WHERE User = '$RU';" </dev/null 2>/dev/null)
   PLUG=$(rsql -e "SELECT plugin FROM mysql.user WHERE User = '$RU' LIMIT 1;" </dev/null 2>/dev/null)
@@ -463,6 +474,133 @@ JS
   if [ $NJ = 1 ]; then echo "OK      New job card is on: Service floor > New job card (reload the page once)"; echo "All done."; exit 0; fi
   echo "FAILED  the Service floor did not switch New job card on. Send me a screenshot of this."; exit 1
 fi
+if [ "$MODE" = billing ]; then
+  # Bills in the ERP (update 16), once (again any time: what works is kept). Nothing secret is printed. The switch itself stays
+  # OFF: only the owner turns it on, in Settings > Bills in the ERP.
+  # 1 a backup of the whole billing database (mysqldump, gzip: /root/bs-billing-backup-<date>.sql.gz) before the ERP makes its
+  #   first bill; one made in the last 12 hours is kept instead of a second one. No backup is ever deleted.
+  # 2 the bill login of the billing (bs_billing, at the same hosts as the panels' read login): it reads like the read login and
+  #   may only add or change bills and their items, a part's stock count, customers and mechanics: no job card, service bill,
+  #   staff or other table, and it can never delete a bill. Its password is made here and kept only in the admin panel's .env.
+  # 3 the WhatsApp bill the billing's way: its bill picture maker and its bills folder (an ACL entry on that folder only; the
+  #   folders above it only let the panel pass through), with the SmartPing key that  bash /root/bs-erp-update.sh jobcard  put
+  #   in the Service floor's .env
+  command -v setfacl >/dev/null || { echo "setfacl is not on this server. Type this once, then this line again:  apt install -y acl   Nothing changed."; exit 1; }
+  ADM=$(dirof 3040 "$PANEL")
+  [ -n "$ADM" ] && [ -f "$ADM/server/billwrite.js" ] && [ -f "$ADM/.env" ] || { echo "Run the update first:  bash $ME   Nothing changed."; exit 1; }
+  DBN=$(getenv "$ADM/.env" OLD_DB_BS); RU=$(getenv "$ADM/.env" OLD_DB_USER); DH=$(getenv "$ADM/.env" OLD_DB_HOST); DP=$(getenv "$ADM/.env" OLD_DB_PORT)
+  MYSQL=$(getenv "$ADM/.env" MYSQL_BIN); [ -n "$MYSQL" ] || MYSQL=mysql; [ -n "$DH" ] || DH=127.0.0.1; [ -n "$DP" ] || DP=3306
+  PKA=(); [ "$(getenv "$ADM/.env" OLD_DB_PUBKEY)" = 0 ] || PKA=(--get-server-public-key)
+  [ -n "$DBN" ] && [ -n "$RU" ] || { echo "The admin panel is not on the billing yet: run the update first ( bash $ME ). Nothing changed."; exit 1; }
+  [[ "$DBN" =~ ^[A-Za-z0-9_$-]+$ && "$RU" =~ ^[A-Za-z0-9_.@-]+$ ]] || { echo "Unusual database name or login in the admin panel's .env. Nothing changed. Send me a screenshot of this."; exit 1; }
+  rootdb
+  VER=$(rsql -e 'SELECT VERSION();' </dev/null 2>/dev/null)
+  HOSTS=$(rsql -e "SELECT Host FROM mysql.user WHERE User = '$RU';" </dev/null 2>/dev/null)
+  PLUG=$(rsql -e "SELECT plugin FROM mysql.user WHERE User = '$RU' LIMIT 1;" </dev/null 2>/dev/null)
+  TBL=$(rsql -e "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$DBN';" </dev/null 2>/dev/null)
+  [ -n "$HOSTS" ] || { echo "FAILED  the panels' read login of the billing ($RU) is not in the database. Nothing changed. Send me a screenshot of this."; exit 1; }
+  for t in invoice invoice_items cms_products user system_users; do
+    grep -qx "$t" <<<"$TBL" || { echo "FAILED  the billing has no table $t. Nothing changed. Send me a screenshot of this."; exit 1; }; done
+
+  echo "== 1. A backup of the billing database"
+  okdump() { gzip -t "$1" 2>/dev/null && zcat "$1" | tail -c 400 | grep -q 'Dump completed'; }
+  BK=$(find /root -maxdepth 1 -name 'bs-billing-backup-*.sql.gz' -mmin -720 -size +1k 2>/dev/null | sort | tail -1)
+  if [ -n "$BK" ] && okdump "$BK"; then echo "OK      the backup of the last hours is kept: $BK ($(du -h "$BK" | cut -f1))"
+  else
+    MD=""; MB=$(dirname "$(command -v "$MYSQL" 2>/dev/null || echo /usr/bin/mysql)")
+    for x in "$MB/mysqldump" "$MB/mariadb-dump" "$(command -v mysqldump || true)" "$(command -v mariadb-dump || true)"; do
+      [ -n "$x" ] && [ -f "$x" ] && [ -x "$x" ] && { MD=$x; break; }; done
+    [ -n "$MD" ] || { echo "FAILED  mysqldump is not on this server. Nothing changed. Send me a screenshot of this."; exit 1; }
+    GT=(); "$MD" --version 2>/dev/null | grep -qi mariadb || GT=(--set-gtid-purged=OFF)
+    SZ=$(rsql -e "SELECT COALESCE(SUM(DATA_LENGTH + INDEX_LENGTH), 0) DIV 1024 FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$DBN';" </dev/null 2>/dev/null)
+    FREE=$(df -Pk /root | awk 'NR == 2 { print $4 }')
+    [[ "$SZ" =~ ^[0-9]+$ && "$FREE" =~ ^[0-9]+$ ]] || { echo "FAILED  the size of the billing database or the free disk could not be read. Nothing changed. Send me a screenshot of this."; exit 1; }
+    [ "$FREE" -gt $((SZ + 2097152)) ] || { echo "FAILED  not enough free disk for a backup (the database $((SZ / 1024)) MB, free $((FREE / 1024)) MB; 2 GB stays free). Nothing changed. Send me a screenshot of this."; exit 1; }
+    BK=/root/bs-billing-backup-$(TZ=Asia/Kolkata date +%Y%m%d-%H%M).sql.gz; [ ! -e "$BK" ] || BK=/root/bs-billing-backup-$(TZ=Asia/Kolkata date +%Y%m%d-%H%M)-$$.sql.gz
+    rdump() { if [ -n "$RPW" ]; then MYSQL_PWD="$RPW" "$MD" "${RA[@]}" "$@"; else env -u MYSQL_PWD "$MD" "${RA[@]}" "$@"; fi; }
+    echo "        (a big database takes a few minutes)"
+    if ( umask 077; set -o pipefail; rdump "${GT[@]}" --single-transaction --quick --routines --triggers --no-tablespaces --default-character-set=utf8mb4 "$DBN" </dev/null 2>"$T/err" | gzip -6 > "$BK" ) && okdump "$BK"; then
+      chmod 600 "$BK"; echo "OK      backup of the whole billing database: $BK ($(du -h "$BK" | cut -f1))"
+    else echo "FAILED  the backup did not work: $(grep -iv warning "$T/err" | grep -m1 . | head -c 200)"; [ ! -f "$BK" ] || unlink "$BK"
+      echo "        Nothing changed. Send me a screenshot of this."; exit 1; fi
+  fi
+
+  echo "== 2. The bill login of the billing"
+  WU=bs_billing; WP=$(getenv "$ADM/.env" BILL_DB_PASS); NEWP=1
+  wsql() { MYSQL_PWD="$WP" "$MYSQL" -h "$DH" -P "$DP" -u "$WU" "${PKA[@]}" --batch --raw --skip-column-names "$DBN" -e "$1" </dev/null 2>"$T/err"; }
+  [ -n "$WP" ] && [ "$(getenv "$ADM/.env" BILL_DB_USER)" = "$WU" ] && wsql 'SELECT 1' >/dev/null && NEWP=0
+  [ $NEWP = 1 ] && WP="$("$B/node" -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("base64url"))')Bl9-"
+  [[ "$WP" =~ ^[A-Za-z0-9_-]{20,}$ ]] || { echo "FAILED  the new login's password could not be made. Nothing changed."; exit 1; }
+  case "$VER" in *MariaDB*) IDW="IDENTIFIED BY";; *) case "$PLUG" in mysql_native_password|caching_sha2_password) IDW="IDENTIFIED WITH $PLUG BY";; *) IDW="IDENTIFIED BY";; esac;; esac
+  ( umask 077; : > "$T/sql" )
+  while read -r h; do [[ "$h" =~ ^[A-Za-z0-9_.%:-]+$ ]] || continue; A="'$WU'@'$h'"
+    { echo "CREATE USER IF NOT EXISTS $A $IDW '$WP';"; [ $NEWP = 1 ] && echo "ALTER USER $A $IDW '$WP';"
+      echo "GRANT SELECT ON \`$DBN\`.* TO $A;"
+      echo "GRANT INSERT, UPDATE ON \`$DBN\`.\`invoice\` TO $A;"
+      echo "GRANT INSERT, UPDATE, DELETE ON \`$DBN\`.\`invoice_items\` TO $A;"
+      echo "GRANT UPDATE (\`stock\`) ON \`$DBN\`.\`cms_products\` TO $A;"
+      echo "GRANT INSERT, UPDATE ON \`$DBN\`.\`user\` TO $A;"
+      if grep -qx mechanic_profiles <<<"$TBL"; then echo "GRANT INSERT, UPDATE ON \`$DBN\`.\`mechanic_profiles\` TO $A;"; fi; } >> "$T/sql"
+  done <<<"$HOSTS"
+  if ! rsql < "$T/sql" >/dev/null 2>"$T/err"; then : > "$T/sql"
+    echo "FAILED  the bill login could not be made: $(head -c 200 "$T/err" | sed "s/$WP/***/g")"; echo "        Nothing changed in the panel. Send me a screenshot of this."; exit 1; fi
+  : > "$T/sql"
+  # the login as the panel uses it: it reads the bills and may change them (nothing is changed: WHERE 1 = 0, then ROLLBACK) ...
+  if ! wsql 'SELECT COUNT(*) FROM invoice; START TRANSACTION; UPDATE invoice SET is_locked = is_locked WHERE 1 = 0; UPDATE invoice_items SET invoice_id = invoice_id WHERE 1 = 0; DELETE FROM invoice_items WHERE 1 = 0; UPDATE cms_products SET stock = stock WHERE 1 = 0; UPDATE `user` SET username = username WHERE 1 = 0; ROLLBACK;' >/dev/null; then
+    echo "FAILED  the bill login does not work: $(head -c 200 "$T/err" | sed "s/$WP/***/g")"; echo "        Nothing changed in the panel. Send me a screenshot of this."; exit 1; fi
+  # ... and nothing more: a job card, deleting a bill or any other column of a part must be refused
+  for s in 'UPDATE job_card SET name = name WHERE 1 = 0' 'DELETE FROM invoice WHERE 1 = 0' 'UPDATE cms_products SET id = id WHERE 1 = 0'; do
+    if wsql "START TRANSACTION; $s; ROLLBACK;" >/dev/null; then WN2="it was allowed"
+    elif ! grep -qi denied "$T/err"; then WN2=$(head -c 160 "$T/err" | sed "s/$WP/***/g"); else continue; fi
+    echo "FAILED  the bill login must not do this, and it was not refused ($s): $WN2"
+    echo "        Nothing changed in the panel. Send me a screenshot of this."; exit 1; done
+  if [ $NEWP = 1 ]; then echo "OK      bill login $WU made (it may only add or change bills, their items, a part's stock count and customers; its password is kept only in the admin panel's .env)"
+  else echo "OK      bill login $WU works (kept as it is)"; fi
+
+  echo "== 3. The WhatsApp bill"
+  FLD=$(dirof 3026 "$PANEL/portals/06-floor-manager"); WAK=""
+  [ -z "$FLD" ] || WAK=$(getenv "$FLD/.env" SMARTPING_API_KEY)
+  [ -n "$WAK" ] || WAK=$(getenv "$ADM/.env" SMARTPING_API_KEY)
+  case "$WAK" in *[[:space:]\"\'\\\$\`]*) WAK="";; esac; [ ${#WAK} -ge 16 ] || WAK=""
+  BWD=$(getenv "$ADM/.env" BILL_WA_DIR); [ -n "$BWD" ] && [ -d "$BWD" ] || BWD=$(ls -d /home/*/htdocs/billing.bikesurgeon.online/bills 2>/dev/null | head -1)
+  [ -z "$BWD" ] || BWD=$(readlink -f "$BWD"); [[ "$BWD" =~ ^/home/[A-Za-z0-9._/-]+/bills$ ]] || BWD=""
+  WR=$(getenv "$ADM/.env" BILL_WA_RENDER); [[ "$WR" =~ ^/[A-Za-z0-9._/-]+$ ]] || WR=/home/bill-renderer/render-bill.js
+  WN=$(getenv "$ADM/.env" BILL_WA_NODE); [[ "$WN" =~ ^/[A-Za-z0-9._/-]+$ ]] || WN=/usr/bin/node
+  WS=$(getenv "$ADM/.env" BILL_WA_SITE); [[ "$WS" =~ ^https://[A-Za-z0-9.-]+$ ]] || WS=https://billing.bikesurgeon.online
+  if [ -z "$WAK" ]; then echo "WARN    no SmartPing key in the Service floor's .env ( bash $ME jobcard  puts it there): bills are saved, the WhatsApp bill waits"
+  elif [ -z "$BWD" ]; then echo "WARN    the billing's bills folder (billing.bikesurgeon.online/bills) was not found: bills are saved, no WhatsApp bill. Send me a screenshot of this."
+  elif [ ! -f "$WR" ] || [ ! -x "$WN" ]; then echo "WARN    the billing's bill picture maker ($WR) or node ($WN) was not found: bills are saved, no WhatsApp bill. Send me a screenshot of this."
+  else
+    d=$(dirname "$BWD"); while [ "$d" != / ] && [ "$d" != /home ]; do setfacl -m "u:$PU:x" "$d" || break; d=$(dirname "$d"); done
+    setfacl -m "u:$PU:rwx" "$BWD" || echo "WARN    the admin panel could not be allowed into $BWD"
+    LID=$(rsql -e "SELECT MAX(id) FROM \`$DBN\`.\`invoice\` WHERE payment_status = 'PAID';" </dev/null 2>/dev/null)
+    TD=$(su - "$PU" -c 'mktemp -d' 2>/dev/null); [[ "$TD" =~ ^/[A-Za-z0-9._/-]+$ ]] || TD=""
+    if ! su - "$PU" -c "test -w '$BWD'" >/dev/null 2>&1; then echo "WARN    the admin panel cannot save in the bills folder $BWD: no WhatsApp bill. Send me a screenshot of this."
+    elif ! [[ "$LID" =~ ^[0-9]+$ ]] || [ -z "$TD" ]; then echo "OK      the WhatsApp bill is ready (no paid bill to test the bill picture with)"
+    else   # a test picture of the last paid bill, in the panel's own temp folder (not the public bills folder); nothing is sent
+      timeout 150 su - "$PU" -c "'$WN' '$WR' '$WS/print-thermal.php?id=$LID' '$TD/t.jpg'" </dev/null >/dev/null 2>"$T/err"
+      if [ -s "$TD/t.jpg" ]; then echo "OK      the WhatsApp bill: the admin panel makes the bill picture the billing's way (tested with bill $LID; nothing sent)"
+      else echo "WARN    the admin panel could not make a test bill picture: $(grep -m1 . "$T/err" | head -c 160). Bills are saved; send me a screenshot of this."; fi
+    fi
+    if [ -n "$TD" ]; then [ ! -f "$TD/t.jpg" ] || unlink "$TD/t.jpg"; rmdir "$TD" 2>/dev/null || true; fi
+  fi
+
+  echo "== 4. Ready for the switch"
+  VT=$(mktemp); chmod 600 "$VT"
+  { grep -vE '^(BILL_DB_USER|BILL_DB_PASS|BILL_BACKUP|SMARTPING_API_KEY|BILL_WA_DIR)=' "$ADM/.env" || true
+    echo "BILL_DB_USER=$WU"; echo "BILL_DB_PASS=$WP"; echo "BILL_BACKUP=\"$BK ($(TZ=Asia/Kolkata date -r "$BK" '+%d-%m-%Y %H:%M') IST)\""
+    [ -z "$WAK" ] || echo "SMARTPING_API_KEY=\"$WAK\""; [ -z "$BWD" ] || echo "BILL_WA_DIR=$BWD"; } > "$VT" && cat "$VT" > "$ADM/.env"
+  : > "$VT"; unlink "$VT"; unset WP RPW WAK
+  [ "$(stat -c %U "$ADM/.env")" = "$PU" ] && chmod 600 "$ADM/.env"
+  OLDPID=$(pidof_port 3040); restart "$ADM" 3040 || echo "FAILED  restart of the admin panel"
+  UP=0; for i in $(seq 1 40); do sleep 2; NEWPID=$(pidof_port 3040)
+    [ -n "$NEWPID" ] && [ "$NEWPID" != "$OLDPID" ] && curl -s -m 3 http://127.0.0.1:3040/healthz | grep -q '"ok":true' && { UP=1; break; }; done
+  if [ $UP = 1 ]; then
+    echo "OK      the admin panel has the bill login: Settings > Bills in the ERP says it is ready"
+    echo "        The switch is still OFF. The owner turns it on there, and checks who makes the bills (each login's billing name)."
+    echo "All done."; exit 0; fi
+  echo "FAILED  the admin panel did not come back after its restart. Send me a screenshot of this."; exit 1
+fi
 
 # the name-wise logins run only the first time (no name-wise login yet) or when asked (names); else the logins stay as they are
 NAMED=$(cd "$FD" && "$B/node" --env-file=.env --disable-warning=ExperimentalWarning -e '
@@ -534,7 +672,7 @@ cpenv() { local k l; for k in $DBK; do l=$(grep "^$k=" "$ADM/.env" | tail -1)
   rm -f "$T/env"; done; }
 ML=1   # 0 = the Moto Lab panel is on real data
 ADM=$(dirof 3040 "$PANEL"); MLD=$(dirof 3031 "$PANEL/portals/11-moto-lab")
-PF="01-admin-panel/server/oldbill.js 01-admin-panel/server/routes.js 01-admin-panel/server/billing.js 01-admin-panel/public/app.js 01-admin-panel/public/hls.light.min.js 11-moto-lab/server/oldlink.js 11-moto-lab/server/motolab.js
+PF="01-admin-panel/server/oldbill.js 01-admin-panel/server/routes.js 01-admin-panel/server/billing.js 01-admin-panel/server/billwrite.js 01-admin-panel/public/app.js 01-admin-panel/public/hls.light.min.js 11-moto-lab/server/oldlink.js 11-moto-lab/server/motolab.js
   11-moto-lab/server/routes.js 11-moto-lab/server/links.js 11-moto-lab/server/index.js 11-moto-lab/public/app.js 11-moto-lab/server/mldb.js"
 dst() { case "$1" in 01-admin-panel/*) echo "$ADM/${1#01-admin-panel/}";; *) echo "$MLD/${1#11-moto-lab/}";; esac; }
 put() { local f d; for f in $PF; do case "$f" in "$1"/*) d=$(dst "$f")
@@ -561,7 +699,7 @@ else
     echo "FAILED  the admin panel has no ALERT_KEY in its .env: not changed"
   else
     printf 'X-Alert-Key: %s\n' "$AK" > "$T/hdr"
-    tar -C "$ADM" -czf "$BK/admin-code.tgz" server/oldbill.js server/routes.js public/app.js $([ -f "$ADM/server/billing.js" ] && echo server/billing.js) $([ -f "$ADM/public/hls.light.min.js" ] && echo public/hls.light.min.js) && tar -C "$MLD" -czf "$BK/motolab-code.tgz" server public .env \
+    tar -C "$ADM" -czf "$BK/admin-code.tgz" server/oldbill.js server/routes.js public/app.js $([ -f "$ADM/server/billing.js" ] && echo server/billing.js) $([ -f "$ADM/server/billwrite.js" ] && echo server/billwrite.js) $([ -f "$ADM/public/hls.light.min.js" ] && echo public/hls.light.min.js) && tar -C "$MLD" -czf "$BK/motolab-code.tgz" server public .env \
       && chmod 600 "$BK"/*.tgz || { echo "FAILED  backup of the panels in $BK: not changed"; NEWA=x; }
     if [ "$NEWA" = 1 ]; then   # the admin panel first: it gives the Moto Lab items and bills
       OLDPID=$(pidof_port 3040); put 01-admin-panel && restart "$ADM" 3040 || echo "FAILED  copy or restart of the admin panel"

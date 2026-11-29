@@ -717,4 +717,39 @@ router.get('/billing/:what', async (req, res) => {
   catch (e) { console.error('billing report:', e.message); res.status(e.status || 502).json({ error: e.status ? e.message : 'The billing database could not be read: ' + String(e.message).slice(0, 160) }); }
 });
 
+// ---- Bills made in the ERP (update 16, server/billwrite.js): the Settings switch is OFF until the owner turns it on ----------
+const bw = require('./billwrite');
+const bwRun = fn => async (req, res) => {
+  try {
+    if (req.me.business === 'ml') return res.status(403).json({ error: 'Your login is for The Moto Lab. Bike Surgeon bills are made by the Bike Surgeon logins.' });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await fn(req, req.body || {}));
+  } catch (e) {
+    if (!e.status) console.error('bill:', e.message);
+    res.status(e.status || 502).json({ error: e.status ? e.message : 'The billing database could not be reached: ' + String(e.message).slice(0, 160) });
+  }
+};
+const ownerOnly = req => { if (req.me.role !== 'owner') throw Object.assign(new Error('Only the owner can change this.'), { status: 403 }); };
+const billId = v => { const n = Number(v); if (!Number.isInteger(n) || n <= 0) throw Object.assign(new Error('No such bill.'), { status: 404 }); return n; };
+router.get('/bill/state', bwRun(() => bw.state()));
+router.get('/bill/settings', bwRun(req => { ownerOnly(req); return bw.settings(); }));
+router.post('/bill/settings', bwRun((req, b) => { ownerOnly(req); return bw.saveSettings(req.me, b); }));
+router.get('/bill/today', bwRun(req => bw.today(req.me)));
+router.get('/bill/search', bwRun(req => bw.search(req.me, String(req.query.q || '').slice(0, 80))));
+router.get('/bill/name', bwRun(req => bw.nameOf(req.me, String(req.query.phone || ''))));
+router.post('/bill/new', bwRun((req, b) => bw.create(req.me, String(b.type || ''))));
+router.get('/bill/:id', bwRun(req => bw.view(billId(req.params.id), req.me)));
+const BILL_ACTS = {
+  add: (me, id, b) => bw.addItem(me, id, b.product_id, false), scan: (me, id, b) => bw.scan(me, id, String(b.code || '').slice(0, 80)),
+  qty: (me, id, b) => bw.setQty(me, id, b.item_id, b.qty), remove: (me, id, b) => bw.removeItem(me, id, b.item_id),
+  customer: (me, id, b) => bw.customer(me, id, b), 'bill-to': (me, id, b) => bw.billTo(me, id, b), pay: (me, id, b) => bw.pay(me, id, b),
+  lock: (me, id, b) => bw.lock(me, id, b.lock === true || b.lock === 'lock'),
+};
+router.post('/bill/:id/:act', bwRun(async (req, b) => {
+  const id = billId(req.params.id), f = Object.hasOwn(BILL_ACTS, req.params.act) ? BILL_ACTS[req.params.act] : null;
+  if (!f) throw Object.assign(new Error('Unknown bill action.'), { status: 404 });
+  const r = await f(req.me, id, b);
+  return { ...r, bill: await bw.view(id, req.me) };
+}));
+
 module.exports = { router, EXPORTS, csv };

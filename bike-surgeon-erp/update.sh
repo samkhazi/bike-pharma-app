@@ -257,28 +257,103 @@ if [ "$MODE" = jobcard ]; then
   echo "OK      the service app's photo folder: $JCD"
 
   echo "== 1. The job card login of the billing"
-  # the database's root: through its socket (or /root/.my.cnf), else CloudPanel's master login (never printed)
+  # the database's root, tried in turn (nothing secret is printed): its socket (or /root/.my.cnf); Debian's maintenance
+  # login; CloudPanel's master login from  clpctl db:show:master-credentials, else from a copy of CloudPanel's own data file
   cat > "$T/mc.js" <<'JS'
-const fs = require('fs');
-const t = fs.readFileSync(process.argv[2], 'utf8').replace(/\x1b\[[0-9;]*m/g, ''), L = t.split(/\r?\n/), o = {};
-const rows = L.filter(l => /^\s*\|.*\|\s*$/.test(l)).map(l => l.trim().slice(1, -1).split('|').map(c => c.trim()));
-if (rows.length >= 2) rows[0].forEach((h, i) => { o[h.toLowerCase()] = rows[1][i] || ''; });
-for (const l of L) { const m = /^\s*([A-Za-z][A-Za-z ]*?)\s*:\s*(\S.*?)\s*$/.exec(l); if (m && !(m[1].toLowerCase() in o)) o[m[1].toLowerCase()] = m[2]; }
-const pick = re => { const k = Object.keys(o).find(x => re.test(x)); return k ? o[k] : ''; };
-const host = pick(/host/) || '127.0.0.1', port = pick(/port/) || '3306', user = pick(/user/), pass = pick(/pass/);
-if (!user || !pass || /\s/.test(host + port + user)) process.exit(1);
-fs.writeFileSync(process.argv[3], pass, { mode: 0o600 });
+// read IN PWFILE: the master login in clpctl's answer (a table across or down, with or without borders, "Name: value" lines
+//   or JSON); prints "host port user" and puts the password in PWFILE (0600), or exits 1.
+// shape IN: the answer's form with every value hidden (only the names kept), for a screenshot.
+// mask IN: its first line with every long code hidden (for an error message).
+const fs = require('fs'), [, , mode, inp, pwf] = process.argv;
+const text = fs.readFileSync(inp, 'utf8').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ''), L = text.split(/\r?\n/);
+const P = '(db |database |mysql |master |root |admin )?', LAB = { host: RegExp('^' + P + 'host(name)?$', 'i'), port: RegExp('^' + P + 'port$', 'i'),
+  user: RegExp('^' + P + '(user ?name|user|login)$', 'i'), pass: RegExp('^' + P + 'pass(word)?$', 'i') };
+const lab = c => { const s = String(c).replace(/[_-]/g, ' ').replace(/:$/, '').trim(); for (const k in LAB) if (LAB[k].test(s)) return k; return null; };
+if (mode === 'shape' || mode === 'mask') {
+  const names = /^(host|hostname|port|user|username|name|password|pass|login|database|db|mysql|master|credentials)$/i;
+  const hide = p => mode === 'shape' ? !names.test(p) : p.length >= 16 || (p.length >= 8 && /\d/.test(p));
+  const out = L.filter(l => l.trim()).map(l => l.split(/([^A-Za-z0-9]+)/).map((p, i) => i % 2 || !p || !hide(p) ? p : '***').join('').trim().slice(0, 110));
+  console.log(out.slice(0, mode === 'shape' ? 12 : 1).join('\n'));
+  process.exit(0);
+}
+const o = {}, put = (k, v) => { v = String(v == null ? '' : v).trim(); if (k && v && !o[k]) o[k] = v; };
+try { const j = JSON.parse(text); if (j && typeof j === 'object') for (const k of Object.keys(j)) put(lab(k), j[k]); } catch { /* not JSON */ }
+const VB = /[|│┃║]/, BORDER = /^[\s+\-=_|│┃║─━┄┅┈┉┌┐└┘├┤┬┴┼╋═╔╗╚╝╠╣╦╩╬╭╮╯╰]*$/;
+const rows = L.filter(l => l.trim() && !BORDER.test(l)).map(l => VB.test(l)
+  ? l.split(VB).map(c => c.trim()).filter((c, i, a) => c || (i > 0 && i < a.length - 1)) : l.trim().split(/\s{2,}|\t+/));
+for (let i = 0; i + 1 < rows.length; i++) {   // a row of names, then a row of values
+  const h = rows[i].map(lab);
+  if (h.length >= 2 && h.every(Boolean) && rows[i + 1].length === h.length && !rows[i + 1].some(lab)) { h.forEach((k, n) => put(k, rows[i + 1][n])); break; }
+}
+for (const r of rows) if (r.length === 2 && !lab(r[1])) put(lab(r[0]), r[1]);   // name | value, one per row
+for (const l of L) { const m = /^\s*([A-Za-z][A-Za-z _-]*?)\s*[:=]\s*(\S.*?)\s*$/.exec(l); if (m) put(lab(m[1]), m[2]); }
+const host = o.host || '127.0.0.1', port = o.port || '3306', user = o.user || '', pass = o.pass || '';
+if (!user || !pass || !/^[A-Za-z0-9._:-]+$/.test(host) || !/^\d{1,5}$/.test(port) || !/^[A-Za-z0-9._@-]+$/.test(user)) process.exit(1);
+fs.writeFileSync(pwf, pass, { mode: 0o600 });
 console.log(host + ' ' + port + ' ' + user);
 JS
-  RPW=""; RA=()
-  if env -u MYSQL_PWD "$MYSQL" -u root --batch --skip-column-names -e 'SELECT 1' </dev/null >/dev/null 2>&1; then RA=(-u root)
-  elif command -v clpctl >/dev/null && clpctl db:show:master-credentials > "$T/mc" 2>/dev/null && "$B/node" "$T/mc.js" "$T/mc" "$T/mcp" > "$T/mca" 2>/dev/null; then
-    read -r MH MP MU < "$T/mca"; RPW=$(cat "$T/mcp"); RA=(-h "$MH" -P "$MP" -u "$MU" "${PKA[@]}")
+  cat > "$T/clp.js" <<'JS'
+// IN PWFILE: the master login of the default database server, from a COPY of CloudPanel's data file (its own file is never
+// opened); prints "host port user" and puts the password in PWFILE (0600), or exits 1 with a short reason (never a value).
+const fs = require('fs'), [, , inp, pwf] = process.argv;
+try {
+  const { DatabaseSync } = require('node:sqlite'), db = new DatabaseSync(inp), q = n => '"' + String(n).replace(/"/g, '') + '"';
+  const tabs = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(r => r.name);
+  const t = tabs.find(n => /^database_?server$/i.test(n)) || tabs.find(n => /database_?server|db_?server/i.test(n));
+  if (!t) throw new Error('no database server table among its ' + tabs.length + ' tables');
+  const cols = db.prepare('PRAGMA table_info(' + q(t) + ')').all().map(c => c.name), col = re => cols.find(c => re.test(c));
+  const cu = col(/^(user_?name|username|user|login)$/i), cp = col(/^pass(word)?$/i), ch = col(/^host(name)?$/i), co = col(/^port$/i);
+  if (!cu || !cp) throw new Error('its table ' + t + ' has no login columns');
+  const ord = [col(/^is_?default$/i), col(/^is_?active$/i)].filter(Boolean).map(c => q(c) + ' DESC').join(', ');
+  const r = db.prepare('SELECT ' + q(cu) + ' AS u, ' + q(cp) + ' AS p, ' + (ch ? q(ch) : "''") + ' AS h, ' + (co ? q(co) : "''") + ' AS o FROM ' + q(t) +
+    (ord ? ' ORDER BY ' + ord : '') + ' LIMIT 1').get() || {};
+  const host = String(r.h || '127.0.0.1'), port = String(r.o || '3306'), user = String(r.u || ''), pass = String(r.p || '');
+  if (!user || !pass) throw new Error('no master login in its table ' + t);
+  if (!/^[A-Za-z0-9._:-]+$/.test(host) || !/^\d{1,5}$/.test(port) || !/^[A-Za-z0-9._@-]+$/.test(user)) throw new Error('unusual values in its table ' + t);
+  fs.writeFileSync(pwf, pass, { mode: 0o600 });
+  console.log(host + ' ' + port + ' ' + user);
+} catch (e) { console.error(String((e && e.message) || e).replace(/\s+/g, ' ').slice(0, 150)); process.exit(1); }
+JS
+  RPW=""; RA=(); WHY=()
+  rok() { if [ -n "$RPW" ]; then MYSQL_PWD="$RPW" "$MYSQL" "${RA[@]}" --batch --skip-column-names -e 'SELECT 1' </dev/null >/dev/null 2>"$T/err"
+    else env -u MYSQL_PWD "$MYSQL" "${RA[@]}" --batch --skip-column-names -e 'SELECT 1' </dev/null >/dev/null 2>"$T/err"; fi; }
+  why() { WHY+=("$1: $(grep -m1 . "$T/err" 2>/dev/null | tr -d '\r' | head -c 160)"); }
+  # $1 = "host port user", its password in $T/mcp: tried as given, then by the socket
+  rtry() { local h p u; read -r h p u <<<"$1"; RPW=$(cat "$T/mcp"); : > "$T/mcp"
+    RA=(-h "$h" -P "$p" -u "$u" "${PKA[@]}"); rok && return 0; why "$2 ($u at $h:$p)"
+    RA=(-h localhost -u "$u"); rok && return 0; why "$2 ($u by socket)"; RA=(); RPW=""; return 1; }
+  RA=(-u root); rok || { why "root by socket"; RA=(); }
+  if [ ${#RA[@]} = 0 ] && [ -r /etc/mysql/debian.cnf ]; then RA=(--defaults-file=/etc/mysql/debian.cnf); rok || { why "Debian maintenance login"; RA=(); }; fi
+  if [ ${#RA[@]} = 0 ]; then
+    if ! command -v clpctl >/dev/null; then WHY+=("clpctl: not on this server")
+    else
+      timeout 60 clpctl db:show:master-credentials > "$T/mc" 2> "$T/mce" </dev/null; CE=$?
+      if [ $CE != 0 ]; then WHY+=("clpctl: answer $CE: $("$B/node" "$T/mc.js" mask "$T/mce" 2>/dev/null)")
+        while IFS= read -r l; do [ -z "$l" ] || WHY+=("    $l"); done < <("$B/node" "$T/mc.js" shape "$T/mc" 2>/dev/null | head -n 4)
+      elif L1=$("$B/node" "$T/mc.js" read "$T/mc" "$T/mcp" 2>/dev/null); then rtry "$L1" "clpctl's master login" || true
+      else WHY+=("clpctl answered in a form this script does not read yet (values hidden):")
+        while IFS= read -r l; do [ -z "$l" ] || WHY+=("    $l"); done < <("$B/node" "$T/mc.js" shape "$T/mc" 2>/dev/null)
+      fi
+      : > "$T/mc"; : > "$T/mce"
+    fi
   fi
-  : > "$T/mc"; : > "$T/mcp"
+  if [ ${#RA[@]} = 0 ]; then
+    CDB=/home/clp/htdocs/app/data/db.sq3
+    if [ ! -f "$CDB" ]; then WHY+=("CloudPanel's data file: not found")
+    else   # read from a copy, so CloudPanel's own file is never opened
+      if ( umask 077; cp "$CDB" "$T/clp.sq3" && { [ ! -f "$CDB-wal" ] || cp "$CDB-wal" "$T/clp.sq3-wal"; } ) 2>"$T/err" \
+         && L1=$("$B/node" --disable-warning=ExperimentalWarning "$T/clp.js" "$T/clp.sq3" "$T/mcp" 2>"$T/err"); then
+        rtry "$L1" "CloudPanel's master login" || true
+      else why "CloudPanel's data file"; fi
+      for f in clp.sq3 clp.sq3-wal clp.sq3-shm; do [ ! -f "$T/$f" ] || unlink "$T/$f"; done
+    fi
+  fi
+  : > "$T/mcp"
   rsql() { if [ -n "$RPW" ]; then MYSQL_PWD="$RPW" "$MYSQL" "${RA[@]}" --batch --raw --skip-column-names "$@"; else env -u MYSQL_PWD "$MYSQL" "${RA[@]}" --batch --raw --skip-column-names "$@"; fi; }
-  if [ ${#RA[@]} = 0 ] || ! rsql -e 'SELECT 1' </dev/null >/dev/null 2>"$T/err"; then
-    echo "FAILED  the database could not be opened as its root (CloudPanel's master login): $(head -c 200 "$T/err" 2>/dev/null)"; echo "        Nothing changed. Send me a screenshot of this."; exit 1; fi
+  if [ ${#RA[@]} = 0 ]; then
+    echo "FAILED  the database could not be opened as its root. Tried:"; for w in "${WHY[@]}"; do echo "        $w"; done
+    echo "        Nothing changed. Send me a screenshot of this (it shows no password)."; exit 1; fi
+  echo "OK      the database opens as its root (the password is not shown)"
   VER=$(rsql -e 'SELECT VERSION();' </dev/null 2>/dev/null)
   HOSTS=$(rsql -e "SELECT Host FROM mysql.user WHERE User = '$RU';" </dev/null 2>/dev/null)
   PLUG=$(rsql -e "SELECT plugin FROM mysql.user WHERE User = '$RU' LIMIT 1;" </dev/null 2>/dev/null)

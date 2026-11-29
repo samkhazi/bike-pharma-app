@@ -10,7 +10,7 @@ Also: hidden BOMs (BOM without a SKU in the site tree) are included. EPC has no 
 old <-> new part numbers -> output/Bajaj/Bajaj_Purana_Naya.xlsx (EPC: same diagram, old line ends the day the new one starts).
 """
 import os, re, json, hashlib, logging, datetime
-from common import Http, env, data_dir, load_json, save_json, today, Report
+from common import Http, env, data_dir, load_json, save_json, today, Report, keep_gone
 
 log = logging.getLogger('brand_sync.bajaj')
 BASE = 'https://epc.gladminds.co'
@@ -399,14 +399,14 @@ class Bajaj:
                 log.info('BOM %d/%d', k, len(changed))   # 17x: show progress on long first runs
             rows = self.bom_parts(bid)
             prev = load_json(self.bom_path(bid), {}).get('rows', [])
-            save_json(self.bom_path(bid), {'header': h, 'rows': rows, 'fetched': today()})
+            save_json(self.bom_path(bid), {'header': h, 'rows': keep_gone([r for r in prev if r.get('gone') or r in self.current(prev)], rows), 'fetched': today()})   # 24zi: a part Bajaj took off stays, marked gone
             self.state['boms'][bid] = {'sig': sig, 'n': n, 'sku': h['sku_code'].strip()}
             label = self.label(skus.get(h['sku_code'].strip()), h)
             if not old:
                 if self.state['skus']:
                     rep.add('Naye BOM', f'{label}: {len(rows)} part lines')
             else:
-                a = self.current_set(prev) if prev else set(self.seed_cur.get(bid, []))
+                a = self.current_set([r for r in prev if not r.get('gone')]) if prev else set(self.seed_cur.get(bid, []))
                 b = self.current_set(rows)
                 added, gone = sorted(b - a), sorted(a - b)
                 if added or gone:

@@ -367,10 +367,11 @@ class Yamaha:
             if len(self.changes) > 300:
                 rep.add('MRP badla', f'... aur {len(self.changes) - 300} (sab Excel me)')
         self.new_parts = sorted(set(new) - set(st['mrp'])) if not first else []
-        self.gone = sorted(set(st['mrp']) - set(new)) if not first else []
+        self.gone = sorted({k for k, v in st['mrp'].items() if not (v or {}).get('gone')} - set(new)) if not first else []
         if self.gone:
             rep.add('MRP list se hata', f'{len(self.gone)} parts (list Excel me)')
-        st['mrp'] = new
+        # 24zi (Sam 2026-11-29 "remove nhi hona he"): a part off Yamaha's MRP list stays with its last MRP, marked gone
+        st['mrp'] = {**({pn: dict(v, gone=v.get('gone') or today()) for pn, v in st['mrp'].items() if pn not in new} if not first else {}), **new}
         # superseding
         pairs = sorted({((a or '').strip().upper(), (b or '').strip().upper()) for a, _, b, _ in sup if a and b})
         old = {tuple(x) for x in st['sup']}

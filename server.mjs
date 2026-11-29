@@ -28,7 +28,7 @@ import { startMirror } from './lib/mysqlmirror.mjs';
 import { sameReport } from './lib/samereport.mjs';
 import { fitApi } from './lib/fit.mjs';
 import { catGuard } from './lib/catguard.mjs';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { HERO_RAW, HERO_OPT, HERO_XL } from './lib/herobuild.mjs';
 import { HONDA_RAW } from './lib/hondabuild.mjs';
 import { BAJAJ_RAW, BAJAJ_ALT, isBajajDms, bajajDmsFiles } from './lib/bajajbuild.mjs';
@@ -165,17 +165,17 @@ setInterval(() => { try {
   const c = spawn(process.execPath, [path.join(ROOT, 'lib', 'ypecsync.mjs'), HERO_SYNC_DIR, YAMAHA_DIR], { stdio: ['ignore', 'inherit', 'inherit'] });
   c.on('exit', code => console.log(new Date().toISOString(), 'YPEC sync ended', code));
 } catch (e) { console.log('YPEC sync check:', e.message); } }, 3600e3).unref();
-// 24t: Bajaj's dealer system (Excellon) once a week, Sunday night (IST 2-4, Sam 2026-11-28 'har sunday ko hi chalna he'), as its own process (lib/excellonsync.mjs), when .env has the dealer login;
+// 24t: Bajaj's dealer system (Excellon) once a week, Sunday 12 midnight IST like the other brands (24za, Sam 2026-11-29 'sabhi brand ke jaisa 12 baje'), as its own process (lib/excellonsync.mjs), when .env has the dealer login;
 // its list (excellon_parts.json in the Bajaj folder) makes the Bajaj catalogue build again (bajajDmsFiles)
 let exRun = 0;
 setInterval(() => { try {
   if (!env.EXCELLON_USER || !env.EXCELLON_PASSWORD || Date.now() - exRun < 6 * 3600e3) return;
-  const ist = new Date(Date.now() + 5.5 * 3600e3), h = ist.getUTCHours(); if (ist.getUTCDay() !== 0 || h < 2 || h > 4) return;
-  if (Date.now() - mtime(path.join(BAJAJ_DIR, 'excellon_parts.json')) < 3 * 86400e3) return;
+  const ist = new Date(Date.now() + 5.5 * 3600e3), h = ist.getUTCHours(); if (ist.getUTCDay() !== 0 || h > 2) return;
+  if (Date.now() - mtime(path.join(BAJAJ_DIR, 'excellon_parts.json')) < 20 * 3600e3) return;
   exRun = Date.now();
   const c = spawn(process.execPath, [path.join(ROOT, 'lib', 'excellonsync.mjs'), BAJAJ_DIR], { stdio: ['ignore', 'inherit', 'inherit'] });
   c.on('exit', code => { console.log(new Date().toISOString(), 'Excellon sync ended', code); if (!code) try { bajajBuild('sync'); } catch (e) { console.log('bajaj build after Excellon:', e.message); } });
-} catch (e) { console.log('Excellon sync check:', e.message); } }, 3600e3).unref();
+} catch (e) { console.log('Excellon sync check:', e.message); } }, 60e3).unref();
 function xrefBuild(why) { catBuild('xref', why, [path.join(ROOT, 'lib', 'xrefbuild.mjs'), HERO_OUT, path.join(BAJAJ_DIR, 'bajaj_alt.json'), path.join(FILES_DIR, 'catalogues', 'aftermarket', 'am_build.json')]); }
 heroBuild('start'); hondaBuild('start'); bajajBuild('start'); yamahaBuild('start'); reBuild('start'); tvsBuild('start'); ktmBuild('start'); xrefBuild('start');
 const BACKUP = backups({ store, dataDir: DATA_DIR, env });   // 11u: every night + Admin > More > Backups
@@ -366,6 +366,21 @@ async function api(req, res, url, user) {
     CATG.count(user, 'cat', raw.length, 'cat/' + slug + '.json lines ' + r.g.length, ipOf(req));
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': out.length, 'Cache-Control': 'no-store', 'Vary': 'Accept-Encoding', ...(gz ? { 'Content-Encoding': 'gzip' } : {}) });
     return res.end(out);
+  }
+  /* 24zh (Sam 2026-11-29 "sync ki ek jagah report"): every weekly sync on one card for Admin and Manager: the day it last ran, whether it
+     is running now, its report's first lines; Excellon, YPEC and the Drive backup too. Reads files only */
+  if (p === '/api/syncstatus' && m === 'GET') {
+    if (!user || !['admin', 'manager'].includes(user.role)) return json(res, user ? 403 : 401, { error: 'Admin or Manager only' });
+    const rd = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } }, js = f => { try { return JSON.parse(rd(f)); } catch { return null; } };
+    let ps = ''; try { ps = execFileSync('ps', ['-eo', 'args'], { encoding: 'utf8', timeout: 5000 }); } catch {}
+    const reps = (() => { try { return fs.readdirSync(path.join(HERO_SYNC_DIR, 'reports')).filter(f => /^report_\d{4}-\d{2}-\d{2}_.+\.md$/.test(f)).sort(); } catch { return []; } })();
+    const B = [['Hero', 'hero'], ['Bajaj', 'bajaj'], ['Honda', 'honda'], ['Yamaha', 'yamaha'], ['Royal Enfield', 'royal_enfield'], ['RE spares', 're_spares'], ['TVS', 'tvs'], ['KTM', 'ktm'], ['Hero DMS', 'hero_dms']];
+    const brands = B.map(([n, k]) => { const st = js(path.join(HERO_SYNC_DIR, k, 'state.json')) || {}; const r = reps.filter(f => f.endsWith('_' + k + '.md')).pop() || '';
+      const txt = r ? rd(path.join(HERO_SYNC_DIR, 'reports', r)) : ''; const run = k === 'royal_enfield' ? /run_re_weekly/.test(ps) : new RegExp('sync\\.py ' + k + '(\\s|$)', 'm').test(ps);
+      return { n, k, last: st.last_run || '', report: r ? r.slice(7, 17) : '', run, off: k === 'hero_dms', lines: txt.split('\n').filter(x => x.trim() && !/^## /.test(x)).slice(0, 6).map(x => x.slice(0, 160)) }; });
+    const ex = (() => { try { const fd = fs.openSync(path.join(BAJAJ_DIR, 'excellon_parts.json'), 'r'), b = Buffer.alloc(400); fs.readSync(fd, b, 0, 400, 0); fs.closeSync(fd); const t = b.toString(); return { at: (/"at":"([^"]+)"/.exec(t) || [])[1] || '', n: +((/"n":(\d+)/.exec(t) || [])[1] || 0) }; } catch { return null; } })(); const yd = path.join(HERO_SYNC_DIR, 'yamaha', 'ypec', 'done.json');
+    const dr = js(path.join(DATA_DIR, 'backups', 'drive-status.json'));
+    return json(res, 200, { brands, excellon: ex ? { ...ex, run: /excellonsync\.mjs/.test(ps) } : null, ypec: fs.existsSync(yd) ? { at: new Date(mtime(yd)).toISOString(), run: /ypecsync\.mjs/.test(ps) } : null, drive: dr });
   }
   if (p === '/api/alerts' || p === '/api/alerts/test' || p === '/api/alerts/report') {   // 11w: Admin sees whether email alerts are on, the last alerts, and sends a test email
     if (!user || user.role !== 'admin') return json(res, user ? 403 : 401, { error: 'Admin only' });

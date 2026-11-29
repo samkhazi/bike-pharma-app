@@ -11,7 +11,7 @@ Change check: a model is rebuilt when it is new or any of its diagrams' part lin
 """
 import os, re, json, hashlib, logging, itertools
 from concurrent.futures import ThreadPoolExecutor
-from common import Http, env, data_dir, load_json, save_json, today, Report, mrp_guard
+from common import Http, env, data_dir, load_json, save_json, today, Report, mrp_guard, keep_gone
 
 log = logging.getLogger('brand_sync.hero')
 BASE = 'https://ecatalogue.heromotocorp.biz:8080/HeroeCat/'
@@ -131,10 +131,10 @@ class Hero:
                 path = self.group_path(gno)
                 if full or not old or old['sig'] != sig or not os.path.exists(path):
                     prev = load_json(path, {}).get('rows', [])
-                    save_json(path, {'group': g, 'rows': rows, 'fetched': today()})
+                    save_json(path, {'group': g, 'rows': keep_gone(prev, rows), 'fetched': today()})   # 24zi: a part Hero took off stays, marked gone
                     changed_models.add(jobs[gno][0])
                     if old and not first:
-                        a, b = {r['pn'] for r in prev}, {r['pn'] for r in rows}
+                        a, b = {r['pn'] for r in prev if not r.get('gone')}, {r['pn'] for r in rows}
                         if b - a or a - b:
                             rep.add('Parts badle', f"{models[jobs[gno][0]]['desc']} / {g['map']} {g['desc']}: +{len(b - a)} naye, -{len(a - b)} hataye"
                                     + (f" ({', '.join(sorted(b - a)[:6])})" if b - a else ''))

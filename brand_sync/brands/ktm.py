@@ -368,6 +368,7 @@ class KTM:
                     if not plates and st['editions'].get(k, {}).get('plates'):
                         log.warning('KTM %s %s: no plates this time, old data kept', e['model'], e['my']); continue
                     self.diff_edition(rep, k, e, plates, first or why == 'new')
+                    plates = self.keep_gone_plates(k, plates)   # 24zi: a diagram or part KTM took off stays, marked
                     save_json(os.path.join(self.ed_dir, k + '.json'), {**e, 'read': today(), 'plates': plates})
                     st['editions'][k] = {**e, 'read': today(), 'plates': len(plates), 'parts': sum(len(p['rows']) for p in plates)}
                     save_json(self.state_path, st)
@@ -382,17 +383,37 @@ class KTM:
         self.write_files(rep, first)
         return rep, []
 
+    def keep_gone_plates(self, k, plates):
+        """24zi (Sam 2026-11-29 "remove nhi hona he"): the last read's diagrams and part lines KTM no longer shows stay, their remark
+        saying 'Removed by KTM on <day>' (a line or diagram that comes back loses it)"""
+        old = load_json(os.path.join(self.ed_dir, k + '.json'), {}).get('plates') or []
+        if not old: return plates
+        T, tag = today(), 'Removed by KTM on '
+        mark = lambda r: list(r[:4]) + ['; '.join(x for x in [str(r[4] if len(r) > 4 else '') or '', '' if tag in str(r[4] if len(r) > 4 else '') else tag + T] if x)]
+        new = {(p['kind'], p['name']): p for p in plates}
+        for p in plates:
+            for r in p['rows']:
+                if len(r) > 4 and tag in str(r[4]): r[4] = '; '.join(x for x in str(r[4]).split('; ') if not x.startswith(tag))
+        out = list(plates)
+        for o in old:
+            n = new.get((o['kind'], o['name']))
+            if n is None:
+                out.append({**o, 'rows': [mark(r) for r in o.get('rows') or [] if len(r) > 1 and r[1]]}); continue
+            have = {r[1] for r in n['rows'] if len(r) > 1}
+            n['rows'] = n['rows'] + [mark(r) for r in o.get('rows') or [] if len(r) > 1 and r[1] and r[1] not in have]
+        return out
+
     def diff_edition(self, rep, k, e, plates, quiet):
         if quiet: return
         old = load_json(os.path.join(self.ed_dir, k + '.json'), {}).get('plates') or []
-        lines = lambda P: {(p['kind'], p['name'], r[1]): r for p in P for r in p['rows'] if r[1]}
+        lines = lambda P: {(p['kind'], p['name'], r[1]): r for p in P for r in p['rows'] if r[1] and 'Removed by KTM on ' not in str(r[4] if len(r) > 4 else '')}   # 24zi: kept lines are not KTM's now
         a, b = lines(old), lines(plates)
         label = f"{e['model']} {e['my']}"
         for x in sorted(set(b) - set(a))[:200]:
             rep.add('Naya part (model-year me)', f"{label}, {x[0]} {x[1]}: {x[2]} {b[x][2]}")
         for x in sorted(set(a) - set(b))[:200]:
             rep.add('Part hata (model-year se)', f"{label}, {x[0]} {x[1]}: {x[2]} {a[x][2]}")
-        on = {(p['kind'], p['name']) for p in old}
+        on = {(p['kind'], p['name']) for p in old if any('Removed by KTM on ' not in str(r[4] if len(r) > 4 else '') for r in p.get('rows') or [])}
         for p in plates:
             if (p['kind'], p['name']) not in on:
                 rep.add('Naya diagram', f"{label}, {p['kind']} {p['n']} {p['name']}")

@@ -77,6 +77,20 @@ def today():
     return datetime.date.today().isoformat()
 
 
+def keep_gone(prev, rows, key='pn'):
+    """24zi (Sam 2026-11-29 "remove nhi hona he"): a part the brand took off a diagram stays on it, marked gone with the day it went.
+    prev / rows: the diagram's old and new part lines (dicts). Lines back on the brand's list lose the mark."""
+    now = {r.get(key) for r in rows if r.get(key)}
+    out = [dict(r) for r in rows]
+    for r in out: r.pop('gone', None)
+    seen = set()
+    for r in prev or []:
+        k = r.get(key)
+        if not k or k in now or k in seen: continue
+        seen.add(k); g = dict(r); g['gone'] = r.get('gone') or today(); out.append(g)
+    return out
+
+
 def mrp_guard(state, rep, pn, old, new, name=''):
     """23g (Sam 2026-11-15): a brand's own list sometimes carries a wrong MRP (Yamaha B4GXF41350P0: Rs 1675 -> Rs 35.64, below its
     dealer price). When a part's MRP falls by more than MRP_DROP_PCT (80) % in one run, the old MRP stays and the part is listed

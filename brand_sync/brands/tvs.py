@@ -18,7 +18,7 @@ Server update: TVS_MRP_WEBHOOK (+ TVS_MRP_WEBHOOK_TOKEN) gets MRP changes as JSO
 """
 import os, io, re, csv, json, gzip, time, html, hashlib, secrets, logging, threading
 from notify import send_code_link
-from common import env, data_dir, load_json, save_json, today, Report, mrp_guard
+from common import env, data_dir, load_json, save_json, today, Report, mrp_guard, keep_gone
 UA = env('TVS_UA', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
 
 log = logging.getLogger('brand_sync.tvs')
@@ -162,7 +162,7 @@ class TVS:
         msg = (f'TVS sent an OTP to your phone. Open this link and enter it:\n{link}\n\n'
                f'(or write the OTP into {f} on the server). Waiting up to {env("TVS_OTP_WAIT", "180")} minutes.')
         log.warning(msg)
-        send_code_link(link)
+        send_code_link(link, also=env('TVS_OTP_ALSO_TO', ''))
         end = time.time() + 60 * int(env('TVS_OTP_WAIT', '180'))
         try:
             while time.time() < end:
@@ -636,9 +636,9 @@ class TVS:
             new_series[sid]['asms'][aid] = {'name': name, 'fig': fig or rec.get('FIG_NO') or '', 'sig': sg, 'img': img, 'newpic': newpic}
             path = self.asm_path(sid, aid)
             prev_rows = load_json(path, {}).get('rows')
-            prev_set = {r['pn'] for r in prev_rows if r['pn']} if prev_rows else set(self.seed_parts.get(f'{sid}:{aid}', []))
+            prev_set = {r['pn'] for r in prev_rows if r['pn'] and not r.get('gone')} if prev_rows else set(self.seed_parts.get(f'{sid}:{aid}', []))
             if full or not prev or prev.get('sig') != sg or not os.path.exists(path):
-                save_json(path, {'rows': rows, 'fetched': today()})
+                save_json(path, {'rows': keep_gone(prev_rows or [], rows), 'fetched': today()})   # 24zi: a part TVS took off stays, marked gone
                 changed.add(sid)
                 if prev and prev.get('sig') != sg and sid in old:
                     cur = {r['pn'] for r in rows if r['pn']}
@@ -651,7 +651,7 @@ class TVS:
             if img:
                 self.save_image(page, img, self.img_path(img))
         allp = {r['pn'] for sid, s in new_series.items() for aid in s['asms']
-                for r in load_json(self.asm_path(sid, aid), {}).get('rows', []) if r['pn']}
+                for r in load_json(self.asm_path(sid, aid), {}).get('rows', []) if r['pn'] and not r.get('gone')}
         if before_all:
             for pn in sorted(allp - before_all)[:500]:
                 rep.add('Naya part number (e-catalogue)', pn)

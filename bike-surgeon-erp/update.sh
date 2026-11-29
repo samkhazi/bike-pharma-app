@@ -10,6 +10,10 @@
 #               bash /root/bs-erp-update.sh catalogue  (all Bike Pharma catalogues in the menu: the key both servers share, once)
 #               bash /root/bs-erp-update.sh jobcard    (New job card in the Service floor: the billing's job card login, the photo
 #                                                       folder, WhatsApp + SMS with the service app's keys, once)
+# 29 Nov update 15 (Sam: "live streaming me koi video dikhai nahi de raha"): the Live floor page shows the real bays of the
+# billing (the mechanic panel's bay table), the job card and mechanic in each bay now, and plays the bay's camera inside the
+# ERP: the admin panel fetches the camera (http) and hands it over the ERP's own https, in a small player page (hls.js).
+# At the end the update asks the admin panel whether each camera answers this server and prints OK or WARN per bay.
 # 29 Nov update 14 (Sam: "same database ... bike pharma section ... vendors ... credit note ... same invoice format ... the
 # numbering of the sales number should be very accurate ... profit and loss, margin ... graph in the new dashboard"): the admin
 # panel works out the billing's own pages from the same database, read only, the way the billing's PHP does (checked against it
@@ -530,7 +534,7 @@ cpenv() { local k l; for k in $DBK; do l=$(grep "^$k=" "$ADM/.env" | tail -1)
   rm -f "$T/env"; done; }
 ML=1   # 0 = the Moto Lab panel is on real data
 ADM=$(dirof 3040 "$PANEL"); MLD=$(dirof 3031 "$PANEL/portals/11-moto-lab")
-PF="01-admin-panel/server/oldbill.js 01-admin-panel/server/routes.js 01-admin-panel/server/billing.js 01-admin-panel/public/app.js 11-moto-lab/server/oldlink.js 11-moto-lab/server/motolab.js
+PF="01-admin-panel/server/oldbill.js 01-admin-panel/server/routes.js 01-admin-panel/server/billing.js 01-admin-panel/public/app.js 01-admin-panel/public/hls.light.min.js 11-moto-lab/server/oldlink.js 11-moto-lab/server/motolab.js
   11-moto-lab/server/routes.js 11-moto-lab/server/links.js 11-moto-lab/server/index.js 11-moto-lab/public/app.js 11-moto-lab/server/mldb.js"
 dst() { case "$1" in 01-admin-panel/*) echo "$ADM/${1#01-admin-panel/}";; *) echo "$MLD/${1#11-moto-lab/}";; esac; }
 put() { local f d; for f in $PF; do case "$f" in "$1"/*) d=$(dst "$f")
@@ -557,7 +561,7 @@ else
     echo "FAILED  the admin panel has no ALERT_KEY in its .env: not changed"
   else
     printf 'X-Alert-Key: %s\n' "$AK" > "$T/hdr"
-    tar -C "$ADM" -czf "$BK/admin-code.tgz" server/oldbill.js server/routes.js public/app.js $([ -f "$ADM/server/billing.js" ] && echo server/billing.js) && tar -C "$MLD" -czf "$BK/motolab-code.tgz" server public .env \
+    tar -C "$ADM" -czf "$BK/admin-code.tgz" server/oldbill.js server/routes.js public/app.js $([ -f "$ADM/server/billing.js" ] && echo server/billing.js) $([ -f "$ADM/public/hls.light.min.js" ] && echo public/hls.light.min.js) && tar -C "$MLD" -czf "$BK/motolab-code.tgz" server public .env \
       && chmod 600 "$BK"/*.tgz || { echo "FAILED  backup of the panels in $BK: not changed"; NEWA=x; }
     if [ "$NEWA" = 1 ]; then   # the admin panel first: it gives the Moto Lab items and bills
       OLDPID=$(pidof_port 3040); put 01-admin-panel && restart "$ADM" 3040 || echo "FAILED  copy or restart of the admin panel"
@@ -602,6 +606,16 @@ else
         tar -C "$MLD" -xzf "$BK/motolab-code.tgz"; restart "$MLD" 3031
         [ "$(mlive)" = off ] || ML=0   # live before this update: it stays in the menu with its old code
       fi
+    fi
+    if [ "$NEWA" != x ]; then   # the Live floor cameras (the billing's bay table): does each one answer this server?
+      curl -s -m 90 -H @"$T/hdr" http://127.0.0.1:3040/api/feed/livecheck | "$B/node" -e 'let t="";process.stdin.on("data",c=>t+=c).on("end",()=>{
+        let d=null;try{d=JSON.parse(t)}catch{}
+        if(!d||!Array.isArray(d.bays)){console.log("WARN    Live floor cameras: the admin panel did not answer the camera check");return}
+        if(!d.bays.length){console.log("WARN    Live floor cameras: none to check ("+(d.why||"no bays")+")");return}
+        const ok=d.bays.filter(b=>b.ok),bad=d.bays.filter(b=>!b.ok);
+        console.log((bad.length?"WARN    ":"OK      ")+"Live floor cameras: "+ok.length+" of "+d.bays.length+" bays answer this server");
+        for(const b of bad)console.log("        "+String(b.name).slice(0,30)+": "+String(b.why).slice(0,90));
+        if(bad.length)console.log("        A camera that does not answer here cannot play in the ERP. Send me a screenshot of this.")})' || true
     fi
     rm -f "$T/hdr"
   fi

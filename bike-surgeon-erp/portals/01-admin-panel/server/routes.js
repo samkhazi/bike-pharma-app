@@ -182,6 +182,14 @@ router.get('/feed/motolab', (req, res) => {
   const ob = require('./oldbill'), f = ob.motolab();
   res.json({ live: ob.linked() && !!f, at: f ? f.at : '', items: f ? f.items : null, bills: f ? f.bills : [] });
 });
+// bs-erp-update.sh asks whether each Live floor camera answers this server: GET /api/feed/livecheck (X-Alert-Key)
+// -> {bays: [{name, ok, ms, why}], why}; the camera links themselves are not sent
+router.get('/feed/livecheck', async (req, res) => {
+  if (!spareKey(req, res)) return;
+  const billing = require('./billing');
+  if (!billing.on()) return res.json({ bays: [], why: 'the billing link is off' });
+  try { res.json(await billing.liveCheck()); } catch (e) { res.json({ bays: [], why: String(e.message).slice(0, 160) }); }
+});
 // The Workshop desk reads who is the backup today: GET /api/requests/backup -> {name, ph, setBy, at} or {}
 router.get('/requests/backup', (req, res) => {
   if (!spareKey(req, res)) return;
@@ -578,7 +586,8 @@ router.get('/export/:kind.csv', (req, res) => {
 const billing = require('./billing');
 const BILL_ROLES = { sales: ['owner', 'accountant', 'manager'], invoices: ['owner', 'accountant', 'manager', 'reception', 'service', 'advisor'],
   vendors: ['owner', 'accountant'], vendor: ['owner', 'accountant'],
-  dealers: ['owner', 'accountant', 'manager', 'reception'], dealer: ['owner', 'accountant', 'manager', 'reception'], pnl: ['owner', 'accountant', 'manager'], chart: ['owner', 'accountant', 'manager'] };
+  dealers: ['owner', 'accountant', 'manager', 'reception'], dealer: ['owner', 'accountant', 'manager', 'reception'], pnl: ['owner', 'accountant', 'manager'], chart: ['owner', 'accountant', 'manager'],
+  bays: ['owner', 'accountant', 'manager', 'reception', 'service', 'advisor'] };
 // the Zoho Books files of All invoices (zoho-bulk-export.php): Excel (or CSV), exactly the bills filtered on the page.
 // The billing saves where the payment numbering stopped in its own bs_settings; the ERP never writes there, so it keeps its own copy.
 router.get('/billing/zoho', async (req, res) => {
@@ -631,6 +640,74 @@ router.get('/billing/print/:kind', async (req, res) => {
   try { const out = await billing[p[0]](req.query, { role: req.me.role }); res.setHeader('Cache-Control', 'no-store'); res.status(out.status || 200).type('html').send(out.html); }
   catch (e) { console.error('billing print:', e.message); res.status(502).type('text/plain').send('The billing database could not be read: ' + String(e.message).slice(0, 160)); }
 });
+// Live floor cameras (Sam 29 Nov "no video in live streaming"): the bay's camera playlist and its pieces of video,
+// fetched by this server from the camera server (http) and handed to the page over the ERP's own https.
+// index.m3u8 = the bay's playlist; sub.m3u8?p= = a playlist inside it; seg?p= = a piece of video (piped as it comes).
+const liveCam = file => async (req, res) => {
+  if (!BILL_ROLES.bays.includes(req.me.role)) return res.status(403).json({ error: 'Your login cannot see the cameras.' });
+  if (!billing.on()) return res.status(503).json({ error: 'The billing link is off.' });
+  let out;
+  try { out = await billing.liveCam(req.params.id, file, String(req.query.p || '')); } catch (e) { return res.status(502).json({ error: 'The bays could not be read: ' + String(e.message).slice(0, 120) }); }
+  if (out.status !== 200) return res.status(out.status).json({ error: out.error });
+  if (out.text != null) { res.setHeader('Content-Type', out.type); res.setHeader('Cache-Control', 'no-store'); return res.end(out.text); }
+  const r = out.res, h = { 'Content-Type': r.headers['content-type'] || 'video/mp2t', 'Cache-Control': 'private, max-age=60' };
+  if (r.headers['content-length']) h['Content-Length'] = r.headers['content-length'];
+  res.writeHead(200, h);
+  res.on('close', () => r.destroy());
+  r.on('error', () => res.destroy());
+  r.pipe(res);
+};
+router.get('/live/cam/:id/index.m3u8', liveCam('index'));
+router.get('/live/cam/:id/sub.m3u8', liveCam('sub'));
+router.get('/live/cam/:id/seg', liveCam('seg'));
+// The camera's own small page, shown in a frame on the Live floor. Its rules let the video play the way hls.js plays it
+// (from a blob: address), which the panel's own pages do not allow. Its links are relative, so it works inside the one
+// screen (/p/<panel>/api/live/player/<bay>) and on the panel's own address.
+const PLAYER_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; img-src 'self' data:; frame-ancestors 'self'";
+const PLAYER_JS = `'use strict';
+(() => {
+  const v = document.getElementById('v'), m = document.getElementById('m'), src = '../cam/' + document.body.dataset.bay + '/index.m3u8';
+  const say = (t, again) => {
+    m.hidden = !t; m.textContent = ''; if (!t) return;
+    const s = document.createElement('span'); s.textContent = t; m.append(s);
+    if (again) { const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Try again'; b.onclick = () => location.reload(); m.append(b); }
+  };
+  const fail = code => say(code === 404 ? 'This camera is not sending video now.' : code === 403 ? 'Your login cannot see the cameras.'
+    : code === 503 ? 'The billing link is off.' : 'The camera is not answering. It may be switched off.', true);
+  v.addEventListener('playing', () => say(''));
+  v.addEventListener('waiting', () => { if (m.hidden) say('Loading…'); });
+  if (window.Hls && Hls.isSupported()) {
+    const h = new Hls({ enableWorker: false, liveDurationInfinity: true, manifestLoadingMaxRetry: 1, levelLoadingMaxRetry: 3, fragLoadingMaxRetry: 3 });
+    let healed = false;
+    h.on(Hls.Events.ERROR, (e, d) => {
+      if (!d || !d.fatal) return;
+      if (d.type === Hls.ErrorTypes.MEDIA_ERROR && !healed) { healed = true; h.recoverMediaError(); return; }
+      h.destroy(); fail(d.response && d.response.code);
+    });
+    h.loadSource(src); h.attachMedia(v);
+  } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
+    v.src = src;
+    v.addEventListener('error', () => fetch(src, { cache: 'no-store' }).then(r => fail(r.ok ? 0 : r.status), () => fail(0)), { once: true });
+  } else say('This browser cannot play the camera. Open it in Chrome or Safari.');
+  v.play().catch(() => {});
+})();
+`;
+router.get('/live/player/:id', (req, res) => {
+  if (!BILL_ROLES.bays.includes(req.me.role)) return res.status(403).json({ error: 'Your login cannot see the cameras.' });
+  const id = String(Math.max(0, parseInt(req.params.id, 10) || 0));
+  res.setHeader('Content-Security-Policy', PLAYER_CSP); res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Cache-Control', 'no-store'); res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bay camera</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+#m{position:absolute;left:12px;right:12px;bottom:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;color:#eee;font:600 13px/1.3 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+#m span{background:rgba(0,0,0,.65);padding:6px 10px;border-radius:8px}#m button{font:inherit;color:#111;background:#F8C018;border:0;border-radius:8px;padding:6px 12px;cursor:pointer}#m[hidden]{display:none}</style></head>
+<body data-bay="${id}"><video id="v" muted autoplay playsinline controls></video><div id="m" role="status"><span>Connecting to the camera…</span></div>
+<script src="../../../hls.light.min.js"></script><script src="../player.js"></script></body></html>`);
+});
+router.get('/live/player.js', (req, res) => {
+  res.setHeader('Content-Type', 'text/javascript; charset=utf-8'); res.setHeader('Cache-Control', 'no-cache'); res.end(PLAYER_JS);
+});
+
 router.get('/billing/:what', async (req, res) => {
   const what = req.params.what;
   if (!Object.hasOwn(BILL_ROLES, what)) return res.status(404).json({ error: 'No such report.' });

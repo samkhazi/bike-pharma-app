@@ -197,12 +197,15 @@ const NEED = {
     cms_products: ['id', 'name', 'serial_no', 'hsn', 'tax_rate', 'discount_to_user', 'brand', 'net_cost_price', 'gross_selling_price', 'stock', 'rack'],
     dealers: null, dealer_credit_notes: null, dealer_credit_alloc: null,
     vendors: null, vendor_bills: null, vendor_bill_items: null, vendor_payments: null, bs_settings: null,
+    bay: ['id', 'name', 'url', 'status'],
   },
   ml: {
     invoice: null, invoice_items: null, ml_invoice_labour: null,
     cms_products: ['id', 'name', 'serial_no', 'hsn', 'tax_rate', 'brand', 'net_cost_price', 'gross_selling_price', 'stock', 'purchase_price'],
   },
 };
+// Tables only one page needs: when this login cannot read one, that page says so and every other page still works
+const OPTIONAL = new Set(['bs.bay']);
 let OB = null;
 const ob = () => OB || (OB = require('./oldbill'));
 const colCache = { bs: null, ml: null };
@@ -230,7 +233,9 @@ const mysqlSource = {
         const use = want ? want.filter(c => all.includes(c)) : all;
         cols[which].set(t, use);
         const sel = {}; for (const c of use) sel[c] = `CAST(\`${c}\` AS CHAR)`;
-        try { T[which][t] = await ob().q(which, t, sel); } catch (e) { if (which === 'ml') { T.mlError = e.message; T.ml = {}; break; } throw e; }
+        try { T[which][t] = await ob().q(which, t, sel); } catch (e) {
+          if (OPTIONAL.has(`${which}.${t}`)) { T[which][t] = []; missing.push(`${which}.${t}`); continue; }
+          if (which === 'ml') { T.mlError = e.message; T.ml = {}; break; } throw e; }
       }
     }
     return { T, cols, missing };
@@ -2708,7 +2713,122 @@ function chartApi(S) {
       months_total: out(sum([...months.values()])), built: S.builtAt || '' };
   });
 }
-const API = { sales: salesApi, invoices: invoicesApi, vendors: vendorsApi, vendor: vendorApi, dealers: dealersApi, dealer: dealerApi, pnl: pnlApi, chart: chartApi };
+/* ============================== Live floor: the bays and their cameras ============================== */
+// Sam 29 Nov: "no video in live streaming". The bays are the mechanic panel's `bay` table of the billing (name, camera
+// link = an HLS playlist on the camera server, http). A bay is in use while a job card has bay_id = the bay and status
+// ONGOING (mechanic panel job-details.php); the mechanic is mechanic.name of job_card.mechanic_id. The camera links stay
+// on this server: the page plays /api/live/cam/<bay id>/index.m3u8, which this server fetches from the camera, because
+// a browser does not play an http camera inside the https ERP.
+const natKey = s => String(s).toUpperCase().replace(/\d+/g, d => d.padStart(8, '0'));
+const camLink = b => { const u = ptrim(b && b.url != null ? b.url : ''); if (!/^https?:\/\/[^\s]+$/i.test(u)) return null; try { return new URL(u); } catch { return null; } };
+// Many job cards stay ONGOING for weeks (never closed in the billing): a bay counts as busy only for one that went into
+// it today or yesterday (mechanic_assigned_at, else initiated_at, else created_at, which has two date formats); the older
+// ones are counted apart (old), not shown as the vehicle in the bay.
+function liveBaysApi(S) {
+  return memo(S, 'live:bays', () => {
+    const mech = new Map((S.T.bs.mechanic || []).map(m => [iv(m.id), ptrim(m.name ?? '') || ptrim(m.mechanic_name ?? '')]));
+    const t0 = strtotime(S.today), yday = t0 == null ? S.today : dateOf('Y-m-d', t0 - 86400);
+    const inBay = new Map(), old = new Map();
+    for (const j of S.T.bs.job_card || []) {
+      if (upA(ptrim(j.status ?? '')) !== 'ONGOING') continue;
+      const b = iv(j.bay_id ?? 0); if (b <= 0) continue;
+      const ts = [j.mechanic_assigned_at, j.initiated_at, j.created_at].map(x => (empty(x) ? null : strtotime(x))).find(x => x != null);
+      const day = ts == null ? '' : dateOf('Y-m-d', ts);
+      if (day < yday) { old.set(b, (old.get(b) || 0) + 1); continue; }
+      if (!inBay.has(b)) inBay.set(b, []);
+      inBay.get(b).push({ id: iv(j.id), plate: ptrim(j.vehicle_number ?? ''), model: [ptrim(j.make ?? ''), ptrim(j.model ?? '')].filter(Boolean).join(' '),
+        mech: mech.get(iv(j.mechanic_id ?? 0)) || '', since: ts == null ? '' : dateOf('Y-m-d H:i', ts), stream: upA(ptrim(j.stream_status ?? '')) !== 'STOPPED' });
+    }
+    const bays = (S.T.bs.bay || []).map(b => ({ id: iv(b.id), name: ptrim(b.name ?? '') || `Bay ${iv(b.id)}`, cam: !!camLink(b),
+      jobs: (inBay.get(iv(b.id)) || []).sort((x, y) => y.id - x.id), old: old.get(iv(b.id)) || 0 }));
+    for (const b of bays) b.busy = b.jobs.length > 0;
+    bays.sort((a, b) => (natKey(a.name) < natKey(b.name) ? -1 : natKey(a.name) > natKey(b.name) ? 1 : a.id - b.id));
+    return { bays, busy: bays.filter(b => b.busy).length, cams: bays.filter(b => b.cam).length, old: bays.reduce((n, b) => n + b.old, 0),
+      unread: (S.missing || []).includes('bs.bay'), built: S.builtAt };
+  });
+}
+// A file of a bay's camera: '' = its playlist (bay.url); else a file next to it (a piece of video or a playlist inside
+// it), only plain names in the playlist's own folder, so this server never asks any other address.
+const CAM_FILE = /\.(m3u8|ts|m4s|mp4|aac|vtt)$/i;
+function camTarget(S, id, p = '') {
+  const b = (S.T.bs.bay || []).find(x => iv(x.id) === iv(id)), base = camLink(b);
+  if (!base) return null;
+  if (!p) return { base, url: base };
+  if (typeof p !== 'string' || p.length > 300 || !/^[A-Za-z0-9_\-.\/]+$/.test(p) || p.startsWith('/') || p.split('/').some(x => x === '' || x === '.' || x === '..') || !CAM_FILE.test(p)) return null;
+  const dir = new URL('.', base), url = new URL(p, dir);
+  return url.origin === base.origin && url.pathname.startsWith(dir.pathname) ? { base, url } : null;
+}
+// A playlist from the camera with each of its links turned into one of ours (relative, so it also works through the
+// front door): a playlist inside it -> sub.m3u8?p=..., a piece of video -> seg?p=... A link to anywhere else stays as it is.
+function camRewrite(text, from, base) {
+  const dir = new URL('.', base);
+  const ours = uri => {
+    let t; try { t = new URL(String(uri).trim(), from); } catch { return null; }
+    if (t.origin !== base.origin || !t.pathname.startsWith(dir.pathname)) return null;
+    let rel; try { rel = decodeURIComponent(t.pathname.slice(dir.pathname.length)); } catch { return null; }
+    if (!rel || !CAM_FILE.test(rel)) return null;
+    return `${/\.m3u8$/i.test(rel) ? 'sub.m3u8' : 'seg'}?p=${encodeURIComponent(rel)}`;
+  };
+  return String(text).split(/\r?\n/).map(line => {
+    if (!line.trim()) return line;
+    if (line.startsWith('#')) return line.replace(/URI="([^"]*)"/g, (m, u) => { const r = ours(u); return r ? `URI="${r}"` : m; });
+    return ours(line) || line;
+  }).join('\n');
+}
+// GET one file of the camera (no redirects followed): resolves with the response, or fails with code ETIMEDOUT etc.
+function camGet(url, ms = 8000) {
+  return new Promise((ok, no) => {
+    const lib = url.protocol === 'https:' ? require('node:https') : require('node:http');
+    const r = lib.get(url, { headers: { 'user-agent': 'bike-surgeon-erp', accept: '*/*' } }, ok);
+    r.setTimeout(ms, () => r.destroy(Object.assign(new Error('The camera did not answer in time.'), { code: 'ETIMEDOUT' })));
+    r.on('error', no);
+  });
+}
+async function camText(url, ms, max = 2e6) {
+  const r = await camGet(url, ms);
+  if (r.statusCode !== 200) { r.resume(); return { code: r.statusCode, text: '' }; }
+  r.setEncoding('utf8'); let text = '';
+  for await (const c of r) { text += c; if (text.length > max) { r.destroy(); return { code: 413, text: '' }; } }
+  return { code: 200, text };
+}
+const camWhy = e => (e.code === 'ETIMEDOUT' ? 'no answer in 8 seconds' : e.code === 'ECONNREFUSED' ? 'the camera server refused the connection'
+  : e.code === 'EHOSTUNREACH' || e.code === 'ENETUNREACH' ? 'the camera server cannot be reached' : e.code === 'ENOTFOUND' ? 'the camera address is not known' : String(e.code || e.message || e).slice(0, 80));
+const camCode = c => (c === 404 ? 'not streaming now (404)' : c === 413 ? 'the video list is too big' : `the camera answered ${c}`);
+// The page's camera files: {status, type, text} for a playlist, {status, res} (the camera's response, to pipe) for a piece
+async function liveCam(id, file, p = '') {
+  const S = await snapshot();
+  const t = camTarget(S, id, file === 'index' ? '' : p);
+  if (!t || (file === 'sub' && !/\.m3u8$/i.test(p)) || (file === 'seg' && /\.m3u8$/i.test(p))) return { status: 404, error: t ? 'No such camera file.' : 'This bay has no camera link.' };
+  try {
+    if (file === 'seg') {
+      const r = await camGet(t.url, 15000);
+      if (r.statusCode !== 200) { r.resume(); return { status: r.statusCode === 404 ? 404 : 502, error: camCode(r.statusCode) }; }
+      return { status: 200, res: r };
+    }
+    const { code, text } = await camText(t.url, 8000);
+    if (code !== 200) return { status: code === 404 ? 404 : 502, error: camCode(code) };
+    if (!text.startsWith('#EXTM3U')) return { status: 502, error: 'The camera did not send a video list.' };
+    return { status: 200, type: 'application/vnd.apple.mpegurl', text: camRewrite(text, t.url, t.base) };
+  } catch (e) { return { status: e.code === 'ETIMEDOUT' ? 504 : 502, error: `The camera: ${camWhy(e)}.` }; }
+}
+// For bs-erp-update.sh: does each bay's camera answer this server? [{name, ok, ms, why}]
+async function liveCheck() {
+  let S; try { S = await snapshot(); } catch (e) { return { bays: [], why: 'the billing could not be read: ' + String(e.message).slice(0, 120) }; }
+  if ((S.missing || []).includes('bs.bay')) return { bays: [], why: 'this database login cannot read the bay table' };
+  const list = (S.T.bs.bay || []).map(b => ({ name: ptrim(b.name ?? '') || `Bay ${iv(b.id)}`, url: camLink(b) })).sort((a, b) => (natKey(a.name) < natKey(b.name) ? -1 : 1));
+  const bays = await Promise.all(list.map(async b => {
+    const t0 = Date.now();
+    if (!b.url) return { name: b.name, ok: false, ms: 0, why: 'no camera link in the billing' };
+    try {
+      const { code, text } = await camText(b.url, 8000, 1e6);
+      const ok = code === 200 && text.startsWith('#EXTM3U');
+      return { name: b.name, ok, ms: Date.now() - t0, why: ok ? '' : code !== 200 ? camCode(code) : 'the camera did not send a video list' };
+    } catch (e) { return { name: b.name, ok: false, ms: Date.now() - t0, why: camWhy(e) }; }
+  }));
+  return { bays, why: bays.length ? '' : 'the bay table is empty' };
+}
+
+const API = { sales: salesApi, invoices: invoicesApi, vendors: vendorsApi, vendor: vendorApi, dealers: dealersApi, dealer: dealerApi, pnl: pnlApi, chart: chartApi, bays: liveBaysApi };
 const on = () => ob().on();
 async function zoho(q = {}, me = {}) { return zohoFile(await snapshot(), q || {}, me || {}); }
 async function vendorFile(q = {}) { return vendorZoho(await snapshot(), q || {}); }
@@ -2723,5 +2843,5 @@ async function api(what, q = {}, me = {}) {
   return API[what](S, q || {}, me || {});
 }
 
-module.exports = { api, on, zoho, vendorFile, creditNote, dealerStatement, pnlFile, printThermal, printInvoice, printService, printBill, billPrintHtml, pnlApi, chartApi, pnlExcel, pnlSheets, bizReport, brCollect, brSales, brXlsx, rpm, hEven, dealerStatementHtml, vendorsApi, vendorApi, vendorZoho, dealersApi, dealerApi, creditNoteHtml, amountWords, dateRange, salesApi, invoicesApi, zohoFile, xlsxSheet, csvOf, zohoItemName, PInt, pstr, empty, billRows, billMatches, listFilters, invView, strtotime, fmtDt, timeTaken, fl, iv, rp, nf, ptrim, strToDate, natcasesort, decUnits, bsEngine, mlEngine, bsPayBucket, mlPayBucket, staffOf, useSource, snapshot,
+module.exports = { api, on, zoho, liveCam, liveCheck, liveBaysApi, camTarget, camRewrite, vendorFile, creditNote, dealerStatement, pnlFile, printThermal, printInvoice, printService, printBill, billPrintHtml, pnlApi, chartApi, pnlExcel, pnlSheets, bizReport, brCollect, brSales, brXlsx, rpm, hEven, dealerStatementHtml, vendorsApi, vendorApi, vendorZoho, dealersApi, dealerApi, creditNoteHtml, amountWords, dateRange, salesApi, invoicesApi, zohoFile, xlsxSheet, csvOf, zohoItemName, PInt, pstr, empty, billRows, billMatches, listFilters, invView, strtotime, fmtDt, timeTaken, fl, iv, rp, nf, ptrim, strToDate, natcasesort, decUnits, bsEngine, mlEngine, bsPayBucket, mlPayBucket, staffOf, useSource, snapshot,
   build, sales, mlSummary, dlCreditBills, dlStatus, dlNotesInRange, dlReport, dlPaidMap, dlDealers, pharmaBreakdown };

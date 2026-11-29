@@ -624,7 +624,8 @@ function render(){const focusId=document.activeElement&&document.activeElement.i
  const page=(navOk(UI.route)&&ROUTES[UI.route]||pToday)();
  root.innerHTML=`<div class="mobilebar">${logo('#FFFFFF','logo')}<div class="row"><button data-act="search" aria-label="Search">${ic('search')}</button><button data-act="menu" aria-label="Menu">${ic('menu')}</button></div></div><div class="app">${sidebar()}<main class="main">${page}</main></div>${overlay()}`;
  if(focusId){const el=document.getElementById(focusId);if(el&&el.tagName==='INPUT'&&el.type!=='date'&&el.type!=='number'){el.focus();try{if(pos!=null)el.setSelectionRange(pos,pos)}catch(e){}}}
- if(OV&&OV.t==='search'){const s=document.getElementById('sq');if(s&&document.activeElement!==s){s.focus();s.setSelectionRange(s.value.length,s.value.length);}}}
+ if(OV&&OV.t==='search'){const s=document.getElementById('sq');if(s&&document.activeElement!==s){s.focus();s.setSelectionRange(s.value.length,s.value.length);}}
+ camMount();}
 const val=id=>{const e=document.getElementById(id);return e?e.value.trim():'';};
 const inv=no=>S.invoices.find(v=>v.no===no);
 function done(msg){const ok=save();render();if(msg&&ok!==false)toast(msg);}
@@ -1123,7 +1124,36 @@ function pCaExport(){if(LIVE)return pCaExportLive();const mon=tabOf('cam','Octob
 const jx=jc=>S.jobx[jc]||(S.jobx[jc]={est:0,chk:{}});
 const ACTIVE_ST=['ongoing','delayed','paused'];
 const camBox=(bay,j,big)=>`<div class="cam ${j?'':'free'}" style="${big?'aspect-ratio:16/9':''}"><span class="scan"></span><div class="between"><span class="live"><span style="color:#FF6B5E">●</span> LIVE</span><span class="mono" style="font-size:11px;color:#BDBDBD">${bay} · ${NOWT}</span></div><span class="bike">${ic('bike','i" style="width:'+(big?64:34)+'px;height:'+(big?64:34)+'px;stroke:#8A8A8A')}</span><span style="font-size:12px;color:#D9D9D9">${j?`${esc(j.mech||'No mechanic')} · ${j.plate}`:'Free bay'}</span></div>`;
-function pLive(){const bays=Array.from({length:14},(_,i)=>['Bay '+(i+1),S.jobs.find(j=>j.bay===i+1&&ACTIVE_ST.includes(j.st))]);const extra=[['Washing',S.jobs.find(j=>j.jc==='3612')],['Test ride',null]];
+// Live floor on real data (Sam 29 Nov: "no video in live streaming"): the bays of the billing (the mechanic panel's bay
+// table), the job card in each bay now (status ONGOING) and its camera. The camera plays in a small page of its own
+// (api/live/player/<bay>, in a frame: it may play video the way hls.js needs, which this page's rules do not allow);
+// the server hands the camera over the ERP's own https (/api/live/cam/<bay>/index.m3u8).
+const LF_MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const lfSince=t=>{const m=/^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d)/.exec(t||'');if(!m)return '';const h=+m[4];
+ return `from ${`${m[1]}-${m[2]}-${m[3]}`===dkey(TODAY)?'':`${+m[3]} ${LF_MON[+m[2]-1]} `}${h%12||12}:${m[5]} ${h<12?'am':'pm'}`;};
+function pLiveReal(){const st=bget('bays'),D=st.data;
+ const head=topbar('Live floor',D&&!D.off?`${D.bays.length} bays · ${D.busy} busy, ${D.bays.length-D.busy} free`:'Bays and their cameras');
+ if(!D)return head+bWait(st,'the bays');
+ if(D.off)return head+card('Live floor','<div class="empty">The billing link is off, so the bays cannot be read.</div>');
+ if(!D.bays.length)return head+card('Live floor',`<div class="empty">${D.unread?'This database login cannot read the bays.':'No bays are set up yet.'}</div>`);
+ const f=tabOf('lf','all'),list=D.bays.filter(b=>f==='busy'?b.busy:f==='free'?!b.busy:true);
+ const tile=b=>{const j=b.jobs[0];return `<button class="bay" data-act="lcam" data-id="${b.id}"${b.cam?'':' disabled title="No camera link for this bay"'}>
+  <div class="cam ${j?'':'free'}"><div class="between"><span class="live">${b.cam?`<span style="color:#FF6B5E">●</span> Camera`:'No camera'}</span><span class="mono" style="font-size:11px;color:#BDBDBD">${esc(b.name)}</span></div><span class="bike">${ic('cam','i" style="width:34px;height:34px;stroke:#8A8A8A')}</span><span style="font-size:12px;color:#D9D9D9">${j?`${esc(j.mech||'No mechanic')} · ${esc(j.plate)}`:'Free bay'}</span></div>
+  <div class="info">${j?`<div class="between"><span class="plate">${esc(j.plate)}</span><small class="mono muted">${esc(lfSince(j.since))}</small></div><div class="between"><small class="muted">${esc(j.model||'')}</small>${pill('Ongoing','blue')}</div>${b.jobs.length>1?`<small class="muted">+${b.jobs.length-1} more job card${b.jobs.length>2?'s':''} in this bay</small>`:''}`:`<b class="muted">Free</b><small class="muted">Ready for the next vehicle</small>`}${b.old?`<small class="muted">${b.old} old job card${b.old>1?'s':''} here never closed</small>`:''}</div></button>`;};
+ return head+bErr(st)+`<div class="between" style="flex-wrap:wrap">${tabs('lf',[['all','All',D.bays.length],['busy','Busy',D.busy],['free','Free',D.bays.length-D.busy]],'all')}<span class="muted">Tap a bay to watch its camera</span></div>${D.old?`<small class="muted" style="display:block">${D.old} job cards from before yesterday are still “Ongoing” (never closed), so they are not shown as the vehicle in a bay.</small>`:''}
+ <div class="bays">${list.map(tile).join('')||'<div class="empty">No bay in this list.</div>'}</div>`;}
+// The camera window lives outside the page (the page is drawn again often, and a frame drawn again starts again):
+// opened when the bay is tapped, closed with the page's own close (the X, Esc, a tap outside).
+XOV.lcam=()=>'';
+let CAMP=null;
+function camStop(){const P=CAMP;CAMP=null;if(P)P.el.remove();}
+function camMount(){if(!OV||OV.t!=='lcam'){if(CAMP)camStop();return;}if(CAMP&&CAMP.id===OV.id)return;camStop();
+ const D=bget('bays').data,b=(D&&D.bays||[]).find(x=>x.id===OV.id)||{name:'Bay',jobs:[]},j=b.jobs[0],el=document.createElement('div');
+ el.innerHTML=`<div class="scrim" data-act="close-ov"><div class="modal" data-stop role="dialog" aria-label="${esc(b.name)} camera" style="width:900px"><div class="between"><h2 style="font-size:18px">${esc(b.name)} camera</h2><button type="button" class="btn" data-act="close-ov" aria-label="Close">${ic('x')}</button></div>
+ <div style="aspect-ratio:16/9;background:#000;border-radius:14px;overflow:hidden"><iframe src="api/live/player/${encodeURIComponent(OV.id)}" title="${esc(b.name)} camera" allow="autoplay; fullscreen" allowfullscreen style="width:100%;height:100%;border:0;display:block;background:#000"></iframe></div>
+ ${j?`<small class="muted">${esc(j.plate)}${j.model?' · '+esc(j.model):''}${j.mech?' · '+esc(j.mech):''} · ${esc(lfSince(j.since))}</small>`:'<small class="muted">Free bay</small>'}</div></div>`;
+ document.body.appendChild(el);CAMP={id:OV.id,el};const x=el.querySelector('button[data-act="close-ov"]');if(x)x.focus();}
+function pLive(){if(LIVE)return pLiveReal();const bays=Array.from({length:14},(_,i)=>['Bay '+(i+1),S.jobs.find(j=>j.bay===i+1&&ACTIVE_ST.includes(j.st))]);const extra=[['Washing',S.jobs.find(j=>j.jc==='3612')],['Test ride',null]];
  const f=tabOf('lf','all');let list=[...bays,...extra];if(f==='busy')list=list.filter(x=>x[1]);if(f==='free')list=list.filter(x=>!x[1]);const busy=bays.filter(b=>b[1]).length;
  return topbar('Live floor',`14 bays with live cameras · ${busy} busy, ${14-busy} free`)+`
  <div class="between" style="flex-wrap:wrap">${tabs('lf',[['all','All',16],['busy','Busy',busy+1],['free','Free',14-busy+1]],'all')}<span class="muted">Click a bay to open its camera</span></div>
@@ -1166,6 +1196,7 @@ document.addEventListener('click',e=>{const t=e.target.closest('[data-act]');if(
  case 'dead-offer':{const x=S.inventory.find(y=>y.id===+t.dataset.id);S.deadAct[x.id]='Ask Ganesh: 15% off';logA('Offer idea',x.name,'Dead stock: ask Ganesh for 15% off for 30 days');done(`Noted. Ganesh sets part discounts in the Spares portal: ask him for 15% off on ${x.name}.`);break;}
  case 'dead-ret':{const x=S.inventory.find(y=>y.id===+t.dataset.id);S.deadAct[x.id]='Asked vendor to take back';logA('Stock change',x.name,'Return to vendor asked');done('Marked for return to vendor');break;}
  case 'cam':OV={t:'cam',bay:t.dataset.bay,jc:t.dataset.jc};render();break;
+ case 'lcam':OV={t:'lcam',id:+t.dataset.id};render();break;
  case 'dl-chk':{const x=jx(t.dataset.jc);x.chk[t.dataset.k]=!x.chk[t.dataset.k];if(t.dataset.k==='qc'&&x.chk.qc)logA('QC signed',`JC #${t.dataset.jc}`,'Test ride done');done();break;}
  case 'dl-msg':{const j=S.jobs.find(x=>x.jc===t.dataset.jc);const x=jx(j.jc);waOpen({kind:'Ready',to:j.cust,ph:j.ph,ref:j.plate,jc:j.jc,msg:`Hi ${j.cust}, your ${j.model} (${j.plate}) is ready for pickup at Bike Surgeon.\n\nFinal bill: ${inr(x.fin||x.est)}\nWe are open till 8:30 pm today. Thank you!`});break;}
  case 'wa-send':if(OV===null){const j=S.jobs.find(x=>x.plate===(S.waLog[0]||{}).ref);if(j&&S.waLog[0].kind==='Ready'){jx(j.jc).chk.msg=1;save();render();}}break;

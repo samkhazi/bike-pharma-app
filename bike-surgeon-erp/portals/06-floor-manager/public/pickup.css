@@ -1,0 +1,20 @@
+/* The pickups of the Service floor (pickup.js, update 20): the popup of a new home pickup, the Pickups page, the map */
+.pkscrim{z-index:70;align-items:center}
+.pkpop{gap:12px;max-height:calc(100vh - 32px);overflow:auto}
+.pkpop-h{font-size:18px;font-weight:800;margin:0}
+.pkpop-acts{flex-wrap:wrap}
+.pkpop .bk{border-color:color-mix(in srgb,var(--yel) 55%,var(--line))}
+.pk.pk-started{border-color:color-mix(in srgb,var(--yel) 70%,var(--line));box-shadow:0 0 0 1px color-mix(in srgb,var(--yel) 40%,transparent) inset}
+.pk.pk-accepted{border-color:color-mix(in srgb,var(--blue) 45%,var(--line))}
+.pk.pk-picked{border-color:color-mix(in srgb,var(--green) 45%,var(--line))}
+.bk a.mono{display:inline-flex;align-items:center;gap:6px}
+.bk .link{align-self:flex-start}
+.pklines{display:flex;flex-direction:column;gap:3px;padding:8px 10px;border-radius:10px;background:var(--soft)}
+.pklines small{font-size:12px;color:var(--muted)}
+.pklines small b{color:var(--fg)}
+.pkf{flex-wrap:wrap}
+.pkf .pkcode{width:120px;font-size:18px;letter-spacing:.3em;text-align:center;font-weight:700}
+.pkmapbox{gap:12px;max-height:calc(100vh - 32px);overflow:auto}
+.pkmap-frame{position:relative;width:100%;height:min(60vh,520px);border-radius:14px;overflow:hidden;background:var(--soft)}
+.pkmap-frame iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+@media (max-width:700px){.pkscrim{padding:12px;align-items:flex-end}}

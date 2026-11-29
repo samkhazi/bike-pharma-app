@@ -125,7 +125,7 @@ function row(c) {
 const HEAD = '<div class="jhead"><span>Job card</span><span>Vehicle</span><span>Customer</span><span>Service</span><span>Mechanic · bay</span><span>Status · time left</span><span>Advisor · bill</span></div>';
 
 // ---------------- state ----------------------------------------------------------------------------------------------------------
-let ME = null, D = null, D0 = null, LINK = null, NET = '', LIST = null, JC = null, JCERR = '', VR = {}, BUSY = false, NJON = false, MMON = false;
+let ME = null, D = null, D0 = null, LINK = null, NET = '', LIST = null, JC = null, JCERR = '', VR = {}, BUSY = false, NJON = false, MMON = false, PKON = false;
 const UI = { route: 'today', param: '', authed: false, ready: false, tab: 'p', q: '', mine: false, age: '', bk: 'pending', menu: false };
 const inShell = window.top !== window;
 
@@ -137,9 +137,10 @@ async function api(method, url, body) {
   return d;
 }
 async function load() {
-  try { const st = await api('GET', '/state'); ME = st.me || null; NJON = !!st.newjc; MMON = !!st.mm; UI.authed = true; } catch { UI.authed = false; }
-  // the mechanic manager's login opens on his own floor (it has no Today, bookings or New job card)
+  try { const st = await api('GET', '/state'); ME = st.me || null; NJON = !!st.newjc; MMON = !!st.mm; PKON = !!st.pk; UI.authed = true; } catch { UI.authed = false; }
+  // the mechanic manager's login opens on his own floor (it has no Today, bookings or New job card), the pickup login on its pickups
   if (UI.authed && isMech() && !MECH_ROUTES.includes(UI.route)) { UI.route = 'mm'; UI.param = ''; }
+  if (UI.authed && isPick() && UI.route !== 'pickups') { UI.route = 'pickups'; UI.param = ''; }
   UI.ready = true; render();
   if (UI.authed) { await poll(); routeLoad(); }
 }
@@ -157,6 +158,7 @@ async function poll(force) {
     if (!d.ready) { D0 = d; draw(); return; }
     D = d; D0 = null;
     draw();
+    if (window.BSF.afterPoll) BSF.afterPoll(D);   // pickup.js: a new home pickup pops up
     if (UI.route === 'jobs') loadList(true);
     if (UI.route === 'jc') loadJc();
   } catch (e) { NET = e.message; chip(); }
@@ -205,9 +207,9 @@ function go(route, param = '') {
 function fromHash() {
   const h = decodeURIComponent((location.hash || '').slice(1));
   let m = h.match(/^jc-(\d{1,9})$/); if (m) { UI.route = 'jc'; UI.param = m[1]; return true; }
-  m = h.match(/^new(?:-(\d{1,9}))?$/); if (m) { UI.route = 'new'; UI.param = m[1] || ''; return true; }
+  m = h.match(/^new(?:-(\d{1,9}|bk\d{1,9}))?$/); if (m) { UI.route = 'new'; UI.param = m[1] || ''; return true; }
   m = h.match(/^jobs(?:-([poncx]|all))?$/); if (m) { UI.route = 'jobs'; UI.param = ''; if (m[1]) UI.tab = m[1]; return true; }
-  if (['today', 'bookings', 'mechanics', 'mm', 'trays', 'bays'].includes(h)) { UI.route = h; UI.param = ''; return true; }
+  if (['today', 'bookings', 'mechanics', 'mm', 'trays', 'bays', 'pickups'].includes(h)) { UI.route = h; UI.param = ''; return true; }
   return false;
 }
 function toast(t) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = t; document.body.appendChild(el); setTimeout(() => el.remove(), 2600); }
@@ -224,6 +226,12 @@ function nav() {
     ['mechanics', 'Mechanics', 'wrench', D ? `${busy}/${D.mstats.length}` : ''],
   ];
   if (NJON && !mech) items.splice(1, 0, ['new', 'New job card', 'plus', '']);
+  // the pickups (pickup.js): the advisors and the owner see them after the online bookings; the pickup login has only them
+  const pkB = PKON && window.BSF.pkBadge ? BSF.pkBadge() : ['', false];
+  if (PKON && !mech) items.splice(items.findIndex(x => x[0] === 'bookings') + 1, 0, ['pickups', 'Pickups', 'bike', pkB[0], pkB[1]]);
+  if (isPick()) return `<aside class="side ${UI.menu ? 'open' : ''}" id="side"><button class="brand" data-go="pickups">${logo('#FFFFFF')}<small>Service floor · Pickup</small></button>
+ <nav class="navg" aria-label="PICKUP"><h4>PICKUP</h4><button class="nav ${UI.route === 'pickups' ? 'on' : ''}" data-go="pickups">${ic('bike')}<span>Pickups</span>${pkB[0] !== '' ? `<span class="badge${pkB[1] ? ' blink' : ''}">${esc(pkB[0])}</span>` : ''}</button></nav>
+ <button class="me" data-act="logout" title="Sign out"><span class="avatar">${esc(initials(ME ? ME.name : ''))}</span><span><b>${esc(ME ? ME.name : '')}</b><span>Sign out</span></span></button></aside>`;
   // the mechanic manager's own pages (mech.js): his login and the owner's
   const m = D && D.mm, mmItems = mech || (ME && ME.role === 'owner' && m) ? [
     ['mm', 'Mechanic floor', 'wrench', m ? String(m.counts.n) : '', !!(m && m.counts.n)],
@@ -247,8 +255,8 @@ function chipHtml() { const [c, t, title] = chipTxt(); return `<span class="live
 function chip() { const el = document.getElementById('chip'); if (el) el.outerHTML = chipHtml(); }
 function top(title, sub, crumb, extra = '') {
   return `<div class="top"><div>${crumb ? `<button class="crumb" data-go="${crumb[0]}">‹ ${esc(crumb[1])}</button>` : ''}<h1>${title}</h1>${sub ? `<p>${sub}</p>` : ''}</div>
- <div class="tools"><label class="sbox">${ic('search')}<input id="q" autocomplete="off" enterkeyhint="search" aria-label="Search job cards" placeholder="Vehicle no., name, phone or job card no." value="${esc(UI.q)}">${UI.q ? '<button type="button" data-act="clearq" aria-label="Clear the search">×</button>' : ''}</label>
- ${chipHtml()}${extra}${NJON && !isMech() ? (UI.route === 'new' ? '' : `<button class="btn pri" data-go="new">${ic('plus')}New job card</button>`)
+ <div class="tools">${isPick() ? '' : `<label class="sbox">${ic('search')}<input id="q" autocomplete="off" enterkeyhint="search" aria-label="Search job cards" placeholder="Vehicle no., name, phone or job card no." value="${esc(UI.q)}">${UI.q ? '<button type="button" data-act="clearq" aria-label="Clear the search">×</button>' : ''}</label>`}
+ ${chipHtml()}${extra}${NJON && !isMech() && !isPick() ? (UI.route === 'new' ? '' : `<button class="btn pri" data-go="new">${ic('plus')}New job card</button>`)
     : ''}</div></div>`;
 }
 const card = (h, body, sub = '', right = '') => `<section class="card"><div class="card-h"><h2>${h}${sub ? `<span class="sub">${sub}</span>` : ''}</h2>${right}</div>${body}</section>`;
@@ -431,7 +439,8 @@ function pBookings() {
    ${rowB('Service', esc(b.type))}${rowB('Pick up', esc(pretty(b.pick)))}${rowB('Bike', esc(b.bike))}${rowB('Booked for', esc(when(b.sched, false)))}
    ${rowB('Came', esc(when(b.at)))}${rowB('Address', esc(b.addr))}${rowB('Attended by', b.ab ? esc(b.ab + (b.aat ? ' · ' + when(b.aat) : '')) : '')}
    ${b.note ? `<div class="pre">${esc(b.note)}</div>` : ''}
-   ${b.lat !== undefined ? `<a class="btn" href="https://www.google.com/maps?q=${+b.lat},${+b.lng}" target="_blank" rel="noopener">${ic('map')}Open the location in Maps</a>` : ''}</div>`;
+   ${b.lat !== undefined ? `<a class="btn" href="https://www.google.com/maps?q=${+b.lat},${+b.lng}" target="_blank" rel="noopener">${ic('map')}Open the location in Maps</a>` : ''}
+   ${window.BSF.bkActs ? BSF.bkActs(b) : ''}</div>`;
   }).join('');
   return top('Online bookings', `<b>${k.today}</b> came today · <b>${k.sched}</b> booked for today · from the customer app and the website`, null, extra)
     + `<section class="card"><div class="bar2">${seg}</div>${D.bookings.length < k.all ? `<p class="note">The newest ${D.bookings.length} bookings are shown.</p>` : ''}${list.length ? `<div class="bgrid">${cards}</div>` : '<div class="empty">No booking here.</div>'}</section>`;
@@ -463,6 +472,8 @@ function pLogin() {
 const ROUTES = { today: pToday, jobs: pJobs, jc: pJc, bookings: pBookings, mechanics: pMechanics };
 // the mechanic manager's login (the server marks it) and the pages it opens; hold = one of his boxes is in use (mech.js)
 function isMech() { return !!(ME && ME.mech); }
+// the pickup login (the server marks it): only the pickups page (pickup.js)
+function isPick() { return !!(ME && ME.pick); }
 const MECH_ROUTES = ['mm', 'trays', 'bays', 'jobs', 'jc', 'mechanics'];
 const hold = () => !!(window.BSF && BSF.hold && BSF.hold());
 const root = document.getElementById('root');
@@ -470,7 +481,7 @@ function render() {
   const a = document.activeElement, fid = a && a.id, pos = fid && a.selectionStart;
   if (!UI.ready) { root.innerHTML = ''; return; }
   if (!UI.authed) { root.innerHTML = pLogin(); const p = document.getElementById('lp'); if (p) p.focus(); return; }
-  const page = (ROUTES[UI.route] || (isMech() ? ROUTES.mm : null) || pToday)();
+  const page = ((isPick() ? ROUTES.pickups : ROUTES[UI.route]) || (isMech() ? ROUTES.mm : null) || pToday)();
   root.innerHTML = `<div class="mobilebar">${logo('#FFFFFF', 'logo')}<div class="row"><button data-act="menu" aria-label="Menu">${ic('menu')}</button></div></div><div class="app">${nav()}<main class="main">${page}</main></div>`;
   if (fid) { const el = document.getElementById(fid); if (el) { el.focus(); try { if (pos != null) el.setSelectionRange(pos, pos); } catch { /* not a text box */ } } }
 }
@@ -522,7 +533,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) poll
 // for newjc.js (New job card): the frame and the helpers of this page
 window.BSF = { api, esc, ic, pill, inr, toast, go, render: () => render(), top, card, routes: ROUTES, ui: UI, me: () => ME, jcOn: () => NJON, inShell,
   // for mech.js (the mechanic manager's pages)
-  data: () => D, jc: () => JC, mmOn: () => MMON, isMech, poll: () => poll(true), loadJc, when, dur, since, left, stat, plural, initials, waiting, warnings,
+  data: () => D, jc: () => JC, mmOn: () => MMON, isMech,
+  // for pickup.js (the pickups)
+  pkOn: () => PKON, isPick, njOn: () => NJON, poll: () => poll(true), loadJc, when, dur, since, left, stat, plural, initials, waiting, warnings,
   ms, nowMs, ymdOf, todayYmd, DAYS, MONTHS };
 fromHash();
 load();

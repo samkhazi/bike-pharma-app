@@ -14,6 +14,8 @@ const live = require('./billing');
 const newjc = require('./newjc');
 // 29 Nov 2026 (Sam: "Sameer ka portal"): the mechanic manager's pages, saved like the old mechanic portal (server/mech.js)
 const mech = require('./mech');
+// 29 Nov 2026 (Sam: "Rihan ka pickup portal"): the customer app's home pickups, accepted and picked up here (server/pickup.js)
+const pickup = require('./pickup');
 
 function createApp() {
   const app = express();
@@ -22,7 +24,7 @@ function createApp() {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('X-Frame-Options', 'DENY');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; font-src https://fonts.gstatic.com; img-src 'self' data:; script-src 'self'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; font-src https://fonts.gstatic.com; img-src 'self' data:; script-src 'self'; frame-src https://www.google.com https://maps.google.com");
     next();
   });
   app.use('/api/newjc', express.json({ limit: '4mb' }));   // a photo of the new job card (one per request, about 100 kB)
@@ -34,13 +36,18 @@ function createApp() {
     if (origin && new URL(origin).host !== req.headers.host) return res.status(403).json({ error: 'Cross-site request blocked.' });
     next();
   });
-  // newjc: New job card is switched on, mm: the mechanic manager's buttons (update.sh asks)
-  app.get('/healthz', (req, res) => res.json({ ok: true, newjc: newjc.on(), mm: mech.on() }));
+  // newjc: New job card is switched on, mm: the mechanic manager's buttons, pk: the pickups (update.sh asks)
+  app.get('/healthz', (req, res) => res.json({ ok: true, newjc: newjc.on(), mm: mech.on(), pk: pickup.on() }));
   if (live.on()) {
     // the pages read the billing (server/billing.js); the design's sample floor (its own tables) is never shown or sent
     const wrapA = fn => (req, res, next) => Promise.resolve().then(() => fn(req, res)).then(v => { if (!res.headersSent) res.json(v); }, next);
-    // the signed-in user, marked when the login is the mechanic manager's (its number on the setting mech_mgr)
-    const requireUser = (req, res, next) => auth.requireUser(req, res, () => { mech.flag(req.user); next(); });
+    // the signed-in user, marked when the login is the mechanic manager's (its number on the setting mech_mgr) or the pickup's
+    // (the setting pickup); the pickup login changes nothing but its pickups
+    const requireUser = (req, res, next) => auth.requireUser(req, res, () => {
+      mech.flag(req.user); pickup.flag(req.user);
+      if (req.user.pick && req.method !== 'GET' && !req.path.startsWith('/api/pk/')) return res.status(403).json({ error: 'The pickup login can only do the pickups.' });
+      next();
+    });
     app.get('/api/live', requireUser, wrapA(req => live.live(req.user, (req.query || {}).rev)));
     app.get('/api/live/list', requireUser, wrapA(req => {
       const q = req.query || {}, tab = ['p', 'o', 'c', 'n', 'x', 'all'].includes(q.tab) ? q.tab : 'all';
@@ -48,9 +55,10 @@ function createApp() {
       return live.list({ tab, q: String(q.q || ''), mine: q.mine === '1', age, before: Number(q.before) || 0, n: Number(q.n) || 100 }, req.user);
     }));
     app.get('/api/live/jc/:id', requireUser, wrapA(req => live.card(req.params.id)));
-    app.get('/api/state', requireUser, (req, res) => res.json({ live: true, me: req.user, newjc: newjc.on(), mm: mech.on() }));
+    app.get('/api/state', requireUser, (req, res) => res.json({ live: true, me: req.user, newjc: newjc.on(), mm: mech.on(), pk: pickup.on() }));
     if (newjc.on()) newjc.routes(app, requireUser);
     if (mech.on()) mech.routes(app, requireUser);
+    if (pickup.on()) pickup.routes(app, requireUser);
     // read only until switch day: approvals, bookings and mechanics are changed in the service app (the billing); a new job
     // card is made above (/api/newjc). Sign in, sign out, a PIN change and the other panels' feeds still work.
     app.use('/api', (req, res, next) => {

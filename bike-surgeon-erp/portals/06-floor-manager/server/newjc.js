@@ -275,8 +275,10 @@ async function startCard(user, b) {
       `${q(adv ? adv.n : line(user.name, 40))}, ${q(sl.label)}, ${q(sl.start)}, ${q(sl.end)});`);
     db.run('INSERT INTO newjc_cards (jc, nonce, by_name, made_at) VALUES (?, ?, ?, ?) ON CONFLICT(jc) DO UPDATE SET nonce = excluded.nonce', jc, nonce, line(user.name, 60), C.stamp(now));
     await vehicle(jc, uid, reg, make, model);
+    // made from an online booking (the bookings and pickups, server/pickup.js): that booking converted, as the service app does
+    const warn = b.booking ? await require('./pickup').convert(b.booking, jc, adv) : '';
     live.tick();
-    return { id: jc };
+    return { id: jc, ...(warn ? { warn } : {}) };
   } finally { BUSY.delete(nonce); }
 }
 async function vehicle(jc, uid, reg, make, model) {

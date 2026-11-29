@@ -59,8 +59,20 @@ function ensureBoot() {
     e => { BOOTP = null; S.err = e.message; R(); throw e; });
   return BOOTP;
 }
-// '#new' = a new job card (a half-typed one is kept), '#new-<number>' = go on with that job card
+// '#new' = a new job card (a half-typed one is kept), '#new-<number>' = go on with that job card, '#new-bk<number>' = a new job
+// card for that online booking (its name and mobile number filled in; the booking is converted when the job card is made)
 B.onNew = param => {
+  const bk = /^bk(\d{1,9})$/.exec(String(param || ''));
+  if (bk) {
+    const n = +bk[1];
+    if (S.bk === n && !S.done) { ensureBoot().catch(() => {}); R(); return; }
+    S = fresh(); S.key = 'bk' + n; S.bk = n;
+    const D = B.data && B.data(), b = D && D.bookings ? D.bookings.find(x => x.id === n) : null;
+    if (b) { S.bkInfo = { type: b.type, bike: b.bike, note: b.note, sched: b.sched }; S.f.phone = mobile10(b.ph); S.f.name = String(b.n || '').trim().slice(0, 80); }
+    ensureBoot().catch(() => {});
+    lookPhone();
+    R(); return;
+  }
   const id = Math.floor(+param) || 0;
   if (id ? S.id === id : !S.id && !S.done) { ensureBoot().catch(() => {}); R(); return; }
   S = fresh(); S.key = id ? String(id) : '';
@@ -140,12 +152,12 @@ async function save1() {
     : f.reg.length < 4 ? 'Type the vehicle number.' : !f.make.trim() || !f.model.trim() ? 'Type the make and the model.' : '';
   if (bad) { S.err = bad; R(); return; }
   await busy('save', async () => {
-    const body = { nonce: S.nonce, phone: f.phone, name: f.name, reg: f.reg, make: f.make, model: f.model };
+    const body = { nonce: S.nonce, phone: f.phone, name: f.name, reg: f.reg, make: f.make, model: f.model, ...(S.bk && !S.id ? { booking: S.bk } : {}) };
     const r = S.id ? await B.api('POST', `/newjc/${S.id}/vehicle`, body) : await B.api('POST', '/newjc/start', body);
     if (!S.id) {
       S.id = r.id; S.key = String(r.id); B.ui.param = String(r.id);
       try { history.replaceState(null, '', '#new-' + r.id); } catch { /* sandboxed */ }
-      toast(`Job card #${r.id} made`);
+      toast(`Job card #${r.id} made${S.bk && !r.warn ? `, booking #${S.bk} converted` : ''}${r.warn ? '. ' + r.warn : ''}`);
     }
     const d = await B.api('GET', '/newjc/' + S.id).catch(() => null);
     if (d) { S.free = d.free; S.prev = d.prev || []; S.editable = d.editable; }
@@ -308,6 +320,12 @@ function freeLine(f) {
   const why = f.reason === 'all_used' ? 'all 3 free General Servicing visits are used' : f.reason === 'first_visit_not_gs' ? 'its first visit was not a General Servicing' : 'it came before the free service offer';
   return `<div class="nj-info"><span class="nj-tag">Free service</span><span>Not for this vehicle: ${why}.</span></div>`;
 }
+// the online booking this job card is made for (Pickups, Online bookings: Make job card)
+function bookingBox() {
+  const i = S.bkInfo, bits = i ? [i.type, i.bike ? 'bike: ' + i.bike : '', i.sched ? 'booked for ' + ((B.when && B.when(i.sched, false)) || i.sched) : ''].filter(Boolean) : [];
+  return `<div class="nj-info ok"><span class="nj-tag">Booking #${S.bk}</span><span>${bits.length ? esc(bits.join(' · ')) : 'From the online bookings.'}${i && i.note ? `<br><small>${esc(i.note)}</small>` : ''}
+   <br><small>${S.id ? 'This booking is marked converted.' : 'When this job card is made, the booking is marked converted.'}</small></span></div>`;
+}
 function p1() {
   const f = S.f, c = S.cust, ro = S.id ? 'readonly' : '';
   const custNote = !c || c.phone !== f.phone ? '' : c.busy ? 'Looking for this number…' : c.err ? esc(c.err) : c.found ? `Known customer: <b>${esc(c.name || 'no name')}</b>` : 'A new customer.';
@@ -320,6 +338,7 @@ function p1() {
    <div class="nj-two">${field('nj-make', 'Make', inp('nj-make', f.make, 'placeholder="Hero, Honda, Bajaj…" maxlength="40"'))}${field('nj-model', 'Model', inp('nj-model', f.model, 'placeholder="Splendor, Activa…" maxlength="60"'))}</div>
   </section>
   <section class="card nj-card"><div class="card-h"><h2>Customer</h2></div>
+   ${S.bk ? bookingBox() : ''}
    ${field('nj-phone', 'Mobile number', inp('nj-phone', f.phone, `type="tel" inputmode="numeric" maxlength="14" placeholder="10 digits" ${ro}`), S.id ? 'The mobile number of a job card stays as it is made.' : custNote)}
    ${bikes}${open}
    ${field('nj-name', 'Name', inp('nj-name', f.name, 'placeholder="Customer name" maxlength="80" autocapitalize="words"'))}
@@ -496,7 +515,7 @@ document.addEventListener('change', e => {
   const t = e.target;
   if (!here()) return;
   if (t.id === 'nj-fuel' || t.id === 'nj-dl') R();
-  else if (t.id === 'nj-reg') lookVehicle();
+  else if (t.id === 'nj-reg') setTimeout(lookVehicle, 0);   // after the focus moved (see focusout below)
 });
 document.addEventListener('keydown', e => {
   if (!here() || e.key !== 'Enter') return;
@@ -506,7 +525,8 @@ document.addEventListener('keydown', e => {
   else if (id === 'nj-cun' || id === 'nj-cup') { e.preventDefault(); document.querySelector('[data-nj="addcu"]').click(); }
   else if (id.startsWith('nj-rem-')) { e.preventDefault(); S.remOpen = -1; R(); }
 });
-document.addEventListener('focusout', e => { if (here() && e.target.id === 'nj-reg') lookVehicle(); });
+// after the tap that moved on (Make, say) has its box: a page drawn during the move would lose that tap and its typing
+document.addEventListener('focusout', e => { if (here() && e.target.id === 'nj-reg') setTimeout(lookVehicle, 0); });
 // opened straight at #new (a reload): live.js drew the page before this file was there
 if (B.ui.route === 'new' && B.ui.authed) B.onNew(B.ui.param);
 })();

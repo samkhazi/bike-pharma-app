@@ -32,6 +32,8 @@ const gate = require('../server/index');
 // login that has only the bills and the parts requests there (its number goes on the Admin panel's setting bill_desk).
 // mech: the mechanic manager of the Service floor (Sam 29 Nov: "Sameer ka portal"): its own pages there (Mechanic floor,
 // Trays, Bays and the mechanic manager's buttons of a job card; its number goes on the Service floor's setting mech_mgr).
+// pick: the pickup login of the Service floor (Sam 29 Nov: "Rihan ka portal", attendance no. 66): only the Pickups page there
+// (Accept, Start with Google Maps, the customer's code), its number goes on the Service floor's setting pickup.
 const C1 = 'C1', C2 = 'C2', C3 = 'C3', C4 = 'C4';
 const counterStaff = (key, name, id, word, sample, ctr, alias = []) => ({ key, name, from: ['staff', id, word], sample, alias,
   panels: [['counter', 'staff', { counter: ctr }], ['inventory', 'counter', { ctr }], ['maintainer', 'counter', { ctr }],
@@ -75,6 +77,8 @@ const PEOPLE = [
   // the mechanic manager: Samiulla does the mechanic manager's checks (Level 2) in the old mechanic portal; his number in the
   // attendance app is not known here, so he is found by name
   { key: 'samiulla', name: 'Samiulla', from: ['staff', 0, 'samiulla'], sample: '', alias: [], panels: [['floor', 'service_advisor', { mech: true }]] },
+  // the home pickups: Rihan, no. 66 in the attendance app (Sam chose him by that number, not the other Rihan)
+  { key: 'rihan', name: 'Rihan', from: ['staff', 66, 'rihan'], sample: '', alias: [], panels: [['floor', 'service_advisor', { pick: true }]] },
   { key: 'mehek', name: 'Mehek Taj', from: ['staff', 24, 'meh'], sample: '9845000333', alias: ['mehek', 'mehak', 'mehak taj'],
     panels: [['motolab', 'manager'], ['inventory', 'store'], ['accounts', 'manager', { business: 'ml' }]] },
 ];
@@ -398,7 +402,7 @@ for (const portal of Object.keys(ALL)) {
             moves.push([portal, p.phone, p.phone]);
             peopleRows.push([portal, p.phone, name, p.sample && (how === 'demo' || demo || link) ? p.sample : a && a.phone !== p.phone ? a.phone : '']);
             const what = !a ? 'added' : how === 'demo' ? 'demo account made theirs' : 'their account updated';
-            note(p, portal, true, `${ALL[portal].name}${ALL[portal].hidden ? ' (in the menu later)' : ''}: ${what} as ${name}, ${role}${extra.counter || extra.ctr ? ' ' + (extra.counter || extra.ctr) : ''}${extra.desk ? ' (only the bills and the parts requests)' : ''}${extra.mech ? ' (with the mechanic manager pages)' : ''}${demo ? ' (demo account switched off)' : ''}${linkNote}`);
+            note(p, portal, true, `${ALL[portal].name}${ALL[portal].hidden ? ' (in the menu later)' : ''}: ${what} as ${name}, ${role}${extra.counter || extra.ctr ? ' ' + (extra.counter || extra.ctr) : ''}${extra.desk ? ' (only the bills and the parts requests)' : ''}${extra.mech ? ' (with the mechanic manager pages)' : ''}${extra.pick ? ' (only the pickup page)' : ''}${demo ? ' (demo account switched off)' : ''}${linkNote}`);
           }
           // the Admin panel's bill desk logins (desk above): their numbers, in the same change as their accounts. A number stays
           // on the list until its person is in the Admin panel with another role here, so a desk person who is missing from the
@@ -418,6 +422,12 @@ for (const portal of Object.keys(ALL)) {
             const isMech = p => !!((p.panels.find(x => x[0] === 'floor') || [])[2] || {}).mech;
             const made = who.filter(p => isMech(p) && (results[p.key] || []).some(x => x.portal === portal && x.ok)).map(p => p.phone).sort();
             if (made.length && !DRY) D.prepare("INSERT INTO settings (key, value) VALUES ('mech_mgr', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(made));
+          }
+          // the Service floor's pickup logins (pick above): the same way, on the setting pickup
+          if (portal === 'floor' && hasTable(D, 'settings')) {
+            const isPick = p => !!((p.panels.find(x => x[0] === 'floor') || [])[2] || {}).pick;
+            const made = who.filter(p => isPick(p) && (results[p.key] || []).some(x => x.portal === portal && x.ok)).map(p => p.phone).sort();
+            if (made.length && !DRY) D.prepare("INSERT INTO settings (key, value) VALUES ('pickup', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(made));
           }
           if (!DRY) D.exec('COMMIT');
         } catch (e) { if (!DRY) D.exec('ROLLBACK'); throw e; }

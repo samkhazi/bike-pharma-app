@@ -15,6 +15,14 @@
 #                                                       switches stay OFF until the owner turns them on)
 #               bash /root/bs-erp-update.sh mechanic   (the mechanic manager's buttons in the Service floor: the rights of the job
 #                                                       card login on the old mechanic portal's tables, once)
+#               bash /root/bs-erp-update.sh pickup     (the pickups in the Service floor: the job card login may confirm and
+#                                                       convert online bookings and send the pickup code to the app, once)
+# 29 Nov update 20 (Sam: "Rihan ka pickup portal"): the customer app's home pickups in the Service floor. A new one pops up with
+# a sound (Rihan, the advisors, the owner); only Rihan's pickup login accepts it: the booking is confirmed and a 4-digit pickup
+# code goes to the customer's app; Start opens Google Maps and, while his page is open, the workshop sees where he is on a
+# map; the customer's code typed = picked up; at the workshop the advisor's New job card opens with the booking's name and
+# mobile number and the booking is converted (also "Make job card" on any online booking). Rihan gets his login by
+#   bash /root/bs-erp-update.sh names   (passwords + PINs kept); the pickups go on with  bash /root/bs-erp-update.sh pickup
 # 29 Nov update 19 (Sam: "Sameer ka portal", the mechanic manager): the Service floor gets the old mechanic portal's own pages
 # for the mechanic manager's login and the owner: Mechanic floor (the new job cards to give a mechanic, the ongoing, paused
 # and today's completed ones), Trays (Accept, then Received), Bays (which vehicle with which mechanic), a new mechanic, and in
@@ -148,7 +156,7 @@ PU=bikesurgeon-panel
 MODE=${1:-}
 
 [ "$(id -u)" = 0 ] || { echo "Run this as root (type su - first, then this line). Nothing changed."; exit 1; }
-case "$MODE" in ""|undo|old-off|names|vrgarage|catalogue|jobcard|billing|mechanic) ;; *) echo "Unknown word: $MODE (use nothing, names, undo, old-off, vrgarage, catalogue, jobcard, billing or mechanic). Nothing changed."; exit 1;; esac
+case "$MODE" in ""|undo|old-off|names|vrgarage|catalogue|jobcard|billing|mechanic|pickup) ;; *) echo "Unknown word: $MODE (use nothing, names, undo, old-off, vrgarage, catalogue, jobcard, billing, mechanic or pickup). Nothing changed."; exit 1;; esac
 
 # ---- 0. the newest code from GitHub; a newer copy of this script takes over --------------------------------------------
 if [ "${BS_ERP_FRESH:-}" != 1 ]; then
@@ -407,7 +415,7 @@ if [ "$MODE" = jobcard ]; then
   TBL=$(rsql -e "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$DBN';" </dev/null 2>/dev/null)
   [ -n "$HOSTS" ] || { echo "FAILED  the panels' read login of the billing ($RU) is not in the database. Nothing changed. Send me a screenshot of this."; exit 1; }
   for t in job_card user a_bikes job_labour_items job_card_checklist; do
-    grep -qx "$t" <<<"$TBL" || { echo "FAILED  the billing has no table $t. Nothing changed. Send me a screenshot of this."; exit 1; }; done
+    grep -qx "$t" <<<"$TBL" || { echo "FAILED  the database has no table $t. Nothing changed. Send me a screenshot of this."; exit 1; }; done
   JU=bs_jobcard; JP=$(getenv "$FLD/.env" JC_DB_PASS); NEWP=1
   jsql() { MYSQL_PWD="$JP" "$MYSQL" -h "$DH" -P "$DP" -u "$JU" "${PKA[@]}" --batch --raw --skip-column-names "$DBN" -e "$1" </dev/null 2>"$T/err"; }
   [ -n "$JP" ] && [ "$(getenv "$FLD/.env" JC_DB_USER)" = "$JU" ] && jsql 'SELECT 1' >/dev/null && NEWP=0
@@ -520,7 +528,7 @@ if [ "$MODE" = mechanic ]; then
   HOSTS=$(rsql -e "SELECT Host FROM mysql.user WHERE User = '$JU';" </dev/null 2>/dev/null)
   [ -n "$HOSTS" ] || { echo "FAILED  the job card login $JU is not in the database. Nothing changed. Send me a screenshot of this."; exit 1; }
   for t in mechanic job_card_checklist service_parts_request job_card_qc a_notification tray_requests; do
-    grep -qx "$t" <<<"$TBL" || { echo "FAILED  the billing has no table $t. Nothing changed. Send me a screenshot of this."; exit 1; }; done
+    grep -qx "$t" <<<"$TBL" || { echo "FAILED  the database has no table $t. Nothing changed. Send me a screenshot of this."; exit 1; }; done
   ( umask 077; : > "$T/sql" )
   while read -r h; do [[ "$h" =~ ^[A-Za-z0-9_.%:-]+$ ]] || continue; A="'$JU'@'$h'"
     { echo "GRANT INSERT, UPDATE ON \`$DBN\`.\`mechanic\` TO $A;"
@@ -557,6 +565,58 @@ if [ "$MODE" = mechanic ]; then
   else echo "NEXT    the mechanic manager's own login (Samiulla):  bash $ME names"; fi
   echo "All done."; exit 0
 fi
+if [ "$MODE" = pickup ]; then
+  # The pickups in the Service floor (update 20), once (again any time: what works is kept). The job card login of the billing
+  # (bs_jobcard, made by  bash $ME jobcard ) may then also confirm and convert an online booking, the way the service app's
+  # online bookings page does, and save the customer's app message with the pickup code. It still cannot touch a bill, the
+  # stock, a payment or the staff. Nothing secret is printed.
+  FLD=$(dirof 3026 "$PANEL/portals/06-floor-manager")
+  [ -n "$FLD" ] && [ -f "$FLD/server/pickup.js" ] && [ -f "$FLD/.env" ] || { echo "Run the update first:  bash $ME   Nothing changed."; exit 1; }
+  DBN=$(getenv "$FLD/.env" OLD_DB_BS); DH=$(getenv "$FLD/.env" OLD_DB_HOST); DP=$(getenv "$FLD/.env" OLD_DB_PORT)
+  MYSQL=$(getenv "$FLD/.env" MYSQL_BIN); [ -n "$MYSQL" ] || MYSQL=mysql; [ -n "$DH" ] || DH=127.0.0.1; [ -n "$DP" ] || DP=3306
+  PKA=(); [ "$(getenv "$FLD/.env" OLD_DB_PUBKEY)" = 0 ] || PKA=(--get-server-public-key)
+  JU=$(getenv "$FLD/.env" JC_DB_USER); JP=$(getenv "$FLD/.env" JC_DB_PASS)
+  [ "$JU" = bs_jobcard ] && [ -n "$JP" ] || { echo "New job card is not switched on yet. First:  bash $ME jobcard   then this line again. Nothing changed."; exit 1; }
+  [[ "$DBN" =~ ^[A-Za-z0-9_$-]+$ ]] || { echo "Unusual database name in the Service floor's .env. Nothing changed. Send me a screenshot of this."; exit 1; }
+  jsql() { MYSQL_PWD="$JP" "$MYSQL" -h "$DH" -P "$DP" -u "$JU" "${PKA[@]}" --batch --raw --skip-column-names "$DBN" -e "$1" </dev/null 2>"$T/err"; }
+  jsql 'SELECT 1' >/dev/null || { echo "FAILED  the job card login does not answer: $(head -c 200 "$T/err" | sed "s/$JP/***/g")"; echo "        Nothing changed. Send me a screenshot of this."; exit 1; }
+
+  echo "== 1. The rights of the job card login"
+  rootdb
+  TBL=$(rsql -e "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$DBN';" </dev/null 2>/dev/null)
+  HOSTS=$(rsql -e "SELECT Host FROM mysql.user WHERE User = '$JU';" </dev/null 2>/dev/null)
+  [ -n "$HOSTS" ] || { echo "FAILED  the job card login $JU is not in the database. Nothing changed. Send me a screenshot of this."; exit 1; }
+  for t in a_service_bookings a_notification user; do
+    grep -qx "$t" <<<"$TBL" || { echo "FAILED  the database has no table $t. Nothing changed. Send me a screenshot of this."; exit 1; }; done
+  ( umask 077; : > "$T/sql" )
+  while read -r h; do [[ "$h" =~ ^[A-Za-z0-9_.%:-]+$ ]] || continue; A="'$JU'@'$h'"
+    { echo "GRANT SELECT, UPDATE ON \`$DBN\`.\`a_service_bookings\` TO $A;"
+      echo "GRANT INSERT ON \`$DBN\`.\`a_notification\` TO $A;"; } >> "$T/sql"
+  done <<<"$HOSTS"
+  if ! rsql < "$T/sql" >/dev/null 2>"$T/err"; then : > "$T/sql"
+    echo "FAILED  the rights could not be given: $(head -c 200 "$T/err")"; echo "        Nothing changed in the panel. Send me a screenshot of this."; exit 1; fi
+  : > "$T/sql"
+  # the login as the panel uses it (nothing is changed: WHERE 1 = 0, then ROLLBACK)
+  if ! jsql 'START TRANSACTION; SELECT id FROM a_service_bookings WHERE 1 = 0; UPDATE a_service_bookings SET status = status WHERE 1 = 0;
+      INSERT INTO a_notification (title) SELECT title FROM a_notification WHERE 1 = 0; SELECT id FROM `user` WHERE 1 = 0; ROLLBACK;' >/dev/null; then
+    echo "FAILED  the job card login cannot use these tables: $(head -c 200 "$T/err" | sed "s/$JP/***/g")"; echo "        Nothing changed in the panel. Send me a screenshot of this."; exit 1; fi
+  echo "OK      the job card login may also confirm and convert online bookings and send the pickup code to the app (no bill, stock, payment or staff)"
+
+  echo "== 2. Switching the pickups on"
+  setenv "$FLD/.env" PICK_WRITE 1
+  [ "$(stat -c %U "$FLD/.env")" = "$PU" ] && chmod 600 "$FLD/.env"
+  unset JP
+  restart "$FLD" 3026 || echo "FAILED  restart of the Service floor"
+  PK=0; for i in $(seq 1 40); do sleep 2; curl -s -m 3 http://127.0.0.1:3026/healthz | grep -q '"pk":true' && { PK=1; break; }; done
+  [ $PK = 1 ] || { echo "FAILED  the Service floor did not switch the pickups on. Send me a screenshot of this."; exit 1; }
+  echo "OK      the pickups are on: Service floor > Pickups, the popup of a new home pickup, Make job card on the online bookings (reload the page once)"
+  FLDB=$(getenv "$FLD/.env" DB_FILE); case "$FLDB" in "") FLDB=$FLD/data/portal.db;; /*) ;; *) FLDB=$FLD/$FLDB;; esac
+  NPK=$("$B/node" --disable-warning=ExperimentalWarning -e 'let n=0;try{const d=new (require("node:sqlite").DatabaseSync)(process.argv[1],{readOnly:true});
+    const r=d.prepare("SELECT value FROM settings WHERE key=?").get("pickup");const l=JSON.parse(r?r.value:"[]");n=Array.isArray(l)?l.length:0;d.close()}catch{}console.log(n)' "$FLDB")
+  if [ "${NPK:-0}" -gt 0 ] 2>/dev/null; then echo "OK      the pickup login is there (its password is in $OUT); the advisors and the owner see the pickups too"
+  else echo "NEXT    the pickup login (Rihan):  bash $ME names"; fi
+  echo "All done."; exit 0
+fi
 if [ "$MODE" = billing ]; then
   # Bills in the ERP (update 16, 17), once (again any time: what works is kept). Nothing secret is printed. The switches stay
   # OFF: only the owner turns them on, in Settings > Bills in the ERP and in the Moto Lab panel's New bill > Bill settings.
@@ -590,7 +650,7 @@ if [ "$MODE" = billing ]; then
   TBL=$(rsql -e "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$DBN';" </dev/null 2>/dev/null)
   [ -n "$HOSTS" ] || { echo "FAILED  the panels' read login of the billing ($RU) is not in the database. Nothing changed. Send me a screenshot of this."; exit 1; }
   for t in invoice invoice_items cms_products user system_users; do
-    grep -qx "$t" <<<"$TBL" || { echo "FAILED  the billing has no table $t. Nothing changed. Send me a screenshot of this."; exit 1; }; done
+    grep -qx "$t" <<<"$TBL" || { echo "FAILED  the database has no table $t. Nothing changed. Send me a screenshot of this."; exit 1; }; done
 
   echo "== 1. A backup of the billing database"
   okdump() { gzip -t "$1" 2>/dev/null && zcat "$1" | tail -c 400 | grep -q 'Dump completed'; }
@@ -1197,6 +1257,12 @@ if [ $FLM = 1 ] && [ -n "$(getenv "$FLD/.env" JC_DB_USER)" ]; then
   if [ "$(getenv "$FLD/.env" MECH_WRITE)" != 1 ]; then echo "NEXT    The mechanic manager's buttons in the Service floor (give mechanic and bay, trays, the 3-level check): once,  bash $ME mechanic"
   else MM=0; for i in $(seq 1 30); do curl -s -m 3 http://127.0.0.1:3026/healthz | grep -q '"mm":true' && { MM=1; break; }; sleep 2; done
     if [ $MM = 1 ]; then echo "OK      The mechanic manager's buttons are on in the Service floor"; else echo "WARN    The mechanic manager's buttons are not on: once more,  bash $ME mechanic"; fi; fi
+fi
+# the pickups (update 20): on once the job card login may confirm and convert online bookings (bash $ME pickup)
+if [ $FLM = 1 ] && [ -n "$(getenv "$FLD/.env" JC_DB_USER)" ]; then
+  if [ "$(getenv "$FLD/.env" PICK_WRITE)" != 1 ]; then echo "NEXT    The pickups in the Service floor (Rihan accepts a home pickup, the code, the map, Make job card): once,  bash $ME pickup"
+  else PK=0; for i in $(seq 1 30); do curl -s -m 3 http://127.0.0.1:3026/healthz | grep -q '"pk":true' && { PK=1; break; }; sleep 2; done
+    if [ $PK = 1 ]; then echo "OK      The pickups are on in the Service floor"; else echo "WARN    The pickups are not on: once more,  bash $ME pickup"; fi; fi
 fi
 
 echo "== 4. Front door: the new code (sign-in page, one screen, Vehicle number page)"

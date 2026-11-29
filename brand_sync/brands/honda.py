@@ -20,7 +20,7 @@ Server update: HONDA_MRP_WEBHOOK (+ HONDA_MRP_WEBHOOK_TOKEN) gets MRP changes as
 """
 import os, re, csv, json, gzip, time, html, hashlib, secrets, logging, threading, datetime, collections
 from notify import send_code_link
-from common import env, data_dir, load_json, save_json, today, Report, mrp_guard
+from common import env, data_dir, load_json, save_json, today, Report, mrp_guard, keep_gone
 
 log = logging.getLogger('brand_sync.honda')
 BASE = 'https://honda2wheelerparts.com'
@@ -489,13 +489,17 @@ class Honda:
                 p = self.img_path(h)
                 if not os.path.exists(p): open(p, 'wb').write(b)          # bytes exactly as Honda serves them
             for x in rows: x['mid'] = mid
-            save_json(self.asm_path(mid, aid), {'rows': rows, 'labels': self.labels(page), 'fetched': today()})
+            save_json(self.asm_path(mid, aid), {'rows': keep_gone(load_json(self.asm_path(mid, aid), {}).get('rows') or [], rows), 'labels': self.labels(page), 'fetched': today()})   # 24zi: parts Honda took off stay, marked gone
             out.append([agg, fig, name, aid, h])
             if h and before.get(aid) and before[aid] != h:      # 16d: Honda changed this diagram's picture
                 newpic.add(aid); log.info('Honda %s: new picture for %s %s', code, fig, name)
             allrows += rows
             time.sleep(float(env('HONDA_DELAY', '0.2')))
         self.history(ctx, allrows)
+        # 24zi: a diagram Honda took off this model stays (its saved parts file), marked with the day it went
+        nowa = {a[3] for a in out}
+        for a in (self.state['crawled'].get(code) or {}).get('asms', []):
+            if a[3] not in nowa: out.append(list(a[:5]) + [a[5] if len(a) > 5 and a[5] else today()])
         self.state['crawled'][code] = {**meta, 'mid': mid, 'asms': out, 'date': today(), 'newpic': sorted(newpic)}
 
     # ---------- sync ----------
@@ -536,7 +540,7 @@ class Honda:
         """19c: honda/coords.json {assembly id: [w, h, [[number, x, y, w, h]]]} for the server (w, h = the picture at Factor 1)"""
         coords = {}
         for code, c in (self.state.get('crawled') or {}).items():
-            for agg, fig, name, aid, h in c.get('asms') or []:
+            for agg, fig, name, aid, h, *_ in c.get('asms') or []:
                 if str(aid) in coords: continue
                 L = load_json(self.asm_path(c['mid'], aid), {}).get('labels') or []
                 wh = self.img_size(self.img_path(h)) if h else None
@@ -563,7 +567,7 @@ class Honda:
             page = ctx.pages[0] if ctx.pages else ctx.new_page(); page.set_default_timeout(120000)
             try:
                 self.login(page); self.ensure_session(page)
-                done, todo = set(), [(c['mid'], a[3]) for c in (self.state.get('crawled') or {}).values() for a in c.get('asms') or []]
+                done, todo = set(), [(c['mid'], a[3]) for c in (self.state.get('crawled') or {}).values() for a in c.get('asms') or [] if not (len(a) > 5 and a[5])]
                 for k, (mid, aid) in enumerate(todo, 1):
                     path = self.asm_path(mid, aid)
                     if aid in done: continue
@@ -734,8 +738,9 @@ class Honda:
                 if o is None:
                     if code in st['models']:
                         rep.add('Naya diagram', k.replace('|', ' - ')); todo.add(code)
-                elif set(o['parts']) != a['parts']:
-                    add, gone = sorted(a['parts'] - set(o['parts'])), sorted(set(o['parts']) - a['parts'])
+                elif not o.get('gone') and set(o['parts']) - set(o.get('gone_parts') or {}) != a['parts']:   # 24zi: parts kept as gone are not Honda's now
+                    op = set(o['parts']) - set(o.get('gone_parts') or {})
+                    add, gone = sorted(a['parts'] - op), sorted(op - a['parts'])
                     rep.add('Parts badle', f"{k.replace('|', ' - ')}: +{len(add)} naye, -{len(gone)} hataye"
                             + (f" (naye: {', '.join(add[:8])})" if add else ''))
                     todo.add(code)
@@ -750,13 +755,25 @@ class Honda:
                 self.changes.append({'part_no': pn, 'old_mrp': o['mrp'], 'new_mrp': v['mrp'], 'name': v['desc']})
         for c in self.changes[:300]:
             rep.add('MRP badla', f"{c['part_no']} {c['name']}: Rs {c['old_mrp']:g} -> Rs {c['new_mrp']:g}")
-        self.gone = sorted(set(st['mrp']) - set(mrp)) if known_all else []
+        self.gone = sorted({k for k, v in st['mrp'].items() if not (v or {}).get('gone')} - set(mrp)) if known_all else []
         if self.gone:
             rep.add('Part list se hata', f'{len(self.gone)} parts (list Excel me)')
         if full:
             todo |= set(newm)
         st['models'] = newm
-        st['asm'] = {k: {'aid': a['aid'], 'mid': a['mid'], 'parts': sorted(a['parts'])} for k, a in asm.items()}
+        # 24zi (Sam 2026-11-29 "remove nhi hona he"): a diagram or part Honda took off stays, marked gone with the day it went
+        old_asm, T = st.get('asm') or {}, today()
+        new_asm = {k: {'aid': a['aid'], 'mid': a['mid'], 'parts': sorted(a['parts'])} for k, a in asm.items()}
+        if known_all:
+            for k, o in old_asm.items():
+                n = new_asm.get(k)
+                if n is None: new_asm[k] = dict(o, gone=o.get('gone') or T); continue
+                lost = [x for x in o.get('parts', []) if x not in set(n['parts'])]
+                if lost:
+                    g = dict(o.get('gone_parts') or {}); [g.setdefault(x, T) for x in lost]
+                    n['parts'] = sorted(set(n['parts']) | set(lost)); n['gone_parts'] = g
+            mrp = {**{pn: dict(v, gone=v.get('gone') or T) for pn, v in (st.get('mrp') or {}).items() if pn not in mrp}, **mrp}
+        st['asm'] = new_asm
         st['mrp'] = mrp
         st['model_parts'] = {c: len(v) for c, v in pm.items()}
         self.where = pm
@@ -892,7 +909,7 @@ class Honda:
     def variants(self):
         for code, m in sorted(self.state['crawled'].items()):
             plates, starts = [], []
-            for agg, fig, name, aid, h in sorted(m['asms'], key=lambda x: (0 if x[0] == 'ENGINE' else 1, figkey(x[1]))):
+            for agg, fig, name, aid, h, *_ in sorted(m['asms'], key=lambda x: (0 if x[0] == 'ENGINE' else 1, figkey(x[1]))):
                 d = load_json(self.asm_path(m['mid'], aid), None)
                 if not d or not d['rows']:
                     continue

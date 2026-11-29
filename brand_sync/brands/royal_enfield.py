@@ -351,7 +351,7 @@ class RoyalEnfield:
                 for n in sorted(set(st['models']) - set(names)):
                     rep.add('EPC se hata model', n)
                     st.setdefault('removed_models', {})[n] = today()
-                    del st['models'][n]
+                    del st['models'][n]   # its parts lists stay in st['pl'] (marked gone) and the app keeps the model (24zi)
                 live = {}                                      # key -> [plid, effectivity id] for this run
                 for i, m in enumerate(models):
                     old = st['models'].get(m['n'], {'variants': {}, 'tree': []})
@@ -409,7 +409,7 @@ class RoyalEnfield:
         """every parts list once (EPC has no reliable 'last changed' date for parts lists, so all ~6,300 are read: ~30 min)"""
         st = self.state
         keys = sorted(live)
-        old_pns = {r[1] for v in st['pl'].values() for r in v['rows']}
+        old_pns = {r[1] for v in st['pl'].values() if not v.get('gone') for r in v['rows']}   # 24zi: lists kept as gone are not RE's now
         self.pname_old = {r[1]: r[2] for v in st['pl'].values() for r in v['rows']}
         names = st.setdefault('names', {})                 # every part number ever seen (for old -> new revisions)
         names.update({pn: n for pn, n in self.pname_old.items() if pn not in names})
@@ -448,7 +448,11 @@ class RoyalEnfield:
                             sw = [next(iter(ob[ref] - nb[ref])), next(iter(nb[ref] - ob[ref])), n, ', '.join(sorted(models)[:5]), today()]
                             self.swaps_now.append(sw)
                             rep.add('Purana -> naya', f'{sw[0]} -> {sw[1]} ({n})')
-                st['pl'][k] = {'n': n, 'th': th, 'rows': [r[:9] for r in rows], 'models': sorted(models)}
+                # 24zi (Sam 2026-11-29 "remove nhi hona he"): a part RE took off this list stays in 'kept' with the day it went
+                now_pn = {r[1] for r in rows}; kept = [x for x in ((o or {}).get('kept') or []) if x[1] not in now_pn]
+                have = {x[1] for x in kept}
+                kept += [list(r[:9]) + [today()] for r in ((o or {}).get('rows') or []) if r[1] and r[1] not in now_pn and r[1] not in have]
+                st['pl'][k] = {'n': n, 'th': th, 'rows': [r[:9] for r in rows], 'models': sorted(models), **({'kept': kept} if kept else {})}
             save_json(self.state_path, st)
             log.info('RE EPC parts lists %d/%d', min(i + 120, len(keys)), len(keys))
         st['swaps'] = st.get('swaps', []) + self.swaps_now
@@ -465,8 +469,10 @@ class RoyalEnfield:
                 rep.add('EPC se hata part number', f'{len(self.gone)} parts (list Excel me)')
         st['live_pls'] = keys
         names.update({r[1]: r[2] for k in keys if k in st['pl'] for r in st['pl'][k]['rows']})
-        for k in set(st['pl']) - set(keys):            # parts lists no India model uses any more
-            del st['pl'][k]
+        for k in set(st['pl']) - set(keys):            # parts lists no India model uses any more: kept, marked (24zi)
+            st['pl'][k]['gone'] = st['pl'][k].get('gone') or today()
+        for k in keys:
+            if k in st['pl']: st['pl'][k].pop('gone', None)
         log.info('RE EPC: %d parts lists, %d changed', len(keys), changed)
 
     def pname(self, pn):

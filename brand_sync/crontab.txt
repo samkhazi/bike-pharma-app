@@ -17,8 +17,10 @@ LOG=/home/bikepharma/htdocs/bikepharma.com/data/project-files/catalogues/hero-sy
 30 18 * * 6 ROLON_FETCH=$BS/rolon_fetch.py /bin/bash /home/bikepharma/rolon_dump/rolon_weekly.sh
 # Hero
 30 18 * * 6 cd $BS && .venv/bin/python sync.py hero >> $LOG 2>&1
-# Bajaj
-30 18 * * 6 cd $BS && .venv/bin/python sync.py bajaj >> $LOG 2>&1
+# Bajaj EPC: PAUSED (Sam 2026-11-29 'baja EPC wala sync pause kar de q ki EPC me bohot parts missing hein'; what it already brought stays). To turn on again, remove the '# PAUSED: ' below.
+# PAUSED: 30 18 * * 6 cd $BS && .venv/bin/python sync.py bajaj >> $LOG 2>&1
+# Bajaj spares catalogue PDFs (DLAP portal's Spares Catalogue, Bajaj's public storage, no login; newest revision of each book) (24zn, Sam 2026-11-29)
+30 18 * * 6 cd $BS && .venv/bin/python bajaj_spc.py >> $LOG 2>&1
 # Honda (login code: link comes by email)
 30 18 * * 6 cd $BS && .venv/bin/python sync.py honda >> $LOG 2>&1
 # Royal Enfield (spares store + EPC)

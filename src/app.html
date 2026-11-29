@@ -5,7 +5,7 @@
 <meta name="theme-color" content="#121212">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Chakra+Petch:wght@600;700&family=Noto+Sans+Kannada:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700;800&family=Chakra+Petch:wght@600;700&family=Noto+Sans+Kannada:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&display=swap">
 <style>
 :root{
   color-scheme:light;
@@ -4347,141 +4347,6 @@ html.wv .pad .card:has(>label.opt:nth-of-type(3) select){display:grid;grid-templ
 html.wv .pad .card:has(>label.opt:nth-of-type(3) select)>:not(label.opt){grid-column:1/-1}
 html.wv .pad .card:has(>label.opt:nth-of-type(3) select)>label.opt{margin:0}
 </style>
-<style id="ui-redesign">
-/* ===== UI redesign 2026-11 (calm shop-tool look). Overrides only; all screens and logic unchanged. ===== */
-:root:not([data-theme=dark]){
-  --grad-y:#FFC20E; --grad-dark:#141413;
-  --paper:#F6F4EE; --card:#FFFFFF; --line:#E5E0D4; --line2:#E5E0D4;
-  --ink:#141413; --k:#141413; --ink7:#3E3A33; --ink5:#706B62; --ink3:#B5AFA2;
-  --y-deep:#7A5600; --y-soft:#FFF4CC;
-  --g:#1D7A4E; --g-soft:#E3F2E9; --r:#C2412D; --r-soft:#FBE9E5; --amber:#9A5B00; --amber-soft:#FFF0D6;
-  --sh1:none; --sh2:0 1px 2px rgba(40,32,10,.06);
-  --stage:#E4E0D6;
-}
-/* desk around the phone: quiet, light */
-.stage::before,.stage::after{display:none}
-:root:not([data-theme=dark]) .aside{color:var(--ink7)}
-:root:not([data-theme=dark]) .aside h1{color:var(--ink);font-family:var(--ui);font-weight:800;letter-spacing:-.4px}
-:root:not([data-theme=dark]) .aside h1 span{color:var(--y-deep)}
-:root:not([data-theme=dark]) .aside p{color:var(--ink5)}
-:root:not([data-theme=dark]) .aside .acc button{background:var(--card);border-color:var(--line);color:var(--ink)}
-:root:not([data-theme=dark]) .aside .acc b{color:var(--y-deep)}
-:root:not([data-theme=dark]) .side-theme{color:var(--ink);border-color:var(--line)}
-.device{border-radius:36px;box-shadow:0 0 0 8px #1d1c1a,0 30px 60px rgba(40,32,10,.18)}
-
-/* type: sentence case, fewer shouting caps */
-.h1{font-size:22px;font-weight:700;letter-spacing:-.4px}
-.h2{letter-spacing:-.2px}
-.micro{font-size:11px;font-weight:700;letter-spacing:.06em}
-.amt{font-weight:800;letter-spacing:-.8px}
-
-/* top bar blends into the page */
-.bar{background:var(--paper);border-bottom:0;padding:10px 12px 6px}
-.bar h2{font-size:17px}
-.iconbtn{background:var(--card);border:1px solid var(--line)}
-
-/* surfaces: flat cards, grouped lists */
-.card{border-radius:16px;border-color:var(--line);box-shadow:none}
-.card.flush .li{min-height:56px}
-.li{padding:12px 14px}
-.li .t{font-weight:600;font-size:15px}
-.li .s{font-size:13px}
-.li + .li{border-top-color:var(--line)}
-.tile{border-radius:12px}
-.tile.sm{border-radius:10px}
-.tile.y{background:var(--y-soft);color:var(--y-deep)}
-.tile.k{background:var(--paper);color:var(--ink)}
-:root:not([data-theme=dark]) .tile.n{background:#EFECE4}
-.dark-card{border-radius:16px;background:var(--k)}
-.dark-card::before,.dark-card::after{display:none}
-.stat{border-radius:14px;box-shadow:none}
-.stat.y,.stat.g,.stat.r,.stat.b{border:1px solid var(--line);background:var(--card)}
-.money{border-radius:16px;border-width:1px}
-
-/* quick actions: one grouped list instead of an icon grid */
-.grid3:has(>.qa2){display:flex;flex-direction:column;gap:0;background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}
-.grid3>.qa2{flex-direction:row;justify-content:flex-start;align-items:center;gap:12px;border:0;border-radius:0;box-shadow:none;padding:10px 14px;min-height:56px;font-size:15px;text-align:left;background:transparent}
-.grid3>.qa2+.qa2{border-top:1px solid var(--line)}
-.grid3>.qa2::after{content:"";margin-left:auto;width:8px;height:8px;border-right:2px solid var(--ink3);border-top:2px solid var(--ink3);transform:rotate(45deg);flex:none}
-.grid3>.qa2 .tile.sm{background:#EFECE4;color:var(--ink)}
-.grid3>.qa2:active{transform:none;background:var(--paper)}
-@media (hover:hover){.grid3>.qa2:hover{box-shadow:none;background:#FBFAF6}}
-
-/* pills & chips: quieter */
-.pill{border-radius:8px;padding:3px 8px;font-size:12px;font-weight:600;letter-spacing:0;text-transform:none}
-.pill.k{background:var(--ink);color:#fff}
-.chip{font-size:13px;padding:7px 12px}
-.chip.on{background:var(--ink);border-color:var(--ink);color:#fff}
-
-/* buttons: sentence case */
-.btn{height:50px;border-radius:14px;font-weight:700;font-size:16px;letter-spacing:0;text-transform:none}
-.btn.sm{height:38px;border-radius:10px;font-size:14px}
-.btn.dark{background:var(--ink);color:#fff}
-.btn.line{border:1px solid var(--line)}
-
-/* inputs */
-.inp{border-width:1px;border-radius:12px}
-.inp:focus-within{border-color:var(--ink);border-width:1.5px}
-.search{border-radius:14px}
-
-/* bottom tab bar: plain bar, yellow pill marks the active tab */
-.nav{border-radius:0;box-shadow:none;border-top:1px solid var(--line);padding:8px 0 12px}
-.nav .bubble{display:none}
-.nav button{gap:4px;font-size:11px;color:var(--ink5)}
-.nav button svg{box-sizing:border-box;width:56px;height:30px;padding:4px 17px;border-radius:15px}
-.nav button.on svg{opacity:1;background:var(--y);color:var(--ink)}
-.nav button.on{font-weight:700}
-
-/* toast & sheet */
-.toast{border-radius:14px;background:var(--ink)}
-.sheet{border-radius:22px 22px 0 0}
-.tblwrap{border-radius:14px}
-.tbl th{letter-spacing:.04em}
-
-/* quick-action list must win over the website-layout grid rules */
-html .grid3:has(>.qa2),html .wv-panel.wv-acts>.grid3:has(>.qa2){display:flex!important;gap:0!important}
-html .grid3>.qa2{padding:10px 14px!important;font-size:15px!important;border-radius:0!important;gap:12px!important}
-html .grid3>.qa2:hover .tile{transform:none!important;background:#EFECE4!important}
-html.wv .grid3>.qa2:hover{transform:none!important;box-shadow:none!important}
-
-/* website layout (computer): light side menu, calm header, no moving stripes */
-:root:not([data-theme=dark]) html.wv .wv-side,:root:not([data-theme=dark]).wv .wv-side{background:var(--card);color:var(--ink7);border-right:1px solid var(--line);animation:none}
-.wv-side::before,.wv-side::after{display:none!important}
-:root:not([data-theme=dark]).wv .wv-logo{color:var(--ink)}
-:root:not([data-theme=dark]).wv .wv-user{background:var(--paper);border-color:var(--line)}
-:root:not([data-theme=dark]).wv .wv-user b{color:var(--ink)}
-:root:not([data-theme=dark]).wv .wv-user small{color:var(--ink5)}
-:root:not([data-theme=dark]).wv .wv-lab{color:var(--ink5);letter-spacing:.08em}
-:root:not([data-theme=dark]).wv .wv-menu button{color:var(--ink7)}
-:root:not([data-theme=dark]).wv .wv-menu button:hover{background:var(--paper);color:var(--ink);padding-left:14px}
-.wv-menu button:hover svg{transform:none}
-.wv-menu button.on{color:var(--ink)!important;font-weight:700}
-.wv-ind{background:var(--y);box-shadow:none}
-.wv-av{background:var(--y);box-shadow:none}
-:root:not([data-theme=dark]).wv .wv-out{color:var(--ink7);border-color:var(--line)}
-.wv-top{animation:none!important}
-.wv-crumb b{font-weight:700}
-.wv-hero{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;box-shadow:none;padding:22px 26px}
-.wv-hero::before,.wv-hero::after,.wv-hero .wv-spark{display:none!important}
-.wv-hero .h1,.wv-hero .h2{color:var(--ink);font-size:26px}
-.wv-hero .cap{color:var(--ink5)}
-.wv-hero .pill.k{background:var(--ink);color:#fff}
-.wv-hero .iconbtn{background:var(--card)!important;border:1px solid var(--line)!important;color:var(--ink)}
-.wv-hero>.tile{background:var(--y)!important;box-shadow:none;animation:none;width:56px!important;height:56px!important}
-.wv-hero .search{background:var(--paper);border-color:var(--line);color:var(--ink5)}
-.wv-greet{color:var(--y-deep);letter-spacing:.06em}
-.wv-greet i{animation:none}
-html.wv .wv-kpis .stat::after{display:none}
-html.wv .wv-kpis .stat,html.wv .wv-kpis .money{min-height:0;padding:18px}
-html.wv :is(button.card,.pcard,.qa2,button.stat,button.money,button.dark-card):hover{transform:none;box-shadow:none;border-color:var(--ink3)}
-html.wv .btn::after{display:none}
-html.wv .btn:not([disabled]):hover{transform:none;filter:brightness(.97)}
-html.wv button.li:hover{padding-left:20px}
-.wv-panel{border-radius:16px;box-shadow:none}
-.wv-panel>.card.flush .li:last-child{border-radius:0 0 16px 16px}
-html.wv .card,html.wv .stat,html.wv .money,html.wv .pcard{border-radius:16px}
-html.wv .h1{font-weight:700}
-</style>
 <script>
 /* Website layout (Sam, 2 Oct 2026: "mobile screen ko hi stretch mat kar, website ka design website ke jaisa hi kar, thoda animations"):
    on a computer, after log in, every profile is a website: a side menu, a top bar with search, wide dashboards and pages, dialogs
@@ -4615,4 +4480,49 @@ try{new MutationObserver(()=>{if(R.classList.contains('wv'))try{buildTop();}catc
 render('fade');
 })();
 </script>
+<style id="ui-redesign">
+/* UI redesign 2026-11: "Clean office" style (Sam picked C on 29 Nov). Look only; screens and logic unchanged. */
+/* shared clean-up: no decorative stripes, sparks, wobbles */
+.stage::before,.stage::after,.wv-side::before,.wv-side::after,.wv-hero::before,.wv-hero::after,.wv-hero .wv-spark,.dark-card::before,.dark-card::after{display:none!important}
+html.wv .wv-kpis .stat::after{display:none}
+html.wv .btn::after{display:none}
+html.wv :is(button.card,.pcard,.qa2,button.stat,button.money,button.dark-card):hover{transform:none}
+html.wv .qa2:hover .tile{transform:none}
+.wv-greet i{animation:none}
+.nav .bubble{display:none}
+.nav button.on svg{opacity:1}
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+:root{--ui:"Inter",system-ui,sans-serif;--brand:"Inter",sans-serif}
+:root:not([data-theme=dark]){--ui:"Inter",system-ui,sans-serif;--brand:"Inter",sans-serif;--paper:#F3F5F8;--card:#fff;--line:#E3E8EF;--line2:#E3E8EF;--ink:#0F172A;--k:#0F172A;--ink7:#334155;--ink5:#64748B;--ink3:#A0AEC0;--y-soft:#FFF6D6;--grad-y:#FFC20E;--grad-dark:#0F172A;--sh1:0 1px 2px rgba(15,23,42,.06);--sh2:0 2px 6px rgba(15,23,42,.08);--stage:#E8ECF1}
+.card,.stat,.money,.pcard,.wv-panel,.tblwrap,.qa2{border-radius:10px!important;border:1px solid var(--line)!important;box-shadow:var(--sh1)!important}
+html:not([data-theme=dark]) .stat.y,html:not([data-theme=dark]) .stat.g,html:not([data-theme=dark]) .stat.r,html:not([data-theme=dark]) .stat.b{background:#fff}
+.stat .v,.amt{font-weight:700!important;letter-spacing:-.5px}
+.h1{font-weight:700;letter-spacing:-.4px}
+.btn{border-radius:8px;text-transform:none;letter-spacing:0;font-weight:600;height:46px}
+.btn.dark{background:#0F172A;color:#fff}
+.btn.line{border:1px solid var(--line)}
+.pill{border-radius:6px;text-transform:none;letter-spacing:0;font-size:12px;font-weight:600}
+.chip{border-radius:8px}.chip.on{background:#0F172A;border-color:#0F172A}
+.tile{border-radius:8px}.tile.y{background:#FFF6D6;color:#8A6100}
+.dark-card{background:#0F172A;border-radius:10px}
+html.wv .wv-side{background:#0F172A;color:#CBD5E1}
+.wv-menu button{color:#CBD5E1!important;border-radius:8px!important}
+.wv-menu button.on{color:#FFC20E!important}
+.wv-ind{background:rgba(255,194,14,.12)!important;box-shadow:inset 3px 0 0 #FFC20E!important;border-radius:8px!important}
+.wv-av{background:#FFC20E!important;box-shadow:none!important}
+.wv-user{border-radius:10px!important}
+html:not([data-theme=dark]) .wv-hero{background:#fff!important;color:#0F172A;border:1px solid var(--line);border-radius:10px!important;box-shadow:var(--sh1)!important;padding:22px 26px!important}
+html:not([data-theme=dark]) .wv-hero .h1,html:not([data-theme=dark]) .wv-hero .h2{color:#0F172A!important;font-size:24px!important}
+.wv-hero .cap{color:#64748B!important}.wv-greet{color:#8A6100!important}
+.wv-hero>.tile{background:#FFC20E!important;box-shadow:none!important;width:56px!important;height:56px!important}
+.wv-hero .pill.k{background:#0F172A;color:#fff}
+.wv-search{border-radius:8px!important}.wv-ibtn,.wv-back{border-radius:8px!important}
+html:not([data-theme=dark]) .nav{background:#fff;border-radius:0;box-shadow:none;border-top:1px solid var(--line)}
+.nav button{color:var(--ink5)}.nav button.on{color:var(--ink);font-weight:700}
+html:not([data-theme=dark]) .nav button.on svg{color:#0F172A}
+.nav button{position:relative}.nav button.on::before{content:"";position:absolute;top:-12px;left:30%;right:30%;height:3px;border-radius:0 0 3px 3px;background:#FFC20E}
+html:not([data-theme=dark]) .bar{background:#fff;border-bottom:1px solid var(--line)}
+.iconbtn{border-radius:8px;border:1px solid var(--line)}
+html:not([data-theme=dark]) .iconbtn{background:#fff}
+</style>
 </body></html>

@@ -11,7 +11,7 @@ test("Renflair: the code goes as GET V1.php?API=&PHONE=&OTP=, a failed answer is
   const config = loadConfig({ ...base, OTP_PROVIDER: "renflair", RENFLAIR_API_KEY: "abc123KEY", RENFLAIR_URL: "https://sms.example.test/V1.php" });
   const asked: string[] = [];
   let answer: Record<string, string> = { status: "SUCCESS", message: "SMS sent" };
-  const fetcher = (async (url: RequestInfo | URL) => {
+  const fetcher = (async (url: Parameters<typeof fetch>[0]) => {
     asked.push(String(url));
     return new Response(JSON.stringify(answer), { status: 200 });
   }) as typeof fetch;
@@ -39,7 +39,7 @@ test("Renflair needs its key", () => {
 test("place names: the pin's area and line, search near the map, answers kept for the next ask", async () => {
   const config = loadConfig({ ...base, GEOCODER_URL: "https://geo.example.test" });
   const asked: string[] = [];
-  const fetcher = (async (url: RequestInfo | URL, init?: RequestInit) => {
+  const fetcher = (async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
     asked.push(String(url));
     assert.match(String((init?.headers as Record<string, string>)["user-agent"]), /^BikeSurgeonApp\//);
     if (String(url).includes("/reverse")) {

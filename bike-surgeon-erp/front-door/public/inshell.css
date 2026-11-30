@@ -11,3 +11,6 @@ html.in-shell .hero .sep{background:var(--line,#E7E7E4)!important}
 html.in-shell .hero [style*="color:var(--yel)"]{color:var(--link,#8A6500)!important}
 html.in-shell .track{background:#ECEBE6!important}
 html.in-shell .track .mark{background:var(--fg,#1F1F1F)!important}
+/* 30 Nov: a login without the Vehicle number page (Logins): no button to it; the Cashier's vehicle line stays as plain text */
+html.bs-no-gaadi .btn[data-act="gaadi"]{display:none!important}
+html.bs-no-gaadi [data-act="gaadi"].link{pointer-events:none!important;cursor:default!important;color:inherit!important;text-decoration:none!important}

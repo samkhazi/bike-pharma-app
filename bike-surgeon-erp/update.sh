@@ -19,6 +19,14 @@
 #                                                       convert online bookings and send the pickup code to the app, once)
 #               bash /root/bs-erp-update.sh partinfo   (Settings > Part names import: a backup of the parts table and a login that
 #                                                       may change only a part's name, make, model and part number, once)
+# 30 Nov update 22 (Sam: Admin only for the owners and Sajiya, the invoice lists like the old ones): the Admin panel only for
+# the owners and Sajiya; Ganesh and Sultan get "Reports" (Sales report, All invoices, Ongoing invoices: look + print only);
+# Misba, Saniya and the counter staff get "Bills" (New invoice, All invoices, Ongoing invoices, Finalize job card, Parts
+# requests). New page Ongoing invoices, like the old one: every bill not paid yet with its bike, Finalized / Work in progress,
+# IN / OUT time, parts value + its parts, and a search by bike number or mobile number (the last 4 digits are enough) over
+# every job card. Logins: two ticks per login, Vehicle number and Catalogue (on for the counter staff, the managers and the
+# owners). Made by
+#   bash /root/bs-erp-update.sh names   (passwords + PINs kept)
 # 30 Nov update 21 (Sam: the inventory export goes to the catalogue side, which fills in each part's proper name, make and the
 # vehicles it fits): Settings > Part names import (the owner) takes that filled file back: upload, see what changes (every row
 # downloads for Excel), Apply, Undo. Only name, brand, model (and the part number when ticked) are written, never stock,

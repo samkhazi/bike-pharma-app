@@ -252,3 +252,54 @@ test('one screen: every panel at /p/<key>/, its /api calls kept to it by path, h
   assert.equal(out.status, 200); assert.match(out.body, /out\.js/);                    // signed out inside a frame: whole screen to sign in
   for (const f of ['shell.js', 'shell.css', 'inshell.js', 'inshell.css', 'out.js']) assert.equal((await n('/__gate/' + f)).status, 200, f);
 });
+
+test('30 Nov: Vehicle number and Catalogue only for the logins that have them (owners always); a part-panel heading in the menu', async () => {
+  const D = require('../server/index.js')._db();
+  const o = client(); assert.equal((await o.post('/__gate/login', { email: 'owner@shop.in', password: 'new-owner-pass' })).status, 200);   // (the password test above changed it)
+  process.env.BP_CAT_KEY = 'k'.repeat(40);   // the Catalogue switched on
+  try {
+    const om = (await o('/__gate/me')).body;
+    assert.equal(om.gaadi, true); assert.equal(om.cat, true);
+    // a login made in Logins without the ticks: neither page, but the panels' vehicle reads keep working
+    assert.equal((await o.post('/__gate/api/logins', { name: 'Nasreen', phone: '7000000031', password: 'nasreen-pass-1', panels: [{ portal: 'cashier', phone: '7000000031' }] })).status, 200);
+    const n = client(); assert.equal((await n.post('/__gate/login', { login: '7000000031', password: 'nasreen-pass-1' })).status, 200);
+    let me = (await n('/__gate/me')).body;
+    assert.equal(me.gaadi, false); assert.equal(me.cat, false);
+    const page = await n('/__gate/gaadi', { headers: { accept: 'text/html' } });
+    assert.equal(page.status, 403); assert.match(page.body, /The Vehicle number page is not on for your login/);
+    assert.equal((await n('/__gate/cat-open')).status, 403);
+    assert.notEqual((await n('/__gate/api/vehicle?no=KA17HC3942')).status, 403);
+    let row = (await o('/__gate/api/logins')).body.logins.find(l => l.name === 'Nasreen');
+    assert.deepEqual(row.tools, []);
+    // the owner ticks Vehicle number: that page only
+    assert.equal((await o.patch(`/__gate/api/logins/${row.id}`, { tools: ['gaadi'] })).status, 200);
+    me = (await n('/__gate/me')).body;
+    assert.equal(me.gaadi, true); assert.equal(me.cat, false);
+    assert.equal((await n('/__gate/gaadi', { headers: { accept: 'text/html' } })).status, 200);
+    assert.equal((await n('/__gate/cat-open')).status, 403);
+    // both, then none again: an open Catalogue page stops (its ticket is checked again)
+    assert.equal((await o.patch(`/__gate/api/logins/${row.id}`, { tools: ['cat', 'gaadi', 'x'] })).status, 200);
+    row = (await o('/__gate/api/logins')).body.logins.find(l => l.name === 'Nasreen');
+    assert.deepEqual(row.tools, ['gaadi', 'cat']);
+    const url = (await n('/__gate/cat-open')).body.url; assert.match(url, /^\/__gate\/cat\/t\/[0-9a-f]{48}\/app\.html$/);
+    const cat = require('../server/catalogue.js'), tk = url.split('/')[4];
+    assert.ok(cat._.whoOf(tk));
+    assert.equal((await o.patch(`/__gate/api/logins/${row.id}`, { tools: [] })).status, 200);
+    cat._.whoOf('0'.repeat(48));   // (another ticket) the cache is per ticket
+    assert.equal((await n('/__gate/cat-open')).status, 403);
+    // a change that does not send the ticks keeps them
+    assert.equal((await o.patch(`/__gate/api/logins/${row.id}`, { name: 'Nasreen B' })).status, 200);
+    assert.deepEqual((await o('/__gate/api/logins')).body.logins.find(l => l.id === row.id).tools, []);
+    // a login from before this update (tools empty in the database = NULL): both, as before
+    D.prepare('UPDATE logins SET tools = NULL WHERE id = ?').run(row.id);
+    me = (await n('/__gate/me')).body;
+    assert.equal(me.gaadi, true); assert.equal(me.cat, true);
+    // the heading of a panel the person sees only a part of (name-wise logins: the Admin panel's bill desk = Bills)
+    D.prepare('INSERT INTO people (portal, phone, name, sample, label) VALUES (?,?,?,?,?)').run('cashier', '7000000031', 'Nasreen', '', 'Bills');
+    me = (await n('/__gate/me')).body;
+    assert.deepEqual(me.panels.map(p => [p.key, p.label]), [['cashier', 'Bills']]);
+    assert.equal((await o('/__gate/api/logins')).body.logins.find(l => l.id === row.id).panels[0].label, 'Bills');
+    assert.equal(om.panels.find(p => p.key === 'admin').label, '');
+  } finally { delete process.env.BP_CAT_KEY; }
+});
+

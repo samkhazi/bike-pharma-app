@@ -29,13 +29,17 @@ const gate = require('../server/index');
 // An id 0 = found by the word alone: the one person of the attendance app (switched on) whose name has it (two = no login).
 // panels: [panel, role in that panel, extra columns], in the order of the menu (the first one opens after sign in).
 // desk: a bill desk login of the Admin panel (Sam 29 Nov: Saniya and the counter staff get the parts requests): a reception
-// login that has only the bills and the parts requests there (its number goes on the Admin panel's setting bill_desk).
+// login that has only the bills, the parts requests, All invoices and Ongoing invoices there, shown as "Bills" (its number
+// goes on the Admin panel's setting bill_desk). Sam 30 Nov: Misba too (her Cashier's Make bill opens the bill there).
+// reports: the managers' part of the Admin panel (Sam 30 Nov): the Sales report, All invoices and Ongoing invoices to look
+// at, shown as "Reports" (its number goes on the setting report_view).
 // mech: the mechanic manager of the Service floor (Sam 29 Nov: "Sameer ka portal"): its own pages there (Mechanic floor,
 // Trays, Bays and the mechanic manager's buttons of a job card; its number goes on the Service floor's setting mech_mgr).
 // pick: the pickup login of the Service floor (Sam 29 Nov: "Rihan ka portal", attendance no. 66): only the Pickups page there
 // (Accept, Start with Google Maps, the customer's code), its number goes on the Service floor's setting pickup.
 const C1 = 'C1', C2 = 'C2', C3 = 'C3', C4 = 'C4';
 const counterStaff = (key, name, id, word, sample, ctr, alias = []) => ({ key, name, from: ['staff', id, word], sample, alias,
+  tools: true,
   panels: [['counter', 'staff', { counter: ctr }], ['inventory', 'counter', { ctr }], ['maintainer', 'counter', { ctr }],
     ['supervisor', 'staff', { counter: ctr }], ['accounts', 'cashier', { business: 'bs' }], ['admin', 'reception', { business: 'bs', desk: true }]] });
 const OWNER_PANELS = [['admin', 'owner', { business: 'both' }], ['cashier', 'owner'], ['inventory', 'owner'], ['floor', 'owner'],
@@ -44,29 +48,29 @@ const OWNER_PANELS = [['admin', 'owner', { business: 'both' }], ['cashier', 'own
 const PEOPLE = [
   { key: 'saddam', name: 'Saddam', from: ['admin', 5, 'saddam'], sample: '9820000111', owner: true, alias: ['owner', 'saddam (owner)'], panels: OWNER_PANELS },
   { key: 'ramzan', name: 'Ramzan', from: ['admin', 4, 'ramzan'], sample: '', owner: true, alias: [], panels: OWNER_PANELS },
-  { key: 'sajiya', name: 'Sajiya Banu', from: ['staff', 57, 'sajiya'], sample: '9820000222', alias: ['accountant', 'sajya', 'sajiya'],
+  { key: 'sajiya', name: 'Sajiya Banu', from: ['staff', 57, 'sajiya'], tools: true, sample: '9820000222', alias: ['accountant', 'sajya', 'sajiya'],
     panels: [['accounts', 'accountant', { business: 'both' }], ['inventory', 'accountant'], ['cashier', 'accountant'], ['admin', 'accountant', { business: 'both' }], ['motolab', 'accountant']] },
-  { key: 'ganesh', name: 'Ganesh', from: ['staff', 18, 'ganesh'], sample: '9876543210', alias: [],
-    panels: [['spares', 'manager'], ['inventory', 'manager'], ['admin', 'manager', { business: 'bs' }], ['cashier', 'manager'], ['desk', 'manager'],
+  { key: 'ganesh', name: 'Ganesh', from: ['staff', 18, 'ganesh'], tools: true, sample: '9876543210', alias: [],
+    panels: [['spares', 'manager'], ['inventory', 'manager'], ['admin', 'manager', { business: 'bs', reports: true }], ['cashier', 'manager'], ['desk', 'manager'],
       ['accounts', 'manager', { business: 'bs' }], ['counter', 'manager'], ['supervisor', 'manager']] },
-  { key: 'nagaraj', name: 'Nagaraj', from: ['staff', 12, 'nagaraj'], sample: '9876543211', alias: ['nagaraja'],
+  { key: 'nagaraj', name: 'Nagaraj', from: ['staff', 12, 'nagaraj'], tools: true, sample: '9876543211', alias: ['nagaraja'],
     panels: [['supervisor', 'supervisor'], ['inventory', 'supervisor'], ['counter', 'supervisor'], ['spares', 'supervisor'], ['maintainer', 'supervisor']] },
-  { key: 'sultan', name: 'Sultan Yattina Halli', from: ['staff', 19, 'sultan'], sample: '9876543212', alias: ['sultan'],
-    panels: [['floor', 'service_manager'], ['maintainer', 'manager'], ['desk', 'viewer'], ['cashier', 'smgr'], ['admin', 'service', { business: 'bs' }]] },
+  { key: 'sultan', name: 'Sultan Yattina Halli', from: ['staff', 19, 'sultan'], tools: true, sample: '9876543212', alias: ['sultan'],
+    panels: [['floor', 'service_manager'], ['maintainer', 'manager'], ['desk', 'viewer'], ['cashier', 'smgr'], ['admin', 'service', { business: 'bs', reports: true }]] },
   { key: 'misba', name: 'Misba', from: ['staff', 47, 'misba'], sample: '9811120456', alias: [],
-    panels: [['cashier', 'cashier'], ['inventory', 'cashier'], ['admin', 'reception', { business: 'bs' }], ['accounts', 'cashier', { business: 'bs' }]] },
+    panels: [['cashier', 'cashier'], ['inventory', 'cashier'], ['admin', 'reception', { business: 'bs', desk: true }], ['accounts', 'cashier', { business: 'bs' }]] },
   { key: 'sharath', name: 'Sharath', from: ['staff', 34, 'sharath'], sample: '9819033871', alias: [],
     panels: [['floor', 'service_advisor'], ['cashier', 'advisor'], ['maintainer', 'advisor']] },
   { key: 'syed', name: 'Syed Shahid', from: ['staff', 61, 'shahid'], sample: '9819033872', alias: [],
-    panels: [['floor', 'service_advisor'], ['cashier', 'advisor'], ['maintainer', 'advisor'], ['admin', 'advisor', { business: 'bs' }]] },
+    panels: [['floor', 'service_advisor'], ['cashier', 'advisor'], ['maintainer', 'advisor']] },
   { key: 'yaseenraza', name: 'Yaseen Raza', from: ['staff', 63, 'raza'], sample: '9819033873', alias: [],
     panels: [['floor', 'service_advisor'], ['cashier', 'advisor'], ['maintainer', 'advisor']] },
   { key: 'prasad', name: 'Prasad', from: ['staff', 51, 'prasad'], sample: '9845012233', alias: [],
     panels: [['maintainer', 'maintainer'], ['inventory', 'store']] },
-  { key: 'saniya', name: 'Saniya', from: ['staff', 48, 'saniya'], sample: '9741100222', alias: [],
+  { key: 'saniya', name: 'Saniya', from: ['staff', 48, 'saniya'], tools: true, sample: '9741100222', alias: [],
     panels: [['desk', 'desk'], ['maintainer', 'desk'], ['cashier', 'desk'], ['counter', 'staff', { counter: 'WS' }], ['supervisor', 'staff', { counter: 'WS' }],
       ['accounts', 'cashier', { business: 'bs' }], ['admin', 'reception', { business: 'bs', desk: true }]] },
-  { key: 'shoukat', name: 'Shoukat', from: ['staff', 17, 'showkhath'], sample: '9741100227', alias: ['showkhath'],
+  { key: 'shoukat', name: 'Shoukat', from: ['staff', 17, 'showkhath'], tools: true, sample: '9741100227', alias: ['showkhath'],
     panels: [['counter', 'staff', { counter: C2 }], ['inventory', 'counter', { ctr: C2 }], ['desk', 'backup'], ['maintainer', 'counter', { ctr: C2 }],
       ['supervisor', 'staff', { counter: C2 }], ['accounts', 'cashier', { business: 'bs' }], ['admin', 'reception', { business: 'bs', desk: true }]] },
   counterStaff('radhika', 'Radhika', 70, 'radhika', '9741100225', C1),
@@ -175,6 +179,7 @@ function backup(dir, files) {
   fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ at: new Date().toISOString(), files: list }, null, 1), { mode: 0o600 });
 }
 // undo: the account tables of every panel and the logins of the front door get the rows of the backup again
+const SETTING_KEYS = { admin: ['bill_desk', 'report_view'], floor: ['mech_mgr', 'pickup'] };
 function undo(dir) {
   const man = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
   const keys = Object.keys(man.files).sort((a, b) => (a === 'front') - (b === 'front'));   // the front door last
@@ -184,7 +189,12 @@ function undo(dir) {
     try {
       const B = new DatabaseSync(path.join(dir, k + '.db'), { readOnly: true });
       const saved = {};
-      try { for (const t of tables) saved[t] = hasTable(B, t) ? { cols: cols(B, t), rows: B.prepare(`SELECT * FROM ${t}`).all() } : { cols: [], rows: [] }; } finally { B.close(); }
+      const keysOf = SETTING_KEYS[k] || [];   // and the panel lists this tool writes (bill desk, sales report, ...)
+      let savedSet = null;
+      try {
+        for (const t of tables) saved[t] = hasTable(B, t) ? { cols: cols(B, t), rows: B.prepare(`SELECT * FROM ${t}`).all() } : { cols: [], rows: [] };
+        if (keysOf.length && hasTable(B, 'settings')) savedSet = new Map(B.prepare(`SELECT key, value FROM settings WHERE key IN (${keysOf.map(() => '?').join(', ')})`).all(...keysOf).map(r => [r.key, r.value]));
+      } finally { B.close(); }
       asOwner(file, () => {
         const D = new DatabaseSync(file, { enableForeignKeyConstraints: false });
         try {
@@ -204,6 +214,10 @@ function undo(dir) {
               if (!saved[t].rows.length || !c.length) continue;   // the backup had none (people: older front door)
               const ins = D.prepare(`INSERT INTO ${t} (${c.join(', ')}) VALUES (${c.map(() => '?').join(', ')})`);
               for (const r of saved[t].rows) ins.run(...c.map(x => r[x] ?? null));
+            }
+            if (savedSet && hasTable(D, 'settings')) for (const key of keysOf) {
+              if (savedSet.has(key)) D.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, savedSet.get(key));
+              else D.prepare('DELETE FROM settings WHERE key = ?').run(key);
             }
             if (k === 'front') {
               D.prepare('DELETE FROM sessions WHERE login_id NOT IN (SELECT id FROM logins WHERE active = 1)').run();
@@ -400,9 +414,10 @@ for (const portal of Object.keys(ALL)) {
             }
             for (const old of new Set([a && a.phone, p.sample].filter(x => x && x !== p.phone))) moves.push([portal, old, p.phone]);
             moves.push([portal, p.phone, p.phone]);
-            peopleRows.push([portal, p.phone, name, p.sample && (how === 'demo' || demo || link) ? p.sample : a && a.phone !== p.phone ? a.phone : '']);
+            peopleRows.push([portal, p.phone, name, p.sample && (how === 'demo' || demo || link) ? p.sample : a && a.phone !== p.phone ? a.phone : '',
+              extra.desk ? 'Bills' : extra.reports ? 'Reports' : '']);
             const what = !a ? 'added' : how === 'demo' ? 'demo account made theirs' : 'their account updated';
-            note(p, portal, true, `${ALL[portal].name}${ALL[portal].hidden ? ' (in the menu later)' : ''}: ${what} as ${name}, ${role}${extra.counter || extra.ctr ? ' ' + (extra.counter || extra.ctr) : ''}${extra.desk ? ' (only the bills and the parts requests)' : ''}${extra.mech ? ' (with the mechanic manager pages)' : ''}${extra.pick ? ' (only the pickup page)' : ''}${demo ? ' (demo account switched off)' : ''}${linkNote}`);
+            note(p, portal, true, `${ALL[portal].name}${ALL[portal].hidden ? ' (in the menu later)' : ''}: ${what} as ${name}, ${role}${extra.counter || extra.ctr ? ' ' + (extra.counter || extra.ctr) : ''}${extra.desk ? ' (only the bills, the parts requests and the invoice lists)' : ''}${extra.reports ? ' (only the sales report and the invoice lists)' : ''}${extra.mech ? ' (with the mechanic manager pages)' : ''}${extra.pick ? ' (only the pickup page)' : ''}${demo ? ' (demo account switched off)' : ''}${linkNote}`);
           }
           // the Admin panel's bill desk logins (desk above): their numbers, in the same change as their accounts. A number stays
           // on the list until its person is in the Admin panel with another role here, so a desk person who is missing from the
@@ -415,6 +430,17 @@ for (const portal of Object.keys(ALL)) {
             const made = who.filter(p => isDesk(p) && (results[p.key] || []).some(x => x.portal === portal && x.ok)).map(p => p.phone);
             const list = [...new Set([...(Array.isArray(was) ? was.map(String) : []), ...made])].filter(x => !other.has(x)).sort();
             if (!DRY) D.prepare("INSERT INTO settings (key, value) VALUES ('bill_desk', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(list));
+          }
+          // the managers' sales report (reports above, Sam 30 Nov: Ganesh and Sultan see only the Admin panel's Sales report):
+          // their numbers on the setting report_view, kept the same way as the bill desk numbers
+          if (portal === 'admin' && hasTable(D, 'settings')) {
+            const isRep = p => !!((p.panels.find(x => x[0] === 'admin') || [])[2] || {}).reports;
+            const row = D.prepare("SELECT value FROM settings WHERE key = 'report_view'").get();
+            let was = []; try { was = JSON.parse(row ? row.value : '[]'); } catch { was = []; }
+            const other = new Set(who.filter(p => !isRep(p)).map(p => p.phone));
+            const made = who.filter(p => isRep(p) && (results[p.key] || []).some(x => x.portal === portal && x.ok)).map(p => p.phone);
+            const list = [...new Set([...(Array.isArray(was) ? was.map(String) : []), ...made])].filter(x => !other.has(x)).sort();
+            if (!DRY) D.prepare("INSERT INTO settings (key, value) VALUES ('report_view', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(list));
           }
           // the Service floor's mechanic manager logins (mech above): the ones made now; when none could be made this time
           // (missing from the attendance app), the list stays as it was
@@ -468,7 +494,8 @@ function writeOut() {
   });
   wroteOut = true;
 }
-const stillOn = [], ownerAs = [];
+const stillOn = [], ownerAs = [], oldTrim = [];
+let toolsOff = 0;
 try {   // (one transaction: on any error the panels go back to the backup too, see the end)
 if (!DRY) asOwner(frontFile, () => {
   F.exec('BEGIN IMMEDIATE');
@@ -478,9 +505,9 @@ if (!DRY) asOwner(frontFile, () => {
       const p = people.find(x => x.phone === to);
       F.prepare('UPDATE panels SET phone = ?, pin = ? WHERE portal = ? AND phone = ?').run(to, gate.seal(p.pin), portal, from);
     }
-    for (const [portal, phone, name, sample] of peopleRows) {
+    for (const [portal, phone, name, sample, label] of peopleRows) {
       F.prepare('DELETE FROM people WHERE portal = ? AND (phone = ? OR (name = ? AND phone <> ?))').run(portal, phone, name, phone);
-      F.prepare('INSERT INTO people (portal, phone, name, sample) VALUES (?,?,?,?)').run(portal, phone, name, sample || '');
+      F.prepare('INSERT INTO people (portal, phone, name, sample, label) VALUES (?,?,?,?,?)').run(portal, phone, name, sample || '', label || '');
     }
     for (const p of [...people].sort((a, b) => (a.owner ? 1 : 0) - (b.owner ? 1 : 0))) {   // owners last: they use Sultan's and Ganesh's rows
       const rows = [];
@@ -509,6 +536,9 @@ if (!DRY) asOwner(frontFile, () => {
       rows.forEach(([portal, phone, pin], i) => F.prepare('INSERT INTO panels (login_id, portal, phone, pin, pos) VALUES (?,?,?,?,?)').run(id, portal, phone, gate.seal(pin), i));
       for (const r of keep) F.prepare('INSERT INTO panels (login_id, portal, phone, pin, pos) VALUES (?,?,?,?,?)').run(id, r.portal, r.phone, r.pin, 100 + r.pos);
       p.loginId = id;
+      // Sam 30 Nov: the Vehicle number and Catalogue pages only for the counter staff, the managers and the owners (tools
+      // above). Set once; a later change in Logins stays.
+      if (F.prepare('SELECT tools FROM logins WHERE id = ?').get(id).tools == null) F.prepare('UPDATE logins SET tools = ? WHERE id = ?').run(p.owner || p.tools ? 'gaadi,cat' : '', id);
       F.prepare('INSERT INTO audit (at, who, what) VALUES (?,?,?)').run(new Date().toISOString(), 'name-logins', `Name-wise login ${p.login ? 'checked' : 'made'}: ${p.name}`);
     }
     // an owner login by email that carries an owner's name (ramzan@... "Ramzan"): opens that owner's own accounts from now on
@@ -526,6 +556,30 @@ if (!DRY) asOwner(frontFile, () => {
         }
       }
     }
+    // the older logins (by email, from before the name-wise ones) open as the real person: from 30 Nov they keep only the
+    // panels that person has now (Sam: the Admin panel only for the owners and the accountant), and get that person's
+    // Vehicle number / Catalogue pages the first time
+    const byPhone = new Map(people.filter(p => p.loginId).map(p => [p.phone, p]));
+    for (const l of F.prepare('SELECT id, name, email, phone, tools FROM logins WHERE person IS NULL AND owner = 0 AND active = 1').all()) {
+      const rows = F.prepare('SELECT portal, phone FROM panels WHERE login_id = ?').all(l.id);
+      const mine = rows.map(r => ({ r, p: byPhone.get(r.phone) })).filter(x => x.p && ALL[x.r.portal]);
+      const drop = mine.filter(x => !x.p.panels.some(y => y[0] === x.r.portal));
+      const dropped = drop.map(x => ALL[x.r.portal].name).join(', ');
+      if (drop.length && drop.length < rows.length) {
+        for (const { r } of drop) F.prepare('DELETE FROM panels WHERE login_id = ? AND portal = ?').run(l.id, r.portal);
+        oldTrim.push(`OK       ${l.email || mask(l.phone)} (${l.name}): no longer opens ${dropped}`);
+        F.prepare('INSERT INTO audit (at, who, what) VALUES (?,?,?)').run(new Date().toISOString(), 'name-logins', `Older login ${l.email || l.name}: no longer opens ${drop.map(x => x.r.portal).join(', ')}`);
+      } else if (drop.length) {   // it opened nothing else: switched off (as old-off does), the person has their own login
+        const as = [...new Set(drop.map(x => x.p.name))].join(', ');
+        F.prepare('UPDATE logins SET active = 0 WHERE id = ?').run(l.id);
+        F.prepare('DELETE FROM sessions WHERE login_id = ?').run(l.id);
+        oldTrim.push(`OFF      ${l.email || mask(l.phone)} (${l.name}): it opened only the ${dropped}; ${as} now signs in with their own mobile number`);
+        F.prepare('INSERT INTO audit (at, who, what) VALUES (?,?,?)').run(new Date().toISOString(), 'name-logins', `Switched off ${l.email || l.name}: it opened only ${drop.map(x => x.r.portal).join(', ')}`);
+      }
+      if (l.tools == null && mine.length) F.prepare('UPDATE logins SET tools = ? WHERE id = ?').run(mine.some(x => x.p.tools) ? 'gaadi,cat' : '', l.id);
+    }
+    // any other staff login from before (made by hand in Logins): the two pages off, as for a new one (ticks in Logins)
+    toolsOff = Number(F.prepare("UPDATE logins SET tools = '' WHERE tools IS NULL AND owner = 0").run().changes);
     // the older logins of these people stay on (nobody is locked out): listed, switched off later with --old-off
     for (const { l, as } of oldLogins(F, people.filter(p => p.loginId).map(p => ({ name: p.name, phone: p.phone, names: namesOf(p) }))))
       stillOn.push(`${l.email || mask(l.phone)} (${l.name}): now opens as ${as.map(p => p.name).join(', ')}`);
@@ -557,6 +611,8 @@ for (const p of PEOPLE) {
 }
 for (const s of problems) say(`FAILED   ${s}`);
 for (const s of ownerAs) say(`OK       ${s}`);
+for (const s of oldTrim) say(s);
+if (toolsOff) say(`OK       ${toolsOff} other staff login(s) from before: Vehicle number and Catalogue off (the owner can tick them in Logins)`);
 for (const s of stillOn) say(`STILL ON ${s}`);
 if (stillOn.length && !DRY) say('         These older logins keep working until you switch them off: bash /root/bs-erp-update.sh old-off (or one by one in Logins).');
 const failed = problems.length + people.reduce((n, p) => n + (results[p.key] || []).filter(x => !x.ok).length, 0);

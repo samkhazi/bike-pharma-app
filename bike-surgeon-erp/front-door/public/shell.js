@@ -16,15 +16,21 @@
     counter: 'Counter', spares: 'Spares manager', supervisor: 'Supervisor', motolab: 'The Moto Lab', inventory: 'Inventory' };
   // the person's own panel first, the shared Inventory after it
   const list = me.panels.slice().sort((a, b) => (a.key === 'inventory') - (b.key === 'inventory'));
-  const G = list.map(p => ({ key: p.key, name: NAMES[p.key] || p.name, items: [], frame: null, state: 'wait', shut: false, obs: null, t: 0 }));
+  // a panel the person sees only a part of has its own heading (30 Nov: the Admin panel's bill desk = "Bills", the managers'
+  // sales report = "Reports"), so only the owners and the accountant see "Admin"
+  const G = list.map(p => ({ key: p.key, name: p.label || NAMES[p.key] || p.name, items: [], frame: null, state: 'wait', shut: false, obs: null, t: 0 }));
   const byKey = k => G.find(g => g.key === k);
   const LAST = 'bs-last-' + me.email;
   let last = null; try { last = JSON.parse(localStorage.getItem(LAST) || 'null'); } catch { /* private window */ }
-  // the front door's own pages, at the top of every login's menu: Vehicle number (VR Garage, Sam 27 Nov) and Catalogue (Bike
-  // Pharma's Find Part with Bike Surgeon's stock, Sam 28 Nov; only once its key is set)
-  const TOOLS = [{ key: 'gaadi', name: 'Vehicle number', frame: null, svg: '<rect x="2.5" y="6.5" width="19" height="11" rx="2.5"/><path d="M6.5 12h2.5M11 12h2M15 12h2.5"/>' }];
+  // the front door's own pages, at the top of the menu: Vehicle number (VR Garage, Sam 27 Nov) and Catalogue (Bike Pharma's
+  // Find Part with Bike Surgeon's stock, Sam 28 Nov; only once its key is set). 30 Nov (Sam): only the logins that have them
+  // (the counter staff, the managers and the owners; ticks in Logins)
+  const TOOLS = [];
+  if (me.gaadi) TOOLS.push({ key: 'gaadi', name: 'Vehicle number', frame: null, svg: '<rect x="2.5" y="6.5" width="19" height="11" rx="2.5"/><path d="M6.5 12h2.5M11 12h2M15 12h2.5"/>' });
   if (me.cat) TOOLS.push({ key: 'cat', name: 'Catalogue', frame: null, svg: '<path d="M3.5 5.5c2.6-1 5.4-1 8.5.8v13c-3.1-1.8-5.9-1.8-8.5-.8z"/><path d="M20.5 5.5c-2.6-1-5.4-1-8.5.8v13c3.1-1.8 5.9-1.8 8.5-.8z"/>' });
   const toolOf = k => TOOLS.find(t => t.key === k);
+  // the panels read this (inshell.js): without the Vehicle number page their buttons to it hide (the details stay as text)
+  window.__bsTools = { gaadi: !!toolOf('gaadi') };
   let cur = (last && (toolOf(last.key) || byKey(last.key)) ? last.key : G[0] && G[0].key) || '';
   if (G.length > 3) G.forEach(g => { g.shut = g.key !== cur; });
 
@@ -46,6 +52,7 @@
   function watch(g) {
     const d = docOf(g);
     if (!d || !d.location || d.location.pathname.startsWith('/__gate/')) return toLogin();
+    if (d.documentElement) d.documentElement.classList.toggle('bs-no-gaadi', !toolOf('gaadi'));
     if (g.obs) g.obs.disconnect();
     g.state = 'load'; read(g);
     g.obs = new MutationObserver(() => { clearTimeout(g.t); g.t = setTimeout(() => read(g), 120); });
@@ -124,6 +131,7 @@
   // The popup shows here, over everything; Open shows that panel on the asked page.
   addEventListener('message', e => {
     if (e.origin === location.origin && e.data && typeof e.data.bsGaadi === 'string') {
+      if (!toolOf('gaadi')) return;   // not on for this login (its buttons are hidden too)
       const no = e.data.bsGaadi.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16); show('gaadi', no); return;
     }
     // the Vehicle number page opens that bike's parts in the Catalogue (only this screen's own pages may ask)
@@ -179,7 +187,7 @@
       return `<section class="grp ${g.shut ? 'shut' : ''}">${head}<div class="items">${body}</div></section>`;
     }).join('');
     const tOn = toolOf(cur);
-    const tool = `<section class="grp tool"><div class="items">${TOOLS.map(t => `<button type="button" class="it ${cur === t.key ? 'on' : ''}" data-tool="${t.key}" ${cur === t.key ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${t.svg}</svg><span>${t.name}</span></button>`).join('')}</div></section>`;
+    const tool = !TOOLS.length ? '' : `<section class="grp tool"><div class="items">${TOOLS.map(t => `<button type="button" class="it ${cur === t.key ? 'on' : ''}" data-tool="${t.key}" ${cur === t.key ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${t.svg}</svg><span>${t.name}</span></button>`).join('')}</div></section>`;
     const box = $('groups'), top = $('menu').scrollTop;
     box.innerHTML = tool + html; $('menu').scrollTop = top;
     const g = byKey(cur), on = g && g.items.find(x => x.on);

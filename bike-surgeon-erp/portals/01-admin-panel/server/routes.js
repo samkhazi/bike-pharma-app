@@ -430,12 +430,26 @@ router.use(requireUser);
 // phone numbers are the setting bill_desk, kept by the front door's name-wise logins (bash /root/bs-erp-update.sh names).
 // Their page gets empty lists, and every other route is refused.
 const deskSet = () => { try { const l = JSON.parse(db.setting('bill_desk', '[]') || '[]'); return new Set(Array.isArray(l) ? l.map(String) : []); } catch { return new Set(); } };
-const DESK_OK = [/^\/me$/, /^\/me\/pin$/, /^\/state$/, /^\/rev$/, /^\/bill(\/|$)/, /^\/billing\/print\/(bill|invoice|service|thermal)$/];
+const DESK_OK = [/^\/me$/, /^\/me\/pin$/, /^\/state$/, /^\/rev$/, /^\/bill(\/|$)/, /^\/billing\/print\/(bill|invoice|service|thermal)$/, /^\/billing\/invoices$/];   // + All invoices (Sam 30 Nov)
 router.use((req, res, next) => {
   if (!req.me || req.me.role !== 'reception' || !deskSet().has(String(req.me.phone))) return next();
   req.me.desk = true; req.me.roleLabel = 'Reception (bills)';
   if (DESK_OK.some(r => r.test(req.path))) return next();
   res.status(403).json({ error: 'Your login is for the bills and the parts requests only.' });
+});
+
+// The managers' sales report (Sam 30 Nov: the Admin panel is for the owners and the accountant; Ganesh and Sultan see only its
+// Sales report, and All invoices + Ongoing invoices to look at). Their phone numbers are the setting report_view, kept by the
+// name-wise logins (bash /root/bs-erp-update.sh names). Their page gets empty lists, and every other route is refused.
+const repSet = () => { try { const l = JSON.parse(db.setting('report_view', '[]') || '[]'); return new Set(Array.isArray(l) ? l.map(String) : []); } catch { return new Set(); } };
+const REP_OK = [/^\/me$/, /^\/me\/pin$/, /^\/state$/, /^\/rev$/, /^\/billing\/sales$/,
+  // + All invoices and Ongoing invoices to look at and print (Sam 30 Nov: "also show in manager"); nothing is made or changed
+  /^\/billing\/invoices$/, /^\/billing\/print\/(bill|invoice|service|thermal)$/, /^\/bill\/(state|pending|pending-parts|svc-search)$/];
+router.use((req, res, next) => {
+  if (!req.me || req.me.desk || ['owner', 'accountant'].includes(req.me.role) || !repSet().has(String(req.me.phone))) return next();
+  req.me.rep = true; req.me.roleLabel = 'Reports';
+  if (REP_OK.some(r => r.test(req.path))) return next();
+  res.status(403).json({ error: 'Your login is for the reports only: Sales report, All invoices and Ongoing invoices.' });
 });
 
 router.get('/me', (req, res) => res.json({ me: req.me, clock: clock() }));
@@ -454,7 +468,7 @@ router.get('/state', (req, res) => {
   let have = null;
   try { const h = req.query.have ? JSON.parse(String(req.query.have)) : null; if (h && typeof h === 'object' && !Array.isArray(h)) have = h; } catch { /* full state */ }
   const snap = store.snapshot(req.me, have);
-  if (req.me.desk) { for (const k of Object.keys(snap.state)) snap.state[k] = Array.isArray(snap.state[k]) ? [] : {}; snap.can = []; }
+  if (req.me.desk || req.me.rep) { for (const k of Object.keys(snap.state)) snap.state[k] = Array.isArray(snap.state[k]) ? [] : {}; snap.can = []; }
   res.json({ me: req.me, clock: clock(), ...snap });
 });
 router.get('/rev', (req, res) => res.json({ rev: store.revision(), today: clock().today }));
@@ -726,9 +740,16 @@ router.get('/live/player.js', (req, res) => {
 router.get('/billing/:what', async (req, res) => {
   const what = req.params.what;
   if (!Object.hasOwn(BILL_ROLES, what)) return res.status(404).json({ error: 'No such report.' });
-  if (!BILL_ROLES[what].includes(req.me.role)) return res.status(403).json({ error: 'Your login cannot see this.' });
+  if (!BILL_ROLES[what].includes(req.me.role) && !(req.me.rep && what === 'sales')) return res.status(403).json({ error: 'Your login cannot see this.' });
   if (!billing.on()) return res.json({ off: true });
-  try { res.json(await billing.api(what, req.query, { role: req.me.role, nextPay: db.setting('zoho_next_payment_no', '') })); }
+  try {
+    const out = await billing.api(what, req.query, { role: req.me.role, nextPay: db.setting('zoho_next_payment_no', '') });
+    if (req.me.rep && out && typeof out === 'object') {   // the Zoho files stay with the owner and the accounts
+      if ('zoho' in out) { out.zoho = false; out.zoho_next_pay = ''; }
+      if (Array.isArray(out.rows)) for (const r of out.rows) if (r && typeof r === 'object') r.zoho = false;
+    }
+    res.json(out);
+  }
   catch (e) { console.error('billing report:', e.message); res.status(e.status || 502).json({ error: e.status ? e.message : 'The billing database could not be read: ' + String(e.message).slice(0, 160) }); }
 });
 
@@ -757,6 +778,10 @@ router.post('/bill/new', bwRun((req, b) => bw.create(req.me, String(b.type || ''
 router.get('/bill/jc-search', bwRun(req => bw.jcSearch(req.me, String(req.query.q || '').slice(0, 30))));
 router.post('/bill/jc', bwRun((req, b) => bw.createJc(req.me, b.jc)));
 router.get('/bill/ongoing', bwRun(req => bw.ongoing(req.me)));
+// Ongoing invoices (pending-invoices.php): every bill not paid yet, the parts of one, the bike number / phone search
+router.get('/bill/pending', bwRun(req => bw.pending(req.me)));
+router.get('/bill/pending-parts', bwRun(req => bw.pendingParts(req.me, req.query.id)));
+router.get('/bill/svc-search', bwRun(req => bw.svcSearch(req.me, String(req.query.q || '').slice(0, 30))));
 router.get('/bill/parts-count', bwRun(req => bw.partsCount(req.me)));
 router.get('/bill/parts', bwRun(req => bw.requests(req.me, String(req.query.missed || '').slice(0, 10))));
 router.get('/bill/parts/history', bwRun(req => bw.prHistory(req.me, req.query.jc)));

@@ -31,10 +31,12 @@ function whoOf(t) {
   const c = known.get(t); if (c && c.until > Date.now()) return c;
   known.delete(t);
   const want = Buffer.from(t.slice(16));
-  const rows = H.all(`SELECT s.token, l.name FROM sessions s JOIN logins l ON l.id = s.login_id
+  const rows = H.all(`SELECT s.token, l.name, l.owner, l.tools FROM sessions s JOIN logins l ON l.id = s.login_id
                       WHERE substr(s.token, 1, 16) = ? AND s.expires > ? AND l.active = 1`, t.slice(0, 16), H.now());
   const r = rows.find(x => crypto.timingSafeEqual(Buffer.from(mac(x.token)), want));
   if (!r) return null;
+  // the owner took the Catalogue off this login (Logins, 30 Nov): its open page stops within a minute
+  if (!r.owner && r.tools != null && !String(r.tools).split(',').includes('cat')) return null;
   if (known.size > 2000) known.clear();
   const v = { who: String(r.name || 'staff').slice(0, 80), until: Date.now() + 60000 };
   known.set(t, v);

@@ -993,6 +993,68 @@ async function ongoing(me) {
     plate: str(r.plate), model: [str(r.make), str(r.model)].filter(Boolean).join(' '), jst: str(r.jst), si: iv(r.si), parts: fl(r.items), n: iv(r.n) })) };
 }
 
+/* ============================== Ongoing Invoice (pending-invoices.php, Sam 30 Nov) ============================== */
+// every bill not paid yet (counter and service), the newest first, with its job card (finalized or not, in / out / time
+// taken) and the value of its parts; inventory staff see only today's and have no search, as in the billing
+const JCX = ['vehicle_number', 'make', 'model', 'status', 'created_at', 'completed_at', 'mechanic_assigned_at'];
+const jcPick = (c, a) => c.map(x => `'${x}', CAST(${a}.\`${x}\` AS CHAR)`).join(', ');
+async function pending(me) {
+  if (!isOn()) return { on: false, list: [] };
+  await sqlMode();
+  const st = await staffOf(me), t = now(), onlyToday = !!st && st.r === 'inventory_staff';
+  const jx = (await cols('job_card')).filter(x => JCX.includes(x));
+  const L = await rows(`SELECT JSON_OBJECT('id', i.id, 'no', CAST(i.invoice_no AS CHAR), 'date', CAST(i.date AS CHAR), 'cust', CAST(i.customer_name AS CHAR),
+      'ph', CAST(i.customer_phone AS CHAR), 'jc', jc.id, ${jx.length ? jcPick(jx, 'jc') + ', ' : ''}'si', (SELECT MAX(si.id) FROM service_invoice si WHERE si.invoice_id = i.id))
+    FROM invoice i LEFT JOIN job_card jc ON jc.id = i.job_card_id
+    WHERE i.payment_status = 'PENDING'${onlyToday ? ` AND i.date = ${q(t.dmy)}` : ''} ORDER BY i.id DESC;`);
+  // the parts of these bills, added up here (the billing: SUM, COUNT and who added them, per bill)
+  const ids = L.map(r => iv(r.id)).filter(n => n > 0), by = new Map();
+  for (let k = 0; k < ids.length; k += 500) {
+    const part = ids.slice(k, k + 500);
+    for (const r of await rows(`SELECT JSON_OBJECT('b', ii.invoice_id, 'sp', CAST(ii.selling_price AS CHAR), 'by', CAST(ii.added_by_name AS CHAR))
+        FROM invoice_items ii WHERE ii.invoice_id IN (${part.join(',')}) ORDER BY ii.id ASC;`)) {
+      const b = iv(r.b), x = by.get(b) || { total: 0, n: 0, by: [] };
+      x.total += fl(r.sp); x.n++; const who = String(r.by ?? ''); if (who !== '' && !x.by.includes(who)) x.by.push(who); by.set(b, x);
+    }
+  }
+  const str = v => String(v ?? '');
+  return { on: true, today: onlyToday ? t.dmy : '', search: !onlyToday, list: L.map(r => { const x = by.get(iv(r.id)) || { total: 0, n: 0, by: [] };
+    return { id: iv(r.id), no: str(r.no) || '#' + iv(r.id), date: str(r.date), cust: str(r.cust), ph: str(r.ph), jc: iv(r.jc), plate: str(r.vehicle_number).toUpperCase(),
+      model: [str(r.make), str(r.model)].filter(Boolean).join(' '), jst: str(r.status), si: iv(r.si), in: str(r.created_at), out: str(r.completed_at), start: str(r.mechanic_assigned_at),
+      parts: R(x.total), n: x.n, by: x.by.join(', ') }; }) };
+}
+// View Parts of one bill (pending-invoices.php get_parts)
+async function pendingParts(me, id) {
+  if (!isOn()) throw fail(409, 'Bills in the ERP are switched off.');
+  await sqlMode();
+  const ic = await cols('invoice_items');
+  const nm = ic.includes('name') ? "COALESCE(NULLIF(ii.name,''), p.name, '(Unknown)')" : "COALESCE(p.name, '(Unknown)')";
+  const L = await rows(`SELECT JSON_OBJECT('qty', CAST(ii.qty AS CHAR), 'sp', CAST(ii.selling_price AS CHAR), 'mrp', CAST(ii.goods_price AS CHAR), 'by', CAST(ii.added_by_name AS CHAR),
+      'name', CAST(${nm} AS CHAR), 'brand', CAST(COALESCE(p.brand, '') AS CHAR), 'serial', CAST(COALESCE(p.serial_no, '') AS CHAR))
+    FROM invoice_items ii LEFT JOIN cms_products p ON p.id = ii.product_id WHERE ii.invoice_id = ${idOf(id)} ORDER BY ii.id ASC;`);
+  const str = v => String(v ?? '');
+  return { list: L.map(r => ({ name: str(r.name), brand: str(r.brand), serial: str(r.serial), qty: iv(r.qty), mrp: fl(r.mrp), sp: fl(r.sp), by: str(r.by) })) };
+}
+// its search (search_service): job cards by bike number (spaces, - and _ taken out) or by phone, the 15 newest, with their bill
+async function svcSearch(me, text) {
+  if (!isOn()) throw fail(409, 'Bills in the ERP are switched off.');
+  await sqlMode();
+  const raw = String(text ?? '').trim(), clean = raw.replace(/[^A-Za-z0-9]/g, '');
+  if (raw === '') return { q: '', list: [] };
+  const want = ['vehicle_number', 'name', 'phone', 'make', 'model', 'service_type', 'status', 'created_at', 'completed_at', 'mechanic_assigned_at'];
+  const jx = (await cols('job_card')).filter(x => want.includes(x));
+  const L = await rows(`SELECT JSON_OBJECT('jc', jc.id, ${jx.length ? jcPick(jx, 'jc') + ', ' : ''}'inv', i.id, 'st', CAST(i.payment_status AS CHAR), 'no', CAST(i.invoice_no AS CHAR),
+      'amt', CAST(COALESCE((SELECT SUM(CAST(ii.selling_price AS DECIMAL(12,2))) FROM invoice_items ii WHERE ii.invoice_id = i.id), 0) AS CHAR))
+    FROM job_card jc LEFT JOIN invoice i ON i.job_card_id = jc.id
+    WHERE REPLACE(REPLACE(REPLACE(jc.vehicle_number,' ',''),'-',''),'_','') LIKE ${q('%' + clean + '%')}
+       OR jc.phone LIKE ${q('%' + raw + '%')}
+    ORDER BY jc.id DESC LIMIT 15;`);
+  const str = v => String(v ?? '');
+  return { q: raw, list: L.map(r => ({ jc: iv(r.jc), plate: str(r.vehicle_number).toUpperCase(), name: str(r.name), phone: str(r.phone), model: [str(r.make), str(r.model)].filter(Boolean).join(' '),
+    service: str(r.service_type), status: str(r.status), in: str(r.created_at), out: str(r.completed_at),
+    bill: iv(r.inv) > 0 ? { id: iv(r.inv), st: str(r.st), no: str(r.no) || '#' + iv(r.inv), amt: fl(r.amt) } : null })) };
+}
+
 /* ============================== lock ============================== */
 async function lock(me, id, on) {
   await need(me, 'lock');
@@ -1096,6 +1158,6 @@ async function saveSettings(me, b) {
 const state = () => ({ on: isOn(), ready: ready() });
 
 module.exports = { isOn, ready, state, settings, saveSettings, create, view, addItem, scan, search, setQty, removeItem, nameOf, customer, billTo, pay, lock, today,
-  createJc, jcSearch, finalize, ongoing, partsCount, requests, attend, markDone, approveReturn, delRequest, prHistory, assign, unassign, weekly, itemAct, trayPush, trayHistory,
+  createJc, jcSearch, finalize, ongoing, pending, pendingParts, svcSearch, partsCount, requests, attend, markDone, approveReturn, delRequest, prHistory, assign, unassign, weekly, itemAct, trayPush, trayHistory,
   // for the tests
   gstSplit, unitOf, le0, R, ps };

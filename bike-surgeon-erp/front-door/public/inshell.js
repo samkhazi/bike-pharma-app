@@ -6,6 +6,8 @@
   const key = m[1], pre = '/p/' + key;
   if (window.top !== window) {
     document.documentElement.classList.add('in-shell', 'p-' + key);
+    // 30 Nov: a login without the Vehicle number page (Logins) does not get the panels' buttons to it
+    try { if (window.top.__bsTools && !window.top.__bsTools.gaadi) document.documentElement.classList.add('bs-no-gaadi'); } catch { /* not the one screen */ }
     // 28 Nov (Sam: "overall white"): light inside the one screen, also on a phone or computer set to dark mode
     document.documentElement.setAttribute('data-theme', 'light');
   }

@@ -37,7 +37,7 @@ function open(file = env('DB_FILE') || path.join(__dirname, '..', 'data', 'front
     CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at TEXT NOT NULL, who TEXT, what TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS people (portal TEXT NOT NULL, phone TEXT NOT NULL, name TEXT NOT NULL, sample TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (portal, phone));`);
-  migrate();
+  migrate(); addCols();
   vehicles.init(db);
   return db;
 }
@@ -46,12 +46,12 @@ function open(file = env('DB_FILE') || path.join(__dirname, '..', 'data', 'front
 
 // A login is an email or a 10-digit mobile number (or both). Older databases (email only) get the new columns once.
 const LOGIN_COLS = `id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE, phone TEXT UNIQUE, pass TEXT NOT NULL,
-      owner INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, person TEXT UNIQUE`;
+      owner INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, person TEXT UNIQUE, tools TEXT`;
 function migrate() {
   const cols = db.prepare('PRAGMA table_info(logins)').all();
   const mail = cols.find(c => c.name === 'email');
   if (cols.some(c => c.name === 'phone') && cols.some(c => c.name === 'person') && mail && !mail.notnull) return;
-  const keep = ['id', 'name', 'email', 'phone', 'pass', 'owner', 'active', 'created_at', 'person'].filter(c => cols.some(x => x.name === c)).join(', ');
+  const keep = ['id', 'name', 'email', 'phone', 'pass', 'owner', 'active', 'created_at', 'person', 'tools'].filter(c => cols.some(x => x.name === c)).join(', ');
   db.exec('BEGIN IMMEDIATE');
   try {
     db.exec(`CREATE TABLE logins_new (${LOGIN_COLS});
@@ -61,6 +61,17 @@ function migrate() {
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
+// 30 Nov (Sam): logins.tools = which of the front door's own pages a login has in its menu: NULL = both (as before; the
+// name-wise logins set it), '' = none, else 'gaadi' (Vehicle number) and/or 'cat' (Catalogue); owners always have both.
+// people.label = the heading of that person's panel in the menu when it is not the whole panel ("Bills", "Reports").
+function addCols() {
+  const has = (t, c) => db.prepare(`PRAGMA table_info(${t})`).all().some(x => x.name === c);
+  if (!has('logins', 'tools')) db.exec('ALTER TABLE logins ADD COLUMN tools TEXT');
+  if (!has('people', 'label')) db.exec("ALTER TABLE people ADD COLUMN label TEXT NOT NULL DEFAULT ''");
+}
+const TOOL_KEYS = ['gaadi', 'cat'];
+const toolsOf = l => (l.owner || l.tools == null ? [...TOOL_KEYS] : String(l.tools).split(',').filter(k => TOOL_KEYS.includes(k)));
+const toolOk = (l, k) => toolsOf(l).includes(k);
 const one = (sql, ...a) => db.prepare(sql).get(...a);
 const all = (sql, ...a) => db.prepare(sql).all(...a);
 const run = (sql, ...a) => db.prepare(sql).run(...a);
@@ -105,7 +116,7 @@ function cookieOf(req) { const m = (req.headers.cookie || '').split(/;\s*/).find
 const setCookie = (res, v, age) => res.setHeader('Set-Cookie', `${COOKIE}=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${env('COOKIE_SECURE') === '1' ? '; Secure' : ''}`);
 function session(req) {
   const raw = cookieOf(req); if (!raw) return null;
-  const s = one(`SELECT s.*, l.name, l.email, l.phone, l.owner FROM sessions s JOIN logins l ON l.id = s.login_id
+  const s = one(`SELECT s.*, l.name, l.email, l.phone, l.owner, l.tools FROM sessions s JOIN logins l ON l.id = s.login_id
                  WHERE s.token = ? AND s.expires > ? AND l.active = 1`, sha(raw), now());
   if (!s) return null;
   if (!PORTALS[s.portal]) { const f = panelsOf(s.login_id)[0]; if (f) s.portal = f.portal; }   // its panel was taken out of the menu
@@ -278,7 +289,10 @@ function body(req, limit = 100000) {
 
 // ---------------- the front door's own pages and API ------------------------------------------------------------------
 const meOf = s => ({ name: s.name, email: idOf(s), owner: !!s.owner, portal: s.portal, portalName: PORTALS[s.portal] && PORTALS[s.portal].name,
-  panels: panelsOf(s.login_id).map(p => ({ key: p.portal, name: PORTALS[p.portal].name })), cat: catalogue.on() });
+  panels: panelsOf(s.login_id).map(p => ({ key: p.portal, name: PORTALS[p.portal].name, label: labelOf(p.portal, p.phone) })),
+  gaadi: toolOk(s, 'gaadi'), cat: catalogue.on() && toolOk(s, 'cat') });
+// the heading of a panel in a person's menu when the person sees only a part of it (Admin: "Bills", "Reports")
+const labelOf = (portal, phone) => (one('SELECT label FROM people WHERE portal = ? AND phone = ?', portal, phone) || {}).label || '';
 // who a phone is inside a panel: a real staff member (people) or a person of the sample data
 function whoIn(portal, phone) {
   const r = one('SELECT name FROM people WHERE portal = ? AND phone = ?', portal, phone); if (r) return r.name;
@@ -291,7 +305,9 @@ function peopleOf(portal) {
   return [...real.map(r => [r.name, r.phone]), ...PORTALS[portal].people.filter(p => !gone.has(p[1]))];
 }
 const viewLogin = l => ({ id: l.id, name: l.name, email: l.email || '', phone: l.phone || '', staff: !!l.person, owner: !!l.owner, active: !!l.active, locked: lockMin(l),
-  panels: panelsOf(l.id).map(p => ({ portal: p.portal, phone: p.phone, who: whoIn(p.portal, p.phone) })) });
+  tools: toolsOf(l), panels: panelsOf(l.id).map(p => ({ portal: p.portal, phone: p.phone, who: whoIn(p.portal, p.phone), label: labelOf(p.portal, p.phone) })) });
+// the Vehicle number / Catalogue ticks of the Logins form: ['gaadi', 'cat'] (any part) -> the stored word list
+const toolsIn = v => (Array.isArray(v) ? TOOL_KEYS.filter(k => v.includes(k)).join(',') : null);
 
 function savePanels(id, panels, keepOld) {
   if (!Array.isArray(panels) || !panels.length) throw err(400, 'Pick at least one panel.');
@@ -341,11 +357,18 @@ async function gateRoute(req, res, u) {
     run('DELETE FROM sessions WHERE login_id = ? AND token <> ?', l.id, s.token); audit(idOf(l), 'changed own password');
     return json(res, 200, { ok: true });
   }
-  // every login: the Vehicle number page (it opens in the one screen's menu) and its API
-  if (m === 'GET' && p === '/__gate/gaadi') return page(res, 'gaadi.html', 200, {}, GAADI_CSP);
+  // the Vehicle number page: only the logins that have it in their menu (Sam 30 Nov: the counter staff, the managers and the
+  // owners). Its API stays open to every login: the panels ask it for a job card's vehicle (New job card, Cashier, Live floor).
+  if (m === 'GET' && p === '/__gate/gaadi') {
+    if (!toolOk(s, 'gaadi')) throw err(403, 'The Vehicle number page is not on for your login. The owner can switch it on in Logins.');
+    return page(res, 'gaadi.html', 200, {}, GAADI_CSP);
+  }
   if (p.startsWith('/__gate/api/vehicle')) return await vehicles.api(req, res, u, s, { json, body, err });
-  // every login: the Catalogue page (its address carries a ticket of this sign in; catalogue.js)
-  if (m === 'GET' && p === '/__gate/cat-open') return json(res, 200, catalogue.open(s));
+  // the Catalogue page (its address carries a ticket of this sign in; catalogue.js): the same logins
+  if (m === 'GET' && p === '/__gate/cat-open') {
+    if (!toolOk(s, 'cat')) throw err(403, 'The Catalogue is not on for your login. The owner can switch it on in Logins.');
+    return json(res, 200, catalogue.open(s));
+  }
   // owner only: the logins
   if (!s.owner) throw err(403, 'Only the owner can change logins.');
   if (m === 'GET' && p === '/__gate/logins') return page(res, 'logins.html');
@@ -358,7 +381,8 @@ async function gateRoute(req, res, u) {
     if (String(b.password || '').length < 8) throw err(400, 'The password needs at least 8 letters or numbers.');
     db.exec('BEGIN');
     try {
-      const id = Number(run('INSERT INTO logins (name, email, phone, pass, owner, created_at) VALUES (?,?,?,?,?,?)', name, email, phone, hashPass(b.password), b.owner ? 1 : 0, now()).lastInsertRowid);
+      const id = Number(run('INSERT INTO logins (name, email, phone, pass, owner, created_at, tools) VALUES (?,?,?,?,?,?,?)', name, email, phone, hashPass(b.password), b.owner ? 1 : 0, now(),
+        toolsIn(b.tools) ?? '').lastInsertRowid);
       savePanels(id, b.panels, false); db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
     audit(idOf(s), `added login ${email || phone}`); return json(res, 200, { ok: true });
@@ -376,6 +400,7 @@ async function gateRoute(req, res, u) {
     db.exec('BEGIN');
     try {
       run('UPDATE logins SET name = ?, email = ?, phone = ?, active = ?, owner = ? WHERE id = ?', name, email, phone, active, owner, id);
+      if (toolsIn(b.tools) != null) run('UPDATE logins SET tools = ? WHERE id = ?', toolsIn(b.tools), id);
       if (b.password) { run('UPDATE logins SET pass = ? WHERE id = ?', hashPass(b.password), id); run('DELETE FROM sessions WHERE login_id = ? AND token <> ?', id, s.token); }
       if (b.panels) savePanels(id, b.panels, true);
       if (!active) run('DELETE FROM sessions WHERE login_id = ?', id);
@@ -457,4 +482,4 @@ function start(port = Number(env('PORT') || 3022)) {
 }
 
 if (require.main === module) start();
-module.exports = { start, open, handle, firstRun, seal, unseal, hashPass, loginKey };
+module.exports = { start, open, handle, firstRun, seal, unseal, hashPass, loginKey, _db: () => db };   // _db: for the tests

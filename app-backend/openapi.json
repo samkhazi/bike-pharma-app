@@ -114,6 +114,15 @@
           "isNewCustomer": {
             "type": "boolean"
           },
+          "shopRecords": {
+            "type": "string",
+            "enum": [
+              "none",
+              "ready",
+              "coming"
+            ],
+            "description": "The workshop's own records of this number at login: none, ready (name, bikes and history are in), coming (they follow in a moment)"
+          },
           "customer": {
             "$ref": "#/components/schemas/Customer"
           }
@@ -123,6 +132,7 @@
           "refreshToken",
           "expiresInSeconds",
           "isNewCustomer",
+          "shopRecords",
           "customer"
         ]
       },

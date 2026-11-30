@@ -303,3 +303,60 @@ test('30 Nov: Vehicle number and Catalogue only for the logins that have them (o
   } finally { delete process.env.BP_CAT_KEY; }
 });
 
+
+test('30 Nov: /attendance goes to the attendance app (no ERP sign-in), with the visitor address and the key, never the gate cookie', async () => {
+  const got = [];
+  const app = http.createServer((req, res) => {
+    let b = ''; req.on('data', d => { b += d; });
+    req.on('end', () => {
+      got.push({ method: req.method, url: req.url, h: req.headers, body: b });
+      if (req.url === '/attendance/me') { res.writeHead(301, { location: 'https://billing.test/attendance/me/' }); return res.end(); }
+      if (req.url.startsWith('/attendance/models/')) { res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'max-age=315360000', expires: 'Thu, 31 Dec 2037 23:55:55 GMT' }); return res.end('weights'); }
+      if (req.url === '/attendance/kiosk.js?v=3') { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'max-age=315360000', expires: 'Thu, 31 Dec 2037 23:55:55 GMT', 'access-control-allow-origin': '*' }); return res.end('//k'); }
+      res.writeHead(200, { 'content-type': req.url.includes('/api/') ? 'application/json' : 'text/html', 'set-cookie': 'bs_admin=s1; path=/attendance/; secure; HttpOnly; SameSite=Lax' });
+      res.end(req.url.includes('/api/') ? JSON.stringify({ ok: true, echo: b }) : '<html>Bike Surgeon Attendance</html>');
+    });
+  });
+  const port = await listen(app);
+  const key = 'a'.repeat(40);
+  const nokey = await fetch(base + '/attendance/', { redirect: 'manual' });
+  assert.equal(nokey.status, 404);   // not on until the server update made the key
+  Object.assign(process.env, { ATT_UP: `http://127.0.0.1:${port}`, ATT_SITE: 'billing.test', ATT_PROXY_KEY: key });
+  try {
+    let r = await fetch(base + '/attendance?x=1', { redirect: 'manual' });
+    assert.equal(r.status, 301); assert.equal(r.headers.get('location'), '/attendance/?x=1');
+    // the shop screen: no ERP login needed; the gate cookie and any made-up address headers stay here
+    r = await fetch(base + '/attendance/', { redirect: 'manual', headers: { cookie: 'bs_gate=secret-token; bs_admin=s0', 'x-real-ip': '203.0.113.9', 'x-bs-client-ip': '1.2.3.4', 'x-bs-proxy': 'fake', 'cf-connecting-ip': '5.6.7.8' } });
+    assert.equal(r.status, 200); assert.match(await r.text(), /Bike Surgeon Attendance/);
+    let g = got.at(-1);
+    assert.equal(g.url, '/attendance/'); assert.equal(g.h.host, 'billing.test');
+    assert.equal(g.h.cookie, 'bs_admin=s0'); assert.equal(g.h['x-bs-proxy'], key);
+    assert.equal(g.h['x-bs-client-ip'], '203.0.113.9'); assert.equal(g.h['cf-connecting-ip'], undefined); assert.equal(g.h['x-real-ip'], undefined);
+    assert.match(r.headers.get('set-cookie'), /^bs_admin=s1; path=\/attendance\//);
+    assert.equal(r.headers.get('cache-control'), 'no-cache'); assert.equal(r.headers.get('x-frame-options'), 'SAMEORIGIN');
+    // without nginx's address header: the socket itself
+    await fetch(base + '/attendance/', { headers: { 'x-forwarded-for': '9.9.9.9, 198.51.100.4' } });
+    assert.equal(got.at(-1).h['x-bs-client-ip'], '198.51.100.4');
+    // a post with its body, the app's redirect kept on this link
+    r = await fetch(base + '/attendance/api/admin.php?a=login', { method: 'POST', headers: { 'content-type': 'application/json', 'x-app': 'bs-att' }, body: '{"u":"owner"}' });
+    assert.deepEqual(await r.json(), { ok: true, echo: '{"u":"owner"}' });
+    assert.equal(got.at(-1).h['x-app'], 'bs-att');
+    r = await fetch(base + '/attendance/me', { redirect: 'manual' });
+    assert.equal(r.status, 301); assert.equal(r.headers.get('location'), '/attendance/me/');
+    // code is asked again each time, the face models are kept
+    r = await fetch(base + '/attendance/kiosk.js?v=3');
+    assert.equal(r.headers.get('cache-control'), 'no-cache'); assert.equal(r.headers.get('expires'), null); assert.equal(r.headers.get('access-control-allow-origin'), null);
+    r = await fetch(base + '/attendance/models/face_recognition_model-shard1');
+    assert.equal(r.headers.get('cache-control'), 'max-age=315360000'); assert.equal(await r.text(), 'weights');
+    // never outside the app's folder; only the usual methods
+    const n0 = got.length;
+    for (const p of ['/attendance/..%2f..%2findex.php', '/attendance/lib%5c..%5c..%5cindex.php', '/attendance/%252e%252e/x']) assert.equal((await fetch(base + p, { redirect: 'manual' })).status, 404, p);
+    assert.notEqual((await fetch(base + '/attendance/../index.php', { redirect: 'manual' })).status, 200);
+    assert.equal((await fetch(base + '/attendance/api/admin.php', { method: 'PUT' })).status, 405);
+    assert.equal(got.length, n0);
+    // the app not answering: a clear message
+    app.close(); app.closeAllConnections();
+    r = await fetch(base + '/attendance/api/kiosk.php?a=list');
+    assert.equal(r.status, 503); assert.match((await r.json()).error, /attendance is not answering/);
+  } finally { for (const k of ['ATT_UP', 'ATT_SITE', 'ATT_PROXY_KEY']) delete process.env[k]; }
+});

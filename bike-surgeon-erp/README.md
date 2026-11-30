@@ -24,5 +24,9 @@ switches off the older role-email staff logins once everyone signs in with their
   3 seconds. Every Bike Surgeon bill is worked out exactly like the billing's own calculation (includes/bs-invoice-calc.php
   of 28 Oct; checked against that PHP on all 5,513 bills of 24 Nov, equal to the paisa). `base-26nov.sha256`, `base-27nov.sha256`: the server's copies of each file before; update.sh replaces only
   those (or stops).
+- `attendance/web/` (30 Nov): the code of the attendance app (PHP 7.4: shop screen, staff page, attendance admin). It runs
+  in the billing site's attendance folder on the same server (its own database); update.sh copies this code there. The
+  front door shows it on panel.bikesurgeon.online/attendance (`front-door/server/attendance.js`, no ERP sign-in). Its face
+  models, staff photos and install scripts are not in this repository (they came with the 17 Nov zip).
 - New passwords and PINs are written only on the server, to `/root/bikesurgeon-staff-logins.txt`. No secrets, phone
   numbers or customer data are kept in this repository (it is public).

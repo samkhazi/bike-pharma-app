@@ -1,0 +1,101 @@
+<?php
+/**
+ * Shop screen (like the old app): one phone/tablet at the shop shows all staff; tap a name, face + blink, mark.
+ * The device is turned on once by an owner/admin/HR/manager login. The face must match the tapped staff.
+ */
+require __DIR__ . '/../lib/rules.php';
+require __DIR__ . '/../lib/mark.php';
+require_app_header();
+$a = (string)arg('a', '');
+
+function kiosk(): array {
+    $t = (string)($_SERVER['HTTP_X_KIOSK'] ?? arg('kiosk', ''));
+    $k = strlen($t) >= 32 ? q1('SELECT * FROM kiosk_devices WHERE token_hash = ? AND is_active = 1', [hash('sha256', $t)]) : null;
+    if (!$k) fail('This screen is not turned on. A manager must login once on it.', 401, ['kiosk' => false]);
+    if (!$k['last_seen'] || $k['last_seen'] < date('Y-m-d H:i:s', now_ts() - 300)) update('kiosk_devices', ['last_seen' => now_dt()], 'id = ?', [$k['id']]);
+    return $k;
+}
+
+switch ($a) {
+case 'activate': {
+    $id = trim((string)arg('login', '')); $pass = (string)arg('password', '');
+    $key = 'kiosk:' . strtolower($id);
+    if (login_blocked($key)) fail('Too many wrong tries. Wait 15 minutes.', 429);
+    $ad = null; $p = phone10($id);
+    foreach (qall('SELECT * FROM admin_users WHERE is_active = 1') as $r)
+        if (strcasecmp((string)$r['email'], $id) === 0 || (strlen($p) === 10 && phone10($r['phone']) === $p)) { $ad = $r; break; }
+    if (!$ad || !password_verify($pass, $ad['password'])) { login_note($key, false); fail('Wrong login or password.'); }
+    login_note($key, true);
+    $tok = bin2hex(random_bytes(32));
+    $name = mb_substr(trim((string)arg('name', '')) ?: 'Shop screen', 0, 100);
+    insert('kiosk_devices', ['token_hash' => hash('sha256', $tok), 'name' => $name, 'created_by' => $ad['name'], 'created_at' => now_dt(), 'is_active' => 1]);
+    audit($ad['name'], 'shop screen turned on', $name . ' ' . client_ip());
+    ok(['token' => $tok, 'name' => $name]);
+}
+
+case 'list': {
+    $k = kiosk();
+    $d = today();
+    $map = bs_weekoff_map(db());
+    $rows = [];
+    foreach (qall('SELECT * FROM attendance WHERE attendance_date = ?', [$d]) as $r) $rows[(int)$r['user_id']] = $r;
+    $faces = [];
+    foreach (qall('SELECT user_id, COUNT(*) n FROM face_samples GROUP BY user_id') as $f) $faces[(int)$f['user_id']] = (int)$f['n'];
+    $ph = profile_photo_ids();
+    $out = [];
+    foreach (qall("SELECT * FROM users WHERE status = 'active' ORDER BY name") as $u) {
+        $uid = (int)$u['id']; $r = $rows[$uid] ?? null; $sh = user_shift($u);
+        $next = 'entry';
+        if ($r && $r['status'] === 'leave' && !$r['entry_time']) $next = 'leave';
+        elseif ($r && $r['entry_time']) $next = $r['exit_time'] ? 'done' : ($r['lunch_out_time'] && !$r['lunch_in_time'] ? 'lunch_in' : 'exit');
+        $out[] = ['id' => $uid, 'name' => $u['name'], 'department' => dept_label($u['department']), 'face' => !empty($faces[$uid]), 'photo' => $ph[$uid] ?? 0,
+            'face_open' => !empty($u['face_open_until']) && $u['face_open_until'] > now_dt(), 'shift' => $sh['set'] ? time12($sh['start']) . ' – ' . time12($sh['end']) : '', 'week_off' => bs_is_weekoff($map, $uid, $d),
+            'entry' => $r['entry_time'] ?? null, 'lunch_out' => $r['lunch_out_time'] ?? null, 'lunch_in' => $r['lunch_in_time'] ?? null, 'exit' => $r['exit_time'] ?? null,
+            'late' => $r && (int)$r['is_late'] ? (int)$r['minutes_late'] : 0, 'next' => $next, 'lunch_done' => (bool)($r['lunch_in_time'] ?? null)];
+    }
+    ok(['date' => $d, 'name' => $k['name'], 'staff' => $out, 'checks' => ['blink' => setting('blink_check') === '1'],
+        'office' => ['lat' => (float)setting('office_latitude'), 'lon' => (float)setting('office_longitude'), 'radius' => (int)setting('office_radius')]]);
+}
+
+case 'photo': { // profile photo for the staff card
+    kiosk();
+    send_profile_photo((int)arg('user_id'));
+}
+
+case 'mark': {
+    kiosk();
+    $u = user_row((int)arg('user_id'));
+    if (!$u || $u['status'] !== 'active') fail('Staff not found');
+    do_mark($u, 'arg', 'kiosk');
+}
+
+case 'face_register': {
+    kiosk();
+    $u = user_row((int)arg('user_id'));
+    if (!$u || $u['status'] !== 'active') fail('Staff not found');
+    if (empty($u['face_open_until']) || $u['face_open_until'] < now_dt()) fail('Face registration is closed. Your manager must open it in the admin panel.');
+    $ds = arg('descriptors');
+    if (!is_array($ds) || count($ds) < 3) fail('Take all photos.');
+    $list = [];
+    foreach ($ds as $d) { $p = parse_descriptor($d); if (!$p) fail('Face not read. Try again.'); $list[] = $p; }
+    // all photos must be the same person
+    for ($i = 1; $i < count($list); $i++) if (face_distance($list[0], $list[$i]) > 0.6) fail('Photos do not look like the same person. Try again, only you in front of the camera.');
+    $photos = (array)arg('photos', []);
+    db()->beginTransaction();
+    q('DELETE FROM face_samples WHERE user_id = ?', [$u['id']]);
+    foreach ($list as $i => $d) insert('face_samples', ['user_id' => $u['id'], 'descriptor' => json_encode($d), 'photo' => save_photo((string)($photos[$i] ?? ''), 'face_' . $u['id']), 'label' => 'pose ' . ($i + 1), 'created_at' => now_dt()]);
+    update('users', ['face_open_until' => null, 'face_registered' => 1], 'id = ?', [$u['id']]);
+    db()->commit();
+    audit($u['name'], 'face registered', count($list) . ' photos');
+    ok(['message' => 'Face saved. You can mark attendance now.']);
+}
+
+case 'off': {
+    $k = kiosk();
+    update('kiosk_devices', ['is_active' => 0], 'id = ?', [$k['id']]);
+    ok();
+}
+
+default:
+    fail('Unknown action', 404);
+}

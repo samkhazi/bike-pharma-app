@@ -19,6 +19,12 @@
 #                                                       convert online bookings and send the pickup code to the app, once)
 #               bash /root/bs-erp-update.sh partinfo   (Settings > Part names import: a backup of the parts table and a login that
 #                                                       may change only a part's name, make, model and part number, once)
+# 30 Nov update 23 (Sam: "swipe that into panel domain panel.bikesurgeon.online/attendance", the new attendance with the
+# latest records, then an APK): the attendance opens on https://panel.bikesurgeon.online/attendance/ (shop screen),
+# /attendance/me/ (staff) and /attendance/admin/. The app stays where it is (the billing site's attendance folder, the same
+# database); the front door passes /attendance on to it, with the visitor's real address and a key the two share (made here
+# once). Its code now comes from GitHub too. After a check through this server's web server, the old link opens the new one.
+# The shop tablet: open the new link once and switch the screen on with an admin login.
 # 30 Nov update 22 (Sam: Admin only for the owners and Sajiya, the invoice lists like the old ones): the Admin panel only for
 # the owners and Sajiya; Ganesh and Sultan get "Reports" (Sales report, All invoices, Ongoing invoices: look + print only);
 # Misba, Saniya and the counter staff get "Bills" (New invoice, All invoices, Ongoing invoices, Finalize job card, Parts
@@ -1388,6 +1394,23 @@ if [ -n "$ADM" ] && [ -f "$ADM/.env" ] && [ -n "$(getenv "$ADM/.env" OLD_DB_BS)"
     rm -f "$T/env"; done
   [ "$(stat -c %U "$FD/.env")" = "$PU" ] && chmod 600 "$FD/.env"   # it holds the database password now
 else echo "WARN    the admin panel has no billing database lines: the Vehicle number page cannot read the job cards"; fi
+# the attendance on panel.bikesurgeon.online/attendance (update 23): the app stays in the billing site's attendance folder (the
+# same database); the front door passes /attendance on to it with a key the two share, made here once (ATT_PROXY_KEY in the
+# front door's .env, proxy_key in the app's private folder). The app's code (not its face models or photos) comes from GitHub.
+ATTW=/home/bikesurgeon-billing/htdocs/billing.bikesurgeon.online/attendance; ATTP=$(dirname "$ATTCFG"); AT=0; AU=$(stat -c %U "$ATTW" 2>/dev/null || true)
+if [ -f "$ATTW/lib/boot.php" ] && [ -f "$ATTCFG" ] && [ -f "$CODE/attendance/web/lib/boot.php" ]; then
+  AK=$(getenv "$FD/.env" ATT_PROXY_KEY)
+  if [ ${#AK} -lt 32 ] || [ "$(cat "$ATTP/proxy_key" 2>/dev/null)" != "$AK" ]; then
+    [ ${#AK} -ge 32 ] || AK=$("$B/node" -e 'process.stdout.write(require("crypto").randomBytes(32).toString("hex"))')
+    ( umask 027; printf '%s\n' "$AK" > "$ATTP/proxy_key" ) && chown "$AU:$AU" "$ATTP/proxy_key" && chmod 640 "$ATTP/proxy_key" \
+      && setenv "$FD/.env" ATT_PROXY_KEY "$AK" && { [ "$(stat -c %U "$FD/.env")" != "$PU" ] || chmod 600 "$FD/.env"; } || AT=1
+  fi
+  if tar -C "$ATTW" --exclude=./models -czf "$BK/attendance-code.tgz" . && chmod 600 "$BK/attendance-code.tgz" \
+    && cp -r "$CODE/attendance/web/." "$ATTW/" && chown -R "$AU:$AU" "$ATTW" \
+    && find "$ATTW" -type d -exec chmod 755 {} + && find "$ATTW" -type f -exec chmod 644 {} +; then
+    echo "OK      attendance: the new code (backup of the old one: $BK/attendance-code.tgz)"
+  else AT=1; echo "FAILED  attendance: the new code could not be copied (the old one keeps working)"; fi
+else echo "SKIP    attendance: not found on this server ($ATTW)"; fi
 OLDPID=$(pidof_port 3022); T0=$(date +%s%3N)
 cp -r "$CODE/front-door/." "$FD/" && chown -R "$PU:" "$FD/server" "$FD/public" "$FD/tools" "$FD/tests" "$FD/package.json" "$FD/README.md"
 su - "$PU" -c "$NODE; cd $PANEL && npx pm2 restart front-door >/dev/null" || echo "FAILED  restart of the front door"
@@ -1400,6 +1423,18 @@ if [ $UP != 1 ]; then
   echo "Send me a screenshot of this."; exit 1
 fi
 echo "OK      front door restarted with the new code"
+# the attendance on the panel link, checked through this server's web server the way a phone opens it (the page and the
+# app's own answer); only then the old link (billing.bikesurgeon.online/attendance) opens the new one (moved.json)
+if [ -f "$ATTW/lib/boot.php" ] && [ -n "$AU" ] && [ -n "$(getenv "$FD/.env" ATT_PROXY_KEY)" ]; then
+  AH=$(curl -s -m 20 --resolve panel.bikesurgeon.online:443:127.0.0.1 https://panel.bikesurgeon.online/attendance/ 2>/dev/null | grep -c 'Bike Surgeon Attendance')
+  AA=$(curl -s -m 20 --resolve panel.bikesurgeon.online:443:127.0.0.1 -H 'X-App: bs-att' 'https://panel.bikesurgeon.online/attendance/api/kiosk.php?a=list' 2>/dev/null | grep -c '"ok"')
+  if [ "$AH" != 0 ] && [ "$AA" != 0 ]; then
+    printf '{"to":"https://panel.bikesurgeon.online"}\n' > "$ATTW/moved.json" && chown "$AU:$AU" "$ATTW/moved.json" && chmod 644 "$ATTW/moved.json"
+    echo "OK      Attendance on https://panel.bikesurgeon.online/attendance/ (shop screen), /attendance/me/ (staff), /attendance/admin/ (admin)"
+    echo "        The old link now opens the new one. Shop tablet: open the new link once and switch the screen on with an admin login."
+  else AT=1; rm -f "$ATTW/moved.json"
+    echo "FAILED  Attendance on the panel link did not answer (page $AH, app $AA): the old link keeps working. Send me a screenshot of this."; fi
+fi
 if [ -z "$(getenv "$FD/.env" BP_CAT_KEY)" ]; then echo "NEXT    Catalogue (all Bike Pharma catalogues in the menu, with Bike Surgeon's stock): once,  bash $ME catalogue"
 else CR=$(catprobe); if [ "$CR" = ok ]; then echo "OK      Catalogue: bikepharma.com takes Bike Surgeon's key (all its catalogues are in the menu)"; else echo "NEXT    Catalogue: $CR"; fi; fi
 # the Vehicle number page: its first read of the billing's job cards (front door database, kv gaadi_last)
@@ -1442,4 +1477,4 @@ if [ $RUN_NAMES = 1 ]; then
 else
   echo "Logins not changed: everyone keeps their password and PIN. Front door code backup: $BK"
 fi
-[ $N = 0 ] && [ $C = 0 ] && [ $MISS = 0 ] && [ $ML = 0 ] && [ $CS = 0 ] && [ $IV = 0 ] && [ $FL = 0 ] && [ $GA = 0 ] && echo "All done." || echo "Something failed: send me a screenshot of this (it shows no passwords)."
+[ $N = 0 ] && [ $C = 0 ] && [ $MISS = 0 ] && [ $ML = 0 ] && [ $CS = 0 ] && [ $IV = 0 ] && [ $FL = 0 ] && [ $GA = 0 ] && [ $AT = 0 ] && echo "All done." || echo "Something failed: send me a screenshot of this (it shows no passwords)."

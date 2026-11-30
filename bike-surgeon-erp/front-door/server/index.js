@@ -14,6 +14,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { PORTALS, OWNER_AS, KEYS } = require('./portals');
 const vehicles = require('./vehicles');   // Vehicle number page (VR Garage, the billing's job cards): vehicles.js
 const catalogue = require('./catalogue');   // Catalogue page: Bike Pharma's Find Part with Bike Surgeon's stock (catalogue.js)
+const attendance = require('./attendance');   // the attendance app on /attendance (no ERP sign-in; it has its own): attendance.js
 
 const COOKIE = 'bs_gate';
 const DAYS = 14;
@@ -447,6 +448,7 @@ async function handle(req, res) {
   const u = new URL(req.url, 'http://x');
   try {
     if (u.pathname === '/healthz') return json(res, 200, { ok: true });
+    if (u.pathname === '/attendance' || u.pathname.startsWith('/attendance/')) return attendance.handle(req, res, u, fail);
     if (u.pathname.startsWith('/__gate/cat/t/')) return await catalogue.handle(req, res, u);   // the Catalogue page: its ticket, no cookie (sealed off)
     if (u.pathname.startsWith('/__gate/')) return await gateRoute(req, res, u);
     const s = session(req);

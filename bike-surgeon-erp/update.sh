@@ -6,8 +6,9 @@
 #               bash /root/bs-erp-update.sh old-off    (older role-email staff logins off, once everyone uses their own)
 #               bash /root/bs-erp-update.sh undo       (logins back as before the last update; again = one more back)
 #               bash /root/bs-erp-update.sh names      (the name-wise logins again from the attendance app; passwords + PINs kept)
-#               bash /root/bs-erp-update.sh emails     (everyone also signs in with an email, <name>@gmail.com, starting password
-#                                                       <name>@1234; the mobile number keeps working with it; undo puts it back)
+#               bash /root/bs-erp-update.sh emails     (every login gets an email and a starting password: <name>@gmail.com and
+#                                                       <name>@1234, the shared ones too (Counter 1: counter1@1234); the mobile
+#                                                       number keeps working; given once, a changed one stays; undo puts it back)
 #               bash /root/bs-erp-update.sh logins     (shows every login here: name, email, mobile, password while it is still the
 #                                                       given one, PIN, panels; changes nothing)
 #               bash /root/bs-erp-update.sh vrgarage   (the VR Garage login + password for the Vehicle number page, typed here once)
@@ -248,6 +249,7 @@ fi
 
 # Sam 30 Nov 21:25 IST: "email IDs for everyone, sadam@gmail.com, ramzan@gmail.com, misbah@gmail.com, rihan@gmail.com; the
 # password by default their name @1234; they change it later" and "one command to see all the logins in the terminal".
+# 21:51 IST: "everyone's password the same, name@1234" (the shared Counter logins showed no password): every login now.
 if [ "$MODE" = emails ] || [ "$MODE" = logins ]; then
   ET=$CODE/front-door/tools/email-logins.js
   [ -f "$ET" ] && [ -f "$CODE/front-door/server/index.js" ] || { echo "The email login tool is not in the download. Nothing changed."; exit 1; }
@@ -255,7 +257,7 @@ if [ "$MODE" = emails ] || [ "$MODE" = logins ]; then
     (cd "$FD" && "$B/node" --env-file=.env --disable-warning=ExperimentalWarning "$ET" --list --out "$OUT"); exit $?
   fi
   BK=/root/bikesurgeon-backup-names-$(date +%Y%m%d-%H%M%S)
-  echo "== Email logins for everyone (a copy of the logins first: $BK)"
+  echo "== Email and starting password for every login (a copy of the logins first: $BK)"
   (cd "$FD" && "$B/node" --env-file=.env --disable-warning=ExperimentalWarning "$ET" --set --backup "$BK" --out "$OUT"); E=$?
   [ -f "$BK/manifest.json" ] || rmdir "$BK" 2>/dev/null
   echo

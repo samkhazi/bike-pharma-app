@@ -5,6 +5,11 @@
 // login that has that email (ganesh@gmail.com "Ganesh" ...) gives it up, and is switched off when nothing else signs in to it
 // (the person has their own login). Running it again keeps everyone's password (a login that has its email is not changed).
 // Before any change the front door's database is copied to --backup (bash /root/bs-erp-update.sh undo puts it back).
+// Every other login that can sign in gets the same kind of password too (Sam, 30 Nov 21:51 IST: "everyone the same, the
+// name @1234"): the shared and older logins (Counter 1 -> counter1@1234, the first owner login "Saddam" -> sadam@1234), and
+// <name>@gmail.com when it has no email. Each login gets its start password once (also when its person had changed the
+// password before): a password changed after that (by the person, or by the owner in Logins) is never put back. An email an older login had that is a person's own (rihan@gmail.com
+// on "Counter 2") goes to that person; the older login gets one of its own name.
 //
 //   node --env-file=.env tools/email-logins.js --set --backup DIR --out FILE    (gives everyone their email login)
 //   node --env-file=.env tools/email-logins.js --list [--out FILE]             (every login: name, email, mobile, password
@@ -37,8 +42,27 @@ const WORD = { saddam: 'sadam', ramzan: 'ramzan', sajiya: 'sajiya', ganesh: 'gan
 const wordOf = key => WORD[key] || String(key).toLowerCase().replace(/[^a-z0-9]/g, '');
 const emailOf = key => `${wordOf(key)}@gmail.com`;
 const startPass = key => `${wordOf(key)}@1234`;
+// any login's word: a person's own word, else its name's: a person's word when the name is a person's (Saddam -> sadam),
+// else the letters and numbers of the name (Counter 1 -> counter1)
+const nameWord = s => String(s || '').toLowerCase().replace(/\(.*?\)/g, ' ').replace(/[^a-z0-9]+/g, '');
+const loginWord = l => {
+  if (l.person) return wordOf(l.person);
+  const full = nameWord(l.name), first = nameWord(String(l.name || '').replace(/\(.*?\)/g, ' ').trim().split(/\s+/)[0]);
+  return WORD[full] || WORD[first] || full || `login${l.id}`;
+};
 const passOk = (p, stored) => { const [, salt, h] = String(stored).split('$'); if (!salt || !h) return false;
   try { return crypto.timingSafeEqual(crypto.scryptSync(String(p), salt, 32), Buffer.from(h, 'hex')); } catch { return false; } };
+// the last time the person changed their own password (menu > Change my password), from the front door's audit
+const ownChange = (D, l) => {
+  const ids = [l.email, show(l.phone)].filter(Boolean);
+  if (!ids.length) return '';
+  const r = D.prepare(`SELECT max(at) at FROM audit WHERE what = 'changed own password' AND who IN (${ids.map(() => '?').join(',')})`).get(...ids);
+  return (r && r.at) || '';
+};
+// an older login that got its start password here before (then a different password now = changed after that), unless an
+// undo took that run back (name-logins.js writes "Undo: logins put back as on <time of its backup>")
+const startGiven = (D, l) => !!D.prepare(`SELECT 1 FROM audit g WHERE g.who = 'email-logins' AND g.what LIKE ? AND NOT EXISTS (SELECT 1 FROM audit u
+  WHERE u.who = 'name-logins' AND u.what LIKE 'Undo: logins put back as on %' AND u.at > g.at AND substr(u.what, 29) <= g.at)`).get(`Start password given to login #${l.id} (%`);
 
 // the front door's database belongs to the panel site's user: opened as that user, so its -wal and -shm files stay theirs
 function asOwner(file, fn) {
@@ -90,7 +114,6 @@ function pinOf(D, l) {   // the person's own PIN, from one of their panels (name
 // ---------------- --list: every login ------------------------------------------------------------------------------------
 if (args.includes('--list')) {
   const D = asOwner(frontFile, () => { const d = new DatabaseSync(frontFile, { readOnly: true }); d.exec('PRAGMA busy_timeout = 5000'); return d; });
-  const cols = D.prepare('PRAGMA table_info(logins)').all().map(c => c.name);
   const given = givenPasswords();
   const all = D.prepare('SELECT * FROM logins ORDER BY active DESC, owner DESC, id').all();
   const on = all.filter(l => l.active), off = all.filter(l => !l.active);
@@ -98,14 +121,19 @@ if (args.includes('--list')) {
   say('PRIVATE: passwords below. Never send a photo or screenshot of this in any chat.');
   say('');
   for (const l of on) {
-    const tries = [cols.includes('person') && l.person ? startPass(l.person) : '', l.email ? given.get(l.email) : '', l.phone ? given.get(l.phone) : '']
+    const tries = [`${loginWord(l)}@1234`, l.email ? given.get(l.email) : '', l.phone ? given.get(l.phone) : '']
       .filter((p, i, a) => p && a.indexOf(p) === i);
     const pass = tries.find(p => passOk(p, l.pass));
+    const own = pass ? '' : ownChange(D, l);
+    const gave = !pass && !own && (l.person ? l.email === emailOf(l.person) : startGiven(D, l));
     const pin = pinOf(D, l);
-    say(`${l.name}${l.owner ? '  (owner)' : l.person ? '' : '  (older login)'}`);
+    const of = l.person ? null : all.find(p => p.person && p.active && wordOf(p.person) === loginWord(l));
+    const tag = l.person ? (l.owner ? 'owner' : '') : `${l.owner ? 'owner, ' : ''}${of ? `older login of ${of.name}` : 'shared login'}`;
+    say(`${l.name}${tag ? `  (${tag})` : ''}`);
     if (l.email) say(`  Email:     ${l.email}`);
     if (l.phone) say(`  Mobile:    ${show(l.phone)}`);
-    say(`  Password:  ${pass || 'changed by them, or set in Logins (not known here)'}`);
+    say(`  Password:  ${pass || (own ? `their own (they changed it on ${ist(own)} IST; only they know it, the owner can set a new one in Logins)`
+      : gave ? 'a new one set in Logins after the start password (not known here)' : 'not given yet: run  bash /root/bs-erp-update.sh emails')}`);
     if (pin) say(`  PIN:       ${pin}   (only when a screen asks for the PIN)`);
     say(`  Opens:     ${panelNames(D, l.id)}`);
     say('');
@@ -143,21 +171,40 @@ if (!D.prepare('PRAGMA table_info(logins)').all().some(c => c.name === 'person')
 const people = D.prepare('SELECT * FROM logins WHERE person IS NOT NULL ORDER BY owner DESC, id').all();
 if (!people.length) stop('Nobody has their own login yet: run  bash /root/bs-erp-update.sh names  first. Nothing changed.');
 
-const made = [], kept = [], moved = [], problems = [];
+const everyone = D.prepare('SELECT * FROM logins ORDER BY owner DESC, id').all();
+const made = [], kept = [], moved = [], problems = [], shared = [], sharedKept = [];
 const audit = what => D.prepare('INSERT INTO audit (at, who, what) VALUES (?,?,?)').run(new Date().toISOString(), 'email-logins', what);
+const emailNow = new Map(everyone.map(l => [l.id, l.email || null]));   // the emails as they will be after this run
 function plan() {
+  // 1. everyone with their own login: <word>@gmail.com and the password <word>@1234 (once: a login that has its email stays)
   for (const l of people) {
     const email = emailOf(l.person);
     if (l.email === email) { kept.push(l); continue; }   // a second run: this email and its password stay
-    const other = D.prepare('SELECT * FROM logins WHERE email = ? AND id <> ?').get(email, l.id);
+    const other = everyone.find(o => o.id !== l.id && o.email === email);
     if (other) {
+      if (other.person) { problems.push(`${l.name}: ${email} is already the login of ${other.name}. Change that one in Logins, then run this again.`); continue; }
       const first = plain(l.name).split(' ')[0];
-      const same = !other.person && (plain(other.name).split(' ').includes(first) || plain(other.name).replace(/ /g, '').includes(wordOf(l.person)));
-      if (!same) { problems.push(`${l.name}: ${email} is already the login of "${other.name}". Change that one in Logins, then run this again.`); continue; }
-      moved.push({ other, email, to: l });
+      const same = plain(other.name).split(' ').includes(first) || plain(other.name).replace(/ /g, '').includes(wordOf(l.person)) || loginWord(other) === wordOf(l.person);
+      moved.push({ other, email, to: l, same });   // same: the person's older login; else a shared one, which gets its own email below
+      emailNow.set(other.id, null);
     }
     if (l.email && l.email !== email) moved.push({ other: null, email: l.email, to: l });   // their own login had another email: replaced
     made.push({ l, email, pass: startPass(l.person) });
+    emailNow.set(l.id, email);
+  }
+  // 2. every other login that can sign in (shared and older ones, the first owner login): <name>@1234 once, and
+  //    <name>@gmail.com when it has no email
+  const off = new Set(moved.filter(m => m.other && m.same && !m.other.phone).map(m => m.other.id));
+  const used = () => new Set([...emailNow.values()].filter(Boolean));
+  for (const l of everyone) {
+    if (l.person || !l.active || off.has(l.id)) continue;
+    const word = loginWord(l), pass = `${word}@1234`;
+    let email = emailNow.get(l.id), newEmail = null;
+    if (!email && !used().has(`${word}@gmail.com`)) { newEmail = email = `${word}@gmail.com`; emailNow.set(l.id, newEmail); }
+    if (passOk(pass, l.pass)) { sharedKept.push({ l, email, newEmail, why: 'has it already' }); continue; }
+    if (startGiven(D, l)) { sharedKept.push({ l, email, newEmail, why: `changed after its start password${ownChange(D, l) ? ' by the person' : ' in Logins'}, so it stays` }); continue; }
+    if (!email && !l.phone) { problems.push(`${l.name}: no email or mobile number to sign in with (${word}@gmail.com is another login's). Give it one in Logins.`); continue; }
+    shared.push({ l, email, newEmail, pass });
   }
 }
 plan();
@@ -168,36 +215,55 @@ if (!DRY) {
     try {
       for (const m of moved.filter(x => x.other)) {
         const o = m.other;
-        D.prepare('UPDATE logins SET email = NULL, active = CASE WHEN phone IS NULL THEN 0 ELSE active END WHERE id = ?').run(o.id);
-        if (!o.phone) D.prepare('DELETE FROM sessions WHERE login_id = ?').run(o.id);
-        audit(`Email ${m.email} moved from the older login "${o.name}" to ${m.to.name}${o.phone ? '' : ' (older login switched off)'}`);
+        if (m.same) {
+          D.prepare('UPDATE logins SET email = NULL, active = CASE WHEN phone IS NULL THEN 0 ELSE active END WHERE id = ?').run(o.id);
+          if (!o.phone) D.prepare('DELETE FROM sessions WHERE login_id = ?').run(o.id);
+          audit(`Email ${m.email} moved from the older login "${o.name}" to ${m.to.name}${o.phone ? '' : ' (older login switched off)'}`);
+        } else {
+          D.prepare('UPDATE logins SET email = NULL WHERE id = ?').run(o.id);
+          audit(`Email ${m.email} moved from the login "${o.name}" to ${m.to.name} ("${o.name}" gets an email of its own name)`);
+        }
       }
       for (const x of made) {
         D.prepare('UPDATE logins SET email = ?, pass = ?, active = 1 WHERE id = ?').run(x.email, gate.hashPass(x.pass), x.l.id);
         audit(`Email login ${x.email} for ${x.l.name}, starting password given`);
       }
+      for (const x of shared) {
+        D.prepare('UPDATE logins SET pass = ? WHERE id = ?').run(gate.hashPass(x.pass), x.l.id);
+        if (x.newEmail) D.prepare('UPDATE logins SET email = ? WHERE id = ?').run(x.newEmail, x.l.id);
+        audit(`Start password given to login #${x.l.id} (${x.l.name})${x.newEmail ? `, email ${x.newEmail}` : ''}`);
+      }
+      for (const x of sharedKept.filter(k => k.newEmail)) {
+        D.prepare('UPDATE logins SET email = ? WHERE id = ?').run(x.newEmail, x.l.id);
+        audit(`Email ${x.newEmail} for the login #${x.l.id} (${x.l.name})`);
+      }
       // the passwords file first, so no password is ever lost (then the change is kept)
-      const block = made.map(x => [
-        x.l.name,
+      const part = (l, email, pass) => [
+        l.name,
         '  Open:      https://panel.bikesurgeon.online',
-        `  Email:     ${x.email}`,
-        x.l.phone ? `  Mobile:    ${show(x.l.phone)}` : '',
-        `  Password:  ${x.pass}   (the same for the email and the mobile number; after signing in: menu > Change my password)`,
-      ].filter(Boolean).join('\n')).join('\n\n');
+        email ? `  Email:     ${email}` : '',
+        l.phone ? `  Mobile:    ${show(l.phone)}` : '',
+        pass ? `  Password:  ${pass}   (${email && l.phone ? 'the same for the email and the mobile number; ' : ''}after signing in: menu > Change my password)` : '  Password:  as before',
+      ].filter(Boolean).join('\n');
+      const block = [...made.map(x => part(x.l, x.email, x.pass)), ...shared.map(x => part(x.l, x.email, x.pass)),
+        ...sharedKept.filter(k => k.newEmail).map(x => part(x.l, x.email, ''))].join('\n\n');
       const head = `Bike Surgeon panel: email logins · ${ist()} IST · backup ${path.basename(backupDir)} · KEEP THIS FILE PRIVATE, send each person only their own part\n\n`;
-      asRoot(() => { const fd = fs.openSync(out, 'a', 0o600); fs.writeSync(fd, head + (block || 'No new email logins this time (everyone has theirs).') + '\n\n'); fs.closeSync(fd); fs.chmodSync(out, 0o600); });
+      asRoot(() => { const fd = fs.openSync(out, 'a', 0o600); fs.writeSync(fd, head + (block || 'Nothing new this time (every login has its email and password).') + '\n\n'); fs.closeSync(fd); fs.chmodSync(out, 0o600); });
       D.exec('COMMIT');
     } catch (e) { try { D.exec('ROLLBACK'); } catch { /* not started */ } say(`FAILED   ${e.message}. Nothing changed.`); process.exit(3); }
   });
 }
 D.close();
 
-say(`${DRY ? 'DRY RUN (nothing changed)' : 'Email logins'}: ${people.length} people with their own login`);
+const idText = (email, l) => (email || show(l.phone) || '').padEnd(26);
+say(`${DRY ? 'DRY RUN (nothing changed)' : 'Email logins'}: ${people.length} people with their own login, ${shared.length + sharedKept.length} shared or older login(s)`);
 for (const x of made) say(`OK       ${x.l.name.padEnd(22)} ${x.email.padEnd(26)} password ${x.pass}`);
+for (const x of shared) say(`OK       ${x.l.name.padEnd(22)} ${idText(x.email, x.l)} password ${x.pass}`);
 for (const l of kept) say(`KEPT     ${l.name.padEnd(22)} ${l.email.padEnd(26)} (has it already; their password stays)`);
-for (const m of moved.filter(x => x.other)) say(`MOVED    ${m.email}: it was the older login "${m.other.name}"${m.other.phone ? '' : ', now off'} (${m.to.name} signs in with it now)`);
+for (const x of sharedKept) say(`KEPT     ${x.l.name.padEnd(22)} ${idText(x.email, x.l)} (${x.why}${x.newEmail ? '; new email' : ''})`);
+for (const m of moved.filter(x => x.other)) say(`MOVED    ${m.email}: it was the login "${m.other.name}"${m.same ? (m.other.phone ? '' : ', now off') : ', which gets its own email'} (${m.to.name} signs in with it now)`);
 for (const m of moved.filter(x => !x.other)) say(`CHANGED  ${m.to.name}: email ${m.email} is now ${emailOf(m.to.person)}`);
 for (const s of problems) say(`FAILED   ${s}`);
-if (made.length && !DRY) say('The mobile number works too, with the same password. Everyone: menu > Change my password after signing in.');
-say(problems.length ? `${problems.length} problem(s): see the FAILED lines.` : 'All email logins are ready. See every login any time:  bash /root/bs-erp-update.sh logins');
+if ((made.length || shared.length) && !DRY) say('The mobile number works too, with the same password. Everyone: menu > Change my password after signing in.');
+say(problems.length ? `${problems.length} problem(s): see the FAILED lines.` : 'Every login is ready. See them all any time:  bash /root/bs-erp-update.sh logins');
 process.exitCode = problems.length ? 2 : 0;

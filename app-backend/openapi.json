@@ -406,6 +406,53 @@
           "line"
         ]
       },
+      "PlaceName": {
+        "type": "object",
+        "properties": {
+          "area": {
+            "type": "string"
+          },
+          "line": {
+            "type": "string"
+          },
+          "city": {
+            "type": "string"
+          },
+          "postcode": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "area",
+          "line",
+          "city",
+          "postcode"
+        ],
+        "description": "From OpenStreetMap; area is the neighbourhood or locality"
+      },
+      "Place": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "line": {
+            "type": "string"
+          },
+          "latitude": {
+            "type": "number"
+          },
+          "longitude": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "line",
+          "latitude",
+          "longitude"
+        ]
+      },
       "DeviceInput": {
         "type": "object",
         "properties": {
@@ -1259,6 +1306,13 @@
           "rider": {
             "$ref": "#/components/schemas/Person"
           },
+          "pickupCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "4-digit code for the pickup person, shown until the bike is handed over"
+          },
           "offerId": {
             "type": [
               "string",
@@ -1428,6 +1482,7 @@
           "advisor",
           "mechanic",
           "rider",
+          "pickupCode",
           "offerId",
           "packageSubtotal",
           "discountAmount",
@@ -1524,6 +1579,66 @@
           "decidedAt",
           "decidedVia"
         ]
+      },
+      "SlotDay": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "example": "2026-12-01"
+          },
+          "weekday": {
+            "type": "string",
+            "example": "Tue"
+          },
+          "day": {
+            "type": "integer"
+          },
+          "slots": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "start": {
+                  "type": "string"
+                },
+                "end": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string",
+                  "example": "10–11 AM"
+                },
+                "left": {
+                  "type": "integer",
+                  "description": "Online places left in this slot"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "open",
+                    "full",
+                    "past"
+                  ]
+                }
+              },
+              "required": [
+                "start",
+                "end",
+                "label",
+                "left",
+                "state"
+              ]
+            }
+          }
+        },
+        "required": [
+          "date",
+          "weekday",
+          "day",
+          "slots"
+        ],
+        "description": "One booking day: one-hour slots from opening to closing, each with the app's places left"
       },
       "BookingCreate": {
         "type": "object",
@@ -3939,6 +4054,233 @@
         }
       }
     },
+    "/v1/geo/reverse": {
+      "get": {
+        "tags": [
+          "Profile"
+        ],
+        "summary": "The place name under the map pin",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": -90,
+              "maximum": 90
+            },
+            "required": false,
+            "name": "lat",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": -180,
+              "maximum": 180
+            },
+            "required": false,
+            "name": "lng",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Place name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceName"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (code: validation_failed or a specific code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state of the record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Place names not available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/geo/search": {
+      "get": {
+        "tags": [
+          "Profile"
+        ],
+        "summary": "Find an area, street or building (near the map's centre)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 120
+            },
+            "required": true,
+            "name": "q",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": -90,
+              "maximum": 90
+            },
+            "required": false,
+            "name": "lat",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": -180,
+              "maximum": 180
+            },
+            "required": false,
+            "name": "lng",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Places",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "places": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Place"
+                      }
+                    }
+                  },
+                  "required": [
+                    "places"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (code: validation_failed or a specific code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state of the record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Place names not available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/me/devices": {
       "post": {
         "tags": [
@@ -5174,6 +5516,86 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Booking"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (code: validation_failed or a specific code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state of the record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/slots": {
+      "get": {
+        "tags": [
+          "Bookings"
+        ],
+        "summary": "Booking days and one-hour slots with the online places left (2 per slot)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Slots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "days": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SlotDay"
+                      }
+                    },
+                    "perSlot": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "days",
+                    "perSlot"
+                  ]
                 }
               }
             }

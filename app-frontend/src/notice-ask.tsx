@@ -28,9 +28,13 @@ export function NoticeAsk() {
       try {
         const state = await noticeState();
         if (!alive || !state || state.on) return;
-        // "Don't allow" in Android's box: the app asks again the next time it opens
-        if (state.canAsk) await askNotices();
-        else setOpen(true);
+        if (state.canAsk) {
+          const asked = Date.now();
+          const after = await askNotices();
+          // "Don't allow" in Android's box: the app asks again the next time it opens. An answer too quick for a person
+          // means Android did not show its box at all: this sheet instead.
+          if (alive && after && !after.on && Date.now() - asked < 800) setOpen(true);
+        } else setOpen(true);
       } finally {
         busy.current = false;
       }

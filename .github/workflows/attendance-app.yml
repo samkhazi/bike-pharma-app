@@ -38,7 +38,7 @@ jobs:
           AS="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
           OUT=$("$AS" verify --print-certs out/BikeSurgeon-Attendance.apk 2>&1) || { echo "$OUT"; exit 1; }
           echo "$OUT" | grep -i 'SHA-256' || echo "$OUT"
-          FP=$(echo "$OUT" | sed -n 's/^Signer.*certificate SHA-256 digest: *//p' | head -1)
+          FP=$(echo "$OUT" | sed -n 's/^.*[Ss]igner.*certificate SHA-256 digest: *//p' | head -1)   # "Signer #1 ..." or "V2 Signer: ..."
           SITE=$(grep -oE '([0-9A-F]{2}:){31}[0-9A-F]{2}' bike-surgeon-erp/front-door/server/attendance.js | head -1 | tr -d ':' | tr 'A-F' 'a-f')
           echo "APK key SHA-256:  $FP"
           echo "Site names (key): $SITE"

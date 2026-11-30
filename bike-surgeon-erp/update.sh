@@ -6,6 +6,10 @@
 #               bash /root/bs-erp-update.sh old-off    (older role-email staff logins off, once everyone uses their own)
 #               bash /root/bs-erp-update.sh undo       (logins back as before the last update; again = one more back)
 #               bash /root/bs-erp-update.sh names      (the name-wise logins again from the attendance app; passwords + PINs kept)
+#               bash /root/bs-erp-update.sh emails     (everyone also signs in with an email, <name>@gmail.com, starting password
+#                                                       <name>@1234; the mobile number keeps working with it; undo puts it back)
+#               bash /root/bs-erp-update.sh logins     (shows every login here: name, email, mobile, password while it is still the
+#                                                       given one, PIN, panels; changes nothing)
 #               bash /root/bs-erp-update.sh vrgarage   (the VR Garage login + password for the Vehicle number page, typed here once)
 #               bash /root/bs-erp-update.sh catalogue  (all Bike Pharma catalogues in the menu: the key both servers share, once)
 #               bash /root/bs-erp-update.sh jobcard    (New job card in the Service floor: the billing's job card login, the photo
@@ -188,7 +192,7 @@ PU=bikesurgeon-panel
 MODE=${1:-}
 
 [ "$(id -u)" = 0 ] || { echo "Run this as root (type su - first, then this line). Nothing changed."; exit 1; }
-case "$MODE" in ""|undo|old-off|names|vrgarage|catalogue|jobcard|billing|mechanic|pickup|partinfo|app) ;; *) echo "Unknown word: $MODE (use nothing, names, undo, old-off, vrgarage, catalogue, jobcard, billing, mechanic, pickup, partinfo or app). Nothing changed."; exit 1;; esac
+case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|mechanic|pickup|partinfo|app) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, mechanic, pickup, partinfo or app). Nothing changed."; exit 1;; esac
 
 # ---- 0. the newest code from GitHub; a newer copy of this script takes over --------------------------------------------
 if [ "${BS_ERP_FRESH:-}" != 1 ]; then
@@ -239,6 +243,26 @@ if [ "$MODE" = undo ]; then
     [ -n "$(backups)" ] && echo "(An older update has a backup too: undo again goes one more update back.)"
   else echo "Something failed: send me a screenshot of this."; fi
   exit $U
+fi
+
+# Sam 30 Nov 21:25 IST: "email IDs for everyone, sadam@gmail.com, ramzan@gmail.com, misbah@gmail.com, rihan@gmail.com; the
+# password by default their name @1234; they change it later" and "one command to see all the logins in the terminal".
+if [ "$MODE" = emails ] || [ "$MODE" = logins ]; then
+  ET=$CODE/front-door/tools/email-logins.js
+  [ -f "$ET" ] && [ -f "$CODE/front-door/server/index.js" ] || { echo "The email login tool is not in the download. Nothing changed."; exit 1; }
+  if [ "$MODE" = logins ]; then
+    (cd "$FD" && "$B/node" --env-file=.env --disable-warning=ExperimentalWarning "$ET" --list --out "$OUT"); exit $?
+  fi
+  BK=/root/bikesurgeon-backup-names-$(date +%Y%m%d-%H%M%S)
+  echo "== Email logins for everyone (a copy of the logins first: $BK)"
+  (cd "$FD" && "$B/node" --env-file=.env --disable-warning=ExperimentalWarning "$ET" --set --backup "$BK" --out "$OUT"); E=$?
+  [ -f "$BK/manifest.json" ] || rmdir "$BK" 2>/dev/null
+  echo
+  if [ $E = 0 ]; then echo "Done. See every login with its password:  bash /root/bs-erp-update.sh logins"
+    echo "Undo (everything back as before):  bash /root/bs-erp-update.sh undo"
+    echo "Owners: please set your own password soon (menu > Change my password): name@1234 is easy to guess."
+  else echo "Something failed: send me a screenshot of the FAILED lines only (no passwords)."; fi
+  exit $E
 fi
 
 if [ "$MODE" = vrgarage ]; then

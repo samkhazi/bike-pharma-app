@@ -342,7 +342,49 @@ export const CancelRequest = z.object({ reason: z.string().max(300).optional() }
 
 export const ExtraDecision = z.object({ approve: z.boolean() }).openapi("ExtraDecision");
 
-export const BillLine = z.object({ kind: z.enum(["service", "part", "discount", "other"]), label: z.string(), amount }).openapi("BillLine");
+export const BillLine = z
+  .object({
+    kind: z.enum(["service", "part", "discount", "other"]),
+    label: z.string(),
+    amount,
+    quantity: z.number().optional().openapi({ description: "Parts: how many (the amount is quantity x unitAmount)" }),
+    unitAmount: amount.optional(),
+  })
+  .openapi("BillLine");
+
+export const CounterBill = z
+  .object({
+    id: z.string(),
+    number: z.string().openapi({ example: "BS2627/5306" }),
+    issuedAt: timestamp.nullable(),
+    status: z.enum(["paid", "credit"]).openapi({ description: "credit: on the shop's credit, not paid yet" }),
+    items: z.array(z.object({
+      name: z.string(),
+      partNo: z.string().nullable(),
+      quantity: z.number(),
+      mrp: amount.openapi({ description: "MRP of one piece" }),
+      discount: amount,
+      amount: amount.openapi({ description: "What the line costs, GST included" }),
+    })),
+    itemsTotal: amount,
+    itemDiscount: amount,
+    specialDiscount: amount,
+    couponDiscount: amount,
+    couponCode: z.string().nullable(),
+    walletUsed: amount,
+    roundOff: amount,
+    gstAmount: amount.openapi({ description: "GST included in the total" }),
+    total: amount,
+    paidWith: z.array(z.object({ method: z.enum(["cash", "upi", "card", "credit"]), amount })),
+  })
+  .openapi("CounterBill");
+
+export const CounterBills = z
+  .object({
+    available: z.boolean().openapi({ description: "false: the shop's billing is not linked on this server" }),
+    bills: z.array(CounterBill),
+  })
+  .openapi("CounterBills");
 
 export const Bill = z
   .object({

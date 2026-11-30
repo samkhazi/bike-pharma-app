@@ -2982,3 +2982,21 @@ button.cx-booking-card:hover .cx-chevron { color: var(--ink); }
 }
 .cx-pickup-code strong { font-size: 34px; font-weight: 800; letter-spacing: 0.3em; }
 .cx-pickup-code small { font-size: 13px; font-weight: 600; }
+
+/* Shop bills: the parts counter's bills on the customer's number */
+.cx-shop-bill { display: grid; border-radius: 18px; background: var(--panel); }
+.cx-shop-bill-head { display: grid; grid-template-columns: minmax(0, 1fr) auto 18px; align-items: center; gap: 12px; width: 100%; padding: 14px 16px; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.cx-shop-bill-copy { display: grid; gap: 3px; min-width: 0; }
+.cx-shop-bill-copy b { overflow: hidden; font-size: 15px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.cx-shop-bill-copy small, .cx-shop-bill-sum small { color: var(--graphite); font-size: 12px; font-weight: 600; }
+.cx-shop-bill-sum { display: grid; justify-items: end; gap: 3px; }
+.cx-shop-bill-sum strong { font-size: 16px; font-weight: 800; }
+.cx-shop-bill-sum small.credit { color: var(--accent-text); }
+.cx-shop-bill-head > svg { width: 18px; height: 18px; color: var(--faint); transition: transform 0.2s; }
+.cx-shop-bill.open .cx-shop-bill-head > svg { transform: rotate(180deg); }
+.cx-shop-bill-body { display: grid; gap: 12px; padding: 14px 16px 16px; border-top: 1px dashed var(--dash); }
+.cx-shop-item { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }
+.cx-shop-item > span { display: grid; gap: 2px; min-width: 0; }
+.cx-shop-item small { color: var(--graphite); font-size: 12px; }
+.cx-shop-item > b { flex-shrink: 0; font-weight: 650; }
+.cx-shop-bill-body .cx-fine { text-align: left; }

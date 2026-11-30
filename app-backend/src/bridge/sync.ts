@@ -171,7 +171,7 @@ async function loadJobExtras(old: OldDb, jobs: OldJob[]): Promise<JobExtras> {
     const bills = await old.select("invoice", {
       id: "id", no: "invoice_no", total: "total_amount", tax: "total_tax", status: "payment_status", method: "payment_method", net: "net_payable",
       round: "round_off", wallet: "wallet_used", cash: "split_cash", upi: "split_upi", card: "split_card", paid_date: "paid_date",
-      collected: "collected_at", date: "date", time: "time", coupon: "coupon_discount", special: "special_discount",
+      collected: "collected_at", date: "date", time: "time", coupon: "coupon_discount", special: "special_discount", code: "coupon_code",
     }, `id IN (${sqlIds(invoiceIds)})`);
     const byId = new Map(bills.map((bill) => [int(bill.id), bill]));
     for (const link of links) {
@@ -318,7 +318,27 @@ async function copyBill(client: pg.PoolClient, jobCardId: string, customerId: st
     );
   for (const l of labourLines) await line("service", l.name, null, 1, l.price, l.price);
   for (const p of partLines) await line("part", p.label, p.hsn, p.quantity, p.unit, p.amount, { partNo: p.partNo, gstPercent: p.gstPercent, gst: p.gst });
-  if (Math.abs(other) >= 0.01) await line(other < 0 ? "discount" : "other", other < 0 ? "Discount and round off" : "Round off", null, 1, other, other);
+  // the discounts by name (the shop's special discount, a coupon, the old wallet), then a free general service, then the round off
+  const named = [
+    { label: "Special discount", amount: money(num(bill.special)) },
+    { label: str(bill.code, 30) ? `Coupon ${str(bill.code, 30)}` : "Coupon discount", amount: money(num(bill.coupon)) },
+    { label: "Wallet used", amount: money(num(bill.wallet)) },
+  ].filter((d) => d.amount > 0);
+  let rest = money(other + named.reduce((sum, d) => sum + d.amount, 0));
+  if (named.length && rest > 1) {
+    // the numbers do not add up with the named discounts: one line as before
+    named.length = 0;
+    rest = other;
+  }
+  for (const d of named) await line("discount", d.label, null, 1, -d.amount, -d.amount);
+  const free = rest <= -1 ? labourLines.find((l) => /general\s*servic/i.test(l.name) && Math.abs(rest + l.price) < 1) : undefined;
+  if (free) {
+    await line("discount", "Free general service", null, 1, -free.price, -free.price);
+    rest = money(rest + free.price);
+  }
+  if (Math.abs(rest) >= 0.01) {
+    await line(rest < 0 ? "discount" : "other", Math.abs(rest) < 1 ? "Round off" : rest < 0 ? "Discount" : "Other charges", null, 1, rest, rest);
+  }
   if (paidOld) await markPaid(client, invoice!.id, customerId, jobCardId, bill, quiet);
 }
 

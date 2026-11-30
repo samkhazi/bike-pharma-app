@@ -38,6 +38,7 @@ import {
   Search,
   Share2,
   ShieldCheck,
+  ShoppingBag,
   Siren,
   Square,
   Star,
@@ -89,6 +90,7 @@ const screenDepth: Record<string, number> = {
   "Part approval": 2,
   "Price estimate": 2,
   Invoices: 1,
+  "Shop bills": 1,
   "Job card closed + pay": 2,
   Wallet: 1,
   "Refer a friend": 1,
@@ -162,7 +164,11 @@ type ServiceBooking = {
   /** Real data: the 4-digit code the customer tells the pickup person at hand-over (only until the bike is picked up). */
   pickupCode?: string | null;
   camera?: boolean;
-  bill?: { lines: { id: string; name: string; price: number }[]; subtotal: number; discount: number; extras: number; tax: number; total: number; kind: "estimate" | "due" | "paid" };
+  bill?: {
+    lines: { id: string; name: string; price: number; qty?: number; unit?: number }[];
+    subtotal: number; discount: number; extras: number; tax: number; total: number; kind: "estimate" | "due" | "paid";
+    discounts?: { label: string; amount: number }[];
+  };
   payAtCounter?: boolean;
 };
 
@@ -179,6 +185,8 @@ type Payment = {
   lines: { label: string; amount: number }[];
   visit: string;
   discount: number;
+  discounts?: { label: string; amount: number }[];
+  gstIncluded?: boolean;
   tax: number;
   note?: string;
 };
@@ -310,6 +318,12 @@ function messageOf(error: unknown) {
 
 /** Reloads everything from the server after a change (set by CustomerApp). */
 let reloadLive: () => Promise<void> = async () => {};
+
+/** Rupees with paise when there are any (a round off of ₹0.40). */
+function money2(value: number) {
+  if (Number.isInteger(Math.round(value * 100) / 100)) return inr(value);
+  return `${value < 0 ? "−" : ""}₹${Math.abs(value).toFixed(2)}`;
+}
 
 function inr(value: number) {
   const amount = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(Math.abs(value));
@@ -1114,13 +1128,15 @@ function BillCard({ item }: { item: ServiceBooking }) {
         <small>{serviceTitle(item)}</small>
       </div>
       <div className="cx-jobcard-lines">
-        {bill.lines.map((service) => <Line key={service.id} label={service.name} value={inr(service.price)} />)}
+        {bill.lines.map((service) => <Line key={service.id} label={"qty" in service && service.qty && service.qty !== 1 && service.unit ? `${service.name} (${service.qty} × ${inr(service.unit)})` : service.name} value={inr(service.price)} />)}
         {!(bill.fromServer && bill.kind !== "estimate") && item.extras.filter((extra) => extra.status === "approved").map((extra) => (
           <Line key={extra.id} label={extra.part} value={inr(extra.amount)} />
         ))}
         <Line label={item.mode === "pickup" ? "Pickup and delivery" : "Workshop visit"} value="Free" />
-        {bill.discount > 0 && <Line label="Offer" value={`−${inr(bill.discount)}`} />}
-        <Line label="GST 18%" value={inr(bill.tax)} />
+        {item.bill?.discounts?.length
+          ? item.bill.discounts.map((entry, index) => <Line key={`off-${index}`} label={entry.label} value={money2(entry.amount)} />)
+          : bill.discount > 0 && <Line label="Offer" value={`−${inr(bill.discount)}`} />}
+        <Line label={item.payAtCounter ? "GST (included above)" : "GST 18%"} value={inr(bill.tax)} />
       </div>
       <div className="cx-jobcard-total">
         <span>{bill.kind === "estimate" ? "Estimated total" : "Total"}</span>
@@ -1150,8 +1166,10 @@ function InvoicePaper({ payment }: { payment: Payment }) {
       <div className="cx-jobcard-lines">
         {payment.lines.map((line) => <Line key={line.label} label={line.label} value={inr(line.amount)} />)}
         <Line label={payment.visit} value="Free" />
-        {payment.discount > 0 && <Line label="Offer" value={`−${inr(payment.discount)}`} />}
-        <Line label="GST 18%" value={inr(payment.tax)} />
+        {payment.discounts?.length
+          ? payment.discounts.map((entry, index) => <Line key={`off-${index}`} label={entry.label} value={money2(entry.amount)} />)
+          : payment.discount > 0 && <Line label="Offer" value={`−${inr(payment.discount)}`} />}
+        <Line label={payment.gstIncluded ? "GST (included above)" : "GST 18%"} value={inr(payment.tax)} />
       </div>
       <div className="cx-jobcard-total">
         <span>Total</span>
@@ -3686,6 +3704,101 @@ function Invoices({ state, setState, open }: AppProps) {
   );
 }
 
+type ShopBill = {
+  id: string; number: string; issuedAt: string | null; status: "paid" | "credit";
+  items: { name: string; partNo: string | null; quantity: number; mrp: number; discount: number; amount: number }[];
+  itemsTotal: number; itemDiscount: number; specialDiscount: number; couponDiscount: number; couponCode: string | null; walletUsed: number;
+  roundOff: number; gstAmount: number; total: number; paidWith: { method: "cash" | "upi" | "card" | "credit"; amount: number }[];
+};
+const payWords = { cash: "Cash", upi: "UPI", card: "Card", credit: "On credit" } as const;
+
+/** Shop counter bills on the customer's number (parts bought at the counter), read from the shop's billing. */
+function ShopBills({ state, open }: AppProps) {
+  const [data, setData] = useState<{ available: boolean; bills: ShopBill[] } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const load = () => {
+    if (!onServer) {
+      setData({ available: true, bills: [] });
+      return;
+    }
+    setFailed(false);
+    api<{ available: boolean; bills: ShopBill[] }>("/v1/counter-bills").then(setData).catch(() => setFailed(true));
+  };
+  useEffect(load, []);
+  const monthOf = (bill: ShopBill) => (bill.issuedAt ? new Date(bill.issuedAt).toLocaleDateString("en-IN", { month: "long", year: "numeric" }) : "Earlier");
+  const months = data ? [...new Set(data.bills.map(monthOf))] : [];
+  return (
+    <PhoneFrame tab="Profile" onTab={open}>
+      <TopBar title="Shop bills" onBack={() => open("Profile")} />
+      {failed ? (
+        <div className="cx-quiet">
+          <h1>The bills did not load</h1>
+          <p>Check the internet and try again.</p>
+          <button className="cx-btn cx-btn-quiet" onClick={load}>Try again</button>
+        </div>
+      ) : !data ? (
+        <p className="cx-fine">Loading your bills…</p>
+      ) : !data.bills.length ? (
+        <div className="cx-quiet">
+          <BikeArt />
+          <h1>No shop bills yet</h1>
+          <p>{data.available ? `Parts you buy at the shop counter on +91 ${state.profile.phone} show here.` : "Your shop counter bills will show here soon."}</p>
+        </div>
+      ) : (
+        months.map((month) => (
+          <section className="cx-group" key={month}>
+            <div className="cx-group-head"><h3>{month}</h3></div>
+            <div className="cx-bills">
+              {data.bills.filter((bill) => monthOf(bill) === month).map((bill) => {
+                const expanded = openId === bill.id;
+                const when = bill.issuedAt ? new Date(bill.issuedAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "";
+                const how = bill.status === "credit" ? "On credit, to pay" : `Paid, ${bill.paidWith.map((part) => payWords[part.method]).join(" + ")}`;
+                return (
+                  <article key={bill.id} className={`cx-shop-bill${expanded ? " open" : ""}`}>
+                    <button type="button" className="cx-shop-bill-head" aria-expanded={expanded} onClick={() => setOpenId(expanded ? null : bill.id)}>
+                      <span className="cx-shop-bill-copy">
+                        <b>{bill.items.length === 1 ? bill.items[0].name : `${bill.items.length} items`}</b>
+                        <small>{[bill.number, when].filter(Boolean).join(" · ")}</small>
+                      </span>
+                      <span className="cx-shop-bill-sum">
+                        <strong>{inr(bill.total)}</strong>
+                        <small className={bill.status}>{how}</small>
+                      </span>
+                      <ChevronDown aria-hidden="true" />
+                    </button>
+                    {expanded && (
+                      <div className="cx-shop-bill-body">
+                        {bill.items.map((item, index) => (
+                          <div key={`${bill.id}-${index}`} className="cx-shop-item">
+                            <span>
+                              <b>{item.name}</b>
+                              <small>{[item.partNo, `${item.quantity} × ${inr(item.mrp)}`, item.discount > 0 ? `${inr(item.discount)} off` : ""].filter(Boolean).join(" · ")}</small>
+                            </span>
+                            <b>{money2(item.amount)}</b>
+                          </div>
+                        ))}
+                        <div className="cx-jobcard-lines">
+                          {bill.specialDiscount > 0 && <Line label="Special discount" value={`−${money2(bill.specialDiscount)}`} />}
+                          {bill.couponDiscount > 0 && <Line label={bill.couponCode ? `Coupon ${bill.couponCode}` : "Coupon"} value={`−${money2(bill.couponDiscount)}`} />}
+                          {bill.walletUsed > 0 && <Line label="Wallet used" value={`−${money2(bill.walletUsed)}`} />}
+                          {Math.abs(bill.roundOff) >= 0.01 && <Line label="Round off" value={money2(bill.roundOff)} />}
+                          <Line label="Total" value={money2(bill.total)} total />
+                        </div>
+                        <p className="cx-fine">GST included: {money2(bill.gstAmount)}{bill.itemDiscount > 0 ? ` · You saved ${money2(bill.itemDiscount + bill.specialDiscount + bill.couponDiscount)} on MRP` : ""}</p>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        ))
+      )}
+    </PhoneFrame>
+  );
+}
+
 function PaidWith({ payment }: { payment: Payment }) {
   return (
     <span className="cx-bill-how">
@@ -5305,6 +5418,7 @@ function Profile({ state, open, firstTime, theme, setTheme }: AppProps) {
         <Row lead={<Wallet />} title="Wallet" detail="Workshop credit" value={inr(state.wallet)} chevron onClick={() => openWallet(open, "Profile")} />
         <Row lead={<Share2 />} title="Refer a friend" detail="You both get ₹200" chevron onClick={() => open("Refer a friend")} />
         <Row lead={<ReceiptIndianRupee />} title="Payment history" detail={firstTime ? "None yet" : dueBills ? "Ready to pay" : "What you have paid"} value={firstTime ? "None" : dueBills ? String(dueBills) : String(state.payments.length)} chevron onClick={() => openPaymentHistory(open, "Profile")} />
+        <Row lead={<ShoppingBag />} title="Shop bills" detail="Parts bought at the counter" chevron onClick={() => open("Shop bills")} />
         <Row lead={<Gift />} title="Offers" value={String(offersFor(firstTime).length)} chevron onClick={() => open("Offers")} />
         <Row lead={<History />} title="Service history" value={onServer ? String(state.bookings.filter((item) => item.stage >= 6).length || "None") : firstTime ? "None" : "4"} chevron onClick={() => open("Garage & history")} />
         <Row lead={<ShieldCheck />} title="Warranties" value={onServer ? String(liveWarranties.length || "None") : firstTime ? "None" : "4"} chevron onClick={() => open("Warranty tracker")} />
@@ -6204,7 +6318,7 @@ type ApiBooking = {
 type ApiInvoice = {
   id: string; number: string; jobCardId: string; bookingNumber: string; vehicleId: string; vehicleLabel: string; mode: "pickup" | "visit";
   status: "open" | "paid" | "void"; source?: "app" | "workshop";
-  lines: { kind: string; label: string; amount: number }[];
+  lines: { kind: string; label: string; amount: number; quantity?: number; unitAmount?: number }[];
   discountAmount: number; gstAmount: number; total: number; walletAmount: number;
   payments: { method: string; amount: number; status: string; providerReference: string | null }[];
   issuedAt: string; paidAt: string | null;
@@ -6391,9 +6505,11 @@ async function loadLiveState(): Promise<Omit<DemoState, "selectedBookingId" | "o
     const approved = approvedExtraTotal(extras);
     const bill: ServiceBooking["bill"] = inv
       ? {
-          lines: inv.lines.filter((line) => line.kind !== "discount").map((line, index) => ({ id: `${inv.id}-${index}`, name: line.label, price: line.amount })),
+          lines: inv.lines.filter((line) => line.kind !== "discount")
+            .map((line, index) => ({ id: `${inv.id}-${index}`, name: line.label, price: line.amount, qty: line.quantity, unit: line.unitAmount })),
           subtotal: inv.lines.filter((line) => line.kind !== "discount").reduce((sum, line) => sum + line.amount, 0),
           discount: inv.discountAmount,
+          discounts: inv.source === "workshop" ? inv.lines.filter((line) => line.kind === "discount").map((line) => ({ label: line.label, amount: line.amount })) : undefined,
           extras: 0,
           tax: inv.gstAmount,
           total: inv.total,
@@ -6447,9 +6563,12 @@ async function loadLiveState(): Promise<Omit<DemoState, "selectedBookingId" | "o
         ref: money.find((p) => p.providerReference)?.providerReference ?? undefined,
         wallet: inv.walletAmount,
         total: inv.total,
-        lines: inv.lines.filter((line) => line.kind !== "discount").map((line) => ({ label: line.label, amount: line.amount })),
+        lines: inv.lines.filter((line) => line.kind !== "discount")
+          .map((line) => ({ label: line.quantity && line.quantity !== 1 && line.unitAmount ? `${line.label} (${line.quantity} × ${inr(line.unitAmount)})` : line.label, amount: line.amount })),
         visit: inv.mode === "pickup" ? "Pickup and delivery" : "Workshop visit",
         discount: inv.discountAmount,
+        discounts: inv.source === "workshop" ? inv.lines.filter((line) => line.kind === "discount").map((line) => ({ label: line.label, amount: line.amount })) : undefined,
+        gstIncluded: inv.source === "workshop",
         tax: inv.gstAmount,
       };
     });
@@ -6643,6 +6762,7 @@ export function CustomerApp({ screen, open, experience, theme, setTheme }: DemoS
   else if (shown === "Price estimate") view = <Estimate {...app} />;
   else if (shown === "Invoices") view = <Fetching key={shown} id="payments" skeleton={<InvoicesSkeleton open={open} />}><Invoices {...app} /></Fetching>;
   else if (shown === "Job card closed + pay") view = <Pay {...app} />;
+  else if (shown === "Shop bills") view = <ShopBills {...app} />;
   else if (shown === "Wallet") view = <Fetching key={shown} id="wallet" skeleton={<WalletSkeleton open={open} />}><WalletScreen {...app} /></Fetching>;
   else if (shown === "Refer a friend") view = <ReferralScreen {...app} />;
   else if (shown === "Offers") view = <Fetching key={shown} id="offers" skeleton={<OffersSkeleton open={open} />}><OffersScreen {...app} /></Fetching>;

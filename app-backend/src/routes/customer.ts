@@ -11,6 +11,7 @@ import * as customers from "../services/customers.js";
 import { submitReview } from "../services/integration.js";
 import { placeName, searchPlaces } from "../services/geo.js";
 import { slotDays } from "../services/slots.js";
+import { counterBillsDb, counterBillsOf } from "../services/counter-bills.js";
 import { listNotifications, markRead } from "../services/notifications.js";
 import * as vehicles from "../services/vehicles.js";
 import { bearer, body, errors, json, type App, type Deps } from "./shared.js";
@@ -20,6 +21,7 @@ const IdParam = z.object({ id: z.uuid() });
 export function registerCustomerRoutes(app: App, { db, config, providers }: Deps) {
   const auth = requireCustomer(config);
   const secured = { security: bearer, middleware: auth } as const;
+  const shopBilling = counterBillsDb(config);
 
   // ---------------------------------------------------------------- auth
 
@@ -387,6 +389,23 @@ export function registerCustomerRoutes(app: App, { db, config, providers }: Deps
   app.openapi(
     createRoute({ method: "get", path: "/v1/invoices", tags: ["Payments"], summary: "Payment history", ...secured, responses: { 200: json(z.array(S.Invoice), "Invoices"), ...errors } }),
     async (c) => c.json(await listInvoices(db, c.get("customerId")), 200),
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get", path: "/v1/counter-bills", tags: ["Payments"], summary: "Shop counter bills on the customer's mobile number (parts bought at the counter), newest first", ...secured,
+      responses: { 200: json(S.CounterBills, "Counter bills"), ...errors },
+    }),
+    async (c) => {
+      const me = await one<{ phone: string }>(db, "SELECT phone FROM customers WHERE id = $1", [c.get("customerId")]);
+      if (!shopBilling || !me) return c.json({ available: false, bills: [] }, 200);
+      try {
+        return c.json({ available: true, bills: await counterBillsOf(shopBilling, me.phone) }, 200);
+      } catch (error) {
+        console.error(`[counter-bills] ${error instanceof Error ? error.message : String(error)}`);
+        throw new AppError(502, "bills_unavailable", "The shop bills could not be read just now. Try again in a minute.");
+      }
+    },
   );
 
   app.openapi(

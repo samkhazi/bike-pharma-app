@@ -129,6 +129,13 @@ try {
     const after = (await call("/v1/slots")).days[1].slots;
     if (after[5].state !== "full" || after[5].left !== 0 || after[6].left !== 1) throw new Error(`after: 3–4 PM ${after[5].state} ${after[5].left}, 4–5 PM ${after[6].left} left`);
   });
+  await step("shop bills screen opens (no shop billing linked in CI)", async () => {
+    await page.goto(APP);
+    await page.getByLabel(/Wallet, ₹/).waitFor({ timeout: 15000 });
+    await page.getByRole("button", { name: "Profile", exact: true }).click();
+    await page.getByRole("button", { name: /Shop bills/ }).first().click();
+    await page.getByText("No shop bills yet").waitFor({ timeout: 15000 });
+  });
 } finally {
   await browser.close();
 }

@@ -389,6 +389,13 @@ test("the web app is served from the API's address when WEB_DIR is set", async (
   assert.equal((await get("/health")).status, 200);
 });
 
+test("counter bills: none to show while the shop's billing is not linked", async () => {
+  const me = await signIn("9100000021");
+  const out = await call("GET", "/v1/counter-bills", { token: me.accessToken });
+  assert.equal(out.status, 200, JSON.stringify(out.data));
+  assert.deepEqual(out.data, { available: false, bills: [] });
+});
+
 test("online slots: 10 AM to 7 PM, 2 app bookings a slot, the shop has no limit", async () => {
   const [one, two, three] = [await signIn("9100000011"), await signIn("9100000012"), await signIn("9100000013")];
   const list = await call("GET", "/v1/slots", { token: one.accessToken });

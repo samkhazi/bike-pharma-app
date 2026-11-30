@@ -61,8 +61,8 @@ const INVOICE_SELECT = `
 async function hydrateInvoices(db: Queryable, rows: InvoiceRow[]) {
   if (!rows.length) return [];
   const ids = rows.map((row) => row.id);
-  const lines = await many<{ invoice_id: string; kind: LineKind; label: string; amount: number }>(
-      db, "SELECT invoice_id, kind, label, amount FROM invoice_lines WHERE invoice_id = ANY($1) ORDER BY sort_order", [ids]);
+  const lines = await many<{ invoice_id: string; kind: LineKind; label: string; amount: number; quantity: number; unit_amount: number }>(
+      db, "SELECT invoice_id, kind, label, amount, quantity, unit_amount FROM invoice_lines WHERE invoice_id = ANY($1) ORDER BY sort_order", [ids]);
   const payments = await many<PaymentRow>(db, "SELECT * FROM payments WHERE invoice_id = ANY($1) ORDER BY created_at", [ids]);
   return rows.map((row) => {
     const own = payments.filter((p) => p.invoice_id === row.id);
@@ -78,7 +78,8 @@ async function hydrateInvoices(db: Queryable, rows: InvoiceRow[]) {
       mode: row.mode,
       status: row.status,
       source: row.source,
-      lines: lines.filter((l) => l.invoice_id === row.id).map(({ kind, label, amount }) => ({ kind, label, amount })),
+      lines: lines.filter((l) => l.invoice_id === row.id).map(({ kind, label, amount, quantity, unit_amount }) =>
+        kind === "part" && quantity !== 1 ? { kind, label, amount, quantity, unitAmount: unit_amount } : { kind, label, amount }),
       subtotal: row.subtotal,
       discountAmount: row.discount_amount,
       extrasAmount: row.extras_amount,

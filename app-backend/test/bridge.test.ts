@@ -396,3 +396,41 @@ test("unknown part numbers are refused", { skip: !enabled }, async () => {
   const res = await call("POST", `/integration/v1/job-cards/${state.pulsar.number}/extras`, { body: { partNo: "NOPE-1" } });
   assert.ok(res.status === 400 || res.status === 409, JSON.stringify(res.data));
 });
+
+test("counter bills: the shop's parts bills on the customer's number, read live (no job card, finished only)", { skip: !enabled }, async () => {
+  await mysql(`
+    INSERT INTO invoice (id, invoice_no, customer_name, customer_phone, type, total_amount, discount, amount_before_discount, total_tax, payment_status,
+        job_card_id, date, time, dd, mm, yy, wallet_used, special_discount, coupon_code, coupon_discount, payment_method, split_cash, split_upi, net_payable, round_off, collected_at)
+      VALUES
+      (9101, 'BS2627/9101', 'Ravi', '${PHONE}', 'U', '545', '50', '595', '83', 'PAID', NULL, '05-11-2026', '11:15:00am', '05', '11', '2026', '0', '20', 'DIWALI', 25.00,
+        'split', 200.00, 299.00, 499.00, -1, '2026-11-05 11:20:00'),
+      (9102, NULL, 'Ravi', '+91 ${PHONE}', 'M', '120', '0', '120', '18', 'CREDIT', 0, '07-11-2026', '05:00:00pm', '07', '11', '2026', '0', NULL, NULL, 0,
+        NULL, 0, 0, NULL, NULL, NULL),
+      (9103, 'BS2627/9103', 'Ravi', '${PHONE}', 'U', '95', '0', '95', '14', 'PENDING', NULL, '08-11-2026', '10:00:00am', '08', '11', '2026', '0', NULL, NULL, 0,
+        NULL, 0, 0, NULL, NULL, NULL),
+      (9104, 'BS2627/9104', 'Someone Else', '9811100002', 'U', '95', '0', '95', '14', 'PAID', NULL, '08-11-2026', '10:00:00am', '08', '11', '2026', '0', NULL, NULL, 0,
+        'cash', 0, 0, 95, 0, NULL);
+    INSERT INTO invoice_items (product_id, name, goods_price, qty, profit, discount, discount_percent, item_price, cgst, sgst, selling_price, invoice_id, dd, mm, yy, serial_no)
+      VALUES
+      (9972, NULL, '250', '2', '0', '50', '10', '381.36', '34.32', '34.32', '450', '9101', '05', '11', '2026', NULL),
+      (15491, 'Air filter SP125', '95', '1', '0', '0', '0', '80.51', '7.25', '7.24', '95', '9101', '05', '11', '2026', 'AF-SP125'),
+      (15491, NULL, '120', '1', '0', '0', '0', '101.69', '9.16', '9.15', '120', '9102', '07', '11', '2026', NULL),
+      (15491, NULL, '95', '1', '0', '0', '0', '80.51', '7.25', '7.24', '95', '9103', '08', '11', '2026', NULL),
+      (15491, NULL, '95', '1', '0', '0', '0', '80.51', '7.25', '7.24', '95', '9104', '08', '11', '2026', NULL);`, OLD_DB);
+  const out = await call("GET", "/v1/counter-bills", { token: state.token });
+  assert.equal(out.status, 200, JSON.stringify(out.data));
+  assert.equal(out.data.available, true);
+  // newest first; not the service bills (job cards), not the bill still open at the counter, not another number's bill
+  assert.deepEqual(out.data.bills.map((b: Json) => b.number), ["BS2627/9102", "BS2627/9101"]);
+  const [credit, paid] = out.data.bills;
+  assert.deepEqual([credit.status, credit.total, credit.paidWith], ["credit", 120, [{ method: "credit", amount: 120 }]]);
+  assert.equal(credit.items[0].name, "Air filter", "the part's own name when the bill line has none");
+  assert.deepEqual(paid.items.map((i: Json) => [i.name, i.partNo, i.quantity, i.mrp, i.discount, i.amount]),
+    [["Chain sprocket kit", "CSK-125", 2, 250, 50, 450], ["Air filter SP125", "AF-SP125", 1, 95, 0, 95]]);
+  assert.deepEqual(
+    [paid.itemsTotal, paid.itemDiscount, paid.specialDiscount, paid.couponDiscount, paid.couponCode, paid.walletUsed, paid.roundOff, paid.total, paid.gstAmount],
+    [545, 50, 20, 25, "DIWALI", 0, -1, 499, 83],
+  );
+  assert.deepEqual(paid.paidWith, [{ method: "cash", amount: 200 }, { method: "upi", amount: 299 }]);
+  assert.equal(paid.issuedAt, "2026-11-05T05:50:00.000Z");
+});

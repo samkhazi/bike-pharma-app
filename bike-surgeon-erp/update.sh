@@ -653,7 +653,8 @@ if [ "$MODE" = app ]; then
   # The Bike Surgeon customer app (api.bikesurgeon.online, Sam 30 Nov 18:51 + 18:59 IST), once (again any time: what works is
   # kept). Nothing secret is printed.
   # 1 everyone logs in with an SMS code from Renflair (the SMS gateway the old app uses): its API key is kept when the app has
-  #   it, else read from the old app's files on this server (read only), else asked here (hidden); the test numbers end
+  #   it, else read from the old app's files on this server (read only), else asked here (hidden); the test numbers and the
+  #   fixed test code end
   # 2 app bookings go into the online bookings list (Service floor: Rihan's pickups, the advisors, the mechanic manager), with
   #   a booking login of the billing (bs_appbook) that may only read, add and change online bookings (a_service_bookings);
   #   the app then shows the customer the pickup person, the 4-digit pickup code and the pick up
@@ -667,6 +668,19 @@ if [ "$MODE" = app ]; then
   PKA=(); [ "$(getenv "$AENV" OLD_DB_PUBKEY)" = 0 ] || PKA=(--get-server-public-key)
   [ -n "$DBN" ] && [ -n "$RU" ] || { echo "The customer app does not read the billing yet (its settings have no OLD_DB_BS / OLD_DB_USER). Nothing changed. Send me a screenshot of this."; exit 1; }
   [[ "$DBN" =~ ^[A-Za-z0-9_$-]+$ && "$RU" =~ ^[A-Za-z0-9_.@-]+$ ]] || { echo "Unusual database name or login in the app's settings. Nothing changed. Send me a screenshot of this."; exit 1; }
+
+  # the app's newest code must run first (the SMS code, the slots): its own 5-minute update, started now
+  ACFG=/home/$AU/current/app-backend/dist/src/config.js
+  if ! grep -q renflair "$ACFG" 2>/dev/null; then
+    echo "== 0. The app's newest code from GitHub (a few minutes)"
+    su - "$AU" -s /bin/bash -c 'bash "$HOME/update.sh" >> "$HOME/logs/update.log" 2>&1' || true
+    for i in $(seq 1 40); do grep -q renflair "$ACFG" 2>/dev/null && break; sleep 10; done
+    if ! grep -q renflair "$ACFG" 2>/dev/null; then
+      echo "FAILED  the app's new code is not running yet. Nothing changed. Wait 5 minutes and run this line again. The app's update log:"
+      tail -n 6 "/home/$AU/logs/update.log" 2>/dev/null | sed 's/^/        /'; exit 1
+    fi
+    echo "OK      the app runs the newest code"
+  fi
 
   echo "== 1. Login with an SMS code (Renflair)"
   KEY=$(getenv "$AENV" RENFLAIR_API_KEY); FROM="kept from the app's settings"

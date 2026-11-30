@@ -28,10 +28,13 @@ switches off the older role-email staff logins once everyone signs in with their
   in the billing site's attendance folder on the same server (its own database); update.sh copies this code there. The
   front door shows it on panel.bikesurgeon.online/attendance (`front-door/server/attendance.js`, no ERP sign-in). Its face
   models, staff photos and install scripts are not in this repository (they came with the 17 Nov zip).
-- `attendance/app/` (30 Nov): the attendance as an Android app (Trusted Web Activity in the Bubblewrap layout, package
-  `com.bikesurgeon.attendance`, opens panel.bikesurgeon.online/attendance/). GitHub builds the APK
-  (`.github/workflows/attendance-app.yml`), signed with the NOT-secret test key in `attendance/app/app/debug.keystore`;
-  the site names that key in `/.well-known/assetlinks.json` (`front-door/server/attendance.js`, update.sh), so the app
-  opens full screen.
+- `attendance/app/` (30 Nov, update 25): the attendance as its own Android app (package `com.bikesurgeon.attendance`, one
+  WebView screen, no browser). `make-web.sh` puts the shop screen inside it (`attendance/web` files, `web-app/app-mode.js`,
+  face-api from npm, the face models checked by SHA-256), so it opens at once; the staff list, photos and marks go to
+  panel.bikesurgeon.online/attendance. No login: the app's key (in `app-mode.js`, not a secret by Sam's choice) is a shop
+  screen that update.sh switches on; every mark still needs that person's face, a blink and the shop's place. "Admin login"
+  at the bottom opens the attendance admin in the app. GitHub builds the APK and opens it on an emulator with no internet
+  first (`.github/workflows/attendance-app.yml`, `test-on-emulator.sh`), signed with the NOT-secret test key in
+  `attendance/app/app/debug.keystore`, so a new APK installs over the old one.
 - New passwords and PINs are written only on the server, to `/root/bikesurgeon-staff-logins.txt`. No secrets, phone
   numbers or customer data are kept in this repository (it is public).

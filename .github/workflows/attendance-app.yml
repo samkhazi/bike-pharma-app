@@ -1,6 +1,8 @@
-# Builds the Bike Surgeon Attendance Android app (bike-surgeon-erp/attendance/app) when it changes on this branch.
-# The APK is signed with the test key kept in the repo (the one panel.bikesurgeon.online/.well-known/assetlinks.json
-# names, from front-door/server/attendance.js), so it opens full screen and a new build installs over the old one.
+# Builds the Bike Surgeon Attendance Android app (bike-surgeon-erp/attendance/app) when it or the shop screen changes on
+# this branch: the app's own window with the shop screen inside (make-web.sh puts the page, face-api and the face models in
+# it), signed with the test key kept in the repo, so a new build installs over the old one. Before the APK is put on this
+# branch it is opened on an Android emulator with no internet (test-on-emulator.sh): it must start, show its own page and
+# get face-api, the face models and the face check ready from inside the app.
 # The APK is this run's download "BikeSurgeon-Attendance-apk" (30 days) and is put on this branch as
 # bike-surgeon-erp/attendance/BikeSurgeon-Attendance.apk, so the tablet can download it straight from GitHub.
 name: Attendance app
@@ -9,6 +11,12 @@ on:
     branches: [claude/project-thread-vczbd1]
     paths:
       - 'bike-surgeon-erp/attendance/app/**'
+      - 'bike-surgeon-erp/attendance/web/*.html'
+      - 'bike-surgeon-erp/attendance/web/*.js'
+      - 'bike-surgeon-erp/attendance/web/*.css'
+      - 'bike-surgeon-erp/attendance/web/*.svg'
+      - 'bike-surgeon-erp/attendance/web/*.png'
+      - 'bike-surgeon-erp/attendance/web/manifest.json'
       - 'bike-surgeon-erp/front-door/server/attendance.js'
       - '.github/workflows/attendance-app.yml'
   workflow_dispatch:
@@ -20,20 +28,23 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+      - name: The shop screen inside the app (page, code, face-api, face models)
+        run: bash bike-surgeon-erp/attendance/app/make-web.sh
       - name: Build
         working-directory: bike-surgeon-erp/attendance/app
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon --stacktrace assembleDebug
+          ./gradlew --no-daemon --stacktrace assembleRelease
           mkdir -p "$GITHUB_WORKSPACE/out"
-          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/out/BikeSurgeon-Attendance.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/out/BikeSurgeon-Attendance.apk"
+          ls -l "$GITHUB_WORKSPACE/out"
       - name: The APK's key is the one the site names
         run: |
           AS="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
@@ -43,26 +54,42 @@ jobs:
           SITE=$(grep -oE '([0-9A-F]{2}:){31}[0-9A-F]{2}' bike-surgeon-erp/front-door/server/attendance.js | head -1 | tr -d ':' | tr 'A-F' 'a-f')
           echo "APK key SHA-256:  $FP"
           echo "Site names (key): $SITE"
-          [ -n "$FP" ] && [ "$FP" = "$SITE" ] || { echo "The APK's key is not the one in front-door/server/attendance.js: the app would open with an address bar."; exit 1; }
-          ls -l out/
-      - name: The classes the app names are in the APK
+          [ -n "$FP" ] && [ "$FP" = "$SITE" ] || { echo "The APK's key is not the test key in the repo: it would not install over the old app."; exit 1; }
+      - name: What is inside the APK
         run: |
           B="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
+          "$B/aapt2" dump badging out/BikeSurgeon-Attendance.apk | grep -E "^(package|launchable-activity|sdkVersion|targetSdkVersion|uses-permission)" || true
+          unzip -l out/BikeSurgeon-Attendance.apk 'assets/web/*'
+          for f in index.html app-mode.js face-api.min.js common.js kiosk.js app.css logo.svg \
+                   models/tiny_face_detector_model-shard1 models/face_landmark_68_model-shard1 \
+                   models/face_recognition_model-shard1 models/face_recognition_model-shard2; do
+            unzip -l out/BikeSurgeon-Attendance.apk "assets/web/$f" >/dev/null || { echo "MISSING in the APK: assets/web/$f"; exit 1; }
+          done
           mkdir -p "$RUNNER_TEMP/apk" && cd "$RUNNER_TEMP/apk" && unzip -q -o "$GITHUB_WORKSPACE/out/BikeSurgeon-Attendance.apk" 'classes*.dex'
           for d in classes*.dex; do "$B/dexdump" "$d" | grep -o "Class descriptor *: 'L[^;]*;'" | sed "s/.*'L//; s/;'//"; done | tr '/' '.' | sort -u > classes.txt
-          grep -i 'locationdelegation\|com\.bikesurgeon' classes.txt || true
-          for c in com.bikesurgeon.attendance.LauncherActivity com.bikesurgeon.attendance.DelegationService com.bikesurgeon.attendance.Application \
-                   com.google.androidbrowserhelper.locationdelegation.PermissionRequestActivity \
-                   com.google.androidbrowserhelper.locationdelegation.LocationDelegationExtraCommandHandler; do
-            grep -qx "$c" classes.txt || { echo "MISSING in the APK: $c"; exit 1; }
-          done
-          echo "All named classes are in the APK."
+          grep 'com\.bikesurgeon' classes.txt || true
+          grep -qx com.bikesurgeon.attendance.MainActivity classes.txt || { echo "MISSING in the APK: MainActivity"; exit 1; }
+          echo "The page, face-api, the face models and the app's screen are in the APK."
       - uses: actions/upload-artifact@v4
         with:
           name: BikeSurgeon-Attendance-apk
           path: out/BikeSurgeon-Attendance.apk
           retention-days: 30
           if-no-files-found: error
+      - name: KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: The app on an Android emulator (no internet)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -dns-server 127.0.0.1
+          script: bash bike-surgeon-erp/attendance/app/test-on-emulator.sh out/BikeSurgeon-Attendance.apk
       - name: Put the APK on this branch (a direct download link)
         if: github.event_name == 'push'
         run: |

@@ -19,6 +19,12 @@
 #                                                       convert online bookings and send the pickup code to the app, once)
 #               bash /root/bs-erp-update.sh partinfo   (Settings > Part names import: a backup of the parts table and a login that
 #                                                       may change only a part's name, make, model and part number, once)
+# 30 Nov update 25 (Sam: "proper app, fast open, no login"; "the web link should open very fast, all the photos"; "the face
+# check gets stuck"): the attendance app is now its own Android app (attendance/app: no browser, the shop screen inside it,
+# no login: its key is switched on here as a shop screen; marking still needs the person's face, a blink and the shop's
+# place; Admin login at the bottom). The shop screen (app and panel link) shows the last staff list at once, small photos
+# 6 at a time kept on the phone, the face tool a moment later; the face check looks for the blink many times a second and
+# checks the face for the match once. The front door closes a free connection to the attendance after 4 s.
 # 30 Nov update 24 (Sam: "then the APK of the attendance app"): the attendance as an Android app (attendance/app, built on
 # GitHub). The site now names that app (/.well-known/assetlinks.json), so it opens full screen. The login check (and the
 # front door's sign in to each panel) takes a new connection every time: no more false "read ECONNRESET".
@@ -1413,6 +1419,16 @@ if [ -f "$ATTW/lib/boot.php" ] && [ -f "$ATTCFG" ] && [ -f "$CODE/attendance/web
     && find "$ATTW" -type d -exec chmod 755 {} + && find "$ATTW" -type f -exec chmod 644 {} +; then
     echo "OK      attendance: the new code (backup of the old one: $BK/attendance-code.tgz)"
   else AT=1; echo "FAILED  attendance: the new code could not be copied (the old one keeps working)"; fi
+  # the Android app (update 25, attendance/app): its own key (web-app/app-mode.js, not a secret) is a shop screen, so the
+  # app opens with no login; marking still needs the person's face, a blink and the shop's place. Put back on if off.
+  APHP="$(command -v php || ls /usr/bin/php8* /usr/bin/php7* 2>/dev/null | sort -V | tail -1)"
+  if [ -n "$APHP" ] && "$APHP" -r 'date_default_timezone_set("Asia/Kolkata"); $c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+      $s=$d->prepare("SELECT id FROM kiosk_devices WHERE token_hash=?"); $s->execute([$argv[2]]); $id=$s->fetchColumn();
+      if ($id) $d->prepare("UPDATE kiosk_devices SET is_active=1, name=?, created_by=? WHERE id=?")->execute(["Attendance app","app",$id]);
+      else $d->prepare("INSERT INTO kiosk_devices (token_hash,name,created_by,created_at,is_active) VALUES (?,?,?,?,1)")->execute([$argv[2],"Attendance app","app",date("Y-m-d H:i:s")]);' \
+      "$ATTCFG" f410735e74749e6d178b51093b25ac92578611edb4e370636b112730da96cebd; then
+    echo "OK      attendance app (APK): opens the shop screen with no login"
+  else AT=1; echo "FAILED  attendance app (APK): its key could not be switched on (the app asks for an admin login until then)"; fi
 else echo "SKIP    attendance: not found on this server ($ATTW)"; fi
 OLDPID=$(pidof_port 3022); T0=$(date +%s%3N)
 cp -r "$CODE/front-door/." "$FD/" && chown -R "$PU:" "$FD/server" "$FD/public" "$FD/tools" "$FD/tests" "$FD/package.json" "$FD/README.md"
@@ -1444,9 +1460,9 @@ if mkdir -p "$PANEL/.well-known" && "$B/node" -e 'process.stdout.write(require(p
   && [ -s "$PANEL/.well-known/assetlinks.json.new" ] && mv -f "$PANEL/.well-known/assetlinks.json.new" "$PANEL/.well-known/assetlinks.json" \
   && chown "$PU:" "$PANEL/.well-known" "$PANEL/.well-known/assetlinks.json" && chmod 755 "$PANEL/.well-known" && chmod 644 "$PANEL/.well-known/assetlinks.json" \
   && curl -s -m 10 --resolve panel.bikesurgeon.online:443:127.0.0.1 https://panel.bikesurgeon.online/.well-known/assetlinks.json 2>/dev/null | grep -q 'com.bikesurgeon.attendance'; then
-  echo "OK      Attendance app (APK): panel.bikesurgeon.online names it, so it opens full screen"
+  echo "OK      Attendance app (APK): panel.bikesurgeon.online names it"
 else rm -f "$PANEL/.well-known/assetlinks.json.new"
-  echo "WARN    Attendance app (APK): panel.bikesurgeon.online/.well-known/assetlinks.json did not answer (the app still works, with an address bar on top)"; fi
+  echo "WARN    Attendance app (APK): panel.bikesurgeon.online/.well-known/assetlinks.json did not answer (the app works without it)"; fi
 if [ -z "$(getenv "$FD/.env" BP_CAT_KEY)" ]; then echo "NEXT    Catalogue (all Bike Pharma catalogues in the menu, with Bike Surgeon's stock): once,  bash $ME catalogue"
 else CR=$(catprobe); if [ "$CR" = ok ]; then echo "OK      Catalogue: bikepharma.com takes Bike Surgeon's key (all its catalogues are in the menu)"; else echo "NEXT    Catalogue: $CR"; fi; fi
 # the Vehicle number page: its first read of the billing's job cards (front door database, kv gaadi_last)

@@ -68,24 +68,51 @@ function draw() {
   };
   tick(); placeChip(); loadPhotos();
 }
-/* profile photos: fetched once with the screen key, kept in memory */
-const PH = {};
+/* profile photos (small, 192 px): shown at once from this phone's own copy; the missing ones are fetched 6 at a time
+   with the screen key and kept on the phone (Sam 30 Nov: "very fast open, all the photos") */
+const PH = {}, PHC = 'bs-att-photos-1';
+let phBusy = false;
 function avatar(s, big) {
   const u = s.photo && PH[s.id + ':' + s.photo];
   return '<div class="av' + (big ? ' big' : '') + '" data-ph="' + s.id + '">' + (u ? '<img src="' + u + '" alt="">' : esc(s.name.trim().charAt(0).toUpperCase())) + '</div>';
 }
 async function loadPhotos() {
-  for (const s of (K.list ? K.list.staff : [])) {
-    const k = s.id + ':' + s.photo;
-    if (!s.photo || PH[k] !== undefined) continue;
-    PH[k] = null;
-    try {
-      const r = await fetch('api/kiosk.php?a=photo&user_id=' + s.id + '&v=' + s.photo, { credentials: 'same-origin', headers: { 'X-App': 'bs-att', 'X-Kiosk': K.token } });
-      if (!r.ok) continue;
-      PH[k] = URL.createObjectURL(await r.blob());
+  if (phBusy || !K.list || !K.token) return;
+  phBusy = true;
+  try {
+    const key = s => new URL('api/kiosk.php?a=photo&user_id=' + s.id + '&v=' + s.photo + '&s=192', location.href).href;
+    const show = (s, blob) => {
+      const k = s.id + ':' + s.photo; PH[k] = URL.createObjectURL(blob);
       document.querySelectorAll('[data-ph="' + s.id + '"]').forEach(el => { el.innerHTML = '<img src="' + PH[k] + '" alt="">'; });
-    } catch (e) { delete PH[k]; return; }
-  }
+    };
+    let cache = null;
+    try { cache = window.caches ? await caches.open(PHC) : null; } catch (e) { cache = null; }
+    const want = K.list.staff.filter(s => s.photo && PH[s.id + ':' + s.photo] === undefined), miss = [];
+    await Promise.all(want.map(async s => {
+      let hit = null;
+      try { hit = cache ? await cache.match(key(s)) : null; } catch (e) { hit = null; }
+      if (hit) show(s, await hit.blob()); else miss.push(s);
+    }));
+    let i = 0;
+    const one = async () => {
+      while (i < miss.length) {
+        const s = miss[i++];
+        try {
+          const r = await fetch(key(s), { credentials: 'same-origin', headers: { 'X-App': 'bs-att', 'X-Kiosk': K.token } });
+          if (!r.ok) { PH[s.id + ':' + s.photo] = null; continue; }
+          if (cache) { try { await cache.put(key(s), r.clone()); } catch (e) { /* phone full: only in memory */ } }
+          show(s, await r.blob());
+        } catch (e) { /* no internet: tried again with the next list */ }
+      }
+    };
+    await Promise.all([one(), one(), one(), one(), one(), one()]);
+    // old photos and staff no more on the list: off the phone
+    if (cache) {
+      const keep = new Set(K.list.staff.filter(s => s.photo).map(key));
+      for (const rq of await cache.keys()) if (!keep.has(rq.url)) cache.delete(rq);
+    }
+  } catch (e) { /* the photos wait for the next list */ }
+  finally { phBusy = false; }
 }
 function tick() { const c = $('#clock'); if (c) c.textContent = new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }); }
 
@@ -136,15 +163,21 @@ async function register(s) {
 
 async function load() {
   if (!K.token) return draw();
+  // the last list on this phone at once (opens fast); the fresh one from the server replaces it in a moment
+  if (!K.list) { const c = store.get('bs_klist', null); if (c && c.staff && c.checks) { K.list = c; S.blink = c.checks.blink; S.office = c.office; draw(); } }
   try { K.list = await kapi('list'); S.blink = K.list.checks.blink; S.office = K.list.office; store.set('bs_klist', K.list); }
   catch (e) { if (e.offline) { K.list = K.list || store.get('bs_klist', null); toast('No internet', true); } else if (K.token) toast(e.message, true); }
   draw();
 }
 
 (function start() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-  load(); syncK();
-  if (K.token) { startGps(); loadModels().catch(() => {}); }
+  // the staff list and photos first; the face tool and the offline copy a moment later (they take the phone's power and data)
+  load().finally(() => setTimeout(() => {
+    if (K.token) loadModels().catch(() => {});
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  }, 1500));
+  syncK();
+  if (K.token) startGps();
   setInterval(tick, 15000);
   setInterval(() => { if (!S.busy && $('#modal').hidden && document.activeElement?.id !== 'q') load(); }, 60000);
 })();

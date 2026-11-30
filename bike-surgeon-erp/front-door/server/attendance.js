@@ -13,7 +13,10 @@ const SITE = () => env('ATT_SITE') || 'billing.bikesurgeon.online';   // the sit
 const UP = () => new URL(env('ATT_UP') || 'https://127.0.0.1:443');      // where that site answers on this server
 const on = () => env('ATT_PROXY_KEY').length >= 32;
 // the hop to the app never leaves this server, so its certificate is not checked (a renewal can never stop the attendance)
-const agents = { 'http:': new http.Agent({ keepAlive: true, maxSockets: 32 }), 'https:': new https.Agent({ keepAlive: true, maxSockets: 32, rejectUnauthorized: false }) };
+// a free connection is closed by us after 4 s, before the web server closes it (else a request sent on it at that moment
+// fails with "read ECONNRESET" and the shop screen shows an error or misses a photo)
+const agents = { 'http:': new http.Agent({ keepAlive: true, maxSockets: 32, timeout: 4000 }),
+  'https:': new https.Agent({ keepAlive: true, maxSockets: 32, timeout: 4000, rejectUnauthorized: false }) };
 const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'trailer', 'host',
   'proxy-authorization', 'proxy-authenticate', 'cookie', 'x-real-ip', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto',
   'cf-connecting-ip', 'forwarded']);

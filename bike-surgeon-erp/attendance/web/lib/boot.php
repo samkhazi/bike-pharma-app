@@ -192,15 +192,37 @@ function profile_photo_ids(): array {
     foreach (qall("SELECT user_id, MIN(id) i FROM face_samples WHERE photo IS NOT NULL AND photo <> '' GROUP BY user_id") as $r) $o[(int)$r['user_id']] = (int)$r['i'];
     return $o;
 }
-function send_profile_photo(int $uid): void {
+function send_profile_photo(int $uid, int $size = 0): void {
     $path = qv("SELECT photo FROM face_samples WHERE user_id = ? AND photo IS NOT NULL AND photo <> '' ORDER BY id LIMIT 1", [$uid]);
     $abs = $path ? realpath(app_private_dir() . '/' . $path) : false;
     $root = realpath(app_private_dir() . '/photos');
     if (!$abs || !$root || !str_starts_with($abs, $root . DIRECTORY_SEPARATOR) || !is_file($abs)) { http_response_code(404); exit; }
+    header('Cache-Control: private, max-age=2592000');
+    // the shop screen asks for a small square (s=192, Sam 30 Nov: "very fast, all the photos"): made once, kept in photos/thumbs
+    if ($size >= 64 && $size <= 400) {
+        $th = $root . '/thumbs/' . $size . '_' . sha1($path) . '.jpg';
+        if (!is_file($th)) photo_thumb($abs, $th, $size);
+        if (is_file($th)) { header('Content-Type: image/jpeg'); header('Content-Length: ' . filesize($th)); readfile($th); exit; }
+    }
     $ext = strtolower(pathinfo($abs, PATHINFO_EXTENSION));
     header('Content-Type: ' . ($ext === 'png' ? 'image/png' : ($ext === 'webp' ? 'image/webp' : 'image/jpeg')));
-    header('Cache-Control: private, max-age=604800');
     readfile($abs); exit;
+}
+/* a square JPEG of the photo's middle, $size px; nothing when GD is missing or the photo is too big to open (the full photo is sent then) */
+function photo_thumb(string $src, string $dst, int $size): void {
+    if (!function_exists('imagecreatefromstring') || !function_exists('imagejpeg')) return;
+    $info = @getimagesize($src);
+    if (!$info || $info[0] < 1 || $info[1] < 1 || $info[0] * $info[1] > 16000000) return;
+    $raw = @file_get_contents($src);
+    $im = $raw === false ? false : @imagecreatefromstring($raw);
+    if (!$im) return;
+    $w = imagesx($im); $h = imagesy($im); $c = min($w, $h);
+    $t = imagecreatetruecolor($size, $size);
+    imagecopyresampled($t, $im, 0, 0, (int)(($w - $c) / 2), (int)(($h - $c) / 2), $size, $size, $c, $c);
+    if (!is_dir(dirname($dst))) @mkdir(dirname($dst), 0750, true);
+    $tmp = $dst . '.' . bin2hex(random_bytes(4)) . '.tmp';
+    if (@imagejpeg($t, $tmp, 80)) @rename($tmp, $dst); else @unlink($tmp);
+    imagedestroy($t); imagedestroy($im);
 }
 
 require_once __DIR__ . '/weekoff.php';

@@ -73,6 +73,14 @@ function loadModels() {
     for (let i = 0; i < 100 && typeof faceapi === 'undefined'; i++) await new Promise(r => setTimeout(r, 100));
     if (typeof faceapi === 'undefined') throw new Error('Face tool did not load. Check internet once and open again.');
     await Promise.all([faceapi.nets.tinyFaceDetector.loadFromUri('models'), faceapi.nets.faceLandmark68Net.loadFromUri('models'), faceapi.nets.faceRecognitionNet.loadFromUri('models')]);
+    // a phone's first face check is slow (its graphics get ready): done here once, before anyone taps
+    try {
+      const c = document.createElement('canvas'); c.width = c.height = 224; c.getContext('2d').fillRect(0, 0, 224, 224);
+      await faceapi.detectSingleFace(c, new faceapi.TinyFaceDetectorOptions({ inputSize: 224 }));
+      await faceapi.detectSingleFace(c, new faceapi.TinyFaceDetectorOptions({ inputSize: 320 }));
+      await faceapi.detectFaceLandmarks(c);
+      await faceapi.computeFaceDescriptor(c);
+    } catch (e) { console.warn('face warm-up: ' + e.message); /* only the first check is slower */ }
   })();
   modelsReady.catch(() => { modelsReady = null; });
   return modelsReady;
@@ -107,23 +115,48 @@ function faceCapture(mode, title) {
       msg.textContent = 'Loading face check…';
       try { await loadModels(); } catch (e) { return end(e); }
       const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 });
-      let openEar = 0, closed = false, blink = !S.blink && mode === 'mark', best = null, got = [], lastPoseAt = 0;
-      if (mode === 'register') setSteps(0, poses);
+      if (mode === 'mark') {
+        // the blink with the quick check (face and eyes only, many times a second, so no blink is missed), then one full
+        // check of the same face for the match (Sam 30 Nov: the face check got stuck; the full check every time was slow)
+        const quick = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 });
+        let openEar = 0, closed = false, blink = !S.blink, t0 = Date.now();
+        while (!stop) {
+          const det = await faceapi.detectSingleFace(video, quick).withFaceLandmarks().catch(() => null);
+          if (stop) break;
+          if (!det) { ring.className = 'ring'; msg.textContent = 'Bring your face inside the circle'; hint.textContent = 'Good light, no helmet or mask'; await new Promise(r => setTimeout(r, 80)); continue; }
+          const box = det.detection.box;
+          if (box.width < video.videoWidth * 0.22) { ring.className = 'ring ok'; msg.textContent = 'Come a little closer'; hint.textContent = ''; continue; }
+          const e = (ear(det.landmarks.getLeftEye()) + ear(det.landmarks.getRightEye())) / 2;
+          if (!closed && e > openEar * 0.9) openEar = openEar ? openEar * 0.8 + e * 0.2 : e;
+          if (openEar && e < openEar * 0.75) closed = true;
+          if (closed && e > openEar * 0.88) { blink = true; closed = false; }
+          if (!blink) {
+            ring.className = 'ring ok'; msg.textContent = 'Now blink your eyes once';
+            hint.textContent = Date.now() - t0 > 7000 ? 'Close your eyes fully for a moment, then open' : 'This shows it is really you, not a photo';
+            continue;
+          }
+          if (e < openEar * 0.85) continue;   // eyes still opening
+          ring.className = 'ring good'; msg.textContent = 'Checking…'; hint.textContent = '';
+          const full = await faceapi.detectSingleFace(video, opts).withFaceLandmarks().withFaceDescriptor().catch(() => null);
+          if (stop) break;
+          if (!full) continue;
+          const b = full.detection.box;
+          // the face for the match must be the one that blinked (same place, same size)
+          if (Math.abs(b.x + b.width / 2 - (box.x + box.width / 2)) > box.width * 0.3 || Math.abs(b.width - box.width) > box.width * 0.35) { blink = !S.blink; closed = false; t0 = Date.now(); continue; }
+          msg.textContent = 'Done ✓';
+          return end(null, { descriptor: Array.from(full.descriptor), blink: 1, photo: snap() });
+        }
+        return;
+      }
+      let got = [], lastPoseAt = 0;
+      setSteps(0, poses);
       while (!stop) {
         const det = await faceapi.detectSingleFace(video, opts).withFaceLandmarks().withFaceDescriptor().catch(() => null);
         if (stop) break;
         if (!det) { ring.className = 'ring'; msg.textContent = 'Bring your face inside the circle'; hint.textContent = 'Good light, no helmet or mask'; await new Promise(r => setTimeout(r, 120)); continue; }
         const box = det.detection.box, vw = video.videoWidth;
         if (box.width < vw * 0.22) { ring.className = 'ring ok'; msg.textContent = 'Come a little closer'; continue; }
-        const e = (ear(det.landmarks.getLeftEye()) + ear(det.landmarks.getRightEye())) / 2;
-        if (mode === 'mark') {
-          if (!closed && e > openEar * 0.9) { openEar = openEar ? openEar * 0.8 + e * 0.2 : e; if (!best || det.detection.score > best.score) best = { score: det.detection.score, descriptor: Array.from(det.descriptor), photo: snap() }; }
-          if (openEar && e < openEar * 0.72) closed = true;
-          if (closed && e > openEar * 0.88) { blink = true; closed = false; }
-          ring.className = 'ring ' + (blink ? 'good' : 'ok');
-          if (!blink) { msg.textContent = 'Now blink your eyes once'; hint.textContent = 'This shows it is really you, not a photo'; continue; }
-          if (best) { msg.textContent = 'Done ✓'; await new Promise(r => setTimeout(r, 250)); return end(null, { descriptor: best.descriptor, blink: 1, photo: best.photo }); }
-        } else {
+        {
           const i = got.length;
           ring.className = 'ring ok';
           msg.textContent = poses[i]; hint.textContent = 'Hold still…';

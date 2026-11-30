@@ -59,7 +59,7 @@ case 'list': {
 
 case 'photo': { // profile photo for the staff card
     kiosk();
-    send_profile_photo((int)arg('user_id'));
+    send_profile_photo((int)arg('user_id'), (int)arg('s', 0));
 }
 
 case 'mark': {
@@ -92,6 +92,8 @@ case 'face_register': {
 
 case 'off': {
     $k = kiosk();
+    // the Android app's own key (made a shop screen by update.sh) stays on: the app has no "Turn off this screen"
+    if (($k['created_by'] ?? '') === 'app') ok(['kept' => true]);
     update('kiosk_devices', ['is_active' => 0], 'id = ?', [$k['id']]);
     ok();
 }

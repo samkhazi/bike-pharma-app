@@ -1,7 +1,8 @@
 # Builds the Bike Surgeon Attendance Android app (bike-surgeon-erp/attendance/app) when it changes on this branch.
 # The APK is signed with the test key kept in the repo (the one panel.bikesurgeon.online/.well-known/assetlinks.json
 # names, from front-door/server/attendance.js), so it opens full screen and a new build installs over the old one.
-# The APK is this run's download "BikeSurgeon-Attendance-apk" (30 days).
+# The APK is this run's download "BikeSurgeon-Attendance-apk" (30 days) and is put on this branch as
+# bike-surgeon-erp/attendance/BikeSurgeon-Attendance.apk, so the tablet can download it straight from GitHub.
 name: Attendance app
 on:
   push:
@@ -12,7 +13,7 @@ on:
       - '.github/workflows/attendance-app.yml'
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write   # the APK is put on this branch (a direct download link for the tablet)
 concurrency:
   group: attendance-app
   cancel-in-progress: true
@@ -62,3 +63,19 @@ jobs:
           path: out/BikeSurgeon-Attendance.apk
           retention-days: 30
           if-no-files-found: error
+      - name: Put the APK on this branch (a direct download link)
+        if: github.event_name == 'push'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          F=bike-surgeon-erp/attendance/BikeSurgeon-Attendance.apk
+          for i in 1 2 3; do
+            git fetch -q origin "$GITHUB_REF_NAME" && git checkout -q -B apk-put FETCH_HEAD
+            cp out/BikeSurgeon-Attendance.apk "$F" && git add -f "$F"
+            git diff --cached --quiet && { echo "The same APK is already on the branch."; exit 0; }
+            if git commit -q -m "Attendance app: the APK built from ${GITHUB_SHA::7}" && git push -q origin "HEAD:$GITHUB_REF_NAME"; then
+              echo "APK: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/raw/$GITHUB_REF_NAME/$F"; exit 0
+            fi
+            sleep 5
+          done
+          exit 1

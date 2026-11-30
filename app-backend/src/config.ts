@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 const list = (value: string) => value.split(",").map((item) => item.trim()).filter(Boolean);
+const SMARTPING_KEY = /^\S{16,4000}$/;
 
 const schema = z
   .object({
@@ -42,6 +43,15 @@ const schema = z
     BOOKING_SMS: z.enum(["auto", "off", "renflair"]).default("auto"),
     RENFLAIR_BOOKING_URL: z.url().default("https://sms.renflair.in/V7.php"),
     BOOKING_SMS_HOURS: z.string().regex(/^(slot|\d{1,3})$/, "BOOKING_SMS_HOURS is slot or a number of hours").default("slot"),
+    // The booking WhatsApp (Sam, 30 Nov 22:39 IST): SmartPing API campaigns of the 2 approved templates, to the customer's
+    // number when an app booking is made (app_booking_confirmed: name, day and time, bike, services, pickup or visit) and when
+    // it is cancelled (app_booking_cancelled: name, day and time, bike). auto = on when SMARTPING_API_KEY is set (the same
+    // key as the job card WhatsApp, put here by the root line "whatsapp"); off = none.
+    BOOKING_WHATSAPP: z.enum(["auto", "off", "smartping"]).default("auto"),
+    SMARTPING_API_KEY: z.string().optional(),
+    SMARTPING_API_URL: z.url().default("https://backend.api-wa.co/campaign/smartping/api/v2"),
+    WA_CAMPAIGN_BOOKED: z.string().trim().min(1).max(120).default("app_booking_confirmed"),
+    WA_CAMPAIGN_CANCELLED: z.string().trim().min(1).max(120).default("app_booking_cancelled"),
     // Login codes one network address may ask for in an hour (each one is an SMS that costs money).
     OTP_PER_IP_HOUR: z.coerce.number().int().positive().default(20),
     OTP_TTL_SECONDS: z.coerce.number().int().positive().default(300),
@@ -97,6 +107,7 @@ const schema = z
     if (env.OTP_PROVIDER === "http" && !env.OTP_HTTP_URL) fail("OTP_HTTP_URL", "required when OTP_PROVIDER=http");
     if (env.OTP_PROVIDER === "renflair" && !/^\S{6,200}$/.test(env.RENFLAIR_API_KEY ?? "")) fail("RENFLAIR_API_KEY", "required when OTP_PROVIDER=renflair (the API key from renflair.in)");
     if (env.BOOKING_SMS === "renflair" && !/^\S{6,200}$/.test(env.RENFLAIR_API_KEY ?? "")) fail("RENFLAIR_API_KEY", "required when BOOKING_SMS=renflair (the API key from renflair.in)");
+    if (env.BOOKING_WHATSAPP === "smartping" && !SMARTPING_KEY.test(env.SMARTPING_API_KEY ?? "")) fail("SMARTPING_API_KEY", "required when BOOKING_WHATSAPP=smartping (the SmartPing API key)");
     if (env.PUSH_PROVIDER === "onesignal" && (!env.ONESIGNAL_APP_ID || !env.ONESIGNAL_API_KEY)) {
       fail("ONESIGNAL_APP_ID", "ONESIGNAL_APP_ID and ONESIGNAL_API_KEY are required when PUSH_PROVIDER=onesignal");
     }
@@ -132,5 +143,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env) {
     loginAllowlist: list(env.LOGIN_ALLOWLIST).map((phone) => `+91${phone.replace(/\D/g, "").slice(-10)}`),
     isProduction: env.NODE_ENV === "production",
     bookingSms: env.BOOKING_SMS === "renflair" || (env.BOOKING_SMS === "auto" && env.OTP_PROVIDER === "renflair"),
+    // (auto: a key that does not look like one leaves it off instead of stopping the app)
+    bookingWhatsapp: env.BOOKING_WHATSAPP !== "off" && SMARTPING_KEY.test(env.SMARTPING_API_KEY ?? ""),
   };
 }

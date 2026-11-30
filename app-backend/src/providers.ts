@@ -9,6 +9,8 @@ export type Providers = {
   otp: { send(phone: string, code: string, channel: "sms" | "whatsapp"): Promise<void> };
   /** The customer's "booking successful" SMS: the booking number and the hours (a no-op when BOOKING_SMS is off). */
   bookingSms: { send(phone: string, bookingNumber: string, hours: number): Promise<void> };
+  /** A WhatsApp message of an approved template through a SmartPing API campaign (a no-op without the key). */
+  whatsapp: { send(phone: string, campaign: string, userName: string, params: string[]): Promise<void> };
   push: { send(target: { customerId: string; tokens: { provider: string; token: string }[] }, message: { title: string; body: string; data: Record<string, string> }): Promise<void> };
   vehicleLookup: { lookup(registrationNumber: string): Promise<VehicleLookupResult | null> };
 };
@@ -101,6 +103,44 @@ async function sendRenflairBooking(config: Config, phone: string, bookingNumber:
   }
 }
 
+/**
+ * SmartPing (WhatsApp Business API): POST {apiKey, campaignName, destination, userName, templateParams} to a live API
+ * campaign; the campaign holds the approved template. The key never shows in an error.
+ */
+async function sendSmartping(config: Config, phone: string, campaign: string, userName: string, params: string[], fetcher: typeof fetch) {
+  const key = config.SMARTPING_API_KEY || "\u0000";
+  const hide = (text: string) => text.split(key).join("***").replace(/\s+/g, " ").trim().slice(0, 200);
+  // WhatsApp refuses a value with a line break, a tab or more than 4 spaces in a row, and an empty one
+  const clean = (value: string) => value.replace(/[\r\n\t]+/g, " ").replace(/ {2,}/g, " ").trim().slice(0, 200) || "-";
+  let response: Response;
+  try {
+    response = await fetcher(config.SMARTPING_API_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        apiKey: config.SMARTPING_API_KEY,
+        campaignName: campaign,
+        destination: `+91${phone.replace(/\D/g, "").slice(-10)}`,
+        userName: clean(userName),
+        source: "bike-surgeon-app",
+        templateParams: params.map(clean),
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (error) {
+    throw new Error(`SmartPing did not answer: ${hide(String((error as Error).message ?? error))}`);
+  }
+  const text = await response.text().catch(() => "");
+  let refused = !response.ok;
+  try {
+    const data = JSON.parse(text) as { success?: unknown; status?: unknown };
+    if (data.success === false || data.success === "false" || /^(fail|error)/i.test(String(data.status ?? ""))) refused = true;
+  } catch {
+    // a plain text answer: the HTTP status decides
+  }
+  if (refused) throw new Error(`SmartPing did not send it (HTTP ${response.status}): ${hide(text) || "no answer"}`);
+}
+
 export function createProviders(config: Config, fetcher: typeof fetch = fetch): Providers {
   const otp: Providers["otp"] =
     config.OTP_PROVIDER === "renflair"
@@ -164,5 +204,9 @@ export function createProviders(config: Config, fetcher: typeof fetch = fetch): 
     ? { send: (phone, bookingNumber, hours) => sendRenflairBooking(config, phone, bookingNumber, hours, fetcher) }
     : { send: async () => {} };
 
-  return { otp, push, vehicleLookup, bookingSms };
+  const whatsapp: Providers["whatsapp"] = config.bookingWhatsapp
+    ? { send: (phone, campaign, userName, params) => sendSmartping(config, phone, campaign, userName, params, fetcher) }
+    : { send: async () => {} };
+
+  return { otp, push, vehicleLookup, bookingSms, whatsapp };
 }

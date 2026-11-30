@@ -26,6 +26,8 @@
 #                                                       may change only a part's name, make, model and part number, once)
 #               bash /root/bs-erp-update.sh app        (the customer app: the real OTP for everyone with the old app's SMS key, and
 #                                                       a login that may only add and update online bookings, once)
+#               bash /root/bs-erp-update.sh whatsapp   (the customer app's booking WhatsApp: booked + cancelled, with the job card
+#                                                       WhatsApp's SmartPing key; a test message to your number first, once)
 # 30 Nov update 25 (Sam: "proper app, fast open, no login"; "the web link should open very fast, all the photos"; "the face
 # check gets stuck"): the attendance app is now its own Android app (attendance/app: no browser, the shop screen inside it,
 # no login: its key is switched on here as a shop screen; marking still needs the person's face, a blink and the shop's
@@ -215,7 +217,7 @@ if [ "${BS_ERP_FRESH:-}" != 1 ]; then
   fi
 fi
 # the word is checked after the download: a word this copy does not know yet may be one the newest copy (which took over above) knows
-case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|mechanic|pickup|partinfo|app) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, mechanic, pickup, partinfo or app). Nothing changed."; exit 1;; esac
+case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|mechanic|pickup|partinfo|app|whatsapp) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, mechanic, pickup, partinfo, app or whatsapp). Nothing changed."; exit 1;; esac
 CODE=$SRC/bike-surgeon-erp
 case "$MODE" in ""|names) echo "Code from GitHub: $(TZ=Asia/Kolkata git -C "$SRC" log -1 --format='%h, %cd' --date=format-local:'%d %b %H:%M IST' 2>/dev/null)";; esac
 
@@ -783,6 +785,67 @@ if [ "$MODE" = app ]; then
   [ -n "$L" ] && echo "        last bridge line: $L"
   FLD=$(dirof 3026 "$PANEL/portals/06-floor-manager")
   [ -n "$FLD" ] && [ "$(getenv "$FLD/.env" PICK_WRITE)" != 1 ] && echo "NEXT    Rihan's pickups (Accept, the code, the map) in the Service floor: once,  bash $ME pickup"
+  echo "All done."; exit 0
+fi
+if [ "$MODE" = whatsapp ]; then
+  # The customer app's booking WhatsApp (Sam 30 Nov 22:39 IST: both templates approved, the 2 API campaigns made with the same
+  # names), once (again any time). Nothing secret is printed. The SmartPing API key of the job card WhatsApp (the Service
+  # floor's .env, else the admin panel's) goes into the app's settings; the app then sends app_booking_confirmed when an app
+  # booking is made and app_booking_cancelled when it is cancelled. First a test WhatsApp to your own number (optional).
+  AU=bikesurgeon-api; AENV=/home/$AU/shared/.env
+  [ -f "$AENV" ] || { echo "The customer app is not on this server ($AENV not found). Nothing changed."; exit 1; }
+  ANB=$(ls -d /home/$AU/.nvm/versions/node/v22*/bin 2>/dev/null | sort -V | tail -1)
+  [ -n "$ANB" ] && [ -x "$ANB/pm2" ] || { echo "The customer app's pm2 was not found. Nothing changed. Send me a screenshot of this."; exit 1; }
+  APORT=$(getenv "$AENV" PORT); [ -n "$APORT" ] || APORT=3050
+  FLD=$(dirof 3026 "$PANEL/portals/06-floor-manager"); ADM=$(dirof 3040 "$PANEL")
+  WAK=""; [ -n "$FLD" ] && WAK=$(getenv "$FLD/.env" SMARTPING_API_KEY)
+  [ -n "$WAK" ] || { [ -n "$ADM" ] && WAK=$(getenv "$ADM/.env" SMARTPING_API_KEY); }
+  [ -n "$WAK" ] || { echo "FAILED  no SmartPing API key on this server (the job card WhatsApp has none). Nothing changed. Send me a screenshot of this."; exit 1; }
+  [[ "$WAK" =~ ^[A-Za-z0-9._=+/-]{16,4000}$ ]] || { unset WAK; echo "FAILED  the SmartPing key on this server does not look right. Nothing changed. Send me a screenshot of this."; exit 1; }
+  WAU=""; [ -n "$FLD" ] && WAU=$(getenv "$FLD/.env" SMARTPING_API_URL); [[ "$WAU" =~ ^https://[^[:space:]]+$ ]] || WAU=""
+  CBK=$(getenv "$AENV" WA_CAMPAIGN_BOOKED); [ -n "$CBK" ] || CBK=app_booking_confirmed
+  echo "OK      the SmartPing key of the job card WhatsApp (not shown)"
+
+  # the app's newest code must run first (the WhatsApp code): its own 5-minute update, started now
+  ACFG=/home/$AU/current/app-backend/dist/src/config.js
+  if ! grep -q WA_CAMPAIGN_BOOKED "$ACFG" 2>/dev/null; then
+    echo "== The app's newest code from GitHub (a few minutes)"
+    su - "$AU" -s /bin/bash -c 'bash "$HOME/update.sh" >> "$HOME/logs/update.log" 2>&1' || true
+    for i in $(seq 1 40); do grep -q WA_CAMPAIGN_BOOKED "$ACFG" 2>/dev/null && break; sleep 10; done
+    if ! grep -q WA_CAMPAIGN_BOOKED "$ACFG" 2>/dev/null; then
+      echo "FAILED  the app's new code is not running yet. Nothing changed. Wait 5 minutes and run this line again. The app's update log:"
+      tail -n 6 "/home/$AU/logs/update.log" 2>/dev/null | sed 's/^/        /'; exit 1
+    fi
+    echo "OK      the app runs the newest code"
+  fi
+
+  if [ -t 0 ]; then
+    read -r -p "Your mobile number for a test WhatsApp now (10 digits; press Enter to skip): " TPH </dev/tty
+    TPH=$(printf '%s' "$TPH" | tr -cd '0-9'); TPH=${TPH: -10}
+    if [[ "$TPH" =~ ^[6-9][0-9]{9}$ ]]; then
+      # the key goes in a file read by curl, never on the command line
+      ( umask 077; printf '{"apiKey":"%s","campaignName":"%s","destination":"+91%s","userName":"Test","source":"bike-surgeon-app","templateParams":["Test","Today (a test message)","Test bike","Test","Only a test, no booking"]}' "$WAK" "$CBK" "$TPH" > "$T/wa.json" )
+      ANS=$(curl -s -m 25 -H 'Content-Type: application/json' --data-binary @"$T/wa.json" -w ' (HTTP %{http_code})' "${WAU:-https://backend.api-wa.co/campaign/smartping/api/v2}" 2>/dev/null | tr -d '\r\n' | head -c 400); : > "$T/wa.json"
+      ANS=${ANS//"$WAK"/***}
+      if [[ "$ANS" == *"(HTTP 2"* ]] && ! printf '%s' "$ANS" | grep -qiE '"success" *: *"?false'; then
+        echo "OK      SmartPing took a test WhatsApp ($CBK) to ******${TPH: -4}: it comes in a minute"
+      else
+        echo "WARN    SmartPing's answer to the test WhatsApp: $(printf '%s' "$ANS" | head -c 250)"
+        echo "        Check in SmartPing that the API campaign $CBK is live, then run this line again. The app is switched on anyway."
+      fi
+    fi
+  fi
+
+  echo "== The app's settings and a restart"
+  setenv "$AENV" SMARTPING_API_KEY "$WAK"
+  [ -n "$WAU" ] && setenv "$AENV" SMARTPING_API_URL "$WAU"
+  setenv "$AENV" BOOKING_WHATSAPP auto
+  chown "$AU" "$AENV"; chmod 600 "$AENV"
+  unset WAK
+  su - "$AU" -s /bin/bash -c "export PATH=$ANB:\$PATH; pm2 restart bs-app --update-env >/dev/null" || echo "FAILED  restart of the app"
+  UP=0; for i in $(seq 1 30); do sleep 2; curl -fsS -m 3 "http://127.0.0.1:$APORT/health/ready" >/dev/null 2>&1 && { UP=1; break; }; done
+  if [ $UP != 1 ]; then echo "FAILED  the app does not answer after the restart. Send me a screenshot of:  su - $AU -c 'pm2 logs bs-app --lines 30 --nostream'"; exit 1; fi
+  echo "OK      the app is up: a WhatsApp goes to the customer when an app booking is made and when it is cancelled"
   echo "All done."; exit 0
 fi
 if [ "$MODE" = partinfo ]; then
@@ -1485,6 +1548,12 @@ else
     for i in $(seq 1 36); do sleep 5; NEWPID=$(pidof_port 3026); [ -n "$NEWPID" ] && [ "$NEWPID" != "$OLDPID" ] || continue
       K=$(fq last); read -r KT KS _ <<<"$K"; [ "$K" != none ] && [ "$KT" -ge "$T0" ] && [ "$KS" = ok ] && break; done
     read -r KT KS KF KC KB <<<"$K"
+    # the first read after a start reads everything; the quick check (the checksums) starts with the next round, seconds later
+    if [ "$KS" = ok ] && [ "$KF" != 1 ]; then
+      for i in $(seq 1 10); do sleep 2; K2=$(fq last); read -r _ KS2 KF2 _ <<<"$K2"
+        [ "$KS2" = ok ] && [ "$KF2" = 1 ] && { K=$K2; break; }; [ -n "$(fq err)" ] && break; done
+      read -r KT KS KF KC KB <<<"$K"
+    fi
     if [ "$K" != none ] && [ "$KT" -ge "$T0" ] && [ "$KS" = ok ] && [ -n "$(pidof_port 3026)" ] && curl -s -m 5 http://127.0.0.1:3026/ | grep -q 'src="live.js'; then
       FL=0; FLM=1
       if [ "$KF" = 1 ]; then echo "OK      Service floor straight on the billing: $KC job cards, $KB online bookings, checked every 3 seconds"

@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { loadConfig } from "../src/config.js";
 import { createProviders } from "../src/providers.js";
 import { placeName, searchPlaces } from "../src/services/geo.js";
+import { slotText } from "../src/worker.js";
 
 const base = { DATABASE_URL: "postgres://x@localhost/x", JWT_SECRET: "sms-geo-secret-sms-geo-secret-1234567" };
 
@@ -56,6 +57,42 @@ test("the booking SMS: GET V7.php?API=&PHONE=&OID=&HOUR=, on by itself with the 
   await assert.rejects(createProviders(on, fetcher).bookingSms.send("+919876543210", "5679", 2), (e: Error) => /did not send/.test(e.message) && !e.message.includes("abc123KEY"));
   await createProviders(loadConfig(base), fetcher).bookingSms.send("+919876543210", "1", 1);
   assert.equal(asked.length, 2, "off: nothing is asked");
+});
+
+test("the booking WhatsApp: SmartPing API campaign POST, on by itself with the key, a refused answer is an error without the key", async () => {
+  const KEY = "eyJsmartping.test-key-0123456789";
+  const on = loadConfig({ ...base, SMARTPING_API_KEY: KEY, SMARTPING_API_URL: "https://wa.example.test/campaign/api/v2" });
+  assert.equal(on.bookingWhatsapp, true);
+  assert.equal(on.WA_CAMPAIGN_BOOKED, "app_booking_confirmed");
+  assert.equal(on.WA_CAMPAIGN_CANCELLED, "app_booking_cancelled");
+  assert.equal(loadConfig(base).bookingWhatsapp, false, "no key: no WhatsApp");
+  assert.equal(loadConfig({ ...base, SMARTPING_API_KEY: KEY, BOOKING_WHATSAPP: "off" }).bookingWhatsapp, false);
+  assert.equal(loadConfig({ ...base, SMARTPING_API_KEY: "short key" }).bookingWhatsapp, false, "a key that does not look like one: off, the app still starts");
+  assert.throws(() => loadConfig({ ...base, BOOKING_WHATSAPP: "smartping" }), /SMARTPING_API_KEY/);
+  const asked: { url: string; body: Record<string, unknown> }[] = [];
+  let answer: { status: number; body: string } = { status: 200, body: JSON.stringify({ success: "true", submitted_message_id: "m1" }) };
+  const fetcher = (async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    asked.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+    return new Response(answer.body, { status: answer.status });
+  }) as typeof fetch;
+  await createProviders(on, fetcher).whatsapp.send("+919876543210", "app_booking_confirmed", "Saddam", ["Saddam", "Wed 2 Dec, 3–4 PM", "Honda Shine\nKA17HR3447", "General   service", ""]);
+  assert.equal(asked[0].url, "https://wa.example.test/campaign/api/v2");
+  assert.deepEqual(asked[0].body, {
+    apiKey: KEY, campaignName: "app_booking_confirmed", destination: "+919876543210", userName: "Saddam", source: "bike-surgeon-app",
+    templateParams: ["Saddam", "Wed 2 Dec, 3–4 PM", "Honda Shine KA17HR3447", "General service", "-"],
+  }, "no line break, no run of spaces, no empty value (WhatsApp refuses them)");
+  answer = { status: 400, body: JSON.stringify({ success: false, message: `Campaign does not exist ${KEY}` }) };
+  await assert.rejects(createProviders(on, fetcher).whatsapp.send("9876543210", "x", "A", ["A"]), (e: Error) => /did not send it \(HTTP 400\)/.test(e.message) && !e.message.includes(KEY));
+  answer = { status: 200, body: JSON.stringify({ success: "false", message: "Template params mismatch" }) };
+  await assert.rejects(createProviders(on, fetcher).whatsapp.send("9876543210", "x", "A", ["A"]), /Template params mismatch/);
+  await createProviders(loadConfig(base), fetcher).whatsapp.send("+919876543210", "x", "A", ["A"]);
+  assert.equal(asked.length, 3, "off: nothing is sent");
+});
+
+test("a booking's day and time in a message", () => {
+  assert.equal(slotText(new Date("2026-12-02T09:30:00Z"), new Date("2026-12-02T10:30:00Z"), "Asia/Kolkata"), "Wed 2 Dec, 3–4 PM");
+  assert.equal(slotText(new Date("2026-12-02T05:30:00Z"), new Date("2026-12-02T06:30:00Z"), "Asia/Kolkata"), "Wed 2 Dec, 11 AM–12 PM");
+  assert.equal(slotText(new Date("2026-12-02T10:00:00Z"), new Date("2026-12-02T11:00:00Z"), "Asia/Kolkata"), "Wed 2 Dec, 3:30 PM–4:30 PM");
 });
 
 test("place names: the pin's area and line, search near the map, answers kept for the next ask", async () => {

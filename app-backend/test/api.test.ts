@@ -16,7 +16,7 @@ import { loadConfig } from "../src/config.js";
 import { createPool } from "../src/db.js";
 import { BACKEND_ROOT, migrate, seed } from "../src/migrations.js";
 import { createProviders } from "../src/providers.js";
-import { deliverBookingSms, deliverWebhooks } from "../src/worker.js";
+import { deliverBookingSms, deliverBookingWhatsapp, deliverWebhooks } from "../src/worker.js";
 
 const SCHEMA = "bs_test";
 const API_KEY = "test-integration-key-0123456789abcdef";
@@ -232,6 +232,27 @@ test("the booking SMS goes once to the customer's number, with the booking numbe
   assert.equal(texts.length, 1);
 });
 
+type WhatsApp = { phone: string; campaign: string; userName: string; params: string[] };
+const whatsappTo = (sent: WhatsApp[]) => ({ ...createProviders(config), whatsapp: { send: async (phone: string, campaign: string, userName: string, params: string[]) => void sent.push({ phone, campaign, userName, params }) } });
+
+test("the booking WhatsApp goes once when it is booked: name, day and time, bike, services, pickup", async () => {
+  const sent: WhatsApp[] = [];
+  assert.equal(await deliverBookingWhatsapp(db, config, whatsappTo(sent)), 0, "off without the SmartPing key");
+  const on = { ...config, bookingWhatsapp: true };
+  assert.equal(await deliverBookingWhatsapp(db, on, whatsappTo(sent)), 1);
+  assert.equal(sent[0].campaign, "app_booking_confirmed");
+  assert.match(sent[0].phone, /^\+91\d{10}$/);
+  assert.equal(sent[0].userName, "Ravi Kumar");
+  assert.equal(sent[0].params.length, 5);
+  assert.equal(sent[0].params[0], "Ravi Kumar");
+  assert.match(sent[0].params[1], /^[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, 2–3 PM$/);
+  assert.equal(sent[0].params[2], "Bajaj Pulsar 150 KA17AB1234");
+  assert.match(sent[0].params[3], /General service/);
+  assert.equal(sent[0].params[4], "We pick up your bike from your address");
+  assert.equal(await deliverBookingWhatsapp(db, on, whatsappTo(sent)), 0, "never twice");
+  assert.equal(sent.length, 1);
+});
+
 test("integration API needs a key", async () => {
   assert.equal((await call("GET", "/integration/v1/job-cards", { key: null })).status, 401);
   assert.equal((await call("GET", "/integration/v1/job-cards", { key: "wrong-key-wrong-key-wrong" })).status, 401);
@@ -417,8 +438,23 @@ test("cancelling and deleting an account", async () => {
     body: { vehicleId: vehicle.data.id, serviceIds: ["wash"], mode: "visit", slotStart: tomorrow(11), slotEnd: tomorrow(12) },
   });
   assert.equal((await call("DELETE", "/v1/me", { token: rider.accessToken })).status, 400, "open bookings block deletion");
+  const sent: WhatsApp[] = [];
+  const on = { ...config, bookingWhatsapp: true };
+  await deliverBookingWhatsapp(db, on, whatsappTo(sent));
+  const booked = sent.filter((m) => m.phone === "+919000000004");
+  assert.equal(booked.length, 1);
+  assert.equal(booked[0].campaign, "app_booking_confirmed");
+  assert.deepEqual(booked[0].params.slice(2), ["TVS Jupiter KA17EF0001", "Foam wash", "You bring your bike to the workshop"]);
+  assert.equal(booked[0].params[0], "Customer", "no name yet");
   const cancelled = await call("POST", `/v1/bookings/${booking.data.id}/cancel`, { token: rider.accessToken, body: { reason: "Plans changed" } });
   assert.equal(cancelled.data.status, "cancelled");
+  await deliverBookingWhatsapp(db, on, whatsappTo(sent));
+  const gone = sent.filter((m) => m.phone === "+919000000004" && m.campaign === "app_booking_cancelled");
+  assert.equal(gone.length, 1);
+  assert.deepEqual(gone[0].params, ["Customer", booked[0].params[1], "TVS Jupiter KA17EF0001"]);
+  assert.match(gone[0].params[1], /, 11 AM–12 PM$/);
+  await deliverBookingWhatsapp(db, on, whatsappTo(sent));
+  assert.equal(sent.filter((m) => m.phone === "+919000000004").length, 2, "each message once");
   const texts: string[] = [];
   const providers = { ...createProviders(config), bookingSms: { send: async (_phone: string, number: string) => void texts.push(number) } };
   await deliverBookingSms(db, { ...config, bookingSms: true }, providers);

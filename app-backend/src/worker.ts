@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import type { Config } from "./config.js";
 import { many, one, tx, type Db } from "./db.js";
 import type { Providers } from "./providers.js";
+import { slotLabelOf } from "./services/slots.js";
 
 const BATCH = 25;
 const MAX_BACKOFF_SECONDS = 3600;
@@ -139,6 +140,79 @@ export async function deliverBookingSms(db: Db, config: Config, providers: Provi
   });
 }
 
+/** A booking's day and time for a message: "Wed 2 Dec, 3–4 PM" (the workshop's time zone). */
+export function slotText(start: Date, end: Date, timeZone: string) {
+  const day = new Intl.DateTimeFormat("en-GB", { timeZone, weekday: "short", day: "numeric", month: "short" }).format(start);
+  const parts = (at: Date) => Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone, hour: "numeric", minute: "numeric", hourCycle: "h23" })
+    .formatToParts(at).map((p) => [p.type, Number(p.value)]));
+  const from = parts(start);
+  if (from.minute === 0 && end.getTime() - start.getTime() === 3_600_000) return `${day}, ${slotLabelOf(from.hour)}`;
+  const time = (at: Date) => new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit", hour12: true }).format(at);
+  return `${day}, ${time(start)}–${time(end)}`;
+}
+
+/**
+ * The customer's booking WhatsApp (BOOKING_WHATSAPP, SmartPing API campaigns of 2 approved templates), once per app booking
+ * and kind: WA_CAMPAIGN_BOOKED when it is made (name, day and time, bike, services, pickup or visit) and WA_CAMPAIGN_CANCELLED
+ * when it is cancelled (name, day and time, bike). Only bookings made or cancelled in the last 30 minutes are queued (switching
+ * it on never messages older ones); up to 5 tries. A booking cancelled before its first message went gets none at all.
+ */
+export async function deliverBookingWhatsapp(db: Db, config: Config, providers: Providers) {
+  if (!config.bookingWhatsapp) return 0;
+  return tx(db, async (client) => {
+    const lock = await one<{ locked: boolean }>(client, "SELECT pg_try_advisory_xact_lock(727004) AS locked");
+    if (!lock?.locked) return 0;
+    await client.query(
+      `INSERT INTO booking_whatsapp (job_card_id, kind)
+       SELECT id, 'booked' FROM job_cards WHERE source = 'app' AND created_at > now() - interval '30 minutes'
+       UNION ALL
+       SELECT id, 'cancelled' FROM job_cards WHERE source = 'app' AND status = 'cancelled' AND cancelled_at > now() - interval '30 minutes'
+       ON CONFLICT DO NOTHING`,
+    );
+    const due = await many<{
+      job_card_id: string; kind: "booked" | "cancelled"; attempts: number; number: string; status: string; mode: string; slot_start: Date; slot_end: Date;
+      phone: string; name: string; make: string; model: string; registration_number: string; services: string | null; booked_sent: boolean | null;
+    }>(
+      client,
+      `SELECT w.job_card_id, w.kind, w.attempts, jc.number, jc.status, jc.mode, jc.slot_start, jc.slot_end, c.phone, c.name,
+              v.make, v.model, v.registration_number,
+              (SELECT string_agg(s.name, ', ' ORDER BY s.name) FROM job_card_services s WHERE s.job_card_id = jc.id) AS services,
+              (SELECT b.sent_at IS NOT NULL AND b.last_error IS NULL FROM booking_whatsapp b WHERE b.job_card_id = jc.id AND b.kind = 'booked') AS booked_sent
+       FROM booking_whatsapp w JOIN job_cards jc ON jc.id = w.job_card_id JOIN customers c ON c.id = jc.customer_id JOIN vehicles v ON v.id = jc.vehicle_id
+       WHERE w.sent_at IS NULL AND w.attempts < 5 AND w.next_attempt_at <= now()
+       ORDER BY w.created_at, w.kind LIMIT 10`,
+    );
+    let sent = 0;
+    for (const row of due) {
+      const skip = (why: string) => client.query("UPDATE booking_whatsapp SET sent_at = now(), last_error = $3 WHERE job_card_id = $1 AND kind = $2", [row.job_card_id, row.kind, why]);
+      if (row.kind === "booked" && row.status === "cancelled") { await skip("cancelled before its message"); continue; }
+      if (row.kind === "cancelled" && row.booked_sent === false) { await skip("its booking message never went"); continue; }
+      const name = row.name.trim() || "Customer";
+      const when = slotText(new Date(row.slot_start), new Date(row.slot_end), config.TIMEZONE);
+      const bike = [row.make, row.model, row.registration_number].map((part) => part.trim()).filter(Boolean).join(" ");
+      const params = row.kind === "booked"
+        ? [name, when, bike, row.services || "Service", row.mode === "pickup" ? "We pick up your bike from your address" : "You bring your bike to the workshop"]
+        : [name, when, bike];
+      try {
+        await providers.whatsapp.send(row.phone, row.kind === "booked" ? config.WA_CAMPAIGN_BOOKED : config.WA_CAMPAIGN_CANCELLED, name, params);
+        await client.query(
+          "UPDATE booking_whatsapp SET sent_at = now(), attempts = attempts + 1, last_error = NULL WHERE job_card_id = $1 AND kind = $2",
+          [row.job_card_id, row.kind],
+        );
+        sent += 1;
+      } catch (error) {
+        const message = String((error as Error).message ?? error).slice(0, 300);
+        console.error(`[booking-whatsapp] ${row.number} ${row.kind}: ${message}`);
+        await client.query(
+          "UPDATE booking_whatsapp SET attempts = attempts + 1, last_error = $3, next_attempt_at = now() + make_interval(secs => $4) WHERE job_card_id = $1 AND kind = $2",
+          [row.job_card_id, row.kind, message, Math.min(1800, 30 * 2 ** row.attempts)],
+        );
+      }
+    }
+    return sent;
+  });
+}
+
 export function startWorker(db: Db, config: Config, providers: Providers) {
   let running = false;
   const timer = setInterval(async () => {
@@ -148,6 +222,7 @@ export function startWorker(db: Db, config: Config, providers: Providers) {
       await deliverWebhooks(db, config);
       await deliverPush(db, config, providers);
       await deliverBookingSms(db, config, providers);
+      await deliverBookingWhatsapp(db, config, providers);
     } catch (error) {
       console.error("[worker]", error);
     } finally {

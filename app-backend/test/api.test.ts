@@ -16,7 +16,7 @@ import { loadConfig } from "../src/config.js";
 import { createPool } from "../src/db.js";
 import { BACKEND_ROOT, migrate, seed } from "../src/migrations.js";
 import { createProviders } from "../src/providers.js";
-import { deliverWebhooks } from "../src/worker.js";
+import { deliverBookingSms, deliverWebhooks } from "../src/worker.js";
 
 const SCHEMA = "bs_test";
 const API_KEY = "test-integration-key-0123456789abcdef";
@@ -192,6 +192,44 @@ test("booking with an offer creates a job card", async () => {
   assert.equal(bill.data.kind, "estimate");
   assert.equal(bill.data.tax, 243);
   assert.equal(bill.data.total, 1592);
+});
+
+test("the booking SMS goes once to the customer's number, with the booking number and the hours until its time", async () => {
+  const texts: { phone: string; number: string; hours: number }[] = [];
+  let refuse = true;
+  const providers = {
+    ...createProviders(config),
+    bookingSms: {
+      send: async (phone: string, number: string, hours: number) => {
+        if (refuse) throw new Error("the SMS gateway did not send it (HTTP 200): FAILED");
+        texts.push({ phone, number, hours });
+      },
+    },
+  };
+  assert.equal(await deliverBookingSms(db, config, providers), 0, "off unless switched on (the console login code)");
+  const on = { ...config, bookingSms: true };
+  const error = console.error;
+  console.error = () => {};
+  try {
+    assert.equal(await deliverBookingSms(db, on, providers), 0, "a refused SMS");
+  } finally {
+    console.error = error;
+  }
+  const row = (await db.query(`SELECT attempts, sent_at, last_error FROM ${SCHEMA}.booking_sms WHERE job_card_id = $1`, [state.bookingId])).rows[0];
+  assert.equal(row.attempts, 1);
+  assert.equal(row.sent_at, null);
+  assert.match(row.last_error, /did not send/);
+  assert.equal(await deliverBookingSms(db, on, providers), 0, "it waits before trying again");
+  refuse = false;
+  await db.query(`UPDATE ${SCHEMA}.booking_sms SET next_attempt_at = now()`);
+  assert.equal(await deliverBookingSms(db, on, providers), 1);
+  assert.equal(texts.length, 1);
+  assert.equal(texts[0].number, String(Number(state.number.slice(-6))), "BS-2026-000001 -> 1");
+  assert.match(texts[0].phone, /^\+91\d{10}$/);
+  assert.ok(texts[0].hours >= 1 && texts[0].hours <= 48, `hours ${texts[0].hours}`);
+  assert.equal(await deliverBookingSms(db, on, providers), 0, "never twice");
+  assert.equal(await deliverBookingSms(db, { ...on, BOOKING_SMS_HOURS: "2" }, providers), 0);
+  assert.equal(texts.length, 1);
 });
 
 test("integration API needs a key", async () => {
@@ -381,6 +419,12 @@ test("cancelling and deleting an account", async () => {
   assert.equal((await call("DELETE", "/v1/me", { token: rider.accessToken })).status, 400, "open bookings block deletion");
   const cancelled = await call("POST", `/v1/bookings/${booking.data.id}/cancel`, { token: rider.accessToken, body: { reason: "Plans changed" } });
   assert.equal(cancelled.data.status, "cancelled");
+  const texts: string[] = [];
+  const providers = { ...createProviders(config), bookingSms: { send: async (_phone: string, number: string) => void texts.push(number) } };
+  await deliverBookingSms(db, { ...config, bookingSms: true }, providers);
+  assert.ok(!texts.includes(String(Number(booking.data.number.slice(-6)))), "a booking cancelled before its SMS gets none");
+  const sms = (await db.query(`SELECT sent_at, last_error FROM ${SCHEMA}.booking_sms WHERE job_card_id = $1`, [booking.data.id])).rows[0];
+  assert.ok(sms.sent_at && /cancelled/.test(sms.last_error), JSON.stringify(sms));
   assert.equal((await call("DELETE", "/v1/me", { token: rider.accessToken })).status, 200);
   assert.equal((await call("POST", "/v1/auth/refresh", { body: { refreshToken: rider.refreshToken } })).status, 401);
 });

@@ -1,6 +1,8 @@
 // The pickups of the Service floor (Sam, 29 Nov 2026: "Rihan ka pickup portal"): the customer app's home pickups, drawn in
 // live.js's frame and saved by server/pickup.js:
-//   popup      a new home pickup pops up with a sound (the pickup login, the advisors, the owner); the pickup login accepts it
+//   popup      a new home pickup pops up with a bell (the pickup login, the advisors, the owner); the pickup login accepts it
+//   bell       on the pickup login's page the bell rings again every 20 s while a home pickup waits for him (Sam, 30 Nov
+//              22:06 IST: "it should keep ringing in Rihan's portal, so he remembers the booking"), until he accepts it
 //   Pickups    waiting ones (Accept), his own (Start opens Google Maps, the customer's code = picked up), today's picked up ones
 //              (the advisors: Make job card), and where the pickup is now (a Google map, while his page is open)
 //   bookings   Make job card on an online booking (live.js's Online bookings page): New job card with its name and mobile number
@@ -52,21 +54,39 @@ function waitingAll() {
 const fresh = b => { const d3 = B.ymdOf(B.nowMs() - 3 * 864e5); return (b.sched || '') >= d3 || (b.at || '').slice(0, 10) >= d3; };
 B.pkBadge = () => { const n = PK ? waitingAll().filter(fresh).length : 0; return [n ? String(n) : '', n > 0]; };
 
-// ---------------- the popup of a new home pickup, with a sound ------------------------------------------------------------------
-let AC = null;
-function unlock() { try { if (!AC) { const A = window.AudioContext || window.webkitAudioContext; if (A) AC = new A(); } if (AC && AC.state === 'suspended') AC.resume(); } catch { AC = null; } }
-['pointerdown', 'keydown', 'touchstart'].forEach(t => document.addEventListener(t, unlock, { passive: true }));
-function beep() {
+// ---------------- the popup of a new home pickup, with a bell --------------------------------------------------------------------
+// A browser plays sounds only after a tap on the page: the first tap switches the bell on (the pickup login sees a button
+// for it until then).
+let AC = null, RUNG = 0, OFFBOX = false;   // RUNG: when the bell last rang; OFFBOX: the "bell is off" box is on the page
+const CAN_SOUND = !!(window.AudioContext || window.webkitAudioContext);
+function unlock() {
   try {
-    unlock(); if (!AC) return;
+    if (!AC) { const A = window.AudioContext || window.webkitAudioContext; if (A) { AC = new A(); AC.onstatechange = () => { if (B.isPick() && B.ui.route === 'pickups') R(); }; } }
+  } catch { AC = null; }
+  try { if (AC && AC.state !== 'running') { const r = AC.resume(); if (r && r.catch) r.catch(() => {}); } } catch { /* not now */ }
+}
+// (a phone counts a tap only when the finger lifts: touchend and click, not touchstart)
+['pointerdown', 'pointerup', 'click', 'keydown', 'touchstart', 'touchend'].forEach(t => document.addEventListener(t, unlock, { passive: true }));
+const soundOn = () => !!AC && AC.state === 'running';
+// one strike of a bell: its note and a short higher ring above it
+function strike(t, f, vol) {
+  const o = AC.createOscillator(), g = AC.createGain(), o2 = AC.createOscillator(), g2 = AC.createGain();
+  o.type = 'sine'; o.frequency.value = f; o2.type = 'sine'; o2.frequency.value = f * 2.76;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.3);
+  g2.gain.setValueAtTime(0.0001, t); g2.gain.exponentialRampToValueAtTime(vol * 0.3, t + 0.01); g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+  o.connect(g); g.connect(AC.destination); o2.connect(g2); g2.connect(AC.destination);
+  o.start(t); o.stop(t + 1.35); o2.start(t); o2.stop(t + 0.5);
+}
+// ding-dong, twice; only while the browser plays sounds (rings kept for later would all sound at once after the tap);
+// true when it rang. A sound just switched on starts a moment later: one more try then.
+function bell(again) {
+  try {
+    if (!AC) unlock();   // a page that had a tap before may play at once
+    if (!soundOn()) { if (!again && AC) setTimeout(() => bell(true), 400); return false; }
     const t0 = AC.currentTime + 0.05;
-    for (let i = 0; i < 3; i++) {
-      const o = AC.createOscillator(), g = AC.createGain(), t = t0 + i * 0.3;
-      o.type = 'sine'; o.frequency.value = i === 2 ? 1175 : 880;
-      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.4, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
-      o.connect(g); g.connect(AC.destination); o.start(t); o.stop(t + 0.26);
-    }
-  } catch { /* no sound on this browser */ }
+    for (let i = 0; i < 2; i++) { strike(t0 + i * 1.1, 1318.5, 0.5); strike(t0 + i * 1.1 + 0.45, 1046.5, 0.45); }
+    RUNG = Date.now(); return true;
+  } catch { return false; /* no sound on this browser */ }
 }
 const store = { get(k) { try { const v = localStorage.getItem(k); return v === null ? null : +v; } catch { return MEM[k] ?? null; } }, set(k, v) { try { localStorage.setItem(k, String(v)); } catch { MEM[k] = v; } } };
 const MEM = {};
@@ -82,16 +102,31 @@ B.afterPoll = D => {
   const nw = D.bookings.filter(b => b.id > seen && isHome(b) && open(b)).sort((a, b) => b.id - a.id);
   if (!nw.length) return;
   QUEUE = [...nw, ...QUEUE.filter(q => !nw.some(n => n.id === q.id))].slice(0, 6);
-  drawPop(); beep();
+  drawPop(); bell();
   if (!PK) pkLoad();
 };
+// the pickup login: the bell again every 20 s while a home pickup waits for him (made or booked for in the last 3 days, and
+// not booked for a day already gone), until he accepts it or it is cancelled or closed; the tab's title says how many
+const ringing = () => (B.ui.authed && B.pkOn() && B.isPick() && PK ? waitingAll().filter(b => fresh(b) && (!b.sched || b.sched >= B.todayYmd())) : []);
+// the tab's title without the popup: how many pickups wait for the pickup login, or the page's own
+function tabTitle() {
+  if (document.getElementById('pkpop')) return;
+  const n = ringing().length, t = n ? `🔔 ${n} pickup${n === 1 ? '' : 's'} waiting · ${TITLE}` : TITLE;
+  if (document.title !== t) document.title = t;
+}
+setInterval(() => {
+  const n = ringing().length;
+  tabTitle();
+  if (n && Date.now() - RUNG >= (B.pkRingMs || 20000)) bell();   // (with the sound off: tried every second, rings at the tap)
+  if (OFFBOX && soundOn()) R();   // the box goes as soon as the bell can play (a browser may not say when it starts)
+}, 1000);
 function row(a, b) { return b ? `<div class="row2"><span>${a}</span><span>${b}</span></div>` : ''; }
 function drawPop() {
   let el = document.getElementById('pkpop');
   const D = B.data();
   // a pickup accepted or closed meanwhile leaves the popup by itself (for the one who did not accept it, after a look)
   QUEUE = QUEUE.map(q => (D && D.bookings.find(b => b.id === q.id)) || q).filter(q => open(q) || q.id === (QUEUE[0] && QUEUE[0].id));
-  if (!QUEUE.length || !B.ui.authed) { if (el) el.remove(); document.title = TITLE; return; }
+  if (!QUEUE.length || !B.ui.authed) { if (el) el.remove(); tabTitle(); return; }
   if (!el) { el = document.createElement('div'); el.id = 'pkpop'; el.className = 'scrim pkscrim'; document.body.appendChild(el); }
   const b = QUEUE[0], p = pkOf(b.id), pick = B.isPick(), done = active(p) || !open(b);
   document.title = '🔔 New pickup · ' + TITLE;
@@ -220,9 +255,11 @@ function pPickups() {
   const got = homes.filter(b => { const p = pkOf(b.id); return p && p.st === 'picked' && (open(b) || (p.pick || '').slice(0, 10) === today || (p.conv || '').slice(0, 10) === today); })
     .sort((a, b) => (pkOf(b.id).pick || '').localeCompare(pkOf(a.id).pick || ''));
   const grid = (list, empty) => list.length ? `<div class="bgrid">${list.map(bkCard).join('')}</div>` : `<div class="empty">${empty}</div>`;
-  const sub = pick ? 'Accept a pickup, Start opens Google Maps, then type the code the customer tells you'
+  const sub = pick ? 'Accept a pickup, Start opens Google Maps, then type the code the customer tells you · the bell rings every 20 s while one waits'
     : 'Home pickups from the customer app · the pickup login accepts them; where he is shows while his page is open';
-  return head(sub) + (B.warnings ? B.warnings() : '')
+  const bellOff = pick && CAN_SOUND && !soundOn() ? `<div class="warnbox pkbell"><span>🔔 The booking bell is off on this phone until you tap the page.</span><button class="btn pri" data-pk="bell">Switch on the bell</button></div>` : '';
+  OFFBOX = !!bellOff;
+  return head(sub) + (B.warnings ? B.warnings() : '') + bellOff
     + card(pick ? 'My pickups now' : 'Pickups now', grid(now, pick ? 'No pickup accepted. Accept one below.' : 'No pickup on the way.'), now.length ? String(now.length) : '')
     + card('Waiting', grid(wf, 'No home pickup is waiting.') + (wo.length ? `<p class="note"><b>${wo.length}</b> older ${wo.length === 1 ? 'booking is' : 'bookings are'} still open (made and booked for before ${esc(B.when(B.ymdOf(B.nowMs() - 3 * 864e5), false))}). <button class="link" data-pk="old">${OPEN.old ? 'Hide them' : 'Show them'}</button></p>${OPEN.old ? grid(wo, '') : ''}` : ''), wf.length ? String(wf.length) : '')
     + (got.length ? card('Picked up', grid(got, ''), String(got.length)) : '');
@@ -251,6 +288,7 @@ document.addEventListener('click', e => {
   const a = t.dataset.pk, id = Math.floor(+t.dataset.id || 0);
   switch (a) {
     case 'close': QUEUE.shift(); drawPop(); break;
+    case 'bell': unlock(); setTimeout(() => { bell(); R(); }, 150); break;
     case 'see': QUEUE = []; drawPop(); B.go('pickups'); break;
     case 'old': OPEN.old = !OPEN.old; R(); break;
     case 'acc': send('acc' + id, `/pk/${id}/accept`).then(r => { if (r && t.dataset.pop) { QUEUE = QUEUE.filter(q => q.id !== id); drawPop(); B.go('pickups'); } }); break;

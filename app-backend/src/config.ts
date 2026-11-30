@@ -35,6 +35,13 @@ const schema = z
     // renflair: the SMS OTP gateway the old Bike Surgeon app uses (renflair.in > Profile > API key). GET URL?API=&PHONE=&OTP=
     RENFLAIR_API_KEY: z.string().optional(),
     RENFLAIR_URL: z.url().default("https://sms.renflair.in/V1.php"),
+    // The booking SMS (Sam, 30 Nov 22:06 IST): Renflair's "Service Booking Successful" SMS to the customer's mobile number for
+    // each new app booking, GET V7.php?API=&PHONE=&OID=&HOUR= (Renflair's own approved text; OID = the booking number,
+    // HOUR = BOOKING_SMS_HOURS: "slot" = the hours until the booking's time, or a fixed number).
+    // auto = on when the login SMS is Renflair (the same key); off = no booking SMS.
+    BOOKING_SMS: z.enum(["auto", "off", "renflair"]).default("auto"),
+    RENFLAIR_BOOKING_URL: z.url().default("https://sms.renflair.in/V7.php"),
+    BOOKING_SMS_HOURS: z.string().regex(/^(slot|\d{1,3})$/, "BOOKING_SMS_HOURS is slot or a number of hours").default("slot"),
     // Login codes one network address may ask for in an hour (each one is an SMS that costs money).
     OTP_PER_IP_HOUR: z.coerce.number().int().positive().default(20),
     OTP_TTL_SECONDS: z.coerce.number().int().positive().default(300),
@@ -89,6 +96,7 @@ const schema = z
     const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
     if (env.OTP_PROVIDER === "http" && !env.OTP_HTTP_URL) fail("OTP_HTTP_URL", "required when OTP_PROVIDER=http");
     if (env.OTP_PROVIDER === "renflair" && !/^\S{6,200}$/.test(env.RENFLAIR_API_KEY ?? "")) fail("RENFLAIR_API_KEY", "required when OTP_PROVIDER=renflair (the API key from renflair.in)");
+    if (env.BOOKING_SMS === "renflair" && !/^\S{6,200}$/.test(env.RENFLAIR_API_KEY ?? "")) fail("RENFLAIR_API_KEY", "required when BOOKING_SMS=renflair (the API key from renflair.in)");
     if (env.PUSH_PROVIDER === "onesignal" && (!env.ONESIGNAL_APP_ID || !env.ONESIGNAL_API_KEY)) {
       fail("ONESIGNAL_APP_ID", "ONESIGNAL_APP_ID and ONESIGNAL_API_KEY are required when PUSH_PROVIDER=onesignal");
     }
@@ -123,5 +131,6 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env) {
     integrationApiKeys: list(env.INTEGRATION_API_KEYS),
     loginAllowlist: list(env.LOGIN_ALLOWLIST).map((phone) => `+91${phone.replace(/\D/g, "").slice(-10)}`),
     isProduction: env.NODE_ENV === "production",
+    bookingSms: env.BOOKING_SMS === "renflair" || (env.BOOKING_SMS === "auto" && env.OTP_PROVIDER === "renflair"),
   };
 }

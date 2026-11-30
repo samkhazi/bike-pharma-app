@@ -7,6 +7,8 @@ import { AppError, notConfigured } from "./errors.js";
  */
 export type Providers = {
   otp: { send(phone: string, code: string, channel: "sms" | "whatsapp"): Promise<void> };
+  /** The customer's "booking successful" SMS: the booking number and the hours (a no-op when BOOKING_SMS is off). */
+  bookingSms: { send(phone: string, bookingNumber: string, hours: number): Promise<void> };
   push: { send(target: { customerId: string; tokens: { provider: string; token: string }[] }, message: { title: string; body: string; data: Record<string, string> }): Promise<void> };
   vehicleLookup: { lookup(registrationNumber: string): Promise<VehicleLookupResult | null> };
 };
@@ -64,6 +66,38 @@ async function sendRenflair(config: Config, phone: string, code: string, fetcher
     const safe = message.split(config.RENFLAIR_API_KEY || "\u0000").join("***").replace(/\s+/g, " ").slice(0, 160);
     console.error(`[otp] the SMS gateway did not send the code (HTTP ${response.status}, ${status || "no status"}): ${safe}`);
     throw new AppError(502, "sms_failed", "The SMS could not be sent right now. Try again in a minute.");
+  }
+}
+
+/**
+ * Renflair's "Service Booking Successful" SMS: GET V7.php?API=key&PHONE=10 digits&OID=booking number&HOUR=hours. The text is
+ * Renflair's own approved template; only the two values go in. A refused answer is an error (the worker tries again);
+ * the key never shows in an error.
+ */
+async function sendRenflairBooking(config: Config, phone: string, bookingNumber: string, hours: number, fetcher: typeof fetch) {
+  const key = config.RENFLAIR_API_KEY || "\u0000";
+  const hide = (text: string) => text.split(key).join("***").replace(/\s+/g, " ").trim().slice(0, 160);
+  const url = new URL(config.RENFLAIR_BOOKING_URL);
+  url.searchParams.set("API", config.RENFLAIR_API_KEY ?? "");
+  url.searchParams.set("PHONE", phone.replace(/\D/g, "").slice(-10));
+  url.searchParams.set("OID", bookingNumber);
+  url.searchParams.set("HOUR", String(hours));
+  let response: Response;
+  try {
+    response = await fetcher(url, { signal: AbortSignal.timeout(12_000) });
+  } catch (error) {
+    throw new Error(`the SMS gateway did not answer: ${hide(String((error as Error).message ?? error))}`);
+  }
+  const text = await response.text().catch(() => "");
+  let verdict = text;
+  try {
+    const data = JSON.parse(text) as { status?: unknown; message?: unknown };
+    verdict = `${String(data.status ?? "")} ${String(data.message ?? "")}`;
+  } catch {
+    // a plain text answer
+  }
+  if (!response.ok || /fail|error|invalid|insufficient|denied|false|blocked|expired|not\s*sent/i.test(verdict)) {
+    throw new Error(`the SMS gateway did not send it (HTTP ${response.status}): ${hide(verdict) || "no answer"}`);
   }
 }
 
@@ -126,5 +160,9 @@ export function createProviders(config: Config, fetcher: typeof fetch = fetch): 
         },
       };
 
-  return { otp, push, vehicleLookup };
+  const bookingSms: Providers["bookingSms"] = config.bookingSms
+    ? { send: (phone, bookingNumber, hours) => sendRenflairBooking(config, phone, bookingNumber, hours, fetcher) }
+    : { send: async () => {} };
+
+  return { otp, push, vehicleLookup, bookingSms };
 }

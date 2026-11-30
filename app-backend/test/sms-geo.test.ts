@@ -36,6 +36,28 @@ test("Renflair needs its key", () => {
   assert.throws(() => loadConfig({ ...base, OTP_PROVIDER: "renflair" }), /RENFLAIR_API_KEY/);
 });
 
+test("the booking SMS: GET V7.php?API=&PHONE=&OID=&HOUR=, on by itself with the Renflair login SMS, a refused answer is an error without the key", async () => {
+  const on = loadConfig({ ...base, OTP_PROVIDER: "renflair", RENFLAIR_API_KEY: "abc123KEY", RENFLAIR_BOOKING_URL: "https://sms.example.test/V7.php" });
+  assert.equal(on.bookingSms, true);
+  assert.equal(on.BOOKING_SMS_HOURS, "slot");
+  assert.equal(loadConfig({ ...base, OTP_PROVIDER: "renflair", RENFLAIR_API_KEY: "abc123KEY", BOOKING_SMS: "off" }).bookingSms, false);
+  assert.equal(loadConfig(base).bookingSms, false, "the console login code: no booking SMS");
+  assert.throws(() => loadConfig({ ...base, BOOKING_SMS: "renflair" }), /RENFLAIR_API_KEY/);
+  assert.throws(() => loadConfig({ ...base, BOOKING_SMS_HOURS: "soon" }), /BOOKING_SMS_HOURS/);
+  const asked: string[] = [];
+  let answer: Record<string, string> = { status: "SUCCESS", message: "SMS sent" };
+  const fetcher = (async (url: Parameters<typeof fetch>[0]) => {
+    asked.push(String(url));
+    return new Response(JSON.stringify(answer), { status: 200 });
+  }) as typeof fetch;
+  await createProviders(on, fetcher).bookingSms.send("+919876543210", "5678", 17);
+  assert.equal(asked[0], "https://sms.example.test/V7.php?API=abc123KEY&PHONE=9876543210&OID=5678&HOUR=17");
+  answer = { status: "FAILED", message: "Invalid API key abc123KEY" };
+  await assert.rejects(createProviders(on, fetcher).bookingSms.send("+919876543210", "5679", 2), (e: Error) => /did not send/.test(e.message) && !e.message.includes("abc123KEY"));
+  await createProviders(loadConfig(base), fetcher).bookingSms.send("+919876543210", "1", 1);
+  assert.equal(asked.length, 2, "off: nothing is asked");
+});
+
 test("place names: the pin's area and line, search near the map, answers kept for the next ask", async () => {
   const config = loadConfig({ ...base, GEOCODER_URL: "https://geo.example.test" });
   const asked: string[] = [];

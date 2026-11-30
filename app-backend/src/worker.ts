@@ -81,6 +81,64 @@ async function deliverPush(db: Db, config: Config, providers: Providers) {
   return pending.length;
 }
 
+/**
+ * The customer's "booking successful" SMS (BOOKING_SMS, Renflair V7) for each new app booking, once. Bookings made in the
+ * last 30 minutes are queued (switching it on never texts older ones); up to 5 tries; a booking cancelled before its SMS
+ * went gets none. The number in it is the one the workshop's pages show (Booking #<its id in the old booking list>) once
+ * the bridge has written the booking there (with OLD_DB_WRITE on it waits up to 90 s for that), else the app's own
+ * (BS-2026-000124 -> 124).
+ */
+export async function deliverBookingSms(db: Db, config: Config, providers: Providers) {
+  if (!config.bookingSms) return 0;
+  const waitForOld = config.BRIDGE === "on" && config.OLD_DB_WRITE === "on";
+  return tx(db, async (client) => {
+    const lock = await one<{ locked: boolean }>(client, "SELECT pg_try_advisory_xact_lock(727003) AS locked");
+    if (!lock?.locked) return 0;
+    await client.query(
+      `INSERT INTO booking_sms (job_card_id)
+       SELECT id FROM job_cards WHERE source = 'app' AND created_at > now() - interval '30 minutes'
+       ON CONFLICT DO NOTHING`,
+    );
+    const due = await many<{ job_card_id: string; attempts: number; number: string; status: string; slot_start: string; phone: string; old_booking_id: number | null; young: boolean }>(
+      client,
+      `SELECT s.job_card_id, s.attempts, jc.number, jc.status, jc.slot_start, c.phone, b.old_booking_id,
+              jc.created_at > now() - interval '90 seconds' AS young
+       FROM booking_sms s JOIN job_cards jc ON jc.id = s.job_card_id JOIN customers c ON c.id = jc.customer_id
+       LEFT JOIN bridge_booking_requests b ON b.job_card_id = jc.id
+       WHERE s.sent_at IS NULL AND s.attempts < 5 AND s.next_attempt_at <= now()
+       ORDER BY s.created_at LIMIT 10`,
+    );
+    let sent = 0;
+    for (const row of due) {
+      if (row.status === "cancelled") {
+        await client.query("UPDATE booking_sms SET sent_at = now(), last_error = 'cancelled before its SMS' WHERE job_card_id = $1", [row.job_card_id]);
+        continue;
+      }
+      if (waitForOld && !row.old_booking_id && row.young) continue;   // the workshop's booking number comes in a moment
+      const number = row.old_booking_id ? String(row.old_booking_id) : String(Number(row.number.replace(/\D/g, "").slice(-6)) || row.number);
+      const hours = config.BOOKING_SMS_HOURS === "slot"
+        ? Math.max(1, Math.ceil((new Date(row.slot_start).getTime() - Date.now()) / 3_600_000))
+        : Number(config.BOOKING_SMS_HOURS);
+      try {
+        await providers.bookingSms.send(row.phone, number, hours);
+        await client.query(
+          "UPDATE booking_sms SET sent_at = now(), booking_number = $2, attempts = attempts + 1, last_error = NULL WHERE job_card_id = $1",
+          [row.job_card_id, number],
+        );
+        sent += 1;
+      } catch (error) {
+        const message = String((error as Error).message ?? error).slice(0, 300);
+        console.error(`[booking-sms] ${row.number}: ${message}`);
+        await client.query(
+          "UPDATE booking_sms SET attempts = attempts + 1, last_error = $2, next_attempt_at = now() + make_interval(secs => $3) WHERE job_card_id = $1",
+          [row.job_card_id, message, Math.min(1800, 30 * 2 ** row.attempts)],
+        );
+      }
+    }
+    return sent;
+  });
+}
+
 export function startWorker(db: Db, config: Config, providers: Providers) {
   let running = false;
   const timer = setInterval(async () => {
@@ -89,6 +147,7 @@ export function startWorker(db: Db, config: Config, providers: Providers) {
     try {
       await deliverWebhooks(db, config);
       await deliverPush(db, config, providers);
+      await deliverBookingSms(db, config, providers);
     } catch (error) {
       console.error("[worker]", error);
     } finally {

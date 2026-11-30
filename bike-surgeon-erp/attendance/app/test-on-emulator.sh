@@ -27,7 +27,8 @@ grep -q 'FATAL EXCEPTION' "$L" && { echo "FAILED: the app crashed"; F=1; }
 grep -q 'page https://panel.bikesurgeon.online/attendance/' "$L" || { echo "FAILED: the app's page did not open"; F=1; }
 grep -q 'BSATT app-mode ready: face-api in the app, key set' "$L" || { echo "FAILED: face-api or the app's key is missing"; F=1; }
 grep -q 'BSATT models: all loaded' "$L" || { echo "FAILED: the face models or the face check did not get ready inside the app"; F=1; }
-grep -q 'face warm-up:' "$L" && { echo "FAILED: the face check warm-up failed"; F=1; }
+grep -q 'face check ready (' "$L" || { echo "FAILED: the face check did not say it is ready"; F=1; }
+grep -q 'face check: the graphics did not answer' "$L" && echo "NOTE: the emulator's graphics did not answer in time: the face check moved to the processor (the fallback worked)"
 adb shell dumpsys activity activities 2>/dev/null | grep -m2 -E 'mResumedActivity|topResumedActivity'
 if grep -q 'BSATT staff list shown' "$L"; then echo "The emulator reached the server: no screenshot in the log"; OFF=0; fi
 if [ "$OFF" = 1 ]; then

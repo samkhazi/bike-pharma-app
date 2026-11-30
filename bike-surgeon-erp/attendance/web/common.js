@@ -66,23 +66,66 @@ function placeChip() {
 }
 
 /* ---------- face ---------- */
+// Sam 30 Nov 19:15 IST: the shop tablet sat on "Loading face check" with nothing more. Now no step of the face check waits
+// without an end: each step has a time limit and the screen shows the step and its seconds. If the tablet's graphics
+// (WebGL) do not answer, the face check moves to the processor (slower, but it always answers; this tablet remembers it
+// for 7 days). face-api gets a picture of the camera (a canvas), never the video itself: with the video it waited for
+// ever for a "load" event that a camera video never sends.
+const FACE = { step: '', since: 0, how: '' };
+const FACE_CPU = 'bs_face_cpu';
+function within(p, ms, msg) {
+  return new Promise((res, rej) => {
+    const t = setTimeout(() => { const e = new Error(msg); e.slow = true; rej(e); }, ms);
+    Promise.resolve(p).then(v => { clearTimeout(t); res(v); }, e => { clearTimeout(t); rej(e); });
+  });
+}
 let modelsReady = null;
 function loadModels() {
   if (modelsReady) return modelsReady;
+  FACE.since = Date.now(); FACE.how = '';
   modelsReady = (async () => {
+    FACE.step = 'Getting the face tool';
     for (let i = 0; i < 100 && typeof faceapi === 'undefined'; i++) await new Promise(r => setTimeout(r, 100));
     if (typeof faceapi === 'undefined') throw new Error('Face tool did not load. Check internet once and open again.');
-    await Promise.all([faceapi.nets.tinyFaceDetector.loadFromUri('models'), faceapi.nets.faceLandmark68Net.loadFromUri('models'), faceapi.nets.faceRecognitionNet.loadFromUri('models')]);
-    // a phone's first face check is slow (its graphics get ready): done here once, before anyone taps
-    try {
-      const c = document.createElement('canvas'); c.width = c.height = 224; c.getContext('2d').fillRect(0, 0, 224, 224);
+    const tf = faceapi.tf, nets = [faceapi.nets.tinyFaceDetector, faceapi.nets.faceLandmark68Net, faceapi.nets.faceRecognitionNet];
+    const NOSTART = 'The face check could not start on this tablet. Tap Try again.';
+    // graphics first (fast), else the processor; never the "wasm" way (its files are not in the app)
+    const use = async name => { try { return await within(tf.setBackend(name), 20000, 'slow') && tf.getBackend() === name; } catch (e) { return false; } };
+    FACE.step = 'Starting the face check';
+    const cpuOnly = Date.now() - store.get(FACE_CPU, 0) < 7 * 864e5;   // this tablet's graphics got stuck before
+    if (!((!cpuOnly && await use('webgl')) || await use('cpu'))) throw new Error(NOSTART);
+    FACE.how = tf.getBackend();
+    const load = () => within(Promise.all(nets.map(n => n.loadFromUri('models'))), 90000, 'The face files did not load. Check the internet and tap Try again.');
+    FACE.step = 'Loading the face files';
+    await load();
+    // a tablet's first face check is slow (its graphics get ready): done here once, before anyone taps
+    const warm = async () => {
+      const c = document.createElement('canvas'); c.width = 640; c.height = 480; c.getContext('2d').fillRect(0, 0, 640, 480);
       await faceapi.detectSingleFace(c, new faceapi.TinyFaceDetectorOptions({ inputSize: 224 }));
       await faceapi.detectSingleFace(c, new faceapi.TinyFaceDetectorOptions({ inputSize: 320 }));
       await faceapi.detectFaceLandmarks(c);
       await faceapi.computeFaceDescriptor(c);
-    } catch (e) { console.warn('face warm-up: ' + e.message); /* only the first check is slower */ }
+    };
+    FACE.step = 'Getting the face check ready';
+    try {
+      await within(warm(), FACE.how === 'cpu' ? 120000 : 30000, 'no answer in time');
+    } catch (e) {
+      if (FACE.how === 'cpu') throw new Error(NOSTART);
+      // the graphics did not answer: the processor from now on (the files again, made for it; nothing read back from
+      // the graphics, which may never answer)
+      console.warn('face check: the graphics did not answer (' + e.message + '), the processor is used now');
+      store.set(FACE_CPU, Date.now());
+      if (!(await use('cpu'))) throw new Error(NOSTART);
+      FACE.how = 'cpu';
+      FACE.step = 'Loading the face files (slower way)';
+      await load();
+      FACE.step = 'Getting the face check ready (slower way)';
+      await within(warm(), 120000, NOSTART);
+    }
+    FACE.step = 'Ready';
+    console.log('face check ready (' + FACE.how + ') in ' + Math.round((Date.now() - FACE.since) / 1000) + ' s');
   })();
-  modelsReady.catch(() => { modelsReady = null; });
+  modelsReady.catch(e => { console.warn('face check: ' + e.message); modelsReady = null; });
   return modelsReady;
 }
 function ear(eye) { const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y); return (d(eye[1], eye[5]) + d(eye[2], eye[4])) / (2 * d(eye[0], eye[3])); }
@@ -101,25 +144,58 @@ function faceCapture(mode, title) {
       '<div class="bottom"><div class="msg">Starting camera…</div><div class="hint muted"></div><div class="steps"></div></div>';
     document.body.appendChild(wrap);
     const video = $('video', wrap), msg = $('.msg', wrap), hint = $('.hint', wrap), ring = $('.ring', wrap), steps = $('.steps', wrap);
-    let stream = null, stop = false;
-    const end = (err, val) => { stop = true; if (stream) stream.getTracks().forEach(t => t.stop()); wrap.remove(); err ? reject(err) : resolve(val); };
+    let stream = null, stop = false, tick = 0;
+    const halt = () => { stop = true; clearInterval(tick); if (stream) stream.getTracks().forEach(t => t.stop()); };
+    const end = (err, val) => { halt(); wrap.remove(); err ? reject(err) : resolve(val); };
     $('.top button', wrap).onclick = () => end(new Error('cancel'));
-    const snap = () => { const c = document.createElement('canvas'); const w = 480, h = Math.round(w * video.videoHeight / video.videoWidth) || 640; c.width = w; c.height = h; c.getContext('2d').drawImage(video, 0, 0, w, h); return c.toDataURL('image/jpeg', 0.72); };
+    // a step that cannot go on shows why, with "Try again" (a fresh start of the screen: graphics that stopped answering
+    // only come back that way)
+    const fail = e => {
+      if (stop) return;
+      halt(); ring.className = 'ring'; msg.textContent = e.message; hint.textContent = '';
+      steps.innerHTML = '<button type="button" class="btn small">Try again</button>';
+      $('button', steps).onclick = () => location.reload();
+    };
+    // a face check that gives no answer in time: the graphics are stuck; after "Try again" the processor is used
+    const stuck = () => {
+      if (FACE.how !== 'cpu') store.set(FACE_CPU, Date.now());
+      fail(new Error('The face check got stuck. Tap Try again.'));
+    };
+    // the picture face-api gets: this canvas with the camera's latest frame (never the video, see above)
+    const frame = document.createElement('canvas');
+    let fctx = null;
+    const grab = () => {
+      const w = video.videoWidth, h = video.videoHeight;
+      if (!w || !h || video.readyState < 2) return null;
+      if (frame.width !== w || frame.height !== h) { frame.width = w; frame.height = h; }
+      if (!fctx) fctx = frame.getContext('2d', { willReadFrequently: true });
+      fctx.drawImage(video, 0, 0, w, h);
+      return frame;
+    };
+    const snap = () => { const c = document.createElement('canvas'); const w = 480, h = Math.round(w * frame.height / frame.width) || 640; c.width = w; c.height = h; c.getContext('2d').drawImage(frame, 0, 0, w, h); return c.toDataURL('image/jpeg', 0.72); };
     const setSteps = (done, list) => { steps.innerHTML = list.map((p, i) => '<span class="' + (i < done ? 'done' : '') + '">' + esc(p) + '</span>').join(''); };
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    // one face check with a time limit: the result, null (no face) or 'stuck'
+    const check = async (task, ms) => { try { return await within(task, ms, 'stuck'); } catch (e) { return e.slow ? 'stuck' : null; } };
     (async () => {
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
       } catch (e) { return end(new Error('Camera blocked. Allow camera for this site in phone settings.')); }
+      if (stop) { stream.getTracks().forEach(t => t.stop()); return; }
       video.srcObject = stream; video.muted = true;
-      if (video.readyState < 1) await new Promise(r => video.onloadedmetadata = r);
       video.play().catch(() => {});
       msg.textContent = 'Loading face check…';
-      try { await loadModels(); } catch (e) { return end(e); }
-      // face-api waits for a "load" event that a video never sends while its picture has not started (it then waits for
-      // ever: "Loading face check" stuck, Sam 30 Nov): the check starts only once the camera picture is there
-      for (let i = 0; i < 160 && !stop && video.readyState < 3; i++) await new Promise(r => setTimeout(r, 50));
+      const show = () => { hint.textContent = FACE.step + ' · ' + Math.round((Date.now() - FACE.since) / 1000) + ' s'; };
+      show(); tick = setInterval(show, 1000);
+      try { await loadModels(); } catch (e) { return fail(e); }
+      clearInterval(tick); hint.textContent = '';
       if (stop) return;
-      if (video.readyState < 3) return end(new Error('The camera picture did not start. Close the camera and try again.'));
+      msg.textContent = 'Starting camera…';
+      for (let i = 0; i < 160 && !stop && !grab(); i++) await wait(50);
+      if (stop) return;
+      if (!grab()) return fail(new Error('The camera picture did not start. Tap Try again.'));
+      msg.textContent = 'Bring your face inside the circle';
+      const slow = FACE.how === 'cpu';
       const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 });
       if (mode === 'mark') {
         // the blink with the quick check (face and eyes only, many times a second, so no blink is missed), then one full
@@ -127,25 +203,29 @@ function faceCapture(mode, title) {
         const quick = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 });
         let openEar = 0, closed = false, blink = !S.blink, t0 = Date.now();
         while (!stop) {
-          if (video.readyState < 3) { await new Promise(r => setTimeout(r, 100)); continue; }   // the picture paused: wait (never call face-api then)
-          const det = await faceapi.detectSingleFace(video, quick).withFaceLandmarks().catch(() => null);
+          const pic = grab();
+          if (!pic) { await wait(100); continue; }   // the picture paused: wait
+          const det = await check(faceapi.detectSingleFace(pic, quick).withFaceLandmarks(), slow ? 30000 : 15000);
           if (stop) break;
-          if (!det) { ring.className = 'ring'; msg.textContent = 'Bring your face inside the circle'; hint.textContent = 'Good light, no helmet or mask'; await new Promise(r => setTimeout(r, 80)); continue; }
+          if (det === 'stuck') return stuck();
+          if (!det) { ring.className = 'ring'; msg.textContent = 'Bring your face inside the circle'; hint.textContent = 'Good light, no helmet or mask'; await wait(80); continue; }
           const box = det.detection.box;
-          if (box.width < video.videoWidth * 0.22) { ring.className = 'ring ok'; msg.textContent = 'Come a little closer'; hint.textContent = ''; continue; }
+          if (box.width < pic.width * 0.22) { ring.className = 'ring ok'; msg.textContent = 'Come a little closer'; hint.textContent = ''; continue; }
           const e = (ear(det.landmarks.getLeftEye()) + ear(det.landmarks.getRightEye())) / 2;
           if (!closed && e > openEar * 0.9) openEar = openEar ? openEar * 0.8 + e * 0.2 : e;
           if (openEar && e < openEar * 0.75) closed = true;
           if (closed && e > openEar * 0.88) { blink = true; closed = false; }
           if (!blink) {
             ring.className = 'ring ok'; msg.textContent = 'Now blink your eyes once';
-            hint.textContent = Date.now() - t0 > 7000 ? 'Close your eyes fully for a moment, then open' : 'This shows it is really you, not a photo';
+            hint.textContent = Date.now() - t0 > (slow ? 4000 : 7000) ? 'Close your eyes fully for a moment, then open' : 'This shows it is really you, not a photo';
             continue;
           }
-          if (e < openEar * 0.85 || video.readyState < 3) continue;   // eyes still opening
+          if (e < openEar * 0.85) continue;   // eyes still opening
           ring.className = 'ring good'; msg.textContent = 'Checking…'; hint.textContent = '';
-          const full = await faceapi.detectSingleFace(video, opts).withFaceLandmarks().withFaceDescriptor().catch(() => null);
+          // the full check on this same picture (the face that blinked, eyes open)
+          const full = await check(faceapi.detectSingleFace(pic, opts).withFaceLandmarks().withFaceDescriptor(), slow ? 60000 : 20000);
           if (stop) break;
+          if (full === 'stuck') return stuck();
           if (!full) continue;
           const b = full.detection.box;
           // the face for the match must be the one that blinked (same place, same size)
@@ -158,11 +238,13 @@ function faceCapture(mode, title) {
       let got = [], lastPoseAt = 0;
       setSteps(0, poses);
       while (!stop) {
-        if (video.readyState < 3) { await new Promise(r => setTimeout(r, 100)); continue; }
-        const det = await faceapi.detectSingleFace(video, opts).withFaceLandmarks().withFaceDescriptor().catch(() => null);
+        const pic = grab();
+        if (!pic) { await wait(100); continue; }
+        const det = await check(faceapi.detectSingleFace(pic, opts).withFaceLandmarks().withFaceDescriptor(), slow ? 60000 : 20000);
         if (stop) break;
-        if (!det) { ring.className = 'ring'; msg.textContent = 'Bring your face inside the circle'; hint.textContent = 'Good light, no helmet or mask'; await new Promise(r => setTimeout(r, 120)); continue; }
-        const box = det.detection.box, vw = video.videoWidth;
+        if (det === 'stuck') return stuck();
+        if (!det) { ring.className = 'ring'; msg.textContent = 'Bring your face inside the circle'; hint.textContent = 'Good light, no helmet or mask'; await wait(120); continue; }
+        const box = det.detection.box, vw = pic.width;
         if (box.width < vw * 0.22) { ring.className = 'ring ok'; msg.textContent = 'Come a little closer'; continue; }
         {
           const i = got.length;
@@ -182,4 +264,3 @@ function faceCapture(mode, title) {
     })();
   });
 }
-

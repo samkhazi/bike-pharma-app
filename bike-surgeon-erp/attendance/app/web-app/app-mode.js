@@ -38,7 +38,7 @@
       try { p = modelsReady; } catch (e) { p = null; }
       if (p) {
         clearInterval(poll);
-        p.then(function () { console.log('BSATT models: all loaded'); }, function (e) { console.log('BSATT models: NOT loaded: ' + (e && e.message)); });
+        p.then(function () { console.log('BSATT models: all loaded (' + (window.faceapi && faceapi.tf ? faceapi.tf.getBackend() : '?') + ')'); }, function (e) { console.log('BSATT models: NOT loaded: ' + (e && e.message)); });
       } else if (++tries >= 60) { clearInterval(poll); console.log('BSATT models: NOT loaded (never asked)'); }
     }, 2000);
   });

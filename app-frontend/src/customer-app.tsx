@@ -2739,7 +2739,7 @@ function BookingScreen({ state, setState, open, firstTime, theme, setTheme }: Ap
           <section className="cx-group">
             <div className="cx-group-head">
               <h3>{mode === "pickup" ? "Pickup time" : "Drop-off time"}</h3>
-              {onServer && <small>One hour each. A booked slot cannot be picked.</small>}
+              {onServer && <small>10 AM to 7 PM, one hour each</small>}
             </div>
             {onServer ? (
               <>
@@ -2753,8 +2753,8 @@ function BookingScreen({ state, setState, open, firstTime, theme, setTheme }: Ap
                 )}
                 <div className="cx-slots hours">
                   {(liveDays?.[day]?.slots ?? []).map((item) => (
-                    <button key={item.start} aria-pressed={pick === item.start} disabled={item.state !== "open"} onClick={() => setPick(item.start)}>
-                      {item.label}
+                    <button key={item.start} aria-pressed={pick === item.start} disabled={item.state !== "open"} aria-label={`${item.label}, ${item.state === "past" ? "passed" : item.state === "full" ? "already booked" : `${item.left} left`}`} onClick={() => setPick(item.start)}>
+                      {item.label.replace(/ ?[AP]M/g, "")}
                       <small>{item.state === "past" ? "Passed" : item.state === "full" ? "Already booked" : `${item.left} left`}</small>
                     </button>
                   ))}

@@ -27,7 +27,7 @@ const schema = z
     BOOKING_OPEN_HOUR: z.coerce.number().int().min(0).max(23).default(10),
     BOOKING_CLOSE_HOUR: z.coerce.number().int().min(1).max(24).default(19),
     ONLINE_PER_SLOT: z.coerce.number().int().min(1).max(50).default(2),
-    BOOKING_DAYS: z.coerce.number().int().min(1).max(30).default(7),
+    BOOKING_DAYS: z.coerce.number().int().min(1).max(30).default(6),
 
     OTP_PROVIDER: z.enum(["console", "http", "renflair"]).default("console"),
     OTP_HTTP_URL: z.url().optional(),

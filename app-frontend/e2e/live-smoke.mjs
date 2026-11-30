@@ -117,7 +117,7 @@ try {
     await slots.nth(8).waitFor({ timeout: 15000 });
     if ((await slots.count()) !== 9) throw new Error(`${await slots.count()} slot buttons`);
     const taken = slots.nth(5);
-    if (!(await taken.isDisabled()) || !/3–4 PM\s*Already booked/.test(await taken.innerText())) throw new Error(`3–4 PM shows "${await taken.innerText()}"`);
+    if (!(await taken.isDisabled()) || !/^3–4\s*Already booked/.test(await taken.innerText()) || (await taken.getAttribute("aria-label")) !== "3–4 PM, already booked") throw new Error(`3–4 PM shows "${await taken.innerText()}"`);
     await slots.nth(6).click();
     await page.screenshot({ path: `${SHOTS}/5-booking-slots.png` });
     await page.getByRole("button", { name: "Review", exact: true }).click();

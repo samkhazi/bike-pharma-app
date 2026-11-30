@@ -394,7 +394,7 @@ test("online slots: 10 AM to 7 PM, 2 app bookings a slot, the shop has no limit"
   const list = await call("GET", "/v1/slots", { token: one.accessToken });
   assert.equal(list.status, 200, JSON.stringify(list.data));
   assert.equal(list.data.perSlot, 2);
-  assert.equal(list.data.days.length, 7);
+  assert.equal(list.data.days.length, 6);
   assert.deepEqual(list.data.days[1].slots.map((x: Json) => x.label),
     ["10–11 AM", "11 AM–12 PM", "12–1 PM", "1–2 PM", "2–3 PM", "3–4 PM", "4–5 PM", "5–6 PM", "6–7 PM"]);
   const day = list.data.days[3], s = day.slots[4];   // 2–3 PM, three days ahead: no other test books it
@@ -425,7 +425,7 @@ test("online slots: 10 AM to 7 PM, 2 app bookings a slot, the shop has no limit"
   assert.equal((await call("POST", `/v1/bookings/${second.data.id}/cancel`, { token: two.accessToken, body: { reason: "Plans changed" } })).status, 200);
   assert.equal((await take(three.accessToken, v3)).status, 201, "the freed place is taken");
 
-  // only the one-hour slots, not started, within the 7 booking days
+  // only the one-hour slots, not started, within the 6 booking days
   const plus = (iso: string, hours: number) => new Date(new Date(iso).getTime() + hours * 3600_000).toISOString();
   const four = await signIn("9100000015");
   const v4 = await bike(four.accessToken, "KA01SL0005");

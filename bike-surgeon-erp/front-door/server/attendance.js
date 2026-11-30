@@ -20,6 +20,15 @@ const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'transfer-e
 const SELF = 'bs_gate';   // the front door's own cookie never goes to the app
 // the app's code and pages: always asked again (an update reaches the shop screen at once); face models and photos are kept
 const CODE_RE = /(?:\/|\.(?:html|js|css|json))$/i;
+// the Android app (attendance/app): Chrome opens it full screen only when this site names the app and the key it is signed
+// with (the test key in attendance/app/app/debug.keystore). update.sh puts the same file in the site folder for the web server.
+const APP = { package: 'com.bikesurgeon.attendance', sha256: ['08:85:6E:6E:40:11:C4:CB:5C:96:3C:6E:12:30:B7:4F:C0:2E:71:00:0A:09:72:54:46:34:35:F5:80:5D:34:2F'] };
+const ASSETLINKS = JSON.stringify([{ relation: ['delegate_permission/common.handle_all_urls'],
+  target: { namespace: 'android_app', package_name: APP.package, sha256_cert_fingerprints: APP.sha256 } }]) + '\n';
+function assetlinks(req, res) {
+  res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=3600', 'content-length': Buffer.byteLength(ASSETLINKS) });
+  res.end(req.method === 'HEAD' ? undefined : ASSETLINKS);
+}
 
 // the visitor: this server's web server (nginx) puts the real address in x-real-ip; anything else is the socket itself
 function clientIp(req) {
@@ -77,4 +86,4 @@ function handle(req, res, u, fail) {
   req.pipe(r);
 }
 
-module.exports = { handle, on, clientIp, cleanPath };
+module.exports = { handle, on, clientIp, cleanPath, assetlinks, ASSETLINKS };

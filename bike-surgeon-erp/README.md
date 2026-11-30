@@ -28,5 +28,10 @@ switches off the older role-email staff logins once everyone signs in with their
   in the billing site's attendance folder on the same server (its own database); update.sh copies this code there. The
   front door shows it on panel.bikesurgeon.online/attendance (`front-door/server/attendance.js`, no ERP sign-in). Its face
   models, staff photos and install scripts are not in this repository (they came with the 17 Nov zip).
+- `attendance/app/` (30 Nov): the attendance as an Android app (Trusted Web Activity in the Bubblewrap layout, package
+  `com.bikesurgeon.attendance`, opens panel.bikesurgeon.online/attendance/). GitHub builds the APK
+  (`.github/workflows/attendance-app.yml`), signed with the NOT-secret test key in `attendance/app/app/debug.keystore`;
+  the site names that key in `/.well-known/assetlinks.json` (`front-door/server/attendance.js`, update.sh), so the app
+  opens full screen.
 - New passwords and PINs are written only on the server, to `/root/bikesurgeon-staff-logins.txt`. No secrets, phone
   numbers or customer data are kept in this repository (it is public).

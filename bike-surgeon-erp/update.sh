@@ -19,6 +19,9 @@
 #                                                       convert online bookings and send the pickup code to the app, once)
 #               bash /root/bs-erp-update.sh partinfo   (Settings > Part names import: a backup of the parts table and a login that
 #                                                       may change only a part's name, make, model and part number, once)
+# 30 Nov update 24 (Sam: "then the APK of the attendance app"): the attendance as an Android app (attendance/app, built on
+# GitHub). The site now names that app (/.well-known/assetlinks.json), so it opens full screen. The login check (and the
+# front door's sign in to each panel) takes a new connection every time: no more false "read ECONNRESET".
 # 30 Nov update 23 (Sam: "swipe that into panel domain panel.bikesurgeon.online/attendance", the new attendance with the
 # latest records, then an APK): the attendance opens on https://panel.bikesurgeon.online/attendance/ (shop screen),
 # /attendance/me/ (staff) and /attendance/admin/. The app stays where it is (the billing site's attendance folder, the same
@@ -1435,6 +1438,15 @@ if [ -f "$ATTW/lib/boot.php" ] && [ -n "$AU" ] && [ -n "$(getenv "$FD/.env" ATT_
   else AT=1; rm -f "$ATTW/moved.json"
     echo "FAILED  Attendance on the panel link did not answer (page $AH, app $AA): the old link keeps working. Send me a screenshot of this."; fi
 fi
+# the attendance's Android app (update 24, attendance/app): the site names the app and the key it is signed with in
+# /.well-known/assetlinks.json (the web server serves that path from the site folder; the front door answers it too)
+if mkdir -p "$PANEL/.well-known" && "$B/node" -e 'process.stdout.write(require(process.argv[1]).ASSETLINKS)' "$FD/server/attendance.js" > "$PANEL/.well-known/assetlinks.json.new" \
+  && [ -s "$PANEL/.well-known/assetlinks.json.new" ] && mv -f "$PANEL/.well-known/assetlinks.json.new" "$PANEL/.well-known/assetlinks.json" \
+  && chown "$PU:" "$PANEL/.well-known" "$PANEL/.well-known/assetlinks.json" && chmod 755 "$PANEL/.well-known" && chmod 644 "$PANEL/.well-known/assetlinks.json" \
+  && curl -s -m 10 --resolve panel.bikesurgeon.online:443:127.0.0.1 https://panel.bikesurgeon.online/.well-known/assetlinks.json 2>/dev/null | grep -q 'com.bikesurgeon.attendance'; then
+  echo "OK      Attendance app (APK): panel.bikesurgeon.online names it, so it opens full screen"
+else rm -f "$PANEL/.well-known/assetlinks.json.new"
+  echo "WARN    Attendance app (APK): panel.bikesurgeon.online/.well-known/assetlinks.json did not answer (the app still works, with an address bar on top)"; fi
 if [ -z "$(getenv "$FD/.env" BP_CAT_KEY)" ]; then echo "NEXT    Catalogue (all Bike Pharma catalogues in the menu, with Bike Surgeon's stock): once,  bash $ME catalogue"
 else CR=$(catprobe); if [ "$CR" = ok ]; then echo "OK      Catalogue: bikepharma.com takes Bike Surgeon's key (all its catalogues are in the menu)"; else echo "NEXT    Catalogue: $CR"; fi; fi
 # the Vehicle number page: its first read of the billing's job cards (front door database, kv gaadi_last)

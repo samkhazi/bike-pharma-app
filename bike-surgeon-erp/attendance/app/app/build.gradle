@@ -1,0 +1,123 @@
+/*
+ * Copyright 2019 Google Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Bike Surgeon Attendance (30 Nov): the attendance on panel.bikesurgeon.online/attendance as an Android app
+// (a Trusted Web Activity: Chrome shows the attendance pages full screen, with the camera and the location of the
+// phone or tablet). It opens the shop screen; the staff page (/attendance/me/) and the admin open inside it too.
+// Made in the Bubblewrap layout, like the Bike Pharma app.
+
+plugins {
+    id 'com.android.application'
+}
+
+def twaManifest = [
+    applicationId: 'com.bikesurgeon.attendance',
+    hostName: 'panel.bikesurgeon.online', // The domain being opened in the TWA.
+    launchUrl: '/attendance/', // The start path for the TWA. Must be relative to the domain.
+    name: 'Bike Surgeon Attendance', // The application name.
+    launcherName: 'Attendance', // The name shown on the Android Launcher.
+    themeColor: '#111111', // The color used for the status bar.
+    themeColorDark: '#111111', // The color used for the dark status bar.
+    navigationColor: '#FFFFFF', // The color used for the navigation bar.
+    navigationColorDark: '#111111', // The color used for the dark navbar.
+    navigationDividerColor: '#FFFFFF', // The navbar divider color.
+    navigationDividerColorDark: '#111111', // The dark navbar divider color.
+    backgroundColor: '#FFFFFF', // The color used for the splash screen background.
+    // true: the app's DelegationService is on, which the location delegation below needs (the attendance asks
+    // for the location; the attendance sends no notifications).
+    enableNotifications: true,
+    splashScreenFadeOutDuration: 300,
+    generatorApp: 'bubblewrap-cli', // Application that generated the Android Project
+    // The fallback strategy for when Trusted Web Activity is not available. Possible values are
+    // 'customtabs' and 'webview'.
+    fallbackType: 'customtabs',
+    enableSiteSettingsShortcut: 'true',
+    orientation: 'default',
+]
+
+android {
+    compileSdkVersion 36
+    namespace "com.bikesurgeon.attendance"
+    defaultConfig {
+        applicationId twaManifest.applicationId
+        minSdkVersion 24
+        targetSdkVersion 36
+        versionCode 1
+        versionName "1.0.0"
+
+        resValue "string", "appName", twaManifest.name
+        resValue "string", "launcherName", twaManifest.launcherName
+
+        // The URL that will be used when launching the TWA from the Android Launcher
+        def launchUrl = "https://" + twaManifest.hostName + twaManifest.launchUrl
+        resValue "string", "launchUrl", launchUrl
+        // This is used by Meta Quest.
+        resValue "string", "fullScopeUrl", "https://" + twaManifest.hostName + twaManifest.launchUrl
+
+        // The hostname is used when building the intent-filter, so the TWA is able to
+        // handle Intents to open host url of the application.
+        resValue "string", "hostName", twaManifest.hostName
+
+        resValue "color", "colorPrimary", twaManifest.themeColor
+        resValue "color", "colorPrimaryDark", twaManifest.themeColorDark
+        resValue "color", "navigationColor", twaManifest.navigationColor
+        resValue "color", "navigationColorDark", twaManifest.navigationColorDark
+        resValue "color", "navigationDividerColor", twaManifest.navigationDividerColor
+        resValue "color", "navigationDividerColorDark", twaManifest.navigationDividerColorDark
+        resValue "color", "backgroundColor", twaManifest.backgroundColor
+
+        // Defines a provider authority for the Splash Screen
+        resValue "string", "providerAuthority", twaManifest.applicationId + '.fileprovider'
+
+        // Turns the DelegationService on or off (android:enabled and android:exported)
+        resValue "bool", "enableNotification", twaManifest.enableNotifications.toString()
+
+        resValue "integer", "splashScreenFadeOutDuration", twaManifest.splashScreenFadeOutDuration.toString()
+        resValue "string", "generatorApp", twaManifest.generatorApp
+        resValue "string", "fallbackType", twaManifest.fallbackType
+        resValue "bool", "enableSiteSettingsShortcut", twaManifest.enableSiteSettingsShortcut
+        resValue "string", "orientation", twaManifest.orientation
+    }
+    signingConfigs {
+        // Signed with this NOT-secret test key kept in the repo, so every build has the same fingerprint
+        // (panel.bikesurgeon.online/.well-known/assetlinks.json lists it, see front-door/server/attendance.js)
+        // and a new build installs over the old one on the tablet.
+        debug {
+            storeFile file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    lintOptions {
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation 'com.google.androidbrowserhelper:locationdelegation:1.1.1'
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.7.4'
+}

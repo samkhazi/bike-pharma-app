@@ -168,7 +168,8 @@ async function panelLogin1(s, portal) {
   if (!p || !row) return Promise.reject(err(403, 'This login cannot open that panel.'));
   const body = JSON.stringify({ phone: row.phone, pin: unseal(row.pin) });
   return new Promise((resolve, reject) => {
-    const r = http.request({ host: '127.0.0.1', port: p.port, path: p.login, method: 'POST', timeout: 15000,
+    // agent false: a new connection for each panel sign in (a kept-open one that the panel closed at that moment gave "read ECONNRESET")
+    const r = http.request({ host: '127.0.0.1', port: p.port, path: p.login, method: 'POST', timeout: 15000, agent: false,
       headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), 'x-forwarded-for': 'front-door' } }, res => {
       let text = ''; res.setEncoding('utf8'); res.on('data', d => { text += d; });
       res.on('end', () => {
@@ -449,6 +450,7 @@ async function handle(req, res) {
   try {
     if (u.pathname === '/healthz') return json(res, 200, { ok: true });
     if (u.pathname === '/attendance' || u.pathname.startsWith('/attendance/')) return attendance.handle(req, res, u, fail);
+    if (u.pathname === '/.well-known/assetlinks.json') return attendance.assetlinks(req, res);   // the attendance's Android app
     if (u.pathname.startsWith('/__gate/cat/t/')) return await catalogue.handle(req, res, u);   // the Catalogue page: its ticket, no cookie (sealed off)
     if (u.pathname.startsWith('/__gate/')) return await gateRoute(req, res, u);
     const s = session(req);

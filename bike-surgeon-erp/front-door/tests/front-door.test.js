@@ -321,6 +321,12 @@ test('30 Nov: /attendance goes to the attendance app (no ERP sign-in), with the 
   const key = 'a'.repeat(40);
   const nokey = await fetch(base + '/attendance/', { redirect: 'manual' });
   assert.equal(nokey.status, 404);   // not on until the server update made the key
+  // the Android app's link file: open to everyone (Chrome reads it), names the app and its key
+  const al = await fetch(base + '/.well-known/assetlinks.json', { redirect: 'manual' });
+  assert.equal(al.status, 200); assert.match(al.headers.get('content-type'), /application\/json/);
+  const alj = await al.json();
+  assert.equal(alj[0].target.package_name, 'com.bikesurgeon.attendance'); assert.match(alj[0].target.sha256_cert_fingerprints[0], /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
+  assert.deepEqual(alj[0].relation, ['delegate_permission/common.handle_all_urls']);
   Object.assign(process.env, { ATT_UP: `http://127.0.0.1:${port}`, ATT_SITE: 'billing.test', ATT_PROXY_KEY: key });
   try {
     let r = await fetch(base + '/attendance?x=1', { redirect: 'manual' });

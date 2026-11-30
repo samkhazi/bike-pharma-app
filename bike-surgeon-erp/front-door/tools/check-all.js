@@ -29,7 +29,9 @@ function who(portal, phone) {
 function call(p, body) {
   return new Promise(resolve => {
     const b = JSON.stringify(body);
-    const r = http.request({ host: '127.0.0.1', port: p.port, path: p.login, method: 'POST', timeout: 15000,
+    // agent false: a new connection for every login (a kept-open one that the panel closed at that moment gave a false
+    // "read ECONNRESET", 30 Nov)
+    const r = http.request({ host: '127.0.0.1', port: p.port, path: p.login, method: 'POST', timeout: 15000, agent: false,
       headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(b), 'x-forwarded-for': 'check-all' } }, res => {
       let t = ''; res.setEncoding('utf8'); res.on('data', d => { t += d; });
       res.on('end', () => { let m = ''; try { m = JSON.parse(t).error || ''; } catch { m = t.slice(0, 80); } resolve({ status: res.statusCode, msg: m, cookie: !!res.headers['set-cookie'] }); });

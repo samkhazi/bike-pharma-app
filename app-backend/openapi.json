@@ -1804,6 +1804,15 @@
             "type": "number",
             "description": "Indian rupees",
             "example": 1499
+          },
+          "quantity": {
+            "type": "number",
+            "description": "Parts: how many (the amount is quantity x unitAmount)"
+          },
+          "unitAmount": {
+            "type": "number",
+            "description": "Indian rupees",
+            "example": 1499
           }
         },
         "required": [
@@ -2174,6 +2183,185 @@
           "bay",
           "playbackUrl",
           "expiresAt"
+        ]
+      },
+      "CounterBills": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "false: the shop's billing is not linked on this server"
+          },
+          "bills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CounterBill"
+            }
+          }
+        },
+        "required": [
+          "available",
+          "bills"
+        ]
+      },
+      "CounterBill": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string",
+            "example": "BS2627/5306"
+          },
+          "issuedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "example": "2026-11-19T13:00:00.000Z"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "paid",
+              "credit"
+            ],
+            "description": "credit: on the shop's credit, not paid yet"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "partNo": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "quantity": {
+                  "type": "number"
+                },
+                "mrp": {
+                  "type": "number",
+                  "description": "MRP of one piece",
+                  "example": 1499
+                },
+                "discount": {
+                  "type": "number",
+                  "description": "Indian rupees",
+                  "example": 1499
+                },
+                "amount": {
+                  "type": "number",
+                  "description": "What the line costs, GST included",
+                  "example": 1499
+                }
+              },
+              "required": [
+                "name",
+                "partNo",
+                "quantity",
+                "mrp",
+                "discount",
+                "amount"
+              ]
+            }
+          },
+          "itemsTotal": {
+            "type": "number",
+            "description": "Indian rupees",
+            "example": 1499
+          },
+          "itemDiscount": {
+            "type": "number",
+            "description": "Indian rupees",
+            "example": 1499
+          },
+          "specialDiscount": {
+            "type": "number",
+            "description": "Indian rupees",
+            "example": 1499
+          },
+          "couponDiscount": {
+            "type": "number",
+            "description": "Indian rupees",
+            "example": 1499
+          },
+          "couponCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "walletUsed": {
+            "type": "number",
+            "description": "Indian rupees",
+            "example": 1499
+          },
+          "roundOff": {
+            "type": "number",
+            "description": "Indian rupees",
+            "example": 1499
+          },
+          "gstAmount": {
+            "type": "number",
+            "description": "GST included in the total",
+            "example": 1499
+          },
+          "total": {
+            "type": "number",
+            "description": "Indian rupees",
+            "example": 1499
+          },
+          "paidWith": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "enum": [
+                    "cash",
+                    "upi",
+                    "card",
+                    "credit"
+                  ]
+                },
+                "amount": {
+                  "type": "number",
+                  "description": "Indian rupees",
+                  "example": 1499
+                }
+              },
+              "required": [
+                "method",
+                "amount"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "issuedAt",
+          "status",
+          "items",
+          "itemsTotal",
+          "itemDiscount",
+          "specialDiscount",
+          "couponDiscount",
+          "couponCode",
+          "walletUsed",
+          "roundOff",
+          "gstAmount",
+          "total",
+          "paidWith"
         ]
       },
       "Wallet": {
@@ -6398,6 +6586,71 @@
                   "items": {
                     "$ref": "#/components/schemas/Invoice"
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (code: validation_failed or a specific code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state of the record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/counter-bills": {
+      "get": {
+        "tags": [
+          "Payments"
+        ],
+        "summary": "Shop counter bills on the customer's mobile number (parts bought at the counter), newest first",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Counter bills",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CounterBills"
                 }
               }
             }

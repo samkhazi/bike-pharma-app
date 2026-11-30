@@ -110,10 +110,16 @@ function faceCapture(mode, title) {
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
       } catch (e) { return end(new Error('Camera blocked. Allow camera for this site in phone settings.')); }
-      video.srcObject = stream;
-      await new Promise(r => video.onloadedmetadata = r);
+      video.srcObject = stream; video.muted = true;
+      if (video.readyState < 1) await new Promise(r => video.onloadedmetadata = r);
+      video.play().catch(() => {});
       msg.textContent = 'Loading face check…';
       try { await loadModels(); } catch (e) { return end(e); }
+      // face-api waits for a "load" event that a video never sends while its picture has not started (it then waits for
+      // ever: "Loading face check" stuck, Sam 30 Nov): the check starts only once the camera picture is there
+      for (let i = 0; i < 160 && !stop && video.readyState < 3; i++) await new Promise(r => setTimeout(r, 50));
+      if (stop) return;
+      if (video.readyState < 3) return end(new Error('The camera picture did not start. Close the camera and try again.'));
       const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 });
       if (mode === 'mark') {
         // the blink with the quick check (face and eyes only, many times a second, so no blink is missed), then one full
@@ -121,6 +127,7 @@ function faceCapture(mode, title) {
         const quick = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 });
         let openEar = 0, closed = false, blink = !S.blink, t0 = Date.now();
         while (!stop) {
+          if (video.readyState < 3) { await new Promise(r => setTimeout(r, 100)); continue; }   // the picture paused: wait (never call face-api then)
           const det = await faceapi.detectSingleFace(video, quick).withFaceLandmarks().catch(() => null);
           if (stop) break;
           if (!det) { ring.className = 'ring'; msg.textContent = 'Bring your face inside the circle'; hint.textContent = 'Good light, no helmet or mask'; await new Promise(r => setTimeout(r, 80)); continue; }
@@ -135,7 +142,7 @@ function faceCapture(mode, title) {
             hint.textContent = Date.now() - t0 > 7000 ? 'Close your eyes fully for a moment, then open' : 'This shows it is really you, not a photo';
             continue;
           }
-          if (e < openEar * 0.85) continue;   // eyes still opening
+          if (e < openEar * 0.85 || video.readyState < 3) continue;   // eyes still opening
           ring.className = 'ring good'; msg.textContent = 'Checking…'; hint.textContent = '';
           const full = await faceapi.detectSingleFace(video, opts).withFaceLandmarks().withFaceDescriptor().catch(() => null);
           if (stop) break;
@@ -151,6 +158,7 @@ function faceCapture(mode, title) {
       let got = [], lastPoseAt = 0;
       setSteps(0, poses);
       while (!stop) {
+        if (video.readyState < 3) { await new Promise(r => setTimeout(r, 100)); continue; }
         const det = await faceapi.detectSingleFace(video, opts).withFaceLandmarks().withFaceDescriptor().catch(() => null);
         if (stop) break;
         if (!det) { ring.className = 'ring'; msg.textContent = 'Bring your face inside the circle'; hint.textContent = 'Good light, no helmet or mask'; await new Promise(r => setTimeout(r, 120)); continue; }

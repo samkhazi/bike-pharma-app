@@ -477,15 +477,20 @@ async function scan(me, id, code) {
 }
 const shortProd = r => ({ id: iv(r.id), name: String(r.name ?? ''), brand: String(r.brand ?? ''), model: String(r.model ?? ''), part: String(r.serial_no ?? ''),
   stock: iv(r.stock), price: fl(String(r.gross_selling_price ?? '').replace(/,/g, '')) });
-// ajax/search_products.php (for_invoice): name / part number / barcode, part number without dashes; most stock first
+// ajax/search_products.php (for_invoice): name / part number / barcode, part number without dashes; most stock first.
+// Update 21 (Sam 30 Nov): also by the vehicle and the make: every word typed (up to 6) in the name, brand, model (the
+// vehicles it fits), description or part number, so "brake shoe splendor" finds the Splendor's brake shoe
 async function search(me, text) {
   if (!isOn()) throw fail(409, 'Bills in the ERP are switched off.');
   await sqlMode();
   const s = ptrim(text);
   if (s === '') return { list: [] };
+  const words = s.split(/\s+/).filter(Boolean).slice(0, 6);
+  const all = words.map(w => `CONCAT_WS(' ', name, brand, model, description, serial_no) LIKE ${q('%' + w + '%')}`).join(' AND ');
   const list = await rows(`SELECT ${J(['id', 'name', 'brand', 'model', 'serial_no', 'bar_code', 'stock', 'gross_selling_price'])}
         FROM cms_products
-        WHERE (name LIKE ${q('%' + s + '%')} OR serial_no LIKE ${q('%' + s + '%')} OR bar_code LIKE ${q('%' + s + '%')} OR REPLACE(serial_no,'-','') LIKE ${q('%' + s.replace(/-/g, '') + '%')})
+        WHERE (name LIKE ${q('%' + s + '%')} OR serial_no LIKE ${q('%' + s + '%')} OR bar_code LIKE ${q('%' + s + '%')} OR REPLACE(serial_no,'-','') LIKE ${q('%' + s.replace(/-/g, '') + '%')}
+          OR (${all}))
         ORDER BY stock DESC, name ASC
         LIMIT 50;`);
   return { list: list.map(shortProd), more: list.length === 50 };

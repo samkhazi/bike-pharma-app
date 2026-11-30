@@ -17,6 +17,13 @@
 #                                                       card login on the old mechanic portal's tables, once)
 #               bash /root/bs-erp-update.sh pickup     (the pickups in the Service floor: the job card login may confirm and
 #                                                       convert online bookings and send the pickup code to the app, once)
+#               bash /root/bs-erp-update.sh partinfo   (Settings > Part names import: a backup of the parts table and a login that
+#                                                       may change only a part's name, make, model and part number, once)
+# 30 Nov update 21 (Sam: the inventory export goes to the catalogue side, which fills in each part's proper name, make and the
+# vehicles it fits): Settings > Part names import (the owner) takes that filled file back: upload, see what changes (every row
+# downloads for Excel), Apply, Undo. Only name, brand, model (and the part number when ticked) are written, never stock,
+# MRP, cost, rack, GST, barcode or description. The New invoice item search also finds a part by its vehicle and make (every
+# word typed, in the name, brand, model, description or part number). Apply works after  bash /root/bs-erp-update.sh partinfo
 # 29 Nov update 20 (Sam: "Rihan ka pickup portal"): the customer app's home pickups in the Service floor. A new one pops up with
 # a sound (Rihan, the advisors, the owner); only Rihan's pickup login accepts it: the booking is confirmed and a 4-digit pickup
 # code goes to the customer's app; Start opens Google Maps and, while his page is open, the workshop sees where he is on a
@@ -156,7 +163,7 @@ PU=bikesurgeon-panel
 MODE=${1:-}
 
 [ "$(id -u)" = 0 ] || { echo "Run this as root (type su - first, then this line). Nothing changed."; exit 1; }
-case "$MODE" in ""|undo|old-off|names|vrgarage|catalogue|jobcard|billing|mechanic|pickup) ;; *) echo "Unknown word: $MODE (use nothing, names, undo, old-off, vrgarage, catalogue, jobcard, billing, mechanic or pickup). Nothing changed."; exit 1;; esac
+case "$MODE" in ""|undo|old-off|names|vrgarage|catalogue|jobcard|billing|mechanic|pickup|partinfo) ;; *) echo "Unknown word: $MODE (use nothing, names, undo, old-off, vrgarage, catalogue, jobcard, billing, mechanic, pickup or partinfo). Nothing changed."; exit 1;; esac
 
 # ---- 0. the newest code from GitHub; a newer copy of this script takes over --------------------------------------------
 if [ "${BS_ERP_FRESH:-}" != 1 ]; then
@@ -617,6 +624,100 @@ if [ "$MODE" = pickup ]; then
   else echo "NEXT    the pickup login (Rihan):  bash $ME names"; fi
   echo "All done."; exit 0
 fi
+if [ "$MODE" = partinfo ]; then
+  # The part names import (update 21), once (again any time: what works is kept). Nothing secret is printed. Nothing in the
+  # parts changes here: the owner applies the filled file in Settings > Part names import.
+  # 1 a backup of the parts table (cms_products, mysqldump, gzip: /root/bs-products-backup-<date>.sql.gz); one made in the
+  #   last 12 hours is kept instead of a second one. No backup is ever deleted.
+  # 2 the part names login (bs_partinfo, at the same hosts as the panels' read login): it may read only a part's ID, name,
+  #   brand, model and part number and change only its name, brand, model and part number: no stock, price, cost, rack, GST,
+  #   barcode or description, and no other table. Its password is made here and kept only in the admin panel's .env.
+  ADM=$(dirof 3040 "$PANEL")
+  [ -n "$ADM" ] && [ -f "$ADM/server/partinfo.js" ] && [ -f "$ADM/.env" ] || { echo "Run the update first:  bash $ME   Nothing changed."; exit 1; }
+  DBN=$(getenv "$ADM/.env" OLD_DB_BS); RU=$(getenv "$ADM/.env" OLD_DB_USER); DH=$(getenv "$ADM/.env" OLD_DB_HOST); DP=$(getenv "$ADM/.env" OLD_DB_PORT)
+  MYSQL=$(getenv "$ADM/.env" MYSQL_BIN); [ -n "$MYSQL" ] || MYSQL=mysql; [ -n "$DH" ] || DH=127.0.0.1; [ -n "$DP" ] || DP=3306
+  PKA=(); [ "$(getenv "$ADM/.env" OLD_DB_PUBKEY)" = 0 ] || PKA=(--get-server-public-key)
+  [ -n "$DBN" ] && [ -n "$RU" ] || { echo "The admin panel is not on the database yet: run the update first ( bash $ME ). Nothing changed."; exit 1; }
+  [[ "$DBN" =~ ^[A-Za-z0-9_$-]+$ && "$RU" =~ ^[A-Za-z0-9_.@-]+$ ]] || { echo "Unusual database name or login in the admin panel's .env. Nothing changed. Send me a screenshot of this."; exit 1; }
+  rootdb
+  VER=$(rsql -e 'SELECT VERSION();' </dev/null 2>/dev/null)
+  HOSTS=$(rsql -e "SELECT Host FROM mysql.user WHERE User = '$RU';" </dev/null 2>/dev/null)
+  PLUG=$(rsql -e "SELECT plugin FROM mysql.user WHERE User = '$RU' LIMIT 1;" </dev/null 2>/dev/null)
+  TBL=$(rsql -e "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$DBN';" </dev/null 2>/dev/null)
+  PCOL=$(rsql -e "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = '$DBN' AND TABLE_NAME = 'cms_products';" </dev/null 2>/dev/null)
+  [ -n "$HOSTS" ] || { echo "FAILED  the panels' read login of the database ($RU) is not in the database. Nothing changed. Send me a screenshot of this."; exit 1; }
+  for c in id name brand model serial_no stock gross_selling_price net_cost_price rack description bar_code; do
+    grep -qx "$c" <<<"$PCOL" || { echo "FAILED  the parts table (cms_products) has no column $c. Nothing changed. Send me a screenshot of this."; exit 1; }; done
+
+  echo "== 1. A backup of the parts table"
+  okdump() { gzip -t "$1" 2>/dev/null && zcat "$1" | tail -c 400 | grep -q 'Dump completed'; }
+  BKF=$(find /root -maxdepth 1 -name 'bs-products-backup-*.sql.gz' -mmin -720 -size +1k 2>/dev/null | sort | tail -1)
+  if [ -n "$BKF" ] && okdump "$BKF"; then echo "OK      the backup of the last hours is kept: $BKF ($(du -h "$BKF" | cut -f1))"
+  else
+    MD=""; MB=$(dirname "$(command -v "$MYSQL" 2>/dev/null || echo /usr/bin/mysql)")
+    for x in "$MB/mysqldump" "$MB/mariadb-dump" "$(command -v mysqldump || true)" "$(command -v mariadb-dump || true)"; do
+      [ -n "$x" ] && [ -f "$x" ] && [ -x "$x" ] && { MD=$x; break; }; done
+    [ -n "$MD" ] || { echo "FAILED  mysqldump is not on this server. Nothing changed."; exit 1; }
+    GT=(); "$MD" --version 2>/dev/null | grep -qi mariadb || GT=(--set-gtid-purged=OFF)
+    FREE=$(df -Pk /root | awk 'NR == 2 { print $4 }')
+    [[ "$FREE" =~ ^[0-9]+$ ]] && [ "$FREE" -gt 1048576 ] || { echo "FAILED  less than 1 GB free on the disk: no backup could be made. Nothing changed."; exit 1; }
+    BKF=/root/bs-products-backup-$(TZ=Asia/Kolkata date +%Y%m%d-%H%M).sql.gz; [ ! -e "$BKF" ] || BKF=/root/bs-products-backup-$(TZ=Asia/Kolkata date +%Y%m%d-%H%M)-$$.sql.gz
+    rdump() { if [ -n "$RPW" ]; then MYSQL_PWD="$RPW" "$MD" "${RA[@]}" "$@"; else env -u MYSQL_PWD "$MD" "${RA[@]}" "$@"; fi; }
+    if ( umask 077; set -o pipefail; rdump "${GT[@]}" --single-transaction --quick --no-tablespaces --default-character-set=utf8mb4 "$DBN" cms_products </dev/null 2>"$T/err" | gzip -6 > "$BKF" ) && okdump "$BKF"; then
+      chmod 600 "$BKF"; echo "OK      backup of the parts table: $BKF ($(du -h "$BKF" | cut -f1))"
+    else echo "FAILED  the backup did not work: $(grep -iv warning "$T/err" | grep -m1 . | head -c 200)"; [ ! -f "$BKF" ] || unlink "$BKF"; echo "        Nothing changed. Send me a screenshot of this."; exit 1; fi
+  fi
+
+  echo "== 2. The part names login"
+  IU=bs_partinfo; IP=$(getenv "$ADM/.env" PI_DB_PASS); NEWP=1
+  isql() { MYSQL_PWD="$IP" "$MYSQL" -h "$DH" -P "$DP" -u "$IU" "${PKA[@]}" --batch --raw --skip-column-names "$DBN" -e "$1" </dev/null 2>"$T/err"; }
+  [ -n "$IP" ] && [ "$(getenv "$ADM/.env" PI_DB_USER)" = "$IU" ] && isql 'SELECT 1' >/dev/null && NEWP=0
+  [ $NEWP = 1 ] && IP="$("$B/node" -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("base64url"))')Pn9-"
+  [[ "$IP" =~ ^[A-Za-z0-9_-]{20,}$ ]] || { echo "FAILED  the new login's password could not be made. Nothing changed."; exit 1; }
+  case "$VER" in *MariaDB*) IDW="IDENTIFIED BY";; *) case "$PLUG" in mysql_native_password|caching_sha2_password) IDW="IDENTIFIED WITH $PLUG BY";; *) IDW="IDENTIFIED BY";; esac;; esac
+  ( umask 077; : > "$T/sql"; : > "$T/rv"; : > "$T/gr" )
+  while read -r h; do [[ "$h" =~ ^[A-Za-z0-9_.%:-]+$ ]] || continue; A="'$IU'@'$h'"
+    { echo "CREATE USER IF NOT EXISTS $A $IDW '$IP';"; [ $NEWP = 1 ] && echo "ALTER USER $A $IDW '$IP';"; } >> "$T/sql"
+    echo "REVOKE ALL PRIVILEGES, GRANT OPTION FROM $A;" >> "$T/rv"   # only the rights below, whatever it had before
+    { echo "GRANT SELECT (\`id\`, \`name\`, \`brand\`, \`model\`, \`serial_no\`) ON \`$DBN\`.\`cms_products\` TO $A;"
+      echo "GRANT UPDATE (\`name\`, \`brand\`, \`model\`, \`serial_no\`) ON \`$DBN\`.\`cms_products\` TO $A;"; } >> "$T/gr"
+  done <<<"$HOSTS"
+  if ! rsql < "$T/sql" >/dev/null 2>"$T/err"; then : > "$T/sql"
+    echo "FAILED  the part names login could not be made: $(head -c 200 "$T/err" | sed "s/$IP/***/g")"; echo "        Nothing changed in the panel. Send me a screenshot of this."; exit 1; fi
+  : > "$T/sql"; rsql --force < "$T/rv" >/dev/null 2>&1 || true
+  if ! rsql < "$T/gr" >/dev/null 2>"$T/err"; then
+    echo "FAILED  the part names login could not get its rights: $(head -c 200 "$T/err")"; echo "        Nothing changed in the panel. Send me a screenshot of this."; exit 1; fi
+  # the login as the panel uses it: it reads the parts and may change these four columns (nothing changes: WHERE 1 = 0, ROLLBACK) ...
+  if ! isql 'SELECT COUNT(id) FROM cms_products; START TRANSACTION; UPDATE cms_products SET name = name, brand = brand, model = model, serial_no = serial_no WHERE 1 = 0 AND name <=> name; SELECT ROW_COUNT(); ROLLBACK;' >/dev/null; then
+    echo "FAILED  the part names login does not work: $(head -c 200 "$T/err" | sed "s/$IP/***/g")"; echo "        Nothing changed in the panel. Send me a screenshot of this."; exit 1; fi
+  # ... and nothing more: the stock, prices, rack, GST, barcode, description, adding or deleting a part, any other table
+  NO=('UPDATE cms_products SET stock = stock WHERE 1 = 0' 'UPDATE cms_products SET gross_selling_price = gross_selling_price WHERE 1 = 0'
+    'UPDATE cms_products SET net_cost_price = net_cost_price WHERE 1 = 0' 'UPDATE cms_products SET rack = rack WHERE 1 = 0'
+    'UPDATE cms_products SET description = description WHERE 1 = 0' 'UPDATE cms_products SET bar_code = bar_code WHERE 1 = 0'
+    'SELECT net_cost_price FROM cms_products WHERE 1 = 0' 'DELETE FROM cms_products WHERE 1 = 0' 'INSERT INTO cms_products (name) SELECT name FROM cms_products WHERE 1 = 0')
+  if grep -qx invoice <<<"$TBL"; then NO+=('UPDATE invoice SET id = id WHERE 1 = 0'); fi
+  for s in "${NO[@]}"; do
+    if isql "START TRANSACTION; $s; ROLLBACK;" >/dev/null; then WN2="it was allowed"
+    elif ! grep -qi denied "$T/err"; then WN2=$(head -c 160 "$T/err" | sed "s/$IP/***/g"); else continue; fi
+    echo "FAILED  the part names login must not do this, and it was not refused ($s): $WN2"
+    echo "        Nothing changed in the panel. Send me a screenshot of this."; exit 1; done
+  if [ $NEWP = 1 ]; then echo "OK      part names login $IU made (it may change only a part's name, make, model and part number; its password is kept only in the admin panel's .env)"
+  else echo "OK      part names login $IU works, with only the name, make, model and part number rights"; fi
+
+  echo "== 3. Ready"
+  VT=$(mktemp); chmod 600 "$VT"
+  { grep -vE '^(PI_DB_USER|PI_DB_PASS|PI_BACKUP)=' "$ADM/.env" || true
+    echo "PI_DB_USER=$IU"; echo "PI_DB_PASS=$IP"; echo "PI_BACKUP=\"$BKF ($(TZ=Asia/Kolkata date -r "$BKF" '+%d-%m-%Y %H:%M') IST)\""; } > "$VT" && cat "$VT" > "$ADM/.env"
+  : > "$VT"; unlink "$VT"; unset IP RPW
+  [ "$(stat -c %U "$ADM/.env")" = "$PU" ] && chmod 600 "$ADM/.env"
+  OLDPID=$(pidof_port 3040); restart "$ADM" 3040 || echo "FAILED  restart of the admin panel"
+  UP=0; for i in $(seq 1 40); do sleep 2; NEWPID=$(pidof_port 3040)
+    [ -n "$NEWPID" ] && [ "$NEWPID" != "$OLDPID" ] && curl -s -m 3 http://127.0.0.1:3040/healthz | grep -q '"ok":true' && { UP=1; break; }; done
+  if [ $UP = 1 ]; then
+    echo "OK      Settings > Part names import says ready. No part changes until the owner presses Apply there (Undo puts them back)."
+    echo "All done."; exit 0; fi
+  echo "FAILED  the admin panel did not come back after its restart. Send me a screenshot of this."; exit 1
+fi
 if [ "$MODE" = billing ]; then
   # Bills in the ERP (update 16, 17), once (again any time: what works is kept). Nothing secret is printed. The switches stay
   # OFF: only the owner turns them on, in Settings > Bills in the ERP and in the Moto Lab panel's New bill > Bill settings.
@@ -924,7 +1025,7 @@ cpenv() { local k l; for k in $DBK; do l=$(grep "^$k=" "$ADM/.env" | tail -1)
   rm -f "$T/env"; done; }
 ML=1   # 0 = the Moto Lab panel is on real data
 ADM=$(dirof 3040 "$PANEL"); MLD=$(dirof 3031 "$PANEL/portals/11-moto-lab")
-PF="01-admin-panel/server/oldbill.js 01-admin-panel/server/routes.js 01-admin-panel/server/billing.js 01-admin-panel/server/billwrite.js 01-admin-panel/public/app.js 01-admin-panel/public/hls.light.min.js 11-moto-lab/server/oldlink.js 11-moto-lab/server/motolab.js
+PF="01-admin-panel/server/oldbill.js 01-admin-panel/server/routes.js 01-admin-panel/server/billing.js 01-admin-panel/server/billwrite.js 01-admin-panel/server/partinfo.js 01-admin-panel/public/app.js 01-admin-panel/public/hls.light.min.js 11-moto-lab/server/oldlink.js 11-moto-lab/server/motolab.js
   11-moto-lab/server/routes.js 11-moto-lab/server/links.js 11-moto-lab/server/index.js 11-moto-lab/public/app.js 11-moto-lab/server/mldb.js 11-moto-lab/server/mlwrite.js"
 dst() { case "$1" in 01-admin-panel/*) echo "$ADM/${1#01-admin-panel/}";; *) echo "$MLD/${1#11-moto-lab/}";; esac; }
 put() { local f d; for f in $PF; do case "$f" in "$1"/*) d=$(dst "$f")
@@ -951,7 +1052,7 @@ else
     echo "FAILED  the admin panel has no ALERT_KEY in its .env: not changed"
   else
     printf 'X-Alert-Key: %s\n' "$AK" > "$T/hdr"
-    tar -C "$ADM" -czf "$BK/admin-code.tgz" server/oldbill.js server/routes.js public/app.js $([ -f "$ADM/server/billing.js" ] && echo server/billing.js) $([ -f "$ADM/server/billwrite.js" ] && echo server/billwrite.js) $([ -f "$ADM/public/hls.light.min.js" ] && echo public/hls.light.min.js) && tar -C "$MLD" -czf "$BK/motolab-code.tgz" server public .env \
+    tar -C "$ADM" -czf "$BK/admin-code.tgz" server/oldbill.js server/routes.js public/app.js $([ -f "$ADM/server/billing.js" ] && echo server/billing.js) $([ -f "$ADM/server/billwrite.js" ] && echo server/billwrite.js) $([ -f "$ADM/server/partinfo.js" ] && echo server/partinfo.js) $([ -f "$ADM/public/hls.light.min.js" ] && echo public/hls.light.min.js) && tar -C "$MLD" -czf "$BK/motolab-code.tgz" server public .env \
       && chmod 600 "$BK"/*.tgz || { echo "FAILED  backup of the panels in $BK: not changed"; NEWA=x; }
     if [ "$NEWA" = 1 ]; then   # the admin panel first: it gives the Moto Lab items and bills
       OLDPID=$(pidof_port 3040); put 01-admin-panel && restart "$ADM" 3040 || echo "FAILED  copy or restart of the admin panel"

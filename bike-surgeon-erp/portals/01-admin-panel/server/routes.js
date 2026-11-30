@@ -786,4 +786,42 @@ router.post('/bill/:id/:act', bwRun(async (req, b) => {
   return { ...r, bill: await bw.view(id, req.me) };
 }));
 
+// ---- Part names import (update 21, server/partinfo.js): the owner uploads the file the catalogue side filled in (proper name,
+// make, the vehicles it fits), sees what changes, then applies it; only name, brand, model (and the part number when ticked) --
+const pi = require('./partinfo');
+const piOwner = req => {
+  if (req.me.role !== 'owner') throw Object.assign(new Error('Only the owner can do this.'), { status: 403 });
+  if (req.me.business === 'ml') throw Object.assign(new Error('Your login is for The Moto Lab. This is for the Bike Surgeon parts.'), { status: 403 });
+};
+const piRun = fn => async (req, res) => {
+  try {
+    piOwner(req);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await fn(req, req.body || {}));
+  } catch (e) {
+    if (!e.status) console.error('part names:', e.message);
+    res.status(e.status || 502).json({ error: e.status ? e.message : 'The database could not be reached: ' + String(e.message).slice(0, 160) });
+  }
+};
+const piId = v => Number(v);
+router.get('/partinfo/state', piRun(() => pi.state()));
+router.post('/partinfo/upload', piRun(async req => pi.upload(req.me, req.query, await pi.body(req))));
+router.get('/partinfo/:run/preview', piRun(req => pi.preview(piId(req.params.run), req.query)));
+router.post('/partinfo/:run/apply', piRun((req, b) => pi.apply(req.me, piId(req.params.run), b)));
+router.post('/partinfo/:run/undo', piRun(req => pi.undo(req.me, piId(req.params.run))));
+router.get('/partinfo/:run/changes.csv', async (req, res) => {
+  try {
+    piOwner(req);
+    const f = await pi.changesCsv(piId(req.params.run), req.query);
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${f.name}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.end(f.text);
+  } catch (e) {
+    if (!e.status) console.error('part names:', e.message);
+    res.status(e.status || 502).json({ error: e.status ? e.message : 'The database could not be reached: ' + String(e.message).slice(0, 160) });
+  }
+});
+
 module.exports = { router, EXPORTS, csv };

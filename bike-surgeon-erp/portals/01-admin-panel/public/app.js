@@ -146,11 +146,11 @@ const NAV_ALL=[
  ['Reports',[['sales','Sales report','chart'],['targets','Manager targets','target',()=>tgtAll().filter(t=>t.status[1]!=='green').length],['daily-report','Daily meeting','cal'],['expenses','Profit & loss','chart'],['ca-export','Export for CA','download'],['counter-reports','Bike Pharma counter','box',()=>ctrOpen()+offWait().length],['history','Change history','clock']],'chart'],
  ['The Moto Lab',[['motolab','The Moto Lab','tag',()=>mlLate()]],'tag'],
  ['Staff',[['attendance','Attendance','cal'],['salary','Salary report','receipt'],['advances','Advances','wallet'],['commission','Mechanic commission','star'],['staff-report','Staff report','user']],'user'],
- ['Settings',[['alerts','Counter alerts','alert',()=>openAl().length],['bill-settings','Bills in the ERP','receipt'],['approvals','Approvals','shield',()=>pendAp().length+pendRq()],['users','Users and roles','lock'],['all-options','All options','menu']],'gear']];
+ ['Settings',[['alerts','Counter alerts','alert',()=>openAl().length],['bill-settings','Bills in the ERP','receipt'],['part-info','Part names import','upload'],['approvals','Approvals','shield',()=>pendAp().length+pendRq()],['users','Users and roles','lock'],['all-options','All options','menu']],'gear']];
 // Pages only some logins see (the server also leaves their data out for the others): stock transfer for the owner and
 // the spares manager; salaries, advances, commission, vendor bills, expenses & profit and the CA export for the owner and
 // the accountant; gadbad alerts and users for the owner
-const NAV_ROLES={transfer:['owner','manager'],salary:['owner','accountant'],advances:['owner','accountant'],commission:['owner','accountant'],vendors:['owner','accountant'],vendor:['owner','accountant'],credit:['owner','accountant','manager','reception'],dealers:['owner','accountant','manager','reception'],dealer:['owner','accountant','manager','reception'],expenses:['owner','accountant','manager'],'ca-export':['owner','accountant'],alerts:['owner'],users:['owner'],'bill-settings':['owner'],
+const NAV_ROLES={'part-info':['owner'],transfer:['owner','manager'],salary:['owner','accountant'],advances:['owner','accountant'],commission:['owner','accountant'],vendors:['owner','accountant'],vendor:['owner','accountant'],credit:['owner','accountant','manager','reception'],dealers:['owner','accountant','manager','reception'],dealer:['owner','accountant','manager','reception'],expenses:['owner','accountant','manager'],'ca-export':['owner','accountant'],alerts:['owner'],users:['owner'],'bill-settings':['owner'],
  // The Moto Lab report (its own page, Sam 16 Oct): the logins that see sales; not the service manager
  motolab:['owner','accountant','manager']};
 // The service manager (Sultan Yattina Halli) has the workshop pages only: no Stock section, transfers or Bike Pharma counter reports (Sam, 16 Oct)
@@ -620,7 +620,7 @@ function pMotoLab(){const s=ML(),m=mlMonth(),td=mlToday(),bills=mlBills();
    <div class="between"><b>Left to spend</b><b class="mono" style="font-size:18px">${inr(+bu.left||0)}</b></div></div>`:'<div class="empty">Comes with the Moto Lab portal report.</div>','','bought charcoal, ordered yellow')}
  ${card('Last closing',cl&&typeof cl==='object'?`<div class="list"><div class="between"><span class="muted">Date</span><b>${esc(cl.date||'—')}${cl.at?` · ${esc(cl.at)}`:''}</b></div><div class="between"><span class="muted">Cash counted</span><b class="mono">${inr(+cl.counted||0)}</b></div><div class="between"><span class="muted">Difference</span>${+cl.diff?pill(`${+cl.diff>0?'+':''}${inr(+cl.diff)}`,'orange'):pill('Matches','green')}</div><div class="between"><span class="muted">Closed by</span><b>${esc(cl.by||'—')}</b></div></div>`:`<div class="empty">${s?'No closing handed over yet.':'Comes with the Moto Lab portal report.'}</div>`)}</div>`;}
 
-const ROUTES={bill:pBill,'bill-settings':pBillSettings,motolab:pMotoLab,today:pToday,alerts:pAlerts,'invoice-new':pInvoiceNew,invoices:pInvoices,invoice:pInvoice,finalize:pFinalize,quotations:pQuotations,returns:pReturns,coupons:pCoupons,service:pService,'parts-requests':pPartsReq,'free-service':pFree,calls:pCalls,customers:pCustomers,customer:pCustomer,'mechanic-sales':pMechSales,inventory:pInventory,'item-new':pItemNew,'low-stock':pLow,'pending-images':pPendingImg,catalogue:pCatalogue,'order-sheet':pOrders,vendors:pVendors,vendor:pVendor,dealers:pCredit,dealer:pDealer,transfer:pTransfer,'counter-reports':pCounterRep,export:pExport,gst:pGst,sales:pSales,'daily-report':pDaily,'staff-report':pStaff,targets:pTargets,users:pUsers,'all-options':pAll,closing:pClosing,credit:pCredit,expenses:pExpenses,whatsapp:pWhatsapp,approvals:pApprovals,history:pHistory,commission:pCommission,'live-floor':pLive,mechanics:pMechanics,delivery:pDelivery,'spares-wait':pSparesWait,'dead-stock':pDead,'ca-export':pCaExport,attendance:pAttendance,salary:pSalary,advances:pAdvances};
+const ROUTES={bill:pBill,'bill-settings':pBillSettings,'part-info':pPartInfo,motolab:pMotoLab,today:pToday,alerts:pAlerts,'invoice-new':pInvoiceNew,invoices:pInvoices,invoice:pInvoice,finalize:pFinalize,quotations:pQuotations,returns:pReturns,coupons:pCoupons,service:pService,'parts-requests':pPartsReq,'free-service':pFree,calls:pCalls,customers:pCustomers,customer:pCustomer,'mechanic-sales':pMechSales,inventory:pInventory,'item-new':pItemNew,'low-stock':pLow,'pending-images':pPendingImg,catalogue:pCatalogue,'order-sheet':pOrders,vendors:pVendors,vendor:pVendor,dealers:pCredit,dealer:pDealer,transfer:pTransfer,'counter-reports':pCounterRep,export:pExport,gst:pGst,sales:pSales,'daily-report':pDaily,'staff-report':pStaff,targets:pTargets,users:pUsers,'all-options':pAll,closing:pClosing,credit:pCredit,expenses:pExpenses,whatsapp:pWhatsapp,approvals:pApprovals,history:pHistory,commission:pCommission,'live-floor':pLive,mechanics:pMechanics,delivery:pDelivery,'spares-wait':pSparesWait,'dead-stock':pDead,'ca-export':pCaExport,attendance:pAttendance,salary:pSalary,advances:pAdvances};
 const root=document.getElementById('root');
 function render(){const focusId=document.activeElement&&document.activeElement.id;const pos=focusId&&document.activeElement.selectionStart;
  const page=(navOk(UI.route)&&ROUTES[UI.route]||(ME.desk?pInvoiceNew:pToday))();
@@ -1716,6 +1716,88 @@ function pBillSettings(){const head=topbar('Bills in the ERP','The switch for ma
  const wa=card('WhatsApp bill after payment',`<div class="between" style="gap:12px"><small class="muted" style="flex:1;min-width:220px"><b>${D.wa.on?'ON':'OFF'}</b> · ${D.wa.ok?'ready: the bill picture and the message go out on WhatsApp after payment.':'not ready: '+esc(D.wa.why)+'.'}</small><button class="btn" data-act="bw-wa" data-on="${D.wa.on?'off':'on'}">${D.wa.on?'Switch OFF':'Switch ON'}</button></div>`);
  const staff=card('Who makes the bill',`<small class="muted">Each ERP login makes bills under one staff name: the reports and “made by” use it. The same name is found by itself.</small>`+table(['ERP login','Role','Staff name on the bill'],D.accounts.map(a=>`<tr><td><b>${esc(a.name)}</b></td><td>${esc(a.role)}</td><td><select class="sel" data-act="bw-staff" data-id="${a.id}">${opts(a)}</select></td></tr>`),520,'No logins.'));
  return head+sw+wa+staff;}
+
+// ---------------- Part names import (update 21, Sam 30 Nov): Settings > Part names import, the owner only. The inventory export,
+// filled in by the catalogue side (proper name, make, the vehicles each part fits; a new part number where the old one is wrong),
+// comes back here: upload it, see what changes (every row downloads for Excel), then Apply; Undo puts the old values back.
+// Only the name, brand and model (and the part number when ticked) are written: stock, prices, rack, GST and barcode never.
+const PI={st:null,err:'',load:false,at:0,run:0,pv:null,pvKey:'',pvErr:'',up:'',timer:0,job:false,opts:{name:true,brand:true,model:true,pno:false,check:false}};
+const piQs=()=>Object.entries(PI.opts).map(([k,v])=>`${k}=${v?1:0}`).join('&');
+const n0=n=>Number(n||0).toLocaleString('en-IN');
+const PIST={staged:['Not applied','gray'],applying:['Writing','orange'],applied:['Applied','green'],failed:['Stopped','red'],undoing:['Undoing','orange'],undone:['Undone','violet']};
+async function piState(){if(PI.load)return;PI.load=true;
+ try{const r=await fetch('/api/partinfo/state');if(r.status===401){location.reload();return;}const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'This could not be read.');
+  const was=PI.job;PI.st=d;PI.err='';PI.job=!!d.job;if(was&&!d.job){PI.pv=null;PI.pvKey='';}
+  if(!PI.run||!d.runs.some(x=>x.id===PI.run)){const s=d.runs.find(x=>x.status==='staged')||d.runs[0];PI.run=s?s.id:0;PI.pv=null;PI.pvKey='';}}
+ catch(e){PI.err=e.message;}
+ PI.load=false;PI.at=Date.now();clearTimeout(PI.timer);if(PI.st&&PI.st.job)PI.timer=setTimeout(()=>{if(UI.route==='part-info')piState();},1500);
+ if(UI.route==='part-info')render();}
+async function piPreview(){const run=PI.run,key=run+'?'+piQs();if(!run||PI.pvKey===key)return;PI.pvKey=key;PI.pv=null;PI.pvErr='';
+ try{const r=await fetch(`/api/partinfo/${run}/preview?${piQs()}`);if(r.status===401){location.reload();return;}const d=await r.json().catch(()=>({}));if(PI.pvKey!==key)return;if(!r.ok)throw new Error(d.error||'This could not be read.');PI.pv=d;}
+ catch(e){if(PI.pvKey===key)PI.pvErr=e.message;}
+ if(UI.route==='part-info')render();}
+// the file goes up in parts of 512 KB (the server reads the Excel itself)
+async function piUpload(f){if(!f||PI.up)return;if(f.size>40*1024*1024){toast('The file is too big (more than 40 MB).');return;}
+ const CH=512*1024,n=Math.max(1,Math.ceil(f.size/CH));let up='';
+ try{for(let i=0;i<n;i++){PI.up=i===n-1?'Reading the file…':`Uploading ${Math.round(i/n*100)}%…`;render();
+   const r=await fetch(`/api/partinfo/upload?part=${i}&last=${i===n-1?1:0}&up=${encodeURIComponent(up)}&name=${encodeURIComponent(f.name.slice(0,120))}`,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f.slice(i*CH,(i+1)*CH)});
+   if(r.status===401){location.reload();return;}
+   const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'The file could not be uploaded.');
+   if(i<n-1)up=d.up;else PI.run=d.run;}
+  PI.up='';PI.pv=null;PI.pvKey='';toast('File read: see below what changes');}
+ catch(e){PI.up='';toast(e.message);}
+ PI.at=0;await piState();}
+function pPartInfo(){const head=topbar('Part names import','Proper names, the make and the vehicles each part fits, from the filled catalogue file. Stock, prices, rack, GST and barcodes are never touched.');
+ if(ME.role!=='owner')return head+card('Part names import','<div class="empty">Only the owner can do this.</div>');
+ if(!LIVE||ME.business==='ml')return head+card('Part names import','<div class="empty">The database is not linked to this panel, so no part can be changed here.</div>');
+ if(!PI.load&&(!PI.st||Date.now()-PI.at>15000))piState();
+ const D=PI.st;if(!D)return head+bWait({data:null,err:PI.err},'the imports');
+ const job=D.job,busy=!!(job||PI.up),runs=D.runs||[],cur=runs.find(x=>x.id===PI.run);
+ const sw=`<section class="card"><div class="cell2"><b style="font-size:16px">Writing the part names: ${D.ready?'<span style="color:var(--greenT)">ready</span>':'not switched on yet'}</b>
+  <small class="muted">${D.ready?`Login <span class="mono">${esc(D.login)}</span>: it may change only the name, make, vehicles (model) and part number of a part, nothing else.`:'Upload and the preview work now. Before Apply, run once on the server: <span class="mono">bash /root/bs-erp-update.sh partinfo</span>. It makes a login that may change only the name, make, vehicles (model) and part number of a part.'}</small>${D.backup?`<small class="muted">Backup of the parts table: <span class="mono">${esc(D.backup)}</span></small>`:''}</div></section>`;
+ const prog=job?`<section class="card"><div class="list"><div class="between"><b>${job.kind==='undo'?'Putting the old values back':'Writing the parts'}…</b><b class="mono">${n0(job.done)} of ${n0(job.total)}</b></div>
+  <div class="bar" style="width:100%"><span style="width:${job.total?Math.round(job.done/job.total*100):0}%;background:var(--yel)"></span></div><small class="muted">It goes on by itself; this page shows it.</small></div></section>`:'';
+ const upc=card('1. Upload the filled file',`<div class="list"><small class="muted">The Excel (.xlsx) or .csv the catalogue side filled in: one row per part with its ID and Serial No from the export, and New Name, New Brand (the make), New Model (the vehicles it fits), New Part No and Match.</small>
+  <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center"><label class="btn ${busy?'':'pri'}" style="cursor:pointer${busy?';opacity:.6;pointer-events:none':''}">${ic('upload')} Pick the file<input type="file" id="piFile" accept=".xlsx,.csv" style="display:none" ${busy?'disabled':''}></label>${PI.up?`<b>${esc(PI.up)}</b>`:''}</div></div>`);
+ let pvc='';
+ if(cur){if(PI.pvKey!==PI.run+'?'+piQs())piPreview();
+  const P=PI.pv,o=PI.opts,st=cur.stats||{},k=P&&P.counts;
+  const tick=(f,l)=>`<label class="chip ${o[f]?'on':''}" style="cursor:pointer"><input type="checkbox" data-pi="${f}" ${o[f]?'checked':''} ${busy?'disabled':''} style="margin:0 4px 0 0">${l}</label>`;
+  const info=`<small class="muted"><b>${esc(cur.file)}</b> · uploaded ${esc(cur.at)}${cur.who?' by '+esc(cur.who):''} · ${n0(cur.rows)} parts (${n0(st.sure)} sure, ${n0(st.check)} check, ${n0(st.none)} no match)${st.dup?` · ${n0(st.dup)} repeated IDs left out`:''}${st.noId?` · ${n0(st.noId)} rows without an ID`:''}${st.cut?` · ${n0(st.cut)} values cut to fit`:''}</small>`;
+  const cellv=(f,x)=>{const old=x.old?x.old[f]:'';return Object.hasOwn(x.set,f)?`<s class="muted">${esc(old)||'—'}</s><b style="display:block">${esc(x.set[f])}</b>`:`<span class="muted">${esc(old)||'—'}</span>`;};
+  const showPno=P&&P.sample.some(x=>Object.hasOwn(x.set,'serial_no'));
+  const rows=P?P.sample.map(x=>`<tr><td><b class="mono">${x.id}</b><small class="muted mono" style="display:block">${esc(x.part)}</small>${x.mt==='check'?pill('check','orange'):''}</td><td>${cellv('name',x)}</td><td>${cellv('brand',x)}</td><td style="max-width:340px">${cellv('model',x)}</td>${showPno?`<td>${cellv('serial_no',x)}</td>`:''}</tr>`):[];
+  const left=P&&P.left.length?`<details><summary class="muted" style="cursor:pointer">Some rows left out (first ${P.left.length})</summary>${table(['ID','Part no','Why'],P.left.map(x=>`<tr><td class="mono">${x.id}</td><td class="mono">${esc(x.part)}</td><td><small>${esc(x.why||(x.taken?'The new part number is already on another part':''))}${x.taken>0?` (ID ${x.taken})`:''}</small></td></tr>`),480)}</details>`:'';
+  const can=D.ready&&k&&k.change>0&&!busy&&(cur.status==='staged'||cur.status==='failed');
+  const sum=k?`<div class="list">
+   <div class="between"><b>Parts that change</b><b class="mono" style="font-size:20px">${n0(k.change)}</b></div>
+   <small class="muted">Names ${n0(k.name)} · Make ${n0(k.brand)} · Vehicles ${n0(k.model)} · Part numbers ${n0(k.serial_no)}</small>
+   <small class="muted">Left as they are: ${n0(k.same)} already the same${k.check?` · ${n0(k.check)} marked check`:''}${k.none?` · ${n0(k.none)} no match`:''}${k.moved?` · ${n0(k.moved)} part number changed after the export`:''}${k.gone?` · ${n0(k.gone)} not in the ERP any more`:''}${k.taken?` · ${n0(k.taken)} new part numbers already on another part`:''}</small>
+   ${k.long?`<small style="color:var(--orangeT);font-weight:700">${n0(k.long)} new names are longer than 150 letters: the bill print may cut them.</small>`:''}
+   ${o.pno&&k.serial_no?`<small style="color:var(--orangeT);font-weight:700">A changed part number replaces the old one: a search or scan of the old number no longer finds the part (unless it is its barcode).</small>`:''}
+   ${cur.status==='applied'||cur.status==='undone'?`<small class="muted">This file was ${cur.status==='applied'?'applied':'undone'}${cur.applied?' ('+esc(cur.applied)+(cur.appliedBy?' by '+esc(cur.appliedBy):'')+')':''}. To change more, upload it again.</small>`:''}
+   ${cur.err?`<b style="color:var(--redT)">${esc(cur.err)}</b>`:''}</div>`:`<div class="empty">${PI.pvErr?`<b style="color:var(--redT)">${esc(PI.pvErr)}</b> <button class="btn" data-act="pi-retry">Try again</button>`:'Reading the parts and working out what changes…'}</div>`;
+  pvc=card('2. What changes',`<div class="list">${info}<div class="chips">${tick('name','Names')}${tick('brand','Make (brand)')}${tick('model','Vehicles it fits (model)')}${tick('pno','Part numbers')}${tick('check','Also the rows marked check')}</div>${sum}
+   <div class="row" style="gap:10px;flex-wrap:wrap"><a class="btn" href="/api/partinfo/${cur.id}/changes.csv?${piQs()}" download>${ic('download')} Every row (Excel)</a><button class="btn pri" data-act="pi-apply" ${can?'':'disabled'}>${ic('check')} Apply${k?' '+n0(k.change)+' changes':''}</button></div>
+   ${k&&k.change?`<small class="muted">The first ${n0(rows.length)} of ${n0(k.change)}: the old value struck through, the new one under it.</small>`+table(['ID / Part no','Name','Make','Vehicles it fits',...(showPno?['New part no']:[])],rows,760,'Nothing changes.'):''}${left}</div>`);}
+ const lastUndo=runs.find(x=>x.status==='applied'||x.status==='failed');
+ const res=x=>{const r=x.result||{},u=r.undo;return [r.written!=null?`${n0(r.written)} written${r.kept?`, ${n0(r.kept)} left (changed in between)`:''}`:'',u?`${n0(u.written)} put back${u.changed?`, ${n0(u.changed)} kept (changed since)`:''}`:''].filter(Boolean).join(' · ')||'—';};
+ const hist=runs.length?card('Files',table(['File','Uploaded','Status','Result',''],runs.map(x=>{const s=PIST[x.status]||[x.status,'gray'];return `<tr><td><b>${esc(x.file)}</b><small class="muted" style="display:block">${n0(x.rows)} parts</small></td><td><small>${esc(x.at)}${x.who?'<br>'+esc(x.who):''}</small></td><td>${pill(s[0],s[1])}</td><td><small>${esc(res(x))}</small></td>
+   <td><div class="row" style="gap:6px;justify-content:flex-end">${x.id===PI.run?'':`<button class="btn" data-act="pi-pick" data-id="${x.id}">See</button>`}${lastUndo&&lastUndo.id===x.id?`<button class="btn" data-act="pi-undo" data-id="${x.id}" ${busy||!D.ready?'disabled':''}>${ic('undo')} Undo</button>`:''}</div></td></tr>`;}),620)):'';
+ return head+sw+prog+upc+pvc+hist;}
+document.addEventListener('change',e=>{const t=e.target;
+ if(t.id==='piFile'){const f=t.files&&t.files[0];t.value='';piUpload(f);}
+ else if(t.dataset&&t.dataset.pi&&Object.hasOwn(PI.opts,t.dataset.pi)){PI.opts[t.dataset.pi]=t.checked;render();}});
+document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]');if(!t||t.tagName==='INPUT')return;const a=t.dataset.act;if(!/^pi-/.test(a))return;
+ if(a==='pi-pick'){PI.run=+t.dataset.id;PI.pv=null;PI.pvKey='';render();window.scrollTo(0,0);}
+ if(a==='pi-retry'){PI.pvKey='';render();}
+ if(a==='pi-apply'){const k=PI.pv&&PI.pv.counts;if(!k||!k.change)return;const what=[PI.opts.name&&'names',PI.opts.brand&&'make',PI.opts.model&&'vehicles (model)',PI.opts.pno&&'part numbers'].filter(Boolean).join(', ');
+  if(!confirm(`Write ${n0(k.change)} parts into the database now?\n\nOnly the ${what} change. Stock, MRP, cost, rack, GST and barcode stay as they are.\nThe old values are kept here: Undo puts them back.`))return;
+  try{const r=await api(`/api/partinfo/${PI.run}/apply`,PI.opts);toast(`Writing ${n0(r.total)} parts…`);}catch(err){toast(err.message);}
+  PI.at=0;piState();}
+ if(a==='pi-undo'){if(!confirm('Put back the old names, make, vehicles and part numbers of this file?\n\nA part someone changed since is left as it is.'))return;
+  try{const r=await api(`/api/partinfo/${t.dataset.id}/undo`,{});toast(`Putting back ${n0(r.total)} parts…`);}catch(err){toast(err.message);}
+  PI.at=0;piState();}});
 
 let BWQT=0;
 async function bwAct(id,act,body,ok){if(UI.bwBusy)return null;UI.bwBusy=true;render();

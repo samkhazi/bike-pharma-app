@@ -2627,6 +2627,15 @@ button.cx-booking-card:hover .cx-chevron { color: var(--ink); }
 .cx-dialog { border-radius: 24px; }
 .cx-sheet .cx-btn, .cx-dialog .cx-btn { width: 100%; }
 
+/* The ask for notifications (notice-ask.tsx): opened over any screen, so above the document viewer too */
+.cx-notice-sheet,
+[data-slot="sheet-overlay"]:has(+ .cx-notice-sheet) { z-index: 90; }
+.cx-notice-sheet { padding-bottom: var(--safe-bottom, 0px); }
+.cx-notice-icon { width: 48px; height: 48px; display: grid; place-items: center; margin-bottom: 10px; border-radius: 999px; background: var(--yellow); color: var(--on-yellow); }
+.cx-notice-icon svg { width: 24px; height: 24px; }
+.cx-notice-sheet [data-slot="sheet-title"] { font-size: 22px; font-weight: 750; letter-spacing: -0.02em; color: var(--ink); }
+.cx-notice-how { margin: 0 0 4px; font-size: 13px; color: var(--graphite); }
+
 @media (prefers-reduced-motion: reduce) {
   .cx-phone *, .cx-phone *::before { animation: none !important; transition: none !important; }
 }

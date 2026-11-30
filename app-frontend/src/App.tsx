@@ -4,6 +4,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { closeOverlay, hasOverlay, hideLaunchScreen, leaveApp, onHardwareBack, prepareSystemBars, setStatusBarDark, store } from "./native";
 import "./native.css";
 import { hasSession, live } from "./live";
+import { NoticeAsk } from "./notice-ask";
 
 const onboarding = ["Starting page", "Login / Sign up", "OTP", "Create account"];
 const roots = ["Home", "Starting page", "Login / Sign up"];
@@ -107,6 +108,7 @@ export function App() {
         <CustomerApp screen={screen} open={open} experience={experience} theme={theme} setTheme={setTheme} />
       </TestToolsContext.Provider>
       <Toaster position="top-center" theme={theme} offset={toastOffset} mobileOffset={toastOffset} />
+      <NoticeAsk />
     </div>
   );
 }

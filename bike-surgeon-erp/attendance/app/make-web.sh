@@ -25,9 +25,14 @@ s = s[:i] + '<script src="app-mode.js"></script>\n' + s[i:]
 open(p, 'w', encoding='utf-8').write(s)
 PY
 
+# the npm package has the browser bundle as dist/face-api.js (the CDN makes the .min.js of it); either is the same tool
 T=$(mktemp -d)
-(cd "$T" && npm pack --silent "@vladmandic/face-api@$FACEAPI" >/dev/null && tar -xzf "vladmandic-face-api-$FACEAPI.tgz" package/dist/face-api.min.js)
-cp "$T/package/dist/face-api.min.js" "$OUT/face-api.min.js"; rm -rf "$T"
+(cd "$T" && npm pack --silent "@vladmandic/face-api@$FACEAPI" >/dev/null && tar -xzf "vladmandic-face-api-$FACEAPI.tgz")
+ls "$T/package/dist/"
+for F in face-api.min.js face-api.js; do [ -f "$T/package/dist/$F" ] && { cp "$T/package/dist/$F" "$OUT/face-api.min.js"; break; }; done
+rm -rf "$T"
+[ -s "$OUT/face-api.min.js" ] || { echo "face-api $FACEAPI: no browser bundle in the npm package"; exit 1; }
+grep -q 'TinyFaceDetectorOptions' "$OUT/face-api.min.js" || { echo "face-api $FACEAPI: the bundle has no face detector"; exit 1; }
 echo "face-api $FACEAPI: $(wc -c < "$OUT/face-api.min.js") bytes"
 
 while read -r SUM NAME; do

@@ -10,6 +10,23 @@ import { findOrCreateByPhone } from "./services/customers.js";
 
 export type AppEnv = { Variables: { customerId: string } };
 
+/**
+ * The workshop's own records at a customer's first login (the bridge to the old billing, bridge/sync.ts shopLinkOf):
+ * "none" = the shop does not know this number, "ready" = their name, bikes and job cards are in, "coming" = known, the
+ * bikes and job cards follow in a moment.
+ */
+export type ShopLink = {
+  firstLogin(customerId: string, phone: string): Promise<{ records: "none" | "ready" | "coming"; name: string | null }>;
+};
+
+function withTimeLimit<T>(work: Promise<T>, ms: number) {
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("time limit")), ms);
+  });
+  return Promise.race([work, limit]).finally(() => clearTimeout(timer));
+}
+
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
 function secretKey(config: Config) {
@@ -92,7 +109,7 @@ async function issueSession(client: Parameters<Parameters<typeof tx>[1]>[0], con
   return { accessToken, refreshToken, expiresInSeconds: config.ACCESS_TOKEN_TTL_SECONDS };
 }
 
-export async function verifyOtp(db: Db, config: Config, input: { phone: string; code: string; referralCode?: string }, userAgent: string | null) {
+export async function verifyOtp(db: Db, config: Config, input: { phone: string; code: string; referralCode?: string }, userAgent: string | null, shop?: ShopLink) {
   const phone = normalizePhone(input.phone);
   const challenge = await one<{ id: string; code_hash: string; attempts: number }>(
     db,
@@ -109,7 +126,7 @@ export async function verifyOtp(db: Db, config: Config, input: { phone: string; 
     await db.query("UPDATE otp_challenges SET attempts = attempts + 1 WHERE id = $1", [challenge.id]);
     throw unauthorized("That code is not right");
   }
-  return tx(db, async (client) => {
+  const signedIn = await tx(db, async (client) => {
     const consumed = await one<{ id: string }>(
       client,
       "UPDATE otp_challenges SET consumed_at = now() WHERE id = $1 AND consumed_at IS NULL AND attempts < $2 RETURNING id",
@@ -120,6 +137,14 @@ export async function verifyOtp(db: Db, config: Config, input: { phone: string; 
     const session = await issueSession(client, config, customer.id, userAgent);
     return { ...session, isNewCustomer: isNew, customer };
   });
+  if (!shop || (!signedIn.isNewCustomer && signedIn.customer.name)) return { ...signedIn, shopRecords: "none" as const };
+  // A customer the workshop already knows (old app, job cards) is no new customer: the app does not ask their name again.
+  const link = await withTimeLimit(shop.firstLogin(signedIn.customer.id, phone), 10_000).catch((error: Error) => {
+    console.warn(`[login] shop records not read: ${error.message}`);
+    return null;
+  });
+  if (!link || link.records === "none") return { ...signedIn, shopRecords: "none" as const };
+  return { ...signedIn, isNewCustomer: false, shopRecords: link.records, customer: { ...signedIn.customer, name: link.name || signedIn.customer.name } };
 }
 
 export async function refreshSession(db: Db, config: Config, refreshToken: string, userAgent: string | null) {

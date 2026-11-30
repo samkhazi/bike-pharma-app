@@ -18,7 +18,7 @@ import { bearer, body, errors, json, type App, type Deps } from "./shared.js";
 
 const IdParam = z.object({ id: z.uuid() });
 
-export function registerCustomerRoutes(app: App, { db, config, providers }: Deps) {
+export function registerCustomerRoutes(app: App, { db, config, providers, shop }: Deps) {
   const auth = requireCustomer(config);
   const secured = { security: bearer, middleware: auth } as const;
   const shopBilling = counterBillsDb(config);
@@ -45,7 +45,7 @@ export function registerCustomerRoutes(app: App, { db, config, providers }: Deps
       request: body(S.OtpVerify),
       responses: { 200: json(S.Session, "Signed in"), 429: json(S.ErrorBody, "Too many wrong codes"), ...errors },
     }),
-    async (c) => c.json(await verifyOtp(db, config, c.req.valid("json"), c.req.header("user-agent") ?? null), 200),
+    async (c) => c.json(await verifyOtp(db, config, c.req.valid("json"), c.req.header("user-agent") ?? null, shop), 200),
   );
 
   app.openapi(

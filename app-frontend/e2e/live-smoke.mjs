@@ -129,6 +129,20 @@ try {
     const after = (await call("/v1/slots")).days[1].slots;
     if (after[5].state !== "full" || after[5].left !== 0 || after[6].left !== 1) throw new Error(`after: 3–4 PM ${after[5].state} ${after[5].left}, 4–5 PM ${after[6].left} left`);
   });
+  await step("the new booking is cancelled in the app (confirm first) and its time opens again", async () => {
+    const token = await page.evaluate(() => localStorage.getItem("bs.api.access"));
+    const get = async (path) => (await fetch(`http://localhost:8080${path}`, { headers: { authorization: `Bearer ${token}` } })).json();
+    await page.getByRole("button", { name: "Track booking" }).click();
+    await page.getByRole("button", { name: "Cancel booking" }).click();
+    await page.getByText("Cancel this booking?").waitFor();
+    await page.screenshot({ path: `${SHOTS}/7-cancel-booking.png` });
+    await page.getByRole("button", { name: "Yes, cancel it" }).click();
+    await page.getByText("Booking cancelled").first().waitFor({ timeout: 15000 });
+    const slots = (await get("/v1/slots")).days[1].slots;
+    if (slots[6].left !== 2) throw new Error(`4–5 PM after the cancel: ${slots[6].left} left`);
+    const mine = (await get("/v1/bookings")).filter((b) => b.slotStart === slots[6].start && b.source === "app");
+    if (!mine.length || mine.some((b) => b.status !== "cancelled")) throw new Error(`booking status after the cancel: ${mine.map((b) => b.status).join(", ")}`);
+  });
   await step("shop bills screen opens (no shop billing linked in CI)", async () => {
     await page.goto(APP);
     await page.getByLabel(/Wallet, ₹/).waitFor({ timeout: 15000 });

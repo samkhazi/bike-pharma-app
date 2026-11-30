@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type pg from "pg";
+import type { ShopLink } from "../auth.js";
 import type { Config } from "../config.js";
 import { many, one, tx, type Db, type Queryable } from "../db.js";
 import { money, stageOf, type JobStatus } from "../domain.js";
@@ -487,8 +488,53 @@ async function upsertOldJob(deps: BridgeDeps, job: OldJob, extras: JobExtras, hi
 // 3. First login: copy a customer's old records once
 // ---------------------------------------------------------------------------
 
-async function importCustomers(deps: BridgeDeps, limit = 25) {
+type ShopRecords = { users: OldRow[]; userIds: number[]; name: string | null; jobs: OldJob[]; bikes: OldRow[] };
+
+/** What the shop knows about one mobile number: the old app's users (name, wallet), their job cards and bikes. */
+async function shopRecordsOf(old: OldDb, phone: string): Promise<ShopRecords> {
+  const users = await old.select("user", { id: "id", name: "username", wallet: "wallet" }, `${PHONE10("userphone")} = ${sqlText(phone)}`);
+  const userIds = users.map((u) => int(u.id)).filter((id) => id > 0);
+  const jobs = await old.select("job_card", JC_COLS,
+    `${PHONE10("phone")} = ${sqlText(phone)}${userIds.length ? ` OR user_id IN (${userIds.map((id) => sqlText(String(id))).join(", ")})` : ""} ORDER BY id`);
+  const bikes = userIds.length ? await old.select("a_bikes", { id: "id", make: "make", model: "model", km: "km", plate: "reg_no", type: "type" }, `user_id IN (${userIds.map((id) => sqlText(String(id))).join(", ")}) ORDER BY id`) : [];
+  const userName = users.map((u) => str(u.name, 80)).find((n) => n && !/^null$/i.test(n));
+  const jobName = jobs.map((j) => str(j.name, 80)).filter((n) => n && !/^null$/i.test(n)).pop();
+  return { users, userIds, name: userName || jobName ? titleCase(userName || jobName!) : null, jobs, bikes };
+}
+
+/** Copies a customer's shop records once: name (when the app has none), bikes, wallet, then every old job card. */
+async function copyShopRecords(deps: BridgeDeps, customer: { id: string; name: string }, records: ShopRecords) {
   const { db, config, old } = deps;
+  const { users, userIds, name, jobs, bikes } = records;
+  await tx(db, async (client) => {
+    if (!customer.name && name) await client.query("UPDATE customers SET name = $2 WHERE id = $1 AND name = ''", [customer.id, name]);
+    for (const bike of bikes) {
+      const plate = plateOf(bike.plate);
+      if (plate) await vehicleFor(client, customer.id, plate, str(bike.make, 60), str(bike.model, 60), int(bike.km) || null, str(bike.type));
+    }
+    const wallet = Math.max(0, ...users.map((u) => num(u.wallet)));
+    if (config.BRIDGE_IMPORT_WALLET === "on" && wallet >= 1) {
+      await addWalletTransaction(client, { customerId: customer.id, amount: money(wallet), kind: "adjustment", title: "Wallet from the old Bike Surgeon app", detail: "Your balance moved to this app" });
+    }
+    await client.query(
+      "INSERT INTO bridge_imported_customers (customer_id, old_user_ids) VALUES ($1, $2) ON CONFLICT (customer_id) DO NOTHING",
+      [customer.id, userIds],
+    );
+  });
+
+  const extras = await loadJobExtras(old!, jobs);
+  for (const job of jobs) {
+    try {
+      // Old cards that are still open are followed live from now on; everything is copied quietly the first time.
+      await upsertOldJob(deps, job, extras, true);
+    } catch (error) {
+      deps.log?.(`[bridge] job card ${int(job.id)}: ${(error as Error).message}`);
+    }
+  }
+}
+
+async function importCustomers(deps: BridgeDeps, limit = 25) {
+  const { db, old } = deps;
   const waiting = await many<{ id: string; phone: string; name: string }>(
     db,
     `SELECT c.id, c.phone, c.name FROM customers c LEFT JOIN bridge_imported_customers b ON b.customer_id = c.id
@@ -499,42 +545,62 @@ async function importCustomers(deps: BridgeDeps, limit = 25) {
   for (const customer of waiting) {
     const phone = phone10(customer.phone);
     if (!phone) continue;
-    const users = await old!.select("user", { id: "id", name: "username", wallet: "wallet" }, `${PHONE10("userphone")} = ${sqlText(phone)}`);
-    const userIds = users.map((u) => int(u.id)).filter((id) => id > 0);
-    const name = users.map((u) => str(u.name, 80)).find((n) => n && !/^null$/i.test(n));
-    const jobs = await old!.select("job_card", JC_COLS,
-      `${PHONE10("phone")} = ${sqlText(phone)}${userIds.length ? ` OR user_id IN (${userIds.map((id) => sqlText(String(id))).join(", ")})` : ""} ORDER BY id`);
-    const bikes = userIds.length ? await old!.select("a_bikes", { id: "id", make: "make", model: "model", km: "km", plate: "reg_no", type: "type" }, `user_id IN (${userIds.map((id) => sqlText(String(id))).join(", ")}) ORDER BY id`) : [];
-
-    await tx(db, async (client) => {
-      const jobName = jobs.map((j) => str(j.name, 80)).filter(Boolean).pop();
-      if (!customer.name && (name || jobName)) await client.query("UPDATE customers SET name = $2 WHERE id = $1 AND name = ''", [customer.id, titleCase(name || jobName!)]);
-      for (const bike of bikes) {
-        const plate = plateOf(bike.plate);
-        if (plate) await vehicleFor(client, customer.id, plate, str(bike.make, 60), str(bike.model, 60), int(bike.km) || null, str(bike.type));
-      }
-      const wallet = Math.max(0, ...users.map((u) => num(u.wallet)));
-      if (config.BRIDGE_IMPORT_WALLET === "on" && wallet >= 1) {
-        await addWalletTransaction(client, { customerId: customer.id, amount: money(wallet), kind: "adjustment", title: "Wallet from the old Bike Surgeon app", detail: "Your balance moved to this app" });
-      }
-      await client.query(
-        "INSERT INTO bridge_imported_customers (customer_id, old_user_ids) VALUES ($1, $2) ON CONFLICT (customer_id) DO NOTHING",
-        [customer.id, userIds],
-      );
-    });
-
-    const extras = await loadJobExtras(old!, jobs);
-    for (const job of jobs) {
-      try {
-        // Old cards that are still open are followed live from now on; everything is copied quietly the first time.
-        await upsertOldJob(deps, job, extras, true);
-      } catch (error) {
-        deps.log?.(`[bridge] job card ${int(job.id)}: ${(error as Error).message}`);
-      }
-    }
+    await copyShopRecords(deps, customer, await shopRecordsOf(old!, phone));
     imported += 1;
   }
   return imported;
+}
+
+/** Runs work under the bridge's lock (one bridge at a time, on one held connection); false when a round holds it now. */
+async function withBridgeLock(db: Db, work: () => Promise<void>) {
+  const holder = await db.connect();
+  try {
+    const lock = await holder.query<{ locked: boolean }>("SELECT pg_try_advisory_lock(727002) AS locked");
+    if (!lock.rows[0]?.locked) return false;
+    try {
+      await work();
+    } finally {
+      await holder.query("SELECT pg_advisory_unlock(727002)").catch(() => {});
+    }
+    return true;
+  } finally {
+    holder.release();
+  }
+}
+
+/**
+ * A customer's first login (Sam 30 Nov: "an old customer must not be asked their name again"): the shop's records of the
+ * number are read at once. A shop customer gets their name from them and is no new customer; their bikes and job cards
+ * are copied before the app opens when the bridge's lock is free (a round holding it: the next round, started at once,
+ * copies them, the app waits for its garage a moment). A copy that takes longer goes on after the answer.
+ */
+export function shopLinkOf(deps: BridgeDeps, wake: () => void = () => {}, waitMs = 6000): ShopLink | undefined {
+  const old = deps.old;
+  if (!old) return undefined;
+  return {
+    async firstLogin(customerId, phone) {
+      const mobile = phone10(phone);
+      if (!mobile) return { records: "none", name: null };
+      const records = await shopRecordsOf(old, mobile);
+      if (!records.users.length && !records.jobs.length) return { records: "none", name: null };
+      if (records.name) await deps.db.query("UPDATE customers SET name = $2 WHERE id = $1 AND name = ''", [customerId, records.name]);
+      const customer = await one<{ id: string; name: string }>(deps.db, "SELECT id, name FROM customers WHERE id = $1", [customerId]);
+      if (!customer) return { records: "none", name: null };
+      const copy = withBridgeLock(deps.db, async () => {
+        const done = await one(deps.db, "SELECT 1 AS done FROM bridge_imported_customers WHERE customer_id = $1", [customerId]);
+        if (!done) await copyShopRecords(deps, customer, records);
+      }).catch((error) => {
+        deps.log?.(`[bridge] first login copy: ${(error as Error).message}`);
+        return false;
+      });
+      let timer: NodeJS.Timeout | undefined;
+      const late = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), waitMs); });
+      const outcome = await Promise.race([copy, late]);
+      clearTimeout(timer);
+      if (outcome === false) wake();
+      return { records: outcome === true ? "ready" : "coming", name: customer.name || records.name };
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -774,35 +840,36 @@ export async function runBridgeOnce(deps: BridgeDeps): Promise<BridgeSummary> {
 
 export function startBridge(deps: BridgeDeps) {
   let running = false;
+  let again = false;
   const tick = async () => {
     if (running) return;
     running = true;
     try {
-      // A session lock on one held connection, so only one API instance runs the bridge at a time.
-      const holder = await deps.db.connect();
-      try {
-        const lock = await holder.query<{ locked: boolean }>("SELECT pg_try_advisory_lock(727002) AS locked");
-        if (!lock.rows[0]?.locked) return;
-        try {
-          await runBridgeOnce(deps);
-        } finally {
-          await holder.query("SELECT pg_advisory_unlock(727002)").catch(() => {});
-        }
-      } finally {
-        holder.release();
-      }
+      await withBridgeLock(deps.db, async () => {
+        await runBridgeOnce(deps);
+      });
     } catch (error) {
       deps.log?.(`[bridge] ${(error as Error).message}`);
     } finally {
       running = false;
+      if (again) {
+        again = false;
+        setTimeout(tick, 200).unref();
+      }
     }
   };
   const first = setTimeout(tick, 3000);
   const timer = setInterval(tick, deps.config.BRIDGE_INTERVAL_MS);
   first.unref();
   timer.unref();
-  return () => {
+  const stop = () => {
     clearTimeout(first);
     clearInterval(timer);
   };
+  /** A round soon: now, or right after the one running now (a first login's records wait for it). */
+  const wake = () => {
+    if (running) again = true;
+    else setTimeout(tick, 200).unref();
+  };
+  return Object.assign(stop, { wake });
 }

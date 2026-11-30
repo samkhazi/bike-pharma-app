@@ -3000,3 +3000,9 @@ button.cx-booking-card:hover .cx-chevron { color: var(--ink); }
 .cx-shop-item small { color: var(--graphite); font-size: 12px; }
 .cx-shop-item > b { flex-shrink: 0; font-weight: 650; }
 .cx-shop-bill-body .cx-fine { text-align: left; }
+
+/* A shop customer's first login: Home says what it waits for (their bikes and history from the workshop) */
+.cx-phone .cx-skel-note { margin: 4px 0 14px; font-size: 13px; font-weight: 600; line-height: 1.4; color: var(--graphite); }
+
+/* Cancel an app booking before pickup (Tracker) */
+.cx-phone .trk-cancel { margin-top: 14px; width: 100%; color: var(--red); }

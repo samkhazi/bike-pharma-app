@@ -1,4 +1,4 @@
-import { Capacitor } from "@capacitor/core";
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import { App } from "@capacitor/app";
 import { Haptics, ImpactStyle, NotificationType } from "@capacitor/haptics";
 import { SplashScreen } from "@capacitor/splash-screen";
@@ -25,6 +25,14 @@ export function onHardwareBack(handler: () => void) {
   return () => {
     listener.then((sub) => sub.remove());
   };
+}
+
+/** The app's own Android code (android/.../NoticePlugin.java): a notification on the phone, with no account or server. */
+const Notice = registerPlugin<{ show(options: { title: string; body: string }): Promise<{ shown: boolean }> }>("Notice");
+
+/** "Booking confirmed", "Booking cancelled": shown in the phone's notifications (Android; asks once for the permission). */
+export function phoneNotice(title: string, body: string) {
+  if (platform === "android") Notice.show({ title, body }).catch(() => {});
 }
 
 export function leaveApp() {

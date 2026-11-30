@@ -1,7 +1,8 @@
 import type { Config } from "../config.js";
 import type { Db } from "../db.js";
 import { createOldDb } from "./old-db.js";
-import { startBridge, type BridgeDeps } from "./sync.js";
+import type { ShopLink } from "../auth.js";
+import { shopLinkOf, startBridge, type BridgeDeps } from "./sync.js";
 
 /** Builds the bridge from the settings in .env. Returns a stop function (a no-op when BRIDGE=off). */
 export function bridgeFromConfig(db: Db, config: Config): BridgeDeps | null {
@@ -25,9 +26,11 @@ export function bridgeFromConfig(db: Db, config: Config): BridgeDeps | null {
   return { db, config, old, inventory, log: (line) => console.info(line) };
 }
 
-export function startBridgeFromConfig(db: Db, config: Config) {
+/** Starts the bridge (when BRIDGE=on): its stop function, and the shop's records for a first login (old billing linked). */
+export function startBridgeFromConfig(db: Db, config: Config): { stop: () => void; shop?: ShopLink } {
   const deps = bridgeFromConfig(db, config);
-  if (!deps) return () => {};
+  if (!deps) return { stop: () => {} };
   console.info(`[bridge] on: old billing ${deps.old ? "linked" : "not set"}, Inventory ${deps.inventory ? "linked" : "not set"}, every ${config.BRIDGE_INTERVAL_MS / 1000}s`);
-  return startBridge(deps);
+  const stop = startBridge(deps);
+  return { stop, shop: shopLinkOf(deps, stop.wake) };
 }

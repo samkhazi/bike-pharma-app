@@ -9,9 +9,9 @@ import { startBridgeFromConfig } from "./bridge/index.js";
 const config = loadConfig();
 const db = createPool(config);
 const providers = createProviders(config);
-const app = createApp({ db, config, providers });
+const bridge = startBridgeFromConfig(db, config);
+const app = createApp({ db, config, providers, shop: bridge.shop });
 const stopWorker = startWorker(db, config, providers);
-const stopBridge = startBridgeFromConfig(db, config);
 
 const server = serve({ fetch: app.fetch, port: config.PORT }, (info) => {
   console.info(`Bike Surgeon API on http://localhost:${info.port} (schema "${config.DB_SCHEMA}", docs at /docs)`);
@@ -20,7 +20,7 @@ const server = serve({ fetch: app.fetch, port: config.PORT }, (info) => {
 function shutdown(signal: string) {
   console.info(`${signal} received, shutting down`);
   stopWorker();
-  stopBridge();
+  bridge.stop();
   server.close(() => {
     db.end().finally(() => process.exit(0));
   });

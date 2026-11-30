@@ -57,8 +57,8 @@ import {
 import { toast } from "sonner";
 import { Capacitor } from "@capacitor/core";
 import { Share } from "@capacitor/share";
-import { haptic } from "./native";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { haptic, phoneNotice } from "./native";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
@@ -163,6 +163,8 @@ type ServiceBooking = {
   people?: { advisor?: string; mechanic?: string; bay?: string; rider?: string };
   /** Real data: the 4-digit code the customer tells the pickup person at hand-over (only until the bike is picked up). */
   pickupCode?: string | null;
+  /** Real data: an app booking the customer may still cancel (booked, or a rider assigned but the bike not picked up). */
+  cancellable?: boolean;
   camera?: boolean;
   bill?: {
     lines: { id: string; name: string; price: number; qty?: number; unit?: number }[];
@@ -860,9 +862,10 @@ function SkelBookingCard() {
   );
 }
 
-function HomeSkeleton({ open }: { open: (screen: string) => void }) {
+function HomeSkeleton({ open, note }: { open: (screen: string) => void; note?: string }) {
   return (
-    <SkeletonFrame label="Loading your home screen" tab="Home" onTab={open} tone="white">
+    <SkeletonFrame label={note ?? "Loading your home screen"} tab="Home" onTab={open} tone="white">
+      {note && <p className="cx-skel-note" aria-hidden="true">{note}</p>}
       <div className="ah">
         <div className="ah-top">
           <Spanner className="ah-mark" bolt="#f6c31c" />
@@ -1243,6 +1246,8 @@ function StoryArt({ id }: { id: string }) {
 }
 
 const loginPhone = { digits: "", channel: "sms" as "sms" | "whatsapp" };
+/** A shop customer's first login: their bikes and history are still being copied from the workshop until this time. */
+const shopWait = { until: 0 };
 
 async function sendLoginCode(digits: string, channel: "sms" | "whatsapp") {
   loginPhone.digits = digits;
@@ -1252,10 +1257,15 @@ async function sendLoginCode(digits: string, channel: "sms" | "whatsapp") {
 
 /** Verifies the code, keeps the session and says where to go next. */
 async function verifyLoginCode(code: string) {
-  const session = await api<{ accessToken: string; refreshToken: string; isNewCustomer: boolean }>("/v1/auth/otp/verify", { body: { phone: loginPhone.digits, code } });
+  const session = await api<{ accessToken: string; refreshToken: string; isNewCustomer: boolean; shopRecords?: "none" | "ready" | "coming" }>("/v1/auth/otp/verify", { body: { phone: loginPhone.digits, code } });
   saveSession(session);
   if (session.isNewCustomer) return "Create account";
   const bikes = await api<unknown[]>("/v1/vehicles").catch(() => [1]);
+  // Bike Surgeon knows this customer and is still copying their bikes: Home waits for them instead of asking
+  if (!bikes.length && session.shopRecords === "coming") {
+    shopWait.until = Date.now() + 45_000;
+    return "Home";
+  }
   return bikes.length ? "Home" : "Create account";
 }
 
@@ -1683,6 +1693,22 @@ function CreateAccount({ open }: { open: (screen: string) => void }) {
   const [customHex, setCustomHex] = useState("#8a4fb3");
   const [pickedType, setPickedType] = useState<BikeType | null>(null);
   const [choosing, setChoosing] = useState(false);
+  const [knownName, setKnownName] = useState(false);
+  useEffect(() => {
+    if (!onServer) return;
+    let alive = true;
+    api<{ name: string }>("/v1/me")
+      .then((me) => {
+        if (alive && me.name.trim()) {
+          setName(me.name.trim());
+          setKnownName(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
   const typedModel = brand === "Other" || model === "Not listed";
   const modelName = (typedModel ? modelText : model).trim();
   const brandName = brand === "Other" ? brandText.trim() : brand;
@@ -1732,7 +1758,7 @@ function CreateAccount({ open }: { open: (screen: string) => void }) {
     }
     setSaving(true);
     try {
-      await api("/v1/me", { method: "PATCH", body: { name: name.trim().replace(/\s+/g, " ") } });
+      if (!knownName) await api("/v1/me", { method: "PATCH", body: { name: name.trim().replace(/\s+/g, " ") } });
       const bike = vehicle && lookup
         ? { registrationNumber: reg, make: lookup.make, model: lookup.model, bodyType: bikeType ?? found.type, colourName: lookup.colourName, makeYear: lookup.makeYear, chassisLast4: lookup.chassisLast4 }
         : { registrationNumber: reg, make: brandName, model: modelName, bodyType: bikeType, colourName: colour === "Custom" ? "Custom colour" : colour, colourHex: tone, makeYear: Number(year) || null };
@@ -1758,10 +1784,12 @@ function CreateAccount({ open }: { open: (screen: string) => void }) {
         <h1>Add your bike</h1>
         <p>Enter the number on your plate and we’ll fill in the rest from the RC.</p>
       </div>
-      <label className="cx-field">
-        <span>Your name</span>
-        <input className="cx-input" value={name} onChange={(event) => setName(event.target.value)} />
-      </label>
+      {!knownName && (
+        <label className="cx-field">
+          <span>Your name</span>
+          <input className="cx-input" value={name} onChange={(event) => setName(event.target.value)} />
+        </label>
+      )}
       <label className="cx-field">
         <span>Registration number</span>
         <div className="cx-plate-input">
@@ -2526,6 +2554,7 @@ function BookingScreen({ state, setState, open, firstTime, theme, setTheme }: Ap
           setState((current) => ({ ...current, selectedBookingId: created.number, offer: null }));
           setCreatedId(created.number);
           toast.success("Booking confirmed");
+          phoneNotice("Booking confirmed", `${when}, ${`${vehicle.make} ${vehicle.name}`.trim()}. ${mode === "pickup" ? "We pick up your bike from your address." : "Please bring your bike to Bike Surgeon."} Thank you for booking!`);
           setStep(3);
         })
         .catch((error) => {
@@ -3130,6 +3159,7 @@ function Tracker({ state, setState, open }: AppProps) {
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewedId, setReviewedId] = useState<string | null>(null);
   const [advisorOpen, setAdvisorOpen] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   useEffect(() => {
     setReviewOpen(false);
   }, [item?.id]);
@@ -3325,6 +3355,36 @@ function Tracker({ state, setState, open }: AppProps) {
       >
         Demo: move to the next stage
       </button>}
+      {onServer && item.uuid && item.cancellable && (
+        <Dialog>
+          <DialogTrigger asChild>
+            <button type="button" className="cx-btn cx-btn-quiet trk-cancel">Cancel booking</button>
+          </DialogTrigger>
+          <PhoneDialog className="cx-dialog">
+            <DialogHeader>
+              <DialogTitle>Cancel this booking?</DialogTitle>
+              <DialogDescription>{item.scheduled}, {vehicle.name}. Bike Surgeon sees it cancelled at once. You can book again any time.</DialogDescription>
+            </DialogHeader>
+            <div className="cx-stack">
+              <button className="cx-btn cx-btn-danger" disabled={cancelling} onClick={() => {
+                setCancelling(true);
+                api(`/v1/bookings/${item.uuid}/cancel`, { body: { reason: "Cancelled by the customer in the app" } })
+                  .then(async () => {
+                    toast.success("Booking cancelled");
+                    phoneNotice("Booking cancelled", `${item.scheduled}, ${vehicle.name}: your Bike Surgeon booking is cancelled. Book again any time in the app.`);
+                    await reloadLive();
+                    setState((current) => ({ ...current, selectedBookingId: null }));
+                  })
+                  .catch((error) => toast.error(messageOf(error)))
+                  .finally(() => setCancelling(false));
+              }}>{cancelling ? <><Spinner />Cancelling…</> : "Yes, cancel it"}</button>
+              <DialogClose asChild>
+                <button type="button" className="cx-btn cx-btn-quiet">Keep the booking</button>
+              </DialogClose>
+            </div>
+          </PhoneDialog>
+        </Dialog>
+      )}
       <AdvisorSheet open={advisorOpen} onOpenChange={setAdvisorOpen} />
       <ServiceReview
         key={item.id}
@@ -6540,6 +6600,7 @@ async function loadLiveState(): Promise<Omit<DemoState, "selectedBookingId" | "o
       collectAtDoor: job.payAtDelivery && !job.paid,
       people: { advisor: job.advisor?.name, mechanic: job.mechanic?.name, bay: job.bay?.name, rider: job.rider?.name },
       pickupCode: job.pickupCode ?? null,
+      cancellable: job.source === "app" && (job.status === "booked" || job.status === "rider_assigned"),
       camera: job.cameraAvailable,
       bill,
       payAtCounter: inv?.source === "workshop",
@@ -6705,9 +6766,20 @@ export function CustomerApp({ screen, open, experience, theme, setTheme }: DemoS
       stop();
     };
   }, [onboarding, open]);
+  const [garageCheck, setGarageCheck] = useState(0);
   useEffect(() => {
-    if (onServer && liveReady && !onboarding && liveGarage.length === 0) open("Create account");
-  }, [liveReady, onboarding, open, state.bookings]);
+    if (!onServer || !liveReady || onboarding || liveGarage.length > 0) return;
+    const left = shopWait.until - Date.now();
+    if (left <= 0) {
+      open("Create account");
+      return;
+    }
+    // a shop customer's bikes are still coming from the workshop: look again shortly
+    const id = window.setTimeout(() => {
+      reloadLive().finally(() => setGarageCheck((round) => round + 1));
+    }, Math.min(3000, left));
+    return () => window.clearTimeout(id);
+  }, [liveReady, onboarding, open, state.bookings, garageCheck]);
   const originRef = useRef(screen);
   const [motion, setMotion] = useState<null | { from: string; phase: "cover" | "reveal" }>(null);
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -6750,7 +6822,7 @@ export function CustomerApp({ screen, open, experience, theme, setTheme }: DemoS
     pageRef.current = { screen: shown, kind: bloomed ? null : pageMotion(pageRef.current.screen, shown) };
   }
   let view: ReactNode;
-  if (onServer && !onboarding && (!liveReady || liveGarage.length === 0)) view = <HomeSkeleton open={open} />;
+  if (onServer && !onboarding && (!liveReady || liveGarage.length === 0)) view = <HomeSkeleton open={open} note={shopWait.until > Date.now() ? "Bringing your bikes and service history from Bike Surgeon…" : undefined} />;
   else if (shown === "Starting page") view = <Splash open={open} />;
   else if (shown === "Login / Sign up") view = <Auth open={open} />;
   else if (shown === "OTP") view = <Otp open={open} />;

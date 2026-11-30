@@ -70,6 +70,9 @@ export const Session = z
     refreshToken: z.string(),
     expiresInSeconds: z.number().int(),
     isNewCustomer: z.boolean(),
+    shopRecords: z.enum(["none", "ready", "coming"]).openapi({
+      description: "The workshop's own records of this number at login: none, ready (name, bikes and history are in), coming (they follow in a moment)",
+    }),
     customer: Customer,
   })
   .openapi("Session");

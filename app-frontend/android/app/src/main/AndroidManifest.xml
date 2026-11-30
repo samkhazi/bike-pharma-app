@@ -32,6 +32,8 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- "Booking confirmed" / "Booking cancelled" on the phone (Android 13+ asks the customer once) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- the pickup address map: "Use current location" (the WebView asks the phone for these) -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />

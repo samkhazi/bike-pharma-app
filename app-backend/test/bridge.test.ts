@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { createApp } from "../src/app.js";
 import { createOldDb, istTime } from "../src/bridge/old-db.js";
-import { pickupEventOf, runBridgeOnce, type BridgeDeps } from "../src/bridge/sync.js";
+import { pickupEventOf, runBridgeOnce, shopLinkOf, type BridgeDeps } from "../src/bridge/sync.js";
 import { loadConfig } from "../src/config.js";
 import { createPool } from "../src/db.js";
 import { BACKEND_ROOT, migrate, seed } from "../src/migrations.js";
@@ -433,4 +433,39 @@ test("counter bills: the shop's parts bills on the customer's number, read live 
   );
   assert.deepEqual(paid.paidWith, [{ method: "cash", amount: 200 }, { method: "upi", amount: 299 }]);
   assert.equal(paid.issuedAt, "2026-11-05T05:50:00.000Z");
+});
+
+test("first login of a shop customer: no name question, their bikes and job cards are in before the app opens", { skip: !enabled }, async () => {
+  // "Someone Else" (old app user 502, job card 3003) never logged in; the API now reads the shop's records at the login itself
+  const woken: string[] = [];
+  const shopApp = createApp({ db, config, providers: createProviders(config), shop: shopLinkOf(deps, () => woken.push("wake")) });
+  const ask = async (method: string, path: string, body?: unknown, token?: string) => {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (token) headers.authorization = `Bearer ${token}`;
+    const response = await shopApp.request(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: response.status, data: (await response.json()) as Json };
+  };
+  assert.equal((await ask("POST", "/v1/auth/otp/request", { phone: "9811100002" })).status, 200);
+  const login = await ask("POST", "/v1/auth/otp/verify", { phone: "9811100002", code: "4719" });
+  assert.equal(login.status, 200);
+  assert.equal(login.data.isNewCustomer, false, "a shop customer is not asked to make an account");
+  assert.equal(login.data.shopRecords, "ready");
+  assert.equal(login.data.customer.name, "Someone Else");
+  const token = login.data.accessToken;
+  assert.equal((await ask("GET", "/v1/me", undefined, token)).data.name, "Someone Else");
+  const bikes: Json[] = (await ask("GET", "/v1/vehicles", undefined, token)).data as unknown as Json[];
+  assert.deepEqual(bikes.map((v) => v.registrationNumber), ["KA17AB1111"]);
+  const bookings: Json[] = (await ask("GET", "/v1/bookings", undefined, token)).data as unknown as Json[];
+  assert.equal(bookings.length, 1);
+  assert.equal(bookings[0].status, "in_service");
+  assert.deepEqual(woken, [], "copied at the login, no bridge round needed");
+  assert.equal((await run()).customersImported, 0, "a bridge round does not copy them again");
+  assert.equal((await ask("GET", "/v1/vehicles", undefined, token)).data.length, 1);
+
+  // a number the shop does not know: a new customer, as before
+  assert.equal((await ask("POST", "/v1/auth/otp/request", { phone: "9811100077" })).status, 200);
+  const fresh = await ask("POST", "/v1/auth/otp/verify", { phone: "9811100077", code: "4719" });
+  assert.equal(fresh.data.isNewCustomer, true);
+  assert.equal(fresh.data.shopRecords, "none");
+  assert.equal(fresh.data.customer.name, "");
 });

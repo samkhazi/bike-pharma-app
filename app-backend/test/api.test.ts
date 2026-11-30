@@ -245,7 +245,7 @@ test("the booking WhatsApp goes once when it is booked: name, day and time, bike
   assert.equal(sent[0].userName, "Ravi Kumar");
   assert.equal(sent[0].params.length, 5);
   assert.equal(sent[0].params[0], "Ravi Kumar");
-  assert.match(sent[0].params[1], /^[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, 2–3 PM$/);
+  assert.match(sent[0].params[1], /^[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, 3–4 PM$/, "tomorrow(14) is 09:30 UTC = 3 PM in India");
   assert.equal(sent[0].params[2], "Bajaj Pulsar 150 KA17AB1234");
   assert.match(sent[0].params[3], /General service/);
   assert.equal(sent[0].params[4], "We pick up your bike from your address");
@@ -452,7 +452,7 @@ test("cancelling and deleting an account", async () => {
   const gone = sent.filter((m) => m.phone === "+919000000004" && m.campaign === "app_booking_cancelled");
   assert.equal(gone.length, 1);
   assert.deepEqual(gone[0].params, ["Customer", booked[0].params[1], "TVS Jupiter KA17EF0001"]);
-  assert.match(gone[0].params[1], /, 11 AM–12 PM$/);
+  assert.match(gone[0].params[1], /, 12–1 PM$/, "tomorrow(11) is 06:30 UTC = 12 noon in India");
   await deliverBookingWhatsapp(db, on, whatsappTo(sent));
   assert.equal(sent.filter((m) => m.phone === "+919000000004").length, 2, "each message once");
   const texts: string[] = [];

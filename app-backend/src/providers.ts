@@ -32,11 +32,49 @@ async function postJson(url: string, token: string | undefined, body: unknown) {
   return response;
 }
 
-export function createProviders(config: Config): Providers {
+/**
+ * Renflair (renflair.in), the SMS OTP gateway of the old Bike Surgeon app: GET V1.php?API=key&PHONE=10 digits&OTP=code,
+ * answered with JSON { status, message }. The key never leaves the server and is never logged.
+ */
+async function sendRenflair(config: Config, phone: string, code: string, fetcher: typeof fetch) {
+  const url = new URL(config.RENFLAIR_URL);
+  url.searchParams.set("API", config.RENFLAIR_API_KEY ?? "");
+  url.searchParams.set("PHONE", phone.replace(/\D/g, "").slice(-10));
+  url.searchParams.set("OTP", code);
+  let response: Response;
+  try {
+    response = await fetcher(url, { signal: AbortSignal.timeout(12_000) });
+  } catch (error) {
+    console.error(`[otp] the SMS gateway did not answer: ${(error as Error).message}`);
+    throw new AppError(502, "sms_failed", "The SMS could not be sent right now. Try again in a minute.");
+  }
+  const text = await response.text().catch(() => "");
+  let status = "";
+  let message = "";
+  try {
+    const data = JSON.parse(text) as { status?: unknown; message?: unknown };
+    status = String(data.status ?? "");
+    message = String(data.message ?? "");
+  } catch {
+    message = text;
+  }
+  // Success is { status: "SUCCESS" }; an answer that says nothing clear counts as sent (the code is saved either way).
+  const verdict = status || message;
+  if (!response.ok || /fail|error|invalid|insufficient|denied|false|blocked|expired|not\s*sent/i.test(verdict)) {
+    const safe = message.split(config.RENFLAIR_API_KEY || "\u0000").join("***").replace(/\s+/g, " ").slice(0, 160);
+    console.error(`[otp] the SMS gateway did not send the code (HTTP ${response.status}, ${status || "no status"}): ${safe}`);
+    throw new AppError(502, "sms_failed", "The SMS could not be sent right now. Try again in a minute.");
+  }
+}
+
+export function createProviders(config: Config, fetcher: typeof fetch = fetch): Providers {
   const otp: Providers["otp"] =
-    config.OTP_PROVIDER === "http"
-      ? { send: async (phone, code, channel) => void (await postJson(config.OTP_HTTP_URL!, config.OTP_HTTP_TOKEN, { phone, code, channel, purpose: "login" })) }
-      : { send: async (phone, code, channel) => console.info(`[otp] ${channel} code for ${phone}: ${code}`) };
+    config.OTP_PROVIDER === "renflair"
+      // Renflair sends SMS only; a WhatsApp request gets the same code by SMS.
+      ? { send: (phone, code) => sendRenflair(config, phone, code, fetcher) }
+      : config.OTP_PROVIDER === "http"
+        ? { send: async (phone, code, channel) => void (await postJson(config.OTP_HTTP_URL!, config.OTP_HTTP_TOKEN, { phone, code, channel, purpose: "login" })) }
+        : { send: async (phone, code, channel) => console.info(`[otp] ${channel} code for ${phone}: ${code}`) };
 
   const push: Providers["push"] =
     config.PUSH_PROVIDER === "onesignal"

@@ -28,12 +28,34 @@ const MAX_TEST_CODES_PER_DAY = 8;
 /** On a test server no SMS comes and testers type the code they were given, often after waiting for an SMS first. */
 const TEST_CODE_TTL_SECONDS = 1800;
 
-export async function requestOtp(db: Db, config: Config, providers: Providers, rawPhone: string, channel: "sms" | "whatsapp") {
+/** Codes asked per network address in the last hour (in memory: each code is an SMS that costs money). */
+const codesByAddress = new Map<string, number[]>();
+
+function addressAllowed(address: string | null | undefined, perHour: number) {
+  if (!address) return true;
+  const now = Date.now();
+  const recent = (codesByAddress.get(address) ?? []).filter((at) => now - at < 3600_000);
+  if (recent.length >= perHour) {
+    codesByAddress.set(address, recent);
+    return false;
+  }
+  recent.push(now);
+  codesByAddress.set(address, recent);
+  if (codesByAddress.size > 5000) {
+    for (const [key, list] of codesByAddress) if (!list.some((at) => now - at < 3600_000)) codesByAddress.delete(key);
+  }
+  return true;
+}
+
+export async function requestOtp(db: Db, config: Config, providers: Providers, rawPhone: string, channel: "sms" | "whatsapp", address?: string | null) {
   const phone = normalizePhone(rawPhone);
   if (config.loginAllowlist.length > 0 && !config.loginAllowlist.includes(phone)) {
     throw new AppError(403, "testing_only", "The app is being tested right now. It opens for everyone soon.");
   }
   const testCode = config.TEST_LOGIN_CODE;
+  if (!testCode && !addressAllowed(address, config.OTP_PER_IP_HOUR)) {
+    throw new AppError(429, "too_many_codes", "Too many codes were asked from this network. Try again in an hour.");
+  }
   const recent = await one<{ n: number; day: number }>(
     db,
     `SELECT count(*) FILTER (WHERE created_at > now() - interval '15 minutes') AS n, count(*) AS day

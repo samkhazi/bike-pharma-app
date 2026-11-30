@@ -159,6 +159,8 @@ type ServiceBooking = {
   /** Set only on real data: the booking's uuid for API calls, the people on the job, the bay camera and the server's bill. */
   uuid?: string;
   people?: { advisor?: string; mechanic?: string; bay?: string; rider?: string };
+  /** Real data: the 4-digit code the customer tells the pickup person at hand-over (only until the bike is picked up). */
+  pickupCode?: string | null;
   camera?: boolean;
   bill?: { lines: { id: string; name: string; price: number }[]; subtotal: number; discount: number; extras: number; tax: number; total: number; kind: "estimate" | "due" | "paid" };
   payAtCounter?: boolean;
@@ -188,6 +190,8 @@ type SavedAddress = {
   line: string;
   contact: string;
   phone: string;
+  /** Real data: the address has its map pin (the pickup person goes to that exact spot). */
+  pinned?: boolean;
 };
 
 type ProfileInfo = {
@@ -1333,7 +1337,7 @@ function Auth({ open }: { open: (screen: string) => void }) {
           </div>
         </label>
         <button className="cx-btn cx-btn-primary" disabled={!valid || sending} onClick={() => send("sms")}>Continue</button>
-        {!typing && <button className="cx-link cx-auth-alt" onClick={() => {
+        {!typing && !onServer && <button className="cx-link cx-auth-alt" onClick={() => {
           if (!onServer) { setPhone("98765 43210"); toast("We’ll send the code on WhatsApp"); }
           else if (valid) send("whatsapp");
           else toast("Enter your mobile number first");
@@ -2342,7 +2346,9 @@ function HomeScreen({ state, setState, open, firstTime }: AppProps) {
   );
 }
 
-const slotHours: Record<string, [number, number]> = { "9–11 AM": [9, 11], "11 AM–1 PM": [11, 13], "2–4 PM": [14, 16], "4–6 PM": [16, 18] };
+/** The server's booking days: one-hour slots, 10 AM to 7 PM, with the online places left (2 a slot, Sam 30 Nov). */
+type ApiSlot = { start: string; end: string; label: string; left: number; state: "open" | "full" | "past" };
+type ApiSlotDay = { date: string; weekday: string; day: number; slots: ApiSlot[] };
 
 function nextDays() {
   const now = new Date();
@@ -2352,7 +2358,7 @@ function nextDays() {
   });
 }
 
-function BookingScreen({ state, setState, open, firstTime }: AppProps) {
+function BookingScreen({ state, setState, open, firstTime, theme, setTheme }: AppProps) {
   const fromGarage = useFromGarage();
   const [intent] = useState(() => takeBookingIntent());
   const [viaOffer] = useState(() => offerBooking.active);
@@ -2384,8 +2390,42 @@ function BookingScreen({ state, setState, open, firstTime }: AppProps) {
   const [couponsOpen, setCouponsOpen] = useState(false);
   const [showLocked, setShowLocked] = useState(false);
   const [mode, setMode] = useState<"pickup" | "visit">("pickup");
-  const [day, setDay] = useState(() => (onServer && new Date().getHours() >= 14 ? 1 : 0));
+  const [day, setDay] = useState(0);
   const [slot, setSlot] = useState("2–4 PM");
+  // real data: the slots and their places come from the server; a full slot cannot be picked
+  const [liveDays, setLiveDays] = useState<ApiSlotDay[] | null>(null);
+  const [slotsFailed, setSlotsFailed] = useState(false);
+  const [pick, setPick] = useState<string | null>(null);
+  const [addressId, setAddressId] = useState<string | null>(null);
+  const [addressSheet, setAddressSheet] = useState(false);
+  const [addingAddress, setAddingAddress] = useState(false);
+  const loadSlots = () => {
+    if (!onServer) return;
+    setSlotsFailed(false);
+    api<{ days: ApiSlotDay[] }>("/v1/slots")
+      .then((out) => setLiveDays(out.days))
+      .catch(() => setSlotsFailed(true));
+  };
+  useEffect(() => {
+    if (step === 1) loadSlots();
+  }, [step]);
+  // the chosen slot stays while it is open; else the first open one of this day, else of the next day that has one
+  useEffect(() => {
+    if (!liveDays) return;
+    const firstOpen = (index: number) => liveDays[index]?.slots.find((item) => item.state === "open");
+    if (pick && liveDays[day]?.slots.some((item) => item.start === pick && item.state === "open")) return;
+    const index = firstOpen(day) ? day : liveDays.findIndex((_, i) => Boolean(firstOpen(i)));
+    if (index < 0) {
+      setPick(null);
+      return;
+    }
+    if (index !== day) setDay(index);
+    setPick(firstOpen(index)?.start ?? null);
+  }, [liveDays]);
+  const chooseDay = (index: number) => {
+    setDay(index);
+    if (onServer) setPick(liveDays?.[index]?.slots.find((item) => item.state === "open")?.start ?? null);
+  };
   const pager = useRef<HTMLDivElement>(null);
   const jumpingTo = useRef<number | null>(null);
   const goToCategory = (item: string) => {
@@ -2437,27 +2477,27 @@ function BookingScreen({ state, setState, open, firstTime }: AppProps) {
     if (item) toast.success(`${item.title} applied`);
   };
   const bikeUnavailable = state.bookings.some((item) => item.vehicleId === bike && item.stage < 6);
-  const days = onServer ? nextDays() : [["Today", "27"], ["Mon", "28"], ["Tue", "29"], ["Wed", "30"], ["Thu", "1"], ["Fri", "2"]];
-  const pickupAddress = state.addresses[0];
-  const slotGone = (item: string, dayIndex: number) => onServer
-    ? dayIndex === 0 && (slotHours[item]?.[0] ?? 0) <= new Date().getHours()
-    : dayIndex === 0 && ["9–11 AM", "11 AM–1 PM"].includes(item);
-  const timeOk = !onServer || (!slotGone(slot, day) && (mode === "visit" || Boolean(pickupAddress)));
-  const when = `${day === 0 ? "Today" : `${days[day][0]} ${days[day][1]}`}, ${slot}`;
+  const days = onServer
+    ? liveDays ? liveDays.map((item, index) => [index === 0 ? "Today" : item.weekday, String(item.day)]) : nextDays()
+    : [["Today", "27"], ["Mon", "28"], ["Tue", "29"], ["Wed", "30"], ["Thu", "1"], ["Fri", "2"]];
+  const pickupAddress = state.addresses.find((item) => item.id === addressId) ?? state.addresses[0];
+  const chosen = onServer ? liveDays?.[day]?.slots.find((item) => item.start === pick && item.state === "open") ?? null : null;
+  const slotName = onServer ? chosen?.label ?? "Pick a time" : slot;
+  const slotGone = (item: string, dayIndex: number) => dayIndex === 0 && ["9–11 AM", "11 AM–1 PM"].includes(item);
+  const timeOk = !onServer || (Boolean(chosen) && (mode === "visit" || Boolean(pickupAddress)));
+  const when = `${day === 0 ? "Today" : `${days[day]?.[0] ?? ""} ${days[day]?.[1] ?? ""}`}, ${slotName}`;
   const titles = ["What does it need?", "When should we come?", "Check and confirm"];
   const confirm = () => {
     if (onServer) {
-      const [from, to] = slotHours[slot] ?? [14, 16];
-      const base = new Date();
-      const at = (hour: number) => new Date(base.getFullYear(), base.getMonth(), base.getDate() + day, hour).toISOString();
+      if (!chosen) return;
       setBusy(true);
       api<{ id: string; number: string }>("/v1/bookings", {
         body: {
           vehicleId: bike,
           serviceIds: cart,
           mode,
-          slotStart: at(from),
-          slotEnd: at(to),
+          slotStart: chosen.start,
+          slotEnd: chosen.end,
           pickupAddressId: mode === "pickup" ? pickupAddress?.id ?? null : null,
           offerId: discount > 0 ? applied : null,
         },
@@ -2470,7 +2510,14 @@ function BookingScreen({ state, setState, open, firstTime }: AppProps) {
           toast.success("Booking confirmed");
           setStep(3);
         })
-        .catch((error) => toast.error(messageOf(error)))
+        .catch((error) => {
+          toast.error(messageOf(error));
+          // the slot filled up meanwhile: back to the times, with the places as they are now
+          if (error instanceof ApiError && (error.code === "slot_full" || error.code === "invalid_slot")) {
+            setStep(1);
+            loadSlots();
+          }
+        })
         .finally(() => setBusy(false));
       return;
     }
@@ -2512,6 +2559,23 @@ function BookingScreen({ state, setState, open, firstTime }: AppProps) {
       </div>
     ) : undefined;
 
+  if (addingAddress) {
+    return (
+      <AddAddress
+        state={state}
+        setState={setState}
+        open={open}
+        firstTime={firstTime}
+        theme={theme}
+        setTheme={setTheme}
+        onDone={(id) => {
+          setAddingAddress(false);
+          if (id) setAddressId(id);
+        }}
+      />
+    );
+  }
+
   if (step === 3) {
     return (
       <PhoneFrame
@@ -2531,11 +2595,12 @@ function BookingScreen({ state, setState, open, firstTime }: AppProps) {
         <div className="cx-done">
           <span><Check /></span>
           <h1>You’re booked</h1>
-          <p>{onServer ? (mode === "pickup" ? "We’ll collect your" : "Bring your") : "Arjun will collect your"} {vehicle.name} {when.toLowerCase().startsWith("today") ? "today" : "on " + when.split(",")[0]} between {slot}.</p>
+          <p>{onServer ? (mode === "pickup" ? "We’ll collect your" : "Bring your") : "Arjun will collect your"} {vehicle.name} {when.toLowerCase().startsWith("today") ? "today" : "on " + when.split(",")[0]} between {slotName}.</p>
+          {onServer && mode === "pickup" && <p>When our pickup person accepts, you get a 4-digit pickup code here. Tell it only when you hand over the bike.</p>}
         </div>
         <Group>
           <Row title="Booking" value={createdId ?? "Confirmed"} />
-          <Row title="Pickup" value={when} />
+          <Row title={mode === "pickup" ? "Pickup" : "Drop-off"} value={when} />
           <Row title="Estimate" value={inr(estimatedNow)} detail="Includes GST" />
         </Group>
       </PhoneFrame>
@@ -2547,6 +2612,11 @@ function BookingScreen({ state, setState, open, firstTime }: AppProps) {
       <TopBar title="Book a service" onBack={step ? () => setStep((value) => value - 1) : () => (fromGarage ? backToGarage(open) : open("Home"))} />
       <div className="cx-stepper">
         <Segments value={step} total={3} />
+        <ol className="cx-step-names" aria-label="Booking steps">
+          {["Service", "Time and place", "Confirm"].map((name, index) => (
+            <li key={name} className={index < step ? "done" : index === step ? "now" : ""} aria-current={index === step ? "step" : undefined}>{index + 1}. {name}</li>
+          ))}
+        </ol>
         <h1>{titles[step]}</h1>
       </div>
 
@@ -2626,33 +2696,83 @@ function BookingScreen({ state, setState, open, firstTime }: AppProps) {
           <Group>
             {mode === "pickup"
               ? onServer
-                ? <Row lead={<MapPin />} title={pickupAddress?.label ?? "Add a pickup address"} detail={pickupAddress ? pickupAddress.area : "Where the rider collects the bike"} value={<button className="cx-link" onClick={() => open("Add address")}>{pickupAddress ? "Change" : "Add"}</button>} />
+                ? <Row
+                    lead={<MapPin />}
+                    title={pickupAddress?.label ?? "Add a pickup address"}
+                    detail={pickupAddress ? (pickupAddress.pinned === false ? `${pickupAddress.line}. No map pin: add it again with the map.` : pickupAddress.line) : "Put the pin on the exact spot on the map"}
+                    value={<button className="cx-link" onClick={() => (state.addresses.length ? setAddressSheet(true) : setAddingAddress(true))}>{pickupAddress ? "Change" : "Add"}</button>}
+                  />
                 : <Row lead={<MapPin />} title="Home" detail="BTM 2nd Stage, Bengaluru" value={<button className="cx-link">Change</button>} />
-              : <Row lead={<Warehouse />} title="Bike Surgeon, Davangere" detail="Open till 8 PM, 2.4 km away" value={<button className="cx-link" onClick={() => window.open("https://www.google.com/maps/dir/?api=1&destination=14.4734864,75.8880148", "_blank", "noopener,noreferrer")}>Map</button>} />}
+              : <Row lead={<Warehouse />} title="Bike Surgeon, Davangere" detail={onServer ? "Open 10 AM to 7 PM" : "Open till 8 PM, 2.4 km away"} value={<button className="cx-link" onClick={() => window.open("https://www.google.com/maps/dir/?api=1&destination=14.4734864,75.8880148", "_blank", "noopener,noreferrer")}>Map</button>} />}
           </Group>
+          {onServer && (
+            <Sheet open={addressSheet} onOpenChange={setAddressSheet}>
+              <PhoneSheet side="bottom" className="cx-sheet">
+                <SheetHeader>
+                  <SheetTitle>Pickup address</SheetTitle>
+                  <SheetDescription>Our pickup person comes to the map pin of this address.</SheetDescription>
+                </SheetHeader>
+                <div className="cx-sheet-body">
+                  <div className="cx-list">
+                    {state.addresses.map((item) => (
+                      <button key={item.id} className="cx-row" onClick={() => { setAddressId(item.id); setAddressSheet(false); }}>
+                        <span className="cx-tick">{item.id === pickupAddress?.id && <Check />}</span>
+                        <span className="cx-row-text"><b>{item.label}</b><small>{item.pinned === false ? `${item.line}. No map pin.` : item.line}</small></span>
+                      </button>
+                    ))}
+                  </div>
+                  <button className="cx-btn cx-btn-dark" onClick={() => { setAddressSheet(false); setAddingAddress(true); }}><Plus /> Add a new address on the map</button>
+                </div>
+              </PhoneSheet>
+            </Sheet>
+          )}
           <section className="cx-group">
-            <div className="cx-group-head"><h3>{onServer ? new Date().toLocaleDateString("en-IN", { month: "long" }) : "September"}</h3></div>
+            <div className="cx-group-head"><h3>{onServer ? new Date(`${liveDays?.[day]?.date ?? new Date().toISOString().slice(0, 10)}T12:00:00`).toLocaleDateString("en-IN", { month: "long" }) : "September"}</h3></div>
             <div className="cx-days">
               {days.map(([label, date], index) => (
-                <button key={date} aria-pressed={day === index} onClick={() => setDay(index)}>
+                <button key={`${label}-${date}`} aria-pressed={day === index} onClick={() => chooseDay(index)}>
                   <small>{label}</small><b>{date}</b>
                 </button>
               ))}
             </div>
           </section>
           <section className="cx-group">
-            <div className="cx-group-head"><h3>{mode === "pickup" ? "Pickup window" : "Drop-off window"}</h3></div>
-            <div className="cx-slots">
-              {["9–11 AM", "11 AM–1 PM", "2–4 PM", "4–6 PM"].map((item, index) => {
-                const gone = slotGone(item, day);
-                return (
-                  <button key={item} aria-pressed={slot === item} disabled={gone} onClick={() => setSlot(item)}>
-                    {item}
-                    <small>{gone ? "Passed" : index === 3 && !onServer ? "2 left" : "Open"}</small>
-                  </button>
-                );
-              })}
+            <div className="cx-group-head">
+              <h3>{mode === "pickup" ? "Pickup time" : "Drop-off time"}</h3>
+              {onServer && <small>One hour each. A booked slot cannot be picked.</small>}
             </div>
+            {onServer ? (
+              <>
+                {!liveDays && (
+                  <p className="cx-fine">
+                    {slotsFailed ? <>The times did not load. <button className="cx-link" onClick={loadSlots}>Try again</button></> : "Loading the times…"}
+                  </p>
+                )}
+                {liveDays && !liveDays[day]?.slots.some((item) => item.state === "open") && (
+                  <p className="cx-fine">No time left on this day. Pick another day.</p>
+                )}
+                <div className="cx-slots hours">
+                  {(liveDays?.[day]?.slots ?? []).map((item) => (
+                    <button key={item.start} aria-pressed={pick === item.start} disabled={item.state !== "open"} onClick={() => setPick(item.start)}>
+                      {item.label}
+                      <small>{item.state === "past" ? "Passed" : item.state === "full" ? "Already booked" : `${item.left} left`}</small>
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <div className="cx-slots">
+                {["9–11 AM", "11 AM–1 PM", "2–4 PM", "4–6 PM"].map((item, index) => {
+                  const gone = slotGone(item, day);
+                  return (
+                    <button key={item} aria-pressed={slot === item} disabled={gone} onClick={() => setSlot(item)}>
+                      {item}
+                      <small>{gone ? "Passed" : index === 3 ? "2 left" : "Open"}</small>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </section>
         </>
       )}
@@ -3160,6 +3280,14 @@ function Tracker({ state, setState, open }: AppProps) {
           <b>How was the service?</b>
           <small>A few taps, then we only follow up on what you ask for</small>
         </button>
+      )}
+
+      {item.pickupCode && item.stage <= 1 && (
+        <section className="cx-pickup-code" aria-label="Pickup code">
+          <small>Pickup code</small>
+          <strong>{item.pickupCode}</strong>
+          <small>Tell it to {riderFirst ?? "the pickup person"} only when you hand over the bike.</small>
+        </section>
       )}
 
       <Group title="Looking after your bike">
@@ -5525,7 +5653,113 @@ const phoneContacts: string[][] = onServer ? [] : [
   ["Workshop desk", "08041 23778"],
 ];
 
-function AddAddress({ state, setState, open }: AppProps) {
+/**
+ * The real address map (Sam 30 Nov: "like Rapido"): the pin stays in the middle and the map moves under it, so the pin
+ * is on the exact gate. MapLibre GL is loaded only when this screen opens; the map tiles are OpenStreetMap's, from
+ * OpenFreeMap (free, no key). The place name under the pin and the search come from our server.
+ */
+const MAPLIBRE = "https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl";
+const MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
+const SHOP_SPOT = { latitude: 14.4734864, longitude: 75.8880148 };
+type Spot = { latitude: number; longitude: number };
+type PinMapApi = { flyTo: (spot: Spot) => void };
+type MapLibreMap = {
+  on: (event: string, handler: () => void) => void;
+  getCenter: () => { lat: number; lng: number };
+  flyTo: (options: { center: [number, number]; zoom: number; essential?: boolean }) => void;
+  remove: () => void;
+};
+type MapLibre = { Map: new (options: Record<string, unknown>) => MapLibreMap };
+let mapLibre: Promise<MapLibre> | null = null;
+function loadMapLibre() {
+  const ready = (window as unknown as { maplibregl?: MapLibre }).maplibregl;
+  if (ready) return Promise.resolve(ready);
+  if (!mapLibre) {
+    mapLibre = new Promise<MapLibre>((resolve, reject) => {
+      const css = document.createElement("link");
+      css.rel = "stylesheet";
+      css.href = `${MAPLIBRE}.css`;
+      document.head.appendChild(css);
+      const script = document.createElement("script");
+      script.src = `${MAPLIBRE}.js`;
+      script.async = true;
+      const timer = window.setTimeout(() => reject(new Error("The map took too long")), 20000);
+      script.onload = () => {
+        window.clearTimeout(timer);
+        const lib = (window as unknown as { maplibregl?: MapLibre }).maplibregl;
+        if (lib) resolve(lib);
+        else reject(new Error("The map did not start"));
+      };
+      script.onerror = () => {
+        window.clearTimeout(timer);
+        reject(new Error("The map did not load"));
+      };
+      document.head.appendChild(script);
+    });
+    mapLibre.catch(() => {
+      mapLibre = null;
+    });
+  }
+  return mapLibre;
+}
+
+function PinMap({ onMoving, onSettled, onReady }: { onMoving: () => void; onSettled: (spot: Spot) => void; onReady: (map: PinMapApi | null) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const handlers = useRef({ onMoving, onSettled, onReady });
+  handlers.current = { onMoving, onSettled, onReady };
+  useEffect(() => {
+    let map: MapLibreMap | null = null;
+    let gone = false;
+    setFailed(false);
+    loadMapLibre()
+      .then((lib) => {
+        if (gone || !box.current) return;
+        const made = new lib.Map({
+          container: box.current,
+          style: MAP_STYLE,
+          center: [SHOP_SPOT.longitude, SHOP_SPOT.latitude],
+          zoom: 15,
+          attributionControl: { compact: true },
+          dragRotate: false,
+          pitchWithRotate: false,
+        });
+        map = made;
+        const settled = () => {
+          const center = made.getCenter();
+          handlers.current.onSettled({ latitude: center.lat, longitude: center.lng });
+        };
+        made.on("movestart", () => handlers.current.onMoving());
+        made.on("moveend", settled);
+        made.on("load", settled);
+        handlers.current.onReady({ flyTo: (spot) => made.flyTo({ center: [spot.longitude, spot.latitude], zoom: 17, essential: true }) });
+      })
+      .catch(() => {
+        if (!gone) setFailed(true);
+      });
+    return () => {
+      gone = true;
+      handlers.current.onReady(null);
+      map?.remove();
+    };
+  }, [attempt]);
+  return (
+    <div className="cx-livemap" ref={box}>
+      {failed && (
+        <div className="cx-livemap-off">
+          <b>The map did not load</b>
+          <small>Check the internet, then try again.</small>
+          <button className="cx-btn cx-btn-dark" onClick={() => setAttempt((value) => value + 1)}>Try again</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+type FoundPlace = { name: string; line: string; latitude: number; longitude: number };
+
+function AddAddress({ state, setState, open, onDone }: AppProps & { onDone?: (id: string | null) => void }) {
   const [offset, setOffset] = useState(homeSpot);
   const [dragging, setDragging] = useState(false);
   const [locating, setLocating] = useState(false);
@@ -5542,6 +5776,56 @@ function AddAddress({ state, setState, open }: AppProps) {
   const drag = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
   const settle = useRef<number>(0);
   useEffect(() => () => window.clearTimeout(settle.current), []);
+  // the real map: where the pin is, the place name there, and the search
+  const [spot, setSpot] = useState<Spot | null>(null);
+  const [place, setPlace] = useState<{ area: string; line: string } | null>(null);
+  const [moving, setMoving] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState<FoundPlace[]>([]);
+  const [saving, setSaving] = useState(false);
+  const mapRef = useRef<PinMapApi | null>(null);
+  const asked = useRef(0);
+  const settleAt = (next: Spot) => {
+    setSpot(next);
+    setMoving(false);
+    const ask = ++asked.current;
+    api<{ area: string; line: string }>(`/v1/geo/reverse?lat=${next.latitude.toFixed(6)}&lng=${next.longitude.toFixed(6)}`)
+      .then((name) => {
+        if (ask === asked.current) setPlace({ area: name.area, line: name.line });
+      })
+      .catch(() => {
+        if (ask === asked.current) setPlace({ area: "Pinned location", line: "" });
+      });
+  };
+  const goToMe = (quiet = false) => {
+    if (!navigator.geolocation) {
+      if (!quiet) toast.error("Location is not available on this phone");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (position) => mapRef.current?.flyTo({ latitude: position.coords.latitude, longitude: position.coords.longitude }),
+      () => {
+        if (!quiet) toast.error("Turn on location for Bike Surgeon, then try again");
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 },
+    );
+  };
+  useEffect(() => {
+    if (!onServer || !searchOpen) return;
+    const q = query.trim();
+    if (q.length < 2) {
+      setFound([]);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const near = spot ? `&lat=${spot.latitude.toFixed(5)}&lng=${spot.longitude.toFixed(5)}` : "";
+      api<{ places: FoundPlace[] }>(`/v1/geo/search?q=${encodeURIComponent(q)}${near}`)
+        .then((out) => setFound(out.places))
+        .catch(() => setFound([]));
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [query, searchOpen]);
 
   const locate = (next: { x: number; y: number }) => {
     setLocating(true);
@@ -5601,34 +5885,33 @@ function AddAddress({ state, setState, open }: AppProps) {
   const digits = phone.replace(/\D/g, "");
   const name = label === "Other" ? custom.trim() : label;
   const replaces = label !== "Other" && state.addresses.some((address) => address.label === label);
-  const valid = !locating && house.trim().length > 0 && name.length > 0 && (forMe || (contact.trim().length > 0 && digits.length === 10));
+  const busyMap = onServer ? moving || !spot : locating;
+  const valid = !busyMap && !saving && house.trim().length > 0 && name.length > 0 && (forMe || (contact.trim().length > 0 && digits.length === 10));
+  const leave = () => (onDone ? onDone(null) : open("Profile"));
   const save = () => {
     if (onServer) {
-      const post = (spot: { latitude: number; longitude: number } | null) =>
-        api("/v1/me/addresses", {
-          body: {
-            label: name,
-            area: area.name,
-            line: [house.trim(), landmark.trim() && `near ${landmark.trim()}`, area.line].filter(Boolean).join(", "),
-            landmark: landmark.trim() || null,
-            contactName: forMe ? state.profile.name : contact.trim(),
-            contactPhone: forMe ? tenDigits(state.profile.phone) || null : digits,
-            latitude: spot?.latitude ?? null,
-            longitude: spot?.longitude ?? null,
-          },
+      if (!spot) return;
+      setSaving(true);
+      api<{ id: string }>("/v1/me/addresses", {
+        body: {
+          label: name,
+          area: (place?.area || "Pinned location").slice(0, 120),
+          line: [house.trim(), landmark.trim() && `near ${landmark.trim()}`, place?.line].filter(Boolean).join(", ").slice(0, 300),
+          landmark: landmark.trim().slice(0, 120) || null,
+          contactName: forMe ? state.profile.name : contact.trim(),
+          contactPhone: forMe ? tenDigits(state.profile.phone) || null : digits,
+          latitude: Number(spot.latitude.toFixed(6)),
+          longitude: Number(spot.longitude.toFixed(6)),
+        },
+      })
+        .then(async (saved) => {
+          await reloadLive();
+          toast.success(`${name} address saved`);
+          if (onDone) onDone(saved?.id ?? null);
+          else open("Profile");
         })
-          .then(async () => {
-            await reloadLive();
-            toast.success(`${name} address saved`);
-            open("Profile");
-          })
-          .catch((error) => toast.error(messageOf(error)));
-      if (!navigator.geolocation) return void post(null);
-      navigator.geolocation.getCurrentPosition(
-        (position) => post({ latitude: position.coords.latitude, longitude: position.coords.longitude }),
-        () => post(null),
-        { timeout: 6000, maximumAge: 120000 },
-      );
+        .catch((error) => toast.error(messageOf(error)))
+        .finally(() => setSaving(false));
       return;
     }
     const entry: SavedAddress = {
@@ -5652,45 +5935,65 @@ function AddAddress({ state, setState, open }: AppProps) {
       tone="white"
       footer={
         <button className="cx-btn cx-btn-primary" disabled={!valid} onClick={save}>
-          {locating ? "Finding the spot…" : "Save address"}
+          {busyMap ? "Finding the spot…" : saving ? "Saving…" : "Save address"}
         </button>
       }
     >
       <div className="cx-addr-map">
-        <div
-          className={`cx-map${dragging ? " dragging" : ""}`}
-          onPointerDown={onDown}
-          onPointerMove={onMove}
-          onPointerUp={onUp}
-          onPointerCancel={onUp}
-        >
-          <div className="cx-map-pan" style={{ transform: `translate(${offset.x}px, ${offset.y}px)` }}>
-            <CityMap />
+        {onServer ? (
+          <PinMap
+            onMoving={() => setMoving(true)}
+            onSettled={settleAt}
+            onReady={(map) => {
+              mapRef.current = map;
+              if (map) goToMe(true);
+            }}
+          />
+        ) : (
+          <div
+            className={`cx-map${dragging ? " dragging" : ""}`}
+            onPointerDown={onDown}
+            onPointerMove={onMove}
+            onPointerUp={onUp}
+            onPointerCancel={onUp}
+          >
+            <div className="cx-map-pan" style={{ transform: `translate(${offset.x}px, ${offset.y}px)` }}>
+              <CityMap />
+            </div>
           </div>
-        </div>
+        )}
         <div className="cx-map-top">
-          <button className="cx-round" aria-label="Back" onClick={() => open("Profile")}><ChevronLeft /></button>
-          <button className="cx-map-search" onClick={() => toast("Search for an area, street or building")}>
+          <button className="cx-round" aria-label="Back" onClick={leave}><ChevronLeft /></button>
+          <button className="cx-map-search" onClick={() => (onServer ? setSearchOpen(true) : toast("Search for an area, street or building"))}>
             <Search />Search for an area or building
           </button>
         </div>
-        <div className={`cx-map-pin${dragging ? " lifted" : ""}`} aria-hidden="true">
-          <span className="cx-map-tip">{dragging ? "Release to set the pickup spot" : "Your bike is picked up here"}</span>
+        <div className={`cx-map-pin${(onServer ? moving : dragging) ? " lifted" : ""}`} aria-hidden="true">
+          <span className="cx-map-tip">{(onServer ? moving : dragging) ? "Release to set the pickup spot" : "Your bike is picked up here"}</span>
           <svg viewBox="0 0 40 52">
             <path d="M20 50 C20 50 36 31 36 18 A16 16 0 0 0 4 18 C4 31 20 50 20 50 Z" />
             <circle cx="20" cy="18" r="6.5" />
           </svg>
           <i />
         </div>
-        <button className="cx-map-locate" onClick={recenter}><LocateFixed />Use current location</button>
+        <button className="cx-map-locate" onClick={() => (onServer ? goToMe() : recenter())}><LocateFixed />Use current location</button>
       </div>
 
       <section className="cx-addr-form">
         <div className="cx-addr-spot">
           <span><MapPin /></span>
           <div>
-            <b>{locating ? "Locating…" : area.name}</b>
-            <small>{locating ? "Hold on while we read the map" : area.line}</small>
+            {onServer ? (
+              <>
+                <b>{moving || !spot ? "Locating…" : place?.area ?? "Reading the map…"}</b>
+                <small>{moving || !spot ? "Move the map so the pin is on your gate" : place?.line || "Move the map so the pin is on your gate"}</small>
+              </>
+            ) : (
+              <>
+                <b>{locating ? "Locating…" : area.name}</b>
+                <small>{locating ? "Hold on while we read the map" : area.line}</small>
+              </>
+            )}
           </div>
         </div>
 
@@ -5763,6 +6066,37 @@ function AddAddress({ state, setState, open }: AppProps) {
           <small className="cx-addr-hint">The rider calls this number when they arrive.</small>
         </div>
       </section>
+      {onServer && (
+        <Sheet open={searchOpen} onOpenChange={setSearchOpen}>
+          <PhoneSheet side="bottom" className="cx-sheet">
+            <SheetHeader>
+              <SheetTitle>Search the map</SheetTitle>
+              <SheetDescription>An area, street, shop or building near you.</SheetDescription>
+            </SheetHeader>
+            <div className="cx-sheet-body">
+              <label className="cx-input-group">
+                <em><Search /></em>
+                <input autoFocus placeholder="Like PJ Extension or Bapuji Hospital" aria-label="Search the map" value={query} onChange={(event) => setQuery(event.target.value)} />
+              </label>
+              <div className="cx-list">
+                {found.map((item) => (
+                  <button
+                    key={`${item.latitude},${item.longitude},${item.name}`}
+                    className="cx-row"
+                    onClick={() => {
+                      setSearchOpen(false);
+                      mapRef.current?.flyTo({ latitude: item.latitude, longitude: item.longitude });
+                    }}
+                  >
+                    <span className="cx-row-text"><b>{item.name}</b><small>{item.line}</small></span>
+                  </button>
+                ))}
+              </div>
+              {query.trim().length >= 2 && found.length === 0 && <p className="cx-fine">Nothing found yet. Try another name, or move the map.</p>}
+            </div>
+          </PhoneSheet>
+        </Sheet>
+      )}
     </PhoneFrame>
   );
 }
@@ -5861,7 +6195,7 @@ type ApiBooking = {
   vehicle: { id: string; make: string; model: string; registrationNumber: string };
   services: { id: string; name: string; price: number }[];
   slotStart: string; slotEnd: string; promisedReadyAt: string | null;
-  bay: { code: string; name: string } | null; advisor: ApiPerson; mechanic: ApiPerson; rider: ApiPerson;
+  bay: { code: string; name: string } | null; advisor: ApiPerson; mechanic: ApiPerson; rider: ApiPerson; pickupCode?: string | null;
   packageSubtotal: number; discountAmount: number; estimateAmount: number; payAtDelivery: boolean; paid: boolean; invoiceId: string | null;
   cameraAvailable: boolean;
   extras: { id: string; partName: string; note: string; amount: number; status: "pending" | "approved" | "declined"; raisedBy: string | null }[];
@@ -5976,7 +6310,7 @@ async function loadLiveState(): Promise<Omit<DemoState, "selectedBookingId" | "o
     api<ApiBooking[]>("/v1/bookings"),
     api<ApiInvoice[]>("/v1/invoices"),
     api<{ balance: number; transactions: { id: string; title: string; detail: string; amount: number; createdAt: string }[] }>("/v1/wallet"),
-    api<{ id: string; label: string; area: string; line: string; contactName: string | null; contactPhone: string | null }[]>("/v1/me/addresses"),
+    api<{ id: string; label: string; area: string; line: string; contactName: string | null; contactPhone: string | null; latitude: number | null; longitude: number | null }[]>("/v1/me/addresses"),
     api<{ items: { id: string; kind: string; title: string; body: string; bookingNumber: string | null; vehicleLabel: string | null; targetScreen: string | null; read: boolean; createdAt: string }[] }>("/v1/notifications"),
     api<{ id: string; name: string; detail: string; category: string; price: number }[]>("/v1/services"),
     api<{ id: string; title: string; shortLabel: string; detail: string; discountAmount: number; firstBookingOnly: boolean; requiresServiceId: string | null; requiresOtherService: boolean; validUntil: string | null }[]>("/v1/offers"),
@@ -6089,6 +6423,7 @@ async function loadLiveState(): Promise<Omit<DemoState, "selectedBookingId" | "o
       walletPaid: inv?.walletAmount || undefined,
       collectAtDoor: job.payAtDelivery && !job.paid,
       people: { advisor: job.advisor?.name, mechanic: job.mechanic?.name, bay: job.bay?.name, rider: job.rider?.name },
+      pickupCode: job.pickupCode ?? null,
       camera: job.cameraAvailable,
       bill,
       payAtCounter: inv?.source === "workshop",
@@ -6202,6 +6537,7 @@ async function loadLiveState(): Promise<Omit<DemoState, "selectedBookingId" | "o
       line: address.line,
       contact: address.contactName ?? me.name,
       phone: spaced(plainPhone(address.contactPhone ?? me.phone)),
+      pinned: address.latitude !== null && address.longitude !== null,
     })),
     wallet: wallet.balance,
     txns: wallet.transactions.map((txn) => ({ id: txn.id, title: txn.title, detail: txn.detail, amount: txn.amount, when: shortDay(txn.createdAt) })),

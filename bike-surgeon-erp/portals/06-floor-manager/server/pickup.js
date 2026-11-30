@@ -5,7 +5,7 @@
 //              customer's app (a_notification, the customer found by the booking's phone, like the "Service Started" message)
 //   start      Google Maps opens the way to the customer; while the pickup page is open his location is kept here and shown
 //              on a map to the advisors and the owner (the customer's app cannot show it yet: that needs a change in the app)
-//   picked     the code the customer tells him, typed here: the bike is picked up
+//   picked     the code the customer tells him, typed here: the bike is picked up (and a "Bike Picked Up" app message)
 //   job card   at the workshop the advisor's New job card opens with the booking's name and mobile number; once the job card
 //              is made the booking is converted (online-bookings.php convert: attended_by, attended_by_name and attended_at
 //              when they are empty, then status 'converted'); any booking (a service center visit too) can be made so
@@ -56,6 +56,16 @@ async function bookingOf(id) {
   return { id: n, uid: Math.floor(num(r.u)), name: String(r.n ?? ''), phone: r.ph === null || r.ph === undefined ? '' : String(r.ph).trim(),
     home: String(r.pick ?? '').trim().toLowerCase() === 'home', f: String(r.st ?? '').trim().toLowerCase() };
 }
+// the customer: the booking's own, else by its phone (as typed, then its last 10 digits), else 0 (like sendAppNotification)
+async function customerOf(b) {
+  let uid = b.uid > 0 ? b.uid : 0;
+  const ph10 = b.phone.replace(/\D/g, '').slice(-10);
+  if (!uid && b.phone) {
+    const [u] = await rows(`SELECT JSON_OBJECT('id', id) FROM \`user\` WHERE userphone IN (${q(b.phone)}, ${q(ph10)}) ORDER BY userphone = ${q(b.phone)} DESC, id LIMIT 1;`);
+    if (u) uid = Math.floor(num(u.id));
+  }
+  return uid;
+}
 // one change of a booking at a time (two quick taps)
 const BUSY = new Set();
 async function one(id, fn) {
@@ -75,13 +85,7 @@ async function accept(user, id) {
     if (!b.home) throw fail(409, `Booking #${b.id} is a service center visit, not a home pickup.`);
     if (!['pending', 'confirmed'].includes(b.f)) throw fail(409, `Booking #${b.id} is already ${b.f || 'closed'}.`);
     if (had && ['accepted', 'started', 'picked'].includes(had.st)) throw fail(409, `Booking #${b.id} is already accepted${had.by_name ? ' by ' + had.by_name : ''}.`);
-    // the customer: the booking's own, else by its phone (as typed, then its last 10 digits), else 0 (like sendAppNotification)
-    let uid = b.uid > 0 ? b.uid : 0;
-    const ph10 = b.phone.replace(/\D/g, '').slice(-10);
-    if (!uid && b.phone) {
-      const [u] = await rows(`SELECT JSON_OBJECT('id', id) FROM \`user\` WHERE userphone IN (${q(b.phone)}, ${q(ph10)}) ORDER BY userphone = ${q(b.phone)} DESC, id LIMIT 1;`);
-      if (u) uid = Math.floor(num(u.id));
-    }
+    const uid = await customerOf(b);
     const code = String(crypto.randomInt(1000, 10000)), ts = ymdHis(C.now()), who = firstName(user.name) || 'Our pickup person';
     await mysql(`START TRANSACTION;\nUPDATE \`a_service_bookings\` SET status='confirmed' WHERE id=${b.id};\n` +
       'INSERT INTO a_notification (title, description, status, datetime, user_id, user_phone) VALUES (' +
@@ -139,7 +143,15 @@ async function picked(user, id, b) {
     }
     db.run("UPDATE pickups SET st = 'picked', pick_at = ?, tries = 0, lock_ms = NULL WHERE bk = ?", ymdHis(C.now()), r.bk);
     bump();
-    return { ok: true, msg: 'Picked up! Bring the bike to the workshop.' };
+    // the customer's app is told too (the new app reads this message for its tracker), like the pickup code at accept
+    let warn = '';
+    try {
+      const bk = await bookingOf(r.bk), uid = await customerOf(bk), who = firstName(user.name) || firstName(r.by_name) || 'Our pickup person';
+      await mysql('INSERT INTO a_notification (title, description, status, datetime, user_id, user_phone) VALUES (' +
+        `${q('✅ Bike Picked Up — Booking #' + bk.id)}, ${q(`Your bike is picked up by ${who} from Bike Surgeon. It is on the way to the workshop.`)}, ` +
+        `'new', ${q(ymdHis(C.now()))}, ${q(uid)}, ${q(bk.phone)});`);
+    } catch (e) { warn = "Picked up, but the customer's app message could not be saved."; console.error('Pickups, picked message:', e.message); }
+    return { ok: true, msg: 'Picked up! Bring the bike to the workshop.', ...(warn ? { warn } : {}) };
   });
 }
 

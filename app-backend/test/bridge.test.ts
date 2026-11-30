@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { createApp } from "../src/app.js";
 import { createOldDb, istTime } from "../src/bridge/old-db.js";
-import { runBridgeOnce, type BridgeDeps } from "../src/bridge/sync.js";
+import { pickupEventOf, runBridgeOnce, type BridgeDeps } from "../src/bridge/sync.js";
 import { loadConfig } from "../src/config.js";
 import { createPool } from "../src/db.js";
 import { BACKEND_ROOT, migrate, seed } from "../src/migrations.js";
@@ -164,6 +164,13 @@ after(async () => {
   upstream.close();
 });
 
+// an app booking's slot: one hour on the hour (India time), tomorrow (the app takes only these, 10 AM to 7 PM)
+const appSlot = (hour: number) => {
+  const d = new Date(Date.now() + 24 * 3600_000);
+  d.setUTCHours(hour - 6, 30, 0, 0);
+  return [d.toISOString(), new Date(d.getTime() + 3600_000).toISOString()];
+};
+
 test("old site dates are read as India time", { skip: !enabled }, () => {
   assert.equal(istTime("2026-10-28 16:50:19"), "2026-10-28T11:20:19.000Z");
   assert.equal(istTime("28-10-2026 06:42:26 pm"), "2026-10-28T13:12:26.000Z");
@@ -275,15 +282,14 @@ test("app booking goes to the old booking list, and reception's job card links b
   assert.equal(added.status, 201, JSON.stringify(added.data));
   const services = (await call("GET", "/v1/services")).data;
   const first = (services.services ?? services.items ?? services)[0];
-  const start = new Date(Date.now() + 26 * 3600_000).toISOString();
-  const end = new Date(Date.now() + 28 * 3600_000).toISOString();
+  const [start, end] = appSlot(11);
   const booked = await call("POST", "/v1/bookings", { token: state.token, body: { vehicleId: added.data.id, serviceIds: [first.id], mode: "visit", slotStart: start, slotEnd: end } });
   assert.equal(booked.status, 201, JSON.stringify(booked.data));
   const summary = await run();
   assert.equal(summary.bookingsSent, 1);
   const rows = await deps.old!.select("a_service_bookings", { id: "id", phone: "phone", status: "status", bike: "bike_details", pickup: "pickupType" });
   assert.equal(rows.length, 1);
-  assert.deepEqual([rows[0].phone, rows[0].status, rows[0].pickup], [PHONE, "pending", "work"]);
+  assert.deepEqual([rows[0].phone, rows[0].status, rows[0].pickup], [PHONE, "pending", "service_center"]);
   assert.match(String(rows[0].bike), /KA17EX2231/);
 
   await mysql(`
@@ -297,6 +303,76 @@ test("app booking goes to the old booking list, and reception's job card links b
   assert.equal(same.status, "at_workshop", "the app booking itself moved; no second job card");
   assert.equal(same.bay.name, "Bay 2");
   state.pulsar = same;
+});
+
+test("the Service floor's pickup messages are read", () => {
+  const confirmed = pickupEventOf("🛵 Pickup Confirmed — Booking #12",
+    "Your home pickup is confirmed! Rihan from Bike Surgeon will come to pick up your bike. Your pickup code is 0482. Tell this code to Rihan only when you hand over your bike.");
+  assert.deepEqual(confirmed, { id: 12, kind: "confirmed", code: "0482", person: "Rihan" });
+  const nobody = pickupEventOf("🛵 Pickup Confirmed — Booking #7",
+    "Your home pickup is confirmed! Our pickup person from Bike Surgeon will come to pick up your bike. Your pickup code is 5531. Tell this code to Our pickup person only when you hand over your bike.");
+  assert.deepEqual(nobody, { id: 7, kind: "confirmed", code: "5531", person: null });
+  assert.equal(pickupEventOf("✅ Bike Picked Up — Booking #12", "Your bike is picked up.")?.kind, "picked");
+  assert.equal(pickupEventOf("🔧 Service Started — KA17EX2231", "Your bike service has started"), null);
+});
+
+test("a home pickup: the pickup person's code, the pick up and the job card reach the app", { skip: !enabled }, async () => {
+  const added = await call("POST", "/v1/vehicles", { token: state.token, body: { registrationNumber: "KA17EZ5150", make: "Honda", model: "Activa 6G", bodyType: "scooter" } });
+  assert.equal(added.status, 201, JSON.stringify(added.data));
+  const address = await call("POST", "/v1/me/addresses", {
+    token: state.token,
+    body: { label: "Home", area: "Vidyanagar", line: "12, 2nd Main, near Bapuji School, Vidyanagar, Davangere", latitude: 14.4651, longitude: 75.9213 },
+  });
+  assert.equal(address.status, 201, JSON.stringify(address.data));
+  const services = (await call("GET", "/v1/services")).data;
+  const first = (services.services ?? services.items ?? services)[0];
+  const [start, end] = appSlot(15);
+  const booked = await call("POST", "/v1/bookings", {
+    token: state.token,
+    body: { vehicleId: added.data.id, serviceIds: [first.id], mode: "pickup", pickupAddressId: address.data.id, slotStart: start, slotEnd: end },
+  });
+  assert.equal(booked.status, 201, JSON.stringify(booked.data));
+  assert.equal((await run()).bookingsSent, 1);
+  const [row] = await deps.old!.select("a_service_bookings", { id: "id", address: "address", lat: "latitude", lng: "longitude", status: "status" }, "pickupType = 'home'");
+  assert.ok(row, "a home pickup in the old booking list");
+  assert.match(String(row.address), /Vidyanagar/);
+  assert.ok(Math.abs(Number(row.lat) - 14.4651) < 1e-6 && Math.abs(Number(row.lng) - 75.9213) < 1e-6, `${row.lat}, ${row.lng}`);
+  const oldId = Number(row.id);
+
+  // the pickup person accepts on the Service floor (pickup.js accept)
+  await mysql(`UPDATE a_service_bookings SET status = 'confirmed' WHERE id = ${oldId};
+    INSERT INTO a_notification (title, description, status, datetime, user_id, user_phone) VALUES ('🛵 Pickup Confirmed — Booking #${oldId}',
+      'Your home pickup is confirmed! Rihan from Bike Surgeon will come to pick up your bike. Your pickup code is 4821. Tell this code to Rihan only when you hand over your bike.',
+      'new', '2026-11-30 19:00:00', '0', '${PHONE}');`, OLD_DB);
+  assert.equal((await run()).bookingsFollowed, 1);
+  let job = (await call("GET", `/v1/bookings/${booked.data.id}`, { token: state.token })).data;
+  assert.equal(job.status, "rider_assigned");
+  assert.equal(job.pickupCode, "4821");
+  assert.equal(job.rider?.name, "Rihan");
+  const inbox: Json[] = ((d) => d.notifications ?? d.items ?? d)((await call("GET", "/v1/notifications", { token: state.token })).data);
+  assert.ok(inbox.some((n) => /pickup code is 4821/.test(n.body)), "the customer is told the code");
+
+  // a second run changes nothing
+  assert.equal((await run()).bookingsFollowed, 0);
+
+  // picked up with the code (pickup.js picked)
+  await mysql(`INSERT INTO a_notification (title, description, status, datetime, user_id, user_phone) VALUES ('✅ Bike Picked Up — Booking #${oldId}',
+      'Your bike is picked up by Rihan. It is on the way to Bike Surgeon.', 'new', '2026-11-30 19:20:00', '0', '${PHONE}');`, OLD_DB);
+  await run();
+  job = (await call("GET", `/v1/bookings/${booked.data.id}`, { token: state.token })).data;
+  assert.equal(job.status, "picked_up");
+  assert.equal(job.pickupCode, null, "the code is not needed any more");
+
+  // the advisor makes the job card with another number plate typed: it still lands on this booking
+  await mysql(`
+    INSERT INTO job_card (id, user_id, phone, name, vehicle_number, make, model, last_service_date, service_type, service_package, estimated_cost, odo_reading,
+      fuel_level, image1, image2, identifier, approval, created_at, slot_start, slot_end, delivery_time, status, stream_status, dd, mm, yy, mechanic_id, bay_id)
+      VALUES (3005, '501', '${PHONE}', 'Ravi', 'KA 17 EZ 5105', 'Honda', 'Activa', '', 'GENERAL SERVICING', '110cc', '450', '12000', '30', '', '', '', 'PENDING',
+      '2026-11-30 19:40:00', '19:40:00', '20:40:00', '', 'PENDING', 'ACTIVE', '30', '11', '2026', NULL, '2');
+    UPDATE a_service_bookings SET status = 'converted' WHERE id = ${oldId};`, OLD_DB);
+  await run();
+  job = (await call("GET", `/v1/bookings/${booked.data.id}`, { token: state.token })).data;
+  assert.equal(job.status, "at_workshop", "the booking moved on; no second job card");
 });
 
 test("an extra part by Inventory part number, approved, closed in the app: stock leaves the Inventory once", { skip: !enabled }, async () => {

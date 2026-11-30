@@ -85,6 +85,50 @@ try {
     await page.getByText(/new|up to date/).first().waitFor();
     await page.screenshot({ path: `${SHOTS}/4-notifications.png` });
   });
+  await step("online booking: 3 steps, slots 10 AM to 7 PM, a slot with 2 app bookings is Already booked", async () => {
+    const token = await page.evaluate(() => localStorage.getItem("bs.api.access"));
+    const call = async (path, body) => {
+      const response = await fetch(`http://localhost:8080${path}`, {
+        method: body ? "POST" : "GET",
+        headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const out = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(`${path}: ${response.status} ${JSON.stringify(out).slice(0, 200)}`);
+      return out;
+    };
+    const before = await call("/v1/slots");
+    const labels = before.days[1].slots.map((slot) => slot.label).join(", ");
+    if (before.perSlot !== 2 || labels !== "10–11 AM, 11 AM–12 PM, 12–1 PM, 1–2 PM, 2–3 PM, 3–4 PM, 4–5 PM, 5–6 PM, 6–7 PM") throw new Error(`slots: ${before.perSlot} a slot, ${labels}`);
+    const full = before.days[1].slots[5]; // tomorrow 3–4 PM: two app bookings from two more bikes fill it
+    for (const plate of ["KA17E2E0001", "KA17E2E0002"]) {
+      const bike = await call("/v1/vehicles", { registrationNumber: plate, make: "Honda", model: "Shine", bodyType: "commuter" });
+      await call("/v1/bookings", { vehicleId: bike.id, serviceIds: ["oil"], mode: "visit", slotStart: full.start, slotEnd: full.end });
+    }
+    await page.goto(APP);
+    await page.getByLabel(/Wallet, ₹/).waitFor({ timeout: 15000 });
+    await page.getByRole("button", { name: "Book", exact: true }).click();
+    await page.getByText("What does it need?").waitFor();
+    await page.getByText("1. Service").waitFor();
+    await page.getByRole("button", { name: "Choose a time" }).click();
+    await page.getByText("When should we come?").waitFor();
+    await page.locator(".cx-days button").nth(1).click();
+    const slots = page.locator(".cx-slots.hours button");
+    await slots.nth(8).waitFor({ timeout: 15000 });
+    if ((await slots.count()) !== 9) throw new Error(`${await slots.count()} slot buttons`);
+    const taken = slots.nth(5);
+    if (!(await taken.isDisabled()) || !/3–4 PM\s*Already booked/.test(await taken.innerText())) throw new Error(`3–4 PM shows "${await taken.innerText()}"`);
+    await slots.nth(6).click();
+    await page.screenshot({ path: `${SHOTS}/5-booking-slots.png` });
+    await page.getByRole("button", { name: "Review", exact: true }).click();
+    await page.getByText("Check and confirm").waitFor();
+    await page.getByRole("button", { name: "Confirm booking" }).click();
+    await page.getByText("You’re booked").waitFor({ timeout: 15000 });
+    await page.getByText(/4–5 PM/).first().waitFor();
+    await page.screenshot({ path: `${SHOTS}/6-booked.png` });
+    const after = (await call("/v1/slots")).days[1].slots;
+    if (after[5].state !== "full" || after[5].left !== 0 || after[6].left !== 1) throw new Error(`after: 3–4 PM ${after[5].state} ${after[5].left}, 4–5 PM ${after[6].left} left`);
+  });
 } finally {
   await browser.close();
 }

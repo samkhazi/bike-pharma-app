@@ -43,6 +43,7 @@ export type BridgeSummary = {
   customersImported: number;
   jobCards: number;
   bookingsSent: number;
+  bookingsFollowed: number;
   errors: string[];
 };
 
@@ -375,8 +376,20 @@ async function upsertOldJob(deps: BridgeDeps, job: OldJob, extras: JobExtras, hi
       const vehicleId = await vehicleFor(client, customer.id, plate, str(job.make, 60), str(job.model, 60), odometer);
       if (!vehicleId) return false; // that plate belongs to another app customer; leave it for the workshop to sort out
       // An app booking for this bike that reception has now turned into a job card: link the two.
-      const open = await one<{ id: string }>(
+      let open = await one<{ id: string }>(
         client, "SELECT id FROM job_cards WHERE vehicle_id = $1 AND status NOT IN ('delivered', 'cancelled') ORDER BY created_at DESC LIMIT 1", [vehicleId]);
+      if (!open && !history) {
+        // The advisor may type another bike number than the one booked in the app: the customer's only open app
+        // booking of the last week (sent to the old booking list) is the one this job card was made for.
+        const booked = await many<{ id: string }>(
+          client,
+          `SELECT jc.id FROM job_cards jc JOIN bridge_booking_requests b ON b.job_card_id = jc.id
+           WHERE jc.customer_id = $1 AND jc.source = 'app' AND jc.status IN ('booked', 'rider_assigned', 'picked_up')
+             AND jc.created_at > now() - interval '7 days' AND b.old_booking_id IS NOT NULL`,
+          [customer.id],
+        );
+        if (booked.length === 1) open = booked[0];
+      }
       if (open) {
         jobCardId = open.id;
       } else {
@@ -563,10 +576,11 @@ async function sendBookings(deps: BridgeDeps) {
     const job = await one<{
       number: string; status: string; mode: string; slot_start: string; slot_end: string; customer_note: string | null; phone: string; name: string;
       make: string; model: string; plate: string; label: string | null; line: string | null; lat: number | null; lng: number | null; services: string | null;
+      contact_name: string | null; contact_phone: string | null;
     }>(
       db,
       `SELECT jc.number, jc.status, jc.mode, jc.slot_start, jc.slot_end, jc.customer_note, c.phone, c.name, v.make, v.model, v.registration_number AS plate,
-              a.label, a.line, a.latitude AS lat, a.longitude AS lng,
+              a.label, a.line, a.latitude AS lat, a.longitude AS lng, a.contact_name, a.contact_phone,
               (SELECT string_agg(name, ', ' ORDER BY name) FROM job_card_services WHERE job_card_id = jc.id) AS services
        FROM job_cards jc JOIN customers c ON c.id = jc.customer_id JOIN vehicles v ON v.id = jc.vehicle_id LEFT JOIN customer_addresses a ON a.id = jc.pickup_address_id
        WHERE jc.id = $1`,
@@ -583,9 +597,11 @@ async function sendBookings(deps: BridgeDeps) {
       const users = await old!.select("user", { id: "id" }, `${PHONE10("userphone")} = ${sqlText(phone)} ORDER BY id DESC LIMIT 1`);
       const pickup = job.mode === "pickup";
       const address = pickup ? `${job.label ?? "Pickup"}: ${job.line ?? ""}` : "Service Center - Bike Surgeon, Davanagere";
-      const note = `${job.customer_note ? `${job.customer_note} | ` : ""}New app ${job.number}, ${day} ${when(job.slot_start)}-${when(job.slot_end)}`;
+      const contact = pickup && job.contact_phone && phone10(job.contact_phone) !== phone
+        ? `Hand over by ${job.contact_name || "contact"} ${phone10(job.contact_phone) ?? ""} | ` : "";
+      const note = `${contact}${job.customer_note ? `${job.customer_note} | ` : ""}New app ${job.number}, ${day} ${when(job.slot_start)}-${when(job.slot_end)}`;
       const sql = `INSERT INTO a_service_bookings (user_id, name, phone, type, pickupType, address, latitude, longitude, bike_details, note, date_time, scheduled_for, status)
-        VALUES (${int(users[0]?.id)}, ${sqlText(job.name.slice(0, 200))}, ${sqlText(phone)}, ${sqlText((job.services ?? "Service").slice(0, 200))}, ${sqlText(pickup ? "home" : "work")},
+        VALUES (${int(users[0]?.id)}, ${sqlText(job.name.slice(0, 200))}, ${sqlText(phone)}, ${sqlText((job.services ?? "Service").slice(0, 200))}, ${sqlText(pickup ? "home" : "service_center")},
           ${sqlText(address.slice(0, 200))}, ${sqlText(job.lat === null ? "" : String(job.lat))}, ${sqlText(job.lng === null ? "" : String(job.lng))},
           ${sqlText(`${job.make} ${job.model}, ${job.plate}`.slice(0, 200))}, ${sqlText(note.slice(0, 200))}, ${sqlText(istNowText())}, ${sqlText(day)}, 'pending');
         SELECT LAST_INSERT_ID();`;
@@ -615,11 +631,99 @@ async function sendBookings(deps: BridgeDeps) {
 }
 
 // ---------------------------------------------------------------------------
+// 6. App bookings followed in the old booking list (OLD_DB_WRITE=on): the pickup person accepts (code), picks up, or
+//    the workshop cancels. The Service floor's pickup page writes its messages to a_notification for the customer:
+//    "🛵 Pickup Confirmed — Booking #12" (with the 4-digit code) and "✅ Bike Picked Up — Booking #12".
+// ---------------------------------------------------------------------------
+
+export function pickupEventOf(title: string, description: string) {
+  const id = int(title.match(/Booking\s*#\s*(\d+)/i)?.[1]);
+  if (!id) return null;
+  if (/pickup\s+confirmed/i.test(title)) {
+    const code = description.match(/pickup code is\s*(\d{4})\b/i)?.[1] ?? null;
+    const who = description.match(/confirmed!\s*(.{1,40}?)\s+from Bike Surgeon will come/i)?.[1]?.trim() ?? null;
+    return { id, kind: "confirmed" as const, code, person: who && !/^our pickup person$/i.test(who) ? who : null };
+  }
+  if (/picked\s*up/i.test(title)) return { id, kind: "picked" as const, code: null, person: null };
+  return null;
+}
+
+async function followBookings(deps: BridgeDeps) {
+  const { db, old } = deps;
+  const open = await many<{ job_card_id: string; old_booking_id: number }>(
+    db,
+    `SELECT b.job_card_id, b.old_booking_id FROM bridge_booking_requests b JOIN job_cards jc ON jc.id = b.job_card_id
+     WHERE b.old_booking_id IS NOT NULL AND jc.status IN ('booked', 'rider_assigned', 'picked_up') AND jc.created_at > now() - interval '14 days'`,
+  );
+  const known = await getState(db, "old_notification_last_id");
+  let cursor = Number(known);
+  if (!known) {
+    // first run: a short look back is enough (bookings are only sent once OLD_DB_WRITE is on)
+    const top = await old!.select("a_notification", { m: "MAX(id)" });
+    cursor = Math.max(0, int(top[0]?.m) - 200);
+    await setState(db, "old_notification_last_id", String(cursor));
+  }
+  if (!open.length) return 0;
+  const byOld = new Map(open.map((row) => [int(row.old_booking_id), row.job_card_id]));
+  const statuses = new Map<number, string>();
+  for (const row of await old!.select("a_service_bookings", { id: "id", status: "status" }, `id IN (${sqlIds(byOld.keys())})`)) {
+    statuses.set(int(row.id), str(row.status, 20).toLowerCase());
+  }
+  const events = await old!.select("a_notification", { id: "id", title: "title", description: "description" },
+    `id > ${int(cursor)} AND title LIKE '%Booking #%' ORDER BY id LIMIT 500`);
+  let top = cursor;
+  const seen = new Map<number, { confirmed: boolean; picked: boolean; code: string | null; person: string | null }>();
+  for (const row of events) {
+    top = Math.max(top, int(row.id));
+    const event = pickupEventOf(str(row.title, 300), str(row.description, 1000));
+    if (!event || !byOld.has(event.id)) continue;
+    const got = seen.get(event.id) ?? { confirmed: false, picked: false, code: null, person: null };
+    if (event.kind === "confirmed") Object.assign(got, { confirmed: true, picked: false, code: event.code ?? got.code, person: event.person ?? got.person });
+    else got.picked = true;
+    seen.set(event.id, got);
+  }
+  let changed = 0;
+  for (const [oldId, jobCardId] of byOld) {
+    const oldStatus = statuses.get(oldId) ?? null;
+    const event = seen.get(oldId);
+    try {
+      await tx(db, async (client) => {
+        const current = await lockJobCard(client, jobCardId);
+        let status = current.status;
+        if (oldStatus === "cancelled" && (status === "booked" || status === "rider_assigned" || status === "picked_up")) {
+          await applyStatus(client, jobCardId, status, "cancelled", { source: "integration", note: "Cancelled by the workshop", cancelReason: "Cancelled by the workshop" });
+          changed += 1;
+        } else {
+          if (event?.confirmed) {
+            await client.query("UPDATE job_cards SET pickup_code = COALESCE($2, pickup_code), pickup_person = COALESCE($3, pickup_person) WHERE id = $1",
+              [jobCardId, event.code, event.person]);
+            if (status === "booked") {
+              await applyStatus(client, jobCardId, "booked", "rider_assigned", { source: "integration", note: event.person ? `${event.person} accepted the pickup` : "Pickup accepted" });
+              status = "rider_assigned";
+              changed += 1;
+            }
+          }
+          if (event?.picked && (status === "booked" || status === "rider_assigned")) {
+            await applyStatus(client, jobCardId, status, "picked_up", { source: "integration", note: "Picked up by the workshop" });
+            changed += 1;
+          }
+        }
+        await client.query("UPDATE bridge_booking_requests SET old_status = $2, followed_at = now() WHERE job_card_id = $1", [jobCardId, oldStatus]);
+      });
+    } catch (error) {
+      deps.log?.(`[bridge] booking #${oldId}: ${(error as Error).message}`);
+    }
+  }
+  if (top > cursor) await setState(db, "old_notification_last_id", String(top));
+  return changed;
+}
+
+// ---------------------------------------------------------------------------
 // The loop
 // ---------------------------------------------------------------------------
 
 export async function runBridgeOnce(deps: BridgeDeps): Promise<BridgeSummary> {
-  const summary: BridgeSummary = { at: new Date().toISOString(), bays: 0, staff: 0, parts: 0, salesSent: 0, customersImported: 0, jobCards: 0, bookingsSent: 0, errors: [] };
+  const summary: BridgeSummary = { at: new Date().toISOString(), bays: 0, staff: 0, parts: 0, salesSent: 0, customersImported: 0, jobCards: 0, bookingsSent: 0, bookingsFollowed: 0, errors: [] };
   const step = async (name: string, work: () => Promise<void>) => {
     try {
       await work();
@@ -639,7 +743,10 @@ export async function runBridgeOnce(deps: BridgeDeps): Promise<BridgeSummary> {
   if (deps.old) {
     await step("customers", async () => { summary.customersImported = await importCustomers(deps); });
     await step("job cards", async () => { summary.jobCards = await syncLiveJobs(deps); });
-    if (deps.config.OLD_DB_WRITE === "on") await step("bookings to the old site", async () => { summary.bookingsSent = await sendBookings(deps); });
+    if (deps.config.OLD_DB_WRITE === "on") {
+      await step("bookings to the old site", async () => { summary.bookingsSent = await sendBookings(deps); });
+      await step("bookings followed", async () => { summary.bookingsFollowed = await followBookings(deps); });
+    }
   }
   await setState(deps.db, "last_run", JSON.stringify(summary)).catch(() => {});
   return summary;

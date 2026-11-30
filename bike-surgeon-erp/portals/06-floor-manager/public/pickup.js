@@ -229,7 +229,8 @@ function pPickups() {
 }
 B.routes.pickups = pPickups;
 
-// the Online bookings page (live.js): a booking's pickup and Make job card
+// the Online bookings page (live.js): a booking's pickup and Make job card; the mechanic manager sees only its pickup lines
+B.bkLines = b => (B.pkOn() ? lines(b, pkOf(b.id)) : '');
 B.bkActs = b => {
   if (!B.pkOn() || B.isPick()) return '';
   const p = pkOf(b.id);

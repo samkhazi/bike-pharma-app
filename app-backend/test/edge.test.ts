@@ -58,8 +58,11 @@ async function bike(token: string, plate: string) {
   assert.equal(res.status, 201, JSON.stringify(res.data));
   return res.data.id as string;
 }
+// each booking its own one-hour slot (the app takes 2 bookings a slot): 10 AM to 6 PM on the next days
+let nextSlot = 0;
 async function book(token: string, vehicleId: string, services = ["general"]) {
-  return call("POST", "/v1/bookings", { token, body: { vehicleId, serviceIds: services, mode: "visit", slotStart: slot(10), slotEnd: slot(11) } });
+  const i = nextSlot++, hour = 9 + (i % 9), days = 1 + Math.floor(i / 9);
+  return call("POST", "/v1/bookings", { token, body: { vehicleId, serviceIds: services, mode: "visit", slotStart: slot(hour, days), slotEnd: slot(hour + 1, days) } });
 }
 
 const stubHits: string[] = [];
@@ -384,4 +387,58 @@ test("the web app is served from the API's address when WEB_DIR is set", async (
   assert.equal(api.status, 404);
   assert.equal(((await api.json()) as Json).error.code, "not_found");
   assert.equal((await get("/health")).status, 200);
+});
+
+test("online slots: 10 AM to 7 PM, 2 app bookings a slot, the shop has no limit", async () => {
+  const [one, two, three] = [await signIn("9100000011"), await signIn("9100000012"), await signIn("9100000013")];
+  const list = await call("GET", "/v1/slots", { token: one.accessToken });
+  assert.equal(list.status, 200, JSON.stringify(list.data));
+  assert.equal(list.data.perSlot, 2);
+  assert.equal(list.data.days.length, 7);
+  assert.deepEqual(list.data.days[1].slots.map((x: Json) => x.label),
+    ["10–11 AM", "11 AM–12 PM", "12–1 PM", "1–2 PM", "2–3 PM", "3–4 PM", "4–5 PM", "5–6 PM", "6–7 PM"]);
+  const day = list.data.days[3], s = day.slots[4];   // 2–3 PM, three days ahead: no other test books it
+  assert.equal(s.label, "2–3 PM");
+  assert.deepEqual([s.state, s.left], ["open", 2]);
+  const [v1, v2, v3] = [await bike(one.accessToken, "KA01SL0001"), await bike(two.accessToken, "KA01SL0002"), await bike(three.accessToken, "KA01SL0003")];
+  const take = (token: string, vehicleId: string, slotStart = s.start, slotEnd = s.end) =>
+    call("POST", "/v1/bookings", { token, body: { vehicleId, serviceIds: ["wash"], mode: "visit", slotStart, slotEnd } });
+  assert.equal((await take(one.accessToken, v1)).status, 201);
+  const second = await take(two.accessToken, v2);
+  assert.equal(second.status, 201, JSON.stringify(second.data));
+  const third = await take(three.accessToken, v3);
+  assert.equal(third.status, 409, JSON.stringify(third.data));
+  assert.equal(third.data.error.code, "slot_full");
+  assert.match(third.data.error.message, /2–3 PM slot is already booked/);
+  const now = (await call("GET", "/v1/slots", { token: three.accessToken })).data.days[3].slots;
+  assert.deepEqual([now[4].state, now[4].left], ["full", 0]);
+  assert.deepEqual([now[5].state, now[5].left], ["open", 2], "the next slot is free");
+
+  // the shop (walk-in, phone, Service floor) books any hour, without the limit, and takes no online place
+  const shop = await int("POST", "/integration/v1/job-cards", {
+    source: "walk_in", customer: { phone: "9100000014", name: "Walk-in Rider" },
+    vehicle: { registrationNumber: "KA01SL0004", make: "Honda", model: "Shine", bodyType: "commuter" }, serviceIds: ["oil"], slotStart: s.start, slotEnd: s.end,
+  });
+  assert.equal(shop.status, 201, JSON.stringify(shop.data));
+
+  // a cancelled online booking gives its place back
+  assert.equal((await call("POST", `/v1/bookings/${second.data.id}/cancel`, { token: two.accessToken, body: { reason: "Plans changed" } })).status, 200);
+  assert.equal((await take(three.accessToken, v3)).status, 201, "the freed place is taken");
+
+  // only the one-hour slots, not started, within the 7 booking days
+  const plus = (iso: string, hours: number) => new Date(new Date(iso).getTime() + hours * 3600_000).toISOString();
+  const four = await signIn("9100000015");
+  const v4 = await bike(four.accessToken, "KA01SL0005");
+  for (const [a, b] of [
+    [plus(s.start, 0.5), plus(s.end, 0.5)],              // 2:30–3:30
+    [s.start, plus(s.end, 1)],                           // two hours
+    [plus(day.slots[0].start, -1), day.slots[0].start],  // 9–10 AM, before opening
+    [plus(day.slots[8].start, 1), plus(day.slots[8].end, 1)],  // 7–8 PM, after closing
+    [plus(s.start, -96), plus(s.end, -96)],              // yesterday
+    [plus(s.start, 24 * 5), plus(s.end, 24 * 5)],        // 8 days ahead
+  ]) {
+    const r = await take(four.accessToken, v4, a, b);
+    assert.equal(r.status, 400, `${a} ${JSON.stringify(r.data)}`);
+    assert.equal(r.data.error.code, "invalid_slot");
+  }
 });

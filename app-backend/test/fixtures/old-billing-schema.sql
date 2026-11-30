@@ -293,3 +293,18 @@ ALTER TABLE `a_service_bookings`
   ADD PRIMARY KEY (`id`);
 ALTER TABLE `a_service_bookings`
   MODIFY `id` int NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=101;
+-- The customer app's messages (title, description, status, datetime, user_id, user_phone), as the Service floor writes them
+-- (pickup.js accept, mech.js assign). Column types here are a stand-in: the dump this file came from did not include it.
+CREATE TABLE `a_notification` (
+  `id` int NOT NULL,
+  `title` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `description` text COLLATE utf8mb4_unicode_ci,
+  `status` varchar(50) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `datetime` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `user_id` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `user_phone` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+ALTER TABLE `a_notification`
+  ADD PRIMARY KEY (`id`);
+ALTER TABLE `a_notification`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=501;

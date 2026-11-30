@@ -19,6 +19,8 @@
 #                                                       convert online bookings and send the pickup code to the app, once)
 #               bash /root/bs-erp-update.sh partinfo   (Settings > Part names import: a backup of the parts table and a login that
 #                                                       may change only a part's name, make, model and part number, once)
+#               bash /root/bs-erp-update.sh app        (the customer app: the real OTP for everyone with the old app's SMS key, and
+#                                                       a login that may only add and update online bookings, once)
 # 30 Nov update 25 (Sam: "proper app, fast open, no login"; "the web link should open very fast, all the photos"; "the face
 # check gets stuck"): the attendance app is now its own Android app (attendance/app: no browser, the shop screen inside it,
 # no login: its key is switched on here as a shop screen; marking still needs the person's face, a blink and the shop's
@@ -186,7 +188,7 @@ PU=bikesurgeon-panel
 MODE=${1:-}
 
 [ "$(id -u)" = 0 ] || { echo "Run this as root (type su - first, then this line). Nothing changed."; exit 1; }
-case "$MODE" in ""|undo|old-off|names|vrgarage|catalogue|jobcard|billing|mechanic|pickup|partinfo) ;; *) echo "Unknown word: $MODE (use nothing, names, undo, old-off, vrgarage, catalogue, jobcard, billing, mechanic, pickup or partinfo). Nothing changed."; exit 1;; esac
+case "$MODE" in ""|undo|old-off|names|vrgarage|catalogue|jobcard|billing|mechanic|pickup|partinfo|app) ;; *) echo "Unknown word: $MODE (use nothing, names, undo, old-off, vrgarage, catalogue, jobcard, billing, mechanic, pickup, partinfo or app). Nothing changed."; exit 1;; esac
 
 # ---- 0. the newest code from GitHub; a newer copy of this script takes over --------------------------------------------
 if [ "${BS_ERP_FRESH:-}" != 1 ]; then
@@ -645,6 +647,101 @@ if [ "$MODE" = pickup ]; then
     const r=d.prepare("SELECT value FROM settings WHERE key=?").get("pickup");const l=JSON.parse(r?r.value:"[]");n=Array.isArray(l)?l.length:0;d.close()}catch{}console.log(n)' "$FLDB")
   if [ "${NPK:-0}" -gt 0 ] 2>/dev/null; then echo "OK      the pickup login is there (its password is in $OUT); the advisors and the owner see the pickups too"
   else echo "NEXT    the pickup login (Rihan):  bash $ME names"; fi
+  echo "All done."; exit 0
+fi
+if [ "$MODE" = app ]; then
+  # The Bike Surgeon customer app (api.bikesurgeon.online, Sam 30 Nov 18:51 + 18:59 IST), once (again any time: what works is
+  # kept). Nothing secret is printed.
+  # 1 everyone logs in with an SMS code from Renflair (the SMS gateway the old app uses): its API key is kept when the app has
+  #   it, else read from the old app's files on this server (read only), else asked here (hidden); the test numbers end
+  # 2 app bookings go into the online bookings list (Service floor: Rihan's pickups, the advisors, the mechanic manager), with
+  #   a booking login of the billing (bs_appbook) that may only read, add and change online bookings (a_service_bookings);
+  #   the app then shows the customer the pickup person, the 4-digit pickup code and the pick up
+  AU=bikesurgeon-api; AENV=/home/$AU/shared/.env
+  [ -f "$AENV" ] || { echo "The customer app is not on this server ($AENV not found). Nothing changed."; exit 1; }
+  ANB=$(ls -d /home/$AU/.nvm/versions/node/v22*/bin 2>/dev/null | sort -V | tail -1)
+  [ -n "$ANB" ] && [ -x "$ANB/pm2" ] || { echo "The customer app's pm2 was not found. Nothing changed. Send me a screenshot of this."; exit 1; }
+  DBN=$(getenv "$AENV" OLD_DB_BS); RU=$(getenv "$AENV" OLD_DB_USER); DH=$(getenv "$AENV" OLD_DB_HOST); DP=$(getenv "$AENV" OLD_DB_PORT)
+  MYSQL=$(getenv "$AENV" MYSQL_BIN); [ -n "$MYSQL" ] || MYSQL=mysql; [ -n "$DH" ] || DH=127.0.0.1; [ -n "$DP" ] || DP=3306
+  APORT=$(getenv "$AENV" PORT); [ -n "$APORT" ] || APORT=3050
+  PKA=(); [ "$(getenv "$AENV" OLD_DB_PUBKEY)" = 0 ] || PKA=(--get-server-public-key)
+  [ -n "$DBN" ] && [ -n "$RU" ] || { echo "The customer app does not read the billing yet (its settings have no OLD_DB_BS / OLD_DB_USER). Nothing changed. Send me a screenshot of this."; exit 1; }
+  [[ "$DBN" =~ ^[A-Za-z0-9_$-]+$ && "$RU" =~ ^[A-Za-z0-9_.@-]+$ ]] || { echo "Unusual database name or login in the app's settings. Nothing changed. Send me a screenshot of this."; exit 1; }
+
+  echo "== 1. Login with an SMS code (Renflair)"
+  KEY=$(getenv "$AENV" RENFLAIR_API_KEY); FROM="kept from the app's settings"
+  if [ -z "$KEY" ]; then
+    # the old app's PHP files (read only): the key in a Renflair link (V1.php?API=...)
+    KEY=$(find /home/*/htdocs -maxdepth 6 -type f -name '*.php' -size -2M -print0 2>/dev/null | xargs -0 grep -hoE 'renflair\.in/V1\.php\?API=[A-Za-z0-9_-]{6,200}' 2>/dev/null | head -1 | sed 's/.*API=//')
+    FROM="found in the old app's files"
+  fi
+  if [ -z "$KEY" ] && [ -t 0 ]; then
+    read -rs -p "Paste the Renflair API key (renflair.in > Profile > API key; it is not shown), then press Enter: " KEY </dev/tty; echo
+    FROM="typed here"
+  fi
+  if [ -z "$KEY" ]; then echo "FAILED  no Renflair API key: run this line again and paste the key when it asks. Nothing changed."; exit 1; fi
+  [[ "$KEY" =~ ^[A-Za-z0-9_-]{6,200}$ ]] || { unset KEY; echo "FAILED  that does not look like a Renflair API key (letters and numbers). Nothing changed."; exit 1; }
+  echo "OK      the Renflair API key: $FROM (not shown)"
+  if [ -t 0 ]; then
+    read -r -p "Your mobile number for a test SMS now (10 digits; press Enter to skip): " TPH </dev/tty
+    TPH=$(printf '%s' "$TPH" | tr -cd '0-9'); TPH=${TPH: -10}
+    if [[ "$TPH" =~ ^[6-9][0-9]{9}$ ]]; then
+      # the key goes in a file read by curl, never on the command line
+      ( umask 077; printf 'url = "https://sms.renflair.in/V1.php?API=%s&PHONE=%s&OTP=%s"\n' "$KEY" "$TPH" "$(shuf -i 1000-9999 -n 1)" > "$T/sms.cfg" )
+      ANS=$(curl -s -m 20 -K "$T/sms.cfg" 2>/dev/null | head -c 300); : > "$T/sms.cfg"
+      if printf '%s' "$ANS" | grep -qi 'success'; then echo "OK      Renflair sent a test SMS to ******${TPH: -4} (any 4-digit code: it only checks the SMS comes)"
+      else echo "WARN    Renflair's answer to the test SMS: $(printf '%s' "$ANS" | sed "s/$KEY/***/g" | tr -d '\r\n' | head -c 200)"; echo "        If no SMS comes, check the key and the SMS balance on renflair.in, then run this line again."; fi
+    fi
+  fi
+
+  echo "== 2. App bookings into the online bookings list"
+  rootdb
+  VER=$(rsql -e 'SELECT VERSION();' </dev/null 2>/dev/null)
+  HOSTS=$(rsql -e "SELECT Host FROM mysql.user WHERE User = '$RU';" </dev/null 2>/dev/null)
+  PLUG=$(rsql -e "SELECT plugin FROM mysql.user WHERE User = '$RU' LIMIT 1;" </dev/null 2>/dev/null)
+  TBL=$(rsql -e "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$DBN';" </dev/null 2>/dev/null)
+  [ -n "$HOSTS" ] || { echo "FAILED  the app's read login of the billing ($RU) is not in the database. Nothing changed. Send me a screenshot of this."; exit 1; }
+  for t in a_service_bookings a_notification user; do
+    grep -qx "$t" <<<"$TBL" || { echo "FAILED  the database has no table $t. Nothing changed. Send me a screenshot of this."; exit 1; }; done
+  WU=bs_appbook; WP=$(getenv "$AENV" OLD_DB_WRITE_PASS); NEWP=1
+  wsql() { MYSQL_PWD="$WP" "$MYSQL" -h "$DH" -P "$DP" -u "$WU" "${PKA[@]}" --batch --raw --skip-column-names "$DBN" -e "$1" </dev/null 2>"$T/err"; }
+  [ -n "$WP" ] && [ "$(getenv "$AENV" OLD_DB_WRITE_USER)" = "$WU" ] && wsql 'SELECT 1' >/dev/null && NEWP=0
+  [ $NEWP = 1 ] && WP="$("$B/node" -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("base64url"))')Ab7-"
+  [[ "$WP" =~ ^[A-Za-z0-9_-]{20,}$ ]] || { echo "FAILED  the booking login's password could not be made. Nothing changed."; exit 1; }
+  case "$VER" in *MariaDB*) IDW="IDENTIFIED BY";; *) case "$PLUG" in mysql_native_password|caching_sha2_password) IDW="IDENTIFIED WITH $PLUG BY";; *) IDW="IDENTIFIED BY";; esac;; esac
+  ( umask 077; : > "$T/sql" )
+  while read -r h; do [[ "$h" =~ ^[A-Za-z0-9_.%:-]+$ ]] || continue; A="'$WU'@'$h'"
+    { echo "CREATE USER IF NOT EXISTS $A $IDW '$WP';"; [ $NEWP = 1 ] && echo "ALTER USER $A $IDW '$WP';"
+      echo "GRANT SELECT, INSERT, UPDATE ON \`$DBN\`.\`a_service_bookings\` TO $A;"; } >> "$T/sql"
+  done <<<"$HOSTS"
+  if ! rsql < "$T/sql" >/dev/null 2>"$T/err"; then : > "$T/sql"
+    echo "FAILED  the booking login could not be made: $(head -c 200 "$T/err" | sed "s/$WP/***/g")"; echo "        Nothing changed in the app. Send me a screenshot of this."; exit 1; fi
+  : > "$T/sql"
+  # the login as the app uses it (nothing is changed: WHERE 1 = 0, then ROLLBACK)
+  if ! wsql 'START TRANSACTION; SELECT id FROM a_service_bookings WHERE 1 = 0; UPDATE a_service_bookings SET status = status WHERE 1 = 0;
+      INSERT INTO a_service_bookings (name) SELECT name FROM a_service_bookings WHERE 1 = 0; ROLLBACK;' >/dev/null; then
+    echo "FAILED  the booking login cannot use the online bookings: $(head -c 200 "$T/err" | sed "s/$WP/***/g")"; echo "        Nothing changed in the app. Send me a screenshot of this."; exit 1; fi
+  echo "OK      the booking login $WU may only read, add and change online bookings (no bill, stock, payment, staff or customer table)"
+
+  echo "== 3. The app's settings and a restart"
+  # the test mode ends: everyone logs in with the SMS code (no test numbers, no fixed code)
+  { grep -v -e '^LOGIN_ALLOWLIST=' -e '^TEST_LOGIN_CODE=' -e '^# Test mode: only these numbers' "$AENV" || true; } > "$T/aenv" && cat "$T/aenv" > "$AENV"; : > "$T/aenv"
+  setenv "$AENV" OTP_PROVIDER renflair
+  setenv "$AENV" RENFLAIR_API_KEY "$KEY"
+  [ "$(getenv "$AENV" BRIDGE)" = on ] || setenv "$AENV" BRIDGE on
+  setenv "$AENV" OLD_DB_WRITE on
+  setenv "$AENV" OLD_DB_WRITE_USER "$WU"
+  setenv "$AENV" OLD_DB_WRITE_PASS "$WP"
+  chown "$AU" "$AENV"; chmod 600 "$AENV"
+  unset KEY WP
+  su - "$AU" -s /bin/bash -c "export PATH=$ANB:\$PATH; pm2 restart bs-app --update-env >/dev/null" || echo "FAILED  restart of the app"
+  UP=0; for i in $(seq 1 30); do sleep 2; curl -fsS -m 3 "http://127.0.0.1:$APORT/health/ready" >/dev/null 2>&1 && { UP=1; break; }; done
+  if [ $UP != 1 ]; then echo "FAILED  the app does not answer after the restart. Send me a screenshot of:  su - $AU -c 'pm2 logs bs-app --lines 30 --nostream'"; exit 1; fi
+  echo "OK      the app is up: everyone logs in with an SMS code; new app bookings reach the Service floor's online bookings within a minute"
+  sleep 25; L=$(grep -h '\[bridge\]' /home/$AU/.pm2/logs/bs-app-out*.log /home/$AU/.pm2/logs/bs-app-error*.log 2>/dev/null | tail -1 | head -c 300)
+  [ -n "$L" ] && echo "        last bridge line: $L"
+  FLD=$(dirof 3026 "$PANEL/portals/06-floor-manager")
+  [ -n "$FLD" ] && [ "$(getenv "$FLD/.env" PICK_WRITE)" != 1 ] && echo "NEXT    Rihan's pickups (Accept, the code, the map) in the Service floor: once,  bash $ME pickup"
   echo "All done."; exit 0
 fi
 if [ "$MODE" = partinfo ]; then

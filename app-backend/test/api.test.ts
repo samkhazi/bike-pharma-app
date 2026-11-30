@@ -171,7 +171,7 @@ test("garage, address and catalogue", async () => {
 test("booking with an offer creates a job card", async () => {
   const booking = await call("POST", "/v1/bookings", {
     token: state.token,
-    body: { vehicleId: state.vehicleId, serviceIds: ["general"], mode: "pickup", slotStart: tomorrow(14), slotEnd: tomorrow(16), pickupAddressId: state.addressId, offerId: "first" },
+    body: { vehicleId: state.vehicleId, serviceIds: ["general"], mode: "pickup", slotStart: tomorrow(14), slotEnd: tomorrow(15), pickupAddressId: state.addressId, offerId: "first" },
   });
   assert.equal(booking.status, 201, JSON.stringify(booking.data));
   assert.match(booking.data.number, /^BS-\d{4}-\d{6}$/);

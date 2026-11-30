@@ -1568,6 +1568,9 @@ button.cx-booking-card:hover .cx-chevron { color: var(--ink); }
 .cx-stepper { display: grid; gap: 16px; }
 .cx-booking-warning { margin: -6px 4px 2px; color: var(--accent-text); font-size: 13px; font-weight: 600; line-height: 1.45; }
 .cx-stepper .cx-segments span { height: 4px; }
+.cx-step-names { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: -10px 0 0; padding: 0; list-style: none; color: var(--graphite); font-size: 12px; font-weight: 600; }
+.cx-step-names li.done { color: var(--ink); }
+.cx-step-names li.now { color: var(--ink); font-weight: 800; }
 .cx-vehicle-pick {
   display: flex;
   align-items: center;
@@ -2942,3 +2945,40 @@ button.cx-booking-card:hover .cx-chevron { color: var(--ink); }
 }
 @keyframes cx-skel-breathe { 50% { opacity: 0.6; } }
 @keyframes cx-fade { from { opacity: 0; } }
+
+/* Online booking: one-hour slots, 10 AM to 7 PM (Sam 30 Nov) */
+.cx-slots.hours { grid-template-columns: repeat(3, 1fr); }
+.cx-slots.hours button { padding: 12px 10px; font-size: 14px; }
+.cx-slots.hours small { font-size: 11px; }
+.cx-group-head small { color: var(--graphite); font-size: 12px; font-weight: 600; }
+
+/* The real address map (MapLibre): fills the map box, the pin stays in the middle */
+/* stronger than MapLibre's own .maplibregl-map { position: relative } (its CSS loads later); z-index keeps the map
+   and its controls under the pin, the search and the buttons */
+.cx-addr-map > .cx-livemap { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; overflow: hidden; background: var(--map-street); }
+.cx-livemap .maplibregl-ctrl-bottom-right { bottom: 56px; }
+.cx-livemap-off {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-content: center;
+  gap: 6px;
+  padding: 24px;
+  text-align: center;
+  background: var(--panel);
+}
+.cx-livemap-off small { color: var(--graphite); }
+
+/* The pickup code the customer tells the pickup person at hand-over */
+.cx-pickup-code {
+  display: grid;
+  gap: 4px;
+  padding: 16px;
+  border-radius: 18px;
+  background: var(--yellow);
+  color: #1b1c1f;
+  text-align: center;
+}
+.cx-pickup-code strong { font-size: 34px; font-weight: 800; letter-spacing: 0.3em; }
+.cx-pickup-code small { font-size: 13px; font-weight: 600; }

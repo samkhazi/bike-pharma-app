@@ -22,10 +22,21 @@ const schema = z
     GST_RATE: z.coerce.number().min(0).max(1).default(0.18),
     REFERRAL_REWARD: z.coerce.number().min(0).default(200),
     TIMEZONE: z.string().default("Asia/Kolkata"),
+    // Online booking slots: one hour each from the opening hour to the closing hour (10 AM to 7 PM = 9 slots), at most
+    // ONLINE_PER_SLOT app bookings in a slot, bookable BOOKING_DAYS days ahead (today included). Shop bookings: no limit.
+    BOOKING_OPEN_HOUR: z.coerce.number().int().min(0).max(23).default(10),
+    BOOKING_CLOSE_HOUR: z.coerce.number().int().min(1).max(24).default(19),
+    ONLINE_PER_SLOT: z.coerce.number().int().min(1).max(50).default(2),
+    BOOKING_DAYS: z.coerce.number().int().min(1).max(30).default(7),
 
-    OTP_PROVIDER: z.enum(["console", "http"]).default("console"),
+    OTP_PROVIDER: z.enum(["console", "http", "renflair"]).default("console"),
     OTP_HTTP_URL: z.url().optional(),
     OTP_HTTP_TOKEN: z.string().optional(),
+    // renflair: the SMS OTP gateway the old Bike Surgeon app uses (renflair.in > Profile > API key). GET URL?API=&PHONE=&OTP=
+    RENFLAIR_API_KEY: z.string().optional(),
+    RENFLAIR_URL: z.url().default("https://sms.renflair.in/V1.php"),
+    // Login codes one network address may ask for in an hour (each one is an SMS that costs money).
+    OTP_PER_IP_HOUR: z.coerce.number().int().positive().default(20),
     OTP_TTL_SECONDS: z.coerce.number().int().positive().default(300),
     OTP_DEV_CODE: z.string().regex(/^\d{4}$/).optional(),
     // Testing on a live server: only these numbers (comma separated) can log in. Empty = everyone.
@@ -50,6 +61,10 @@ const schema = z
 
     CAMERA_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(900),
 
+    // The address map: place names for a pin and the search box (OpenStreetMap's Nominatim, asked by the server, cached).
+    GEOCODER_URL: z.url().default("https://nominatim.openstreetmap.org"),
+    GEOCODER: z.enum(["on", "off"]).default("on"),
+
     // Workshop bridge (src/bridge): the old billing MySQL and the Bike Surgeon Inventory. Off until BRIDGE=on.
     BRIDGE: z.enum(["off", "on"]).default("off"),
     BRIDGE_INTERVAL_MS: z.coerce.number().int().min(5000).default(20000),
@@ -73,10 +88,12 @@ const schema = z
   .superRefine((env, ctx) => {
     const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
     if (env.OTP_PROVIDER === "http" && !env.OTP_HTTP_URL) fail("OTP_HTTP_URL", "required when OTP_PROVIDER=http");
+    if (env.OTP_PROVIDER === "renflair" && !/^\S{6,200}$/.test(env.RENFLAIR_API_KEY ?? "")) fail("RENFLAIR_API_KEY", "required when OTP_PROVIDER=renflair (the API key from renflair.in)");
     if (env.PUSH_PROVIDER === "onesignal" && (!env.ONESIGNAL_APP_ID || !env.ONESIGNAL_API_KEY)) {
       fail("ONESIGNAL_APP_ID", "ONESIGNAL_APP_ID and ONESIGNAL_API_KEY are required when PUSH_PROVIDER=onesignal");
     }
     if (env.WEBHOOK_URL && !env.WEBHOOK_SECRET) fail("WEBHOOK_SECRET", "required when WEBHOOK_URL is set");
+    if (env.BOOKING_CLOSE_HOUR <= env.BOOKING_OPEN_HOUR) fail("BOOKING_CLOSE_HOUR", "must be after BOOKING_OPEN_HOUR");
     if (env.BRIDGE === "on" && !env.OLD_DB_USER) fail("OLD_DB_USER", "required when BRIDGE=on (the read-only login of the old billing database)");
     if (env.INVENTORY_URL && !env.INVENTORY_FEED_KEY) fail("INVENTORY_FEED_KEY", "required when INVENTORY_URL is set (the Inventory's FEED_KEY)");
     const allowlist = list(env.LOGIN_ALLOWLIST);

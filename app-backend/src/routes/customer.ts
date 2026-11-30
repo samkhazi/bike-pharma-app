@@ -9,6 +9,8 @@ import { cancelBooking, createBooking, decideExtras, forCustomer, getBooking, li
 import { listOffers, listServices, getWorkshop } from "../services/catalog.js";
 import * as customers from "../services/customers.js";
 import { submitReview } from "../services/integration.js";
+import { placeName, searchPlaces } from "../services/geo.js";
+import { slotDays } from "../services/slots.js";
 import { listNotifications, markRead } from "../services/notifications.js";
 import * as vehicles from "../services/vehicles.js";
 import { bearer, body, errors, json, type App, type Deps } from "./shared.js";
@@ -29,7 +31,9 @@ export function registerCustomerRoutes(app: App, { db, config, providers }: Deps
     }),
     async (c) => {
       const input = c.req.valid("json");
-      return c.json(await requestOtp(db, config, providers, input.phone, input.channel), 200);
+      // nginx in front adds the caller's address as the last entry of X-Forwarded-For
+      const address = (c.req.header("x-forwarded-for") ?? "").split(",").map((part) => part.trim()).filter(Boolean).pop() ?? c.req.header("x-real-ip") ?? null;
+      return c.json(await requestOtp(db, config, providers, input.phone, input.channel, address), 200);
     },
   );
 
@@ -110,6 +114,31 @@ export function registerCustomerRoutes(app: App, { db, config, providers }: Deps
     async (c) => {
       await customers.deleteAddress(db, c.get("customerId"), c.req.valid("param").id);
       return c.json({ ok: true as const }, 200);
+    },
+  );
+
+  // ---------------------------------------------------------------- the address map
+
+  app.openapi(
+    createRoute({
+      method: "get", path: "/v1/geo/reverse", tags: ["Profile"], summary: "The place name under the map pin", ...secured,
+      request: { query: S.GeoPoint }, responses: { 200: json(S.PlaceName, "Place name"), 502: json(S.ErrorBody, "Place names not available"), ...errors },
+    }),
+    async (c) => {
+      const point = c.req.valid("query");
+      return c.json(await placeName(config, point.lat, point.lng), 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get", path: "/v1/geo/search", tags: ["Profile"], summary: "Find an area, street or building (near the map's centre)", ...secured,
+      request: { query: S.GeoSearch }, responses: { 200: json(z.object({ places: z.array(S.Place) }), "Places"), 502: json(S.ErrorBody, "Place names not available"), ...errors },
+    }),
+    async (c) => {
+      const input = c.req.valid("query");
+      const near = input.lat !== undefined && input.lng !== undefined ? { latitude: input.lat, longitude: input.lng } : null;
+      return c.json({ places: await searchPlaces(config, input.q, near) }, 200);
     },
   );
 
@@ -253,6 +282,14 @@ export function registerCustomerRoutes(app: App, { db, config, providers }: Deps
   app.openapi(
     createRoute({ method: "get", path: "/v1/bookings", tags: ["Bookings"], summary: "All bookings (job cards), newest first", ...secured, responses: { 200: json(z.array(S.Booking), "Bookings"), ...errors } }),
     async (c) => c.json((await listBookings(db, c.get("customerId"))).map(forCustomer), 200),
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get", path: "/v1/slots", tags: ["Bookings"], summary: "Booking days and one-hour slots with the online places left (2 per slot)", ...secured,
+      responses: { 200: json(z.object({ days: z.array(S.SlotDay), perSlot: z.number().int() }), "Slots"), ...errors },
+    }),
+    async (c) => c.json({ days: await slotDays(db, config), perSlot: config.ONLINE_PER_SLOT }, 200),
   );
 
   app.openapi(

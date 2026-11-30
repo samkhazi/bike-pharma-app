@@ -103,6 +103,39 @@ export const AddressInput = z
   })
   .openapi("AddressInput");
 
+export const GeoPoint = z
+  .object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) })
+  .openapi("GeoPoint");
+
+export const GeoSearch = z
+  .object({
+    q: z.string().trim().min(2).max(120),
+    lat: z.coerce.number().min(-90).max(90).optional(),
+    lng: z.coerce.number().min(-180).max(180).optional(),
+  })
+  .openapi("GeoSearch");
+
+export const PlaceName = z
+  .object({ area: z.string(), line: z.string(), city: z.string(), postcode: z.string() })
+  .openapi("PlaceName", { description: "From OpenStreetMap; area is the neighbourhood or locality" });
+
+export const SlotDay = z
+  .object({
+    date: z.string().openapi({ example: "2026-12-01" }),
+    weekday: z.string().openapi({ example: "Tue" }),
+    day: z.number().int(),
+    slots: z.array(z.object({
+      start: z.string(), end: z.string(), label: z.string().openapi({ example: "10–11 AM" }),
+      left: z.number().int().openapi({ description: "Online places left in this slot" }),
+      state: z.enum(["open", "full", "past"]),
+    })),
+  })
+  .openapi("SlotDay", { description: "One booking day: one-hour slots from opening to closing, each with the app's places left" });
+
+export const Place = z
+  .object({ name: z.string(), line: z.string(), latitude: z.number(), longitude: z.number() })
+  .openapi("Place");
+
 export const DeviceInput = z
   .object({
     provider: z.enum(["onesignal", "fcm", "apns"]),
@@ -271,6 +304,7 @@ export const Booking = z
     advisor: Person.nullable(),
     mechanic: Person.nullable(),
     rider: Person.nullable(),
+    pickupCode: z.string().nullable().openapi({ description: "4-digit code for the pickup person, shown until the bike is handed over" }),
     offerId: z.string().nullable(),
     packageSubtotal: amount,
     discountAmount: amount,

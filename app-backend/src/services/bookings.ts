@@ -8,6 +8,7 @@ import { rewardReferralIfDue } from "./customers.js";
 import { emit } from "./events.js";
 import { notify } from "./notifications.js";
 import { quotePart } from "../bridge/inventory.js";
+import { takeSlot } from "./slots.js";
 import { decodeCursor, pageOf } from "./paging.js";
 
 type BookingRow = {
@@ -58,6 +59,8 @@ type BookingRow = {
   a_longitude: number | null;
   invoice_id: string | null;
   invoice_status: "open" | "paid" | "void" | null;
+  pickup_code: string | null;
+  pickup_person: string | null;
 };
 
 const BASE_SELECT = `
@@ -139,7 +142,9 @@ async function hydrate(db: Queryable, rows: BookingRow[]) {
     bay: row.bay_code ? { code: row.bay_code, name: row.bay_name! } : null,
     advisor: person(row.advisor_name, row.advisor_phone),
     mechanic: person(row.mechanic_name, row.mechanic_phone),
-    rider: person(row.rider_name, row.rider_phone),
+    rider: person(row.rider_name ?? row.pickup_person, row.rider_name ? row.rider_phone : null),
+    // the workshop's pickup person gave this code; it is needed only until the bike is handed over
+    pickupCode: row.status === "booked" || row.status === "rider_assigned" ? row.pickup_code : null,
     offerId: row.offer_id,
     packageSubtotal: row.package_subtotal,
     discountAmount: row.discount_amount,
@@ -266,7 +271,6 @@ export async function createBooking(db: Db, config: Config, customerId: string, 
     const start = new Date(input.slotStart);
     const end = new Date(input.slotEnd);
     if (!(end > start)) throw badRequest("invalid_slot", "The slot must end after it starts");
-    if (source === "app" && end.getTime() < Date.now()) throw badRequest("invalid_slot", "That slot has already passed");
 
     let addressId: string | null = null;
     if (input.mode === "pickup") {
@@ -279,6 +283,8 @@ export async function createBooking(db: Db, config: Config, customerId: string, 
         addressId = address.id;
       }
     }
+    // the app: one of the one-hour slots with a place left (2 online bookings a slot); the shop's bookings: any time
+    if (source === "app") input = { ...input, ...(await takeSlot(client, config, input.slotStart, input.slotEnd)) };
 
     const subtotal = money(services.reduce((sum, s) => sum + s.price, 0));
     let discount = 0;
@@ -432,6 +438,7 @@ export async function applyStatus(
   const message = STATUS_MESSAGES[to];
   let body = message.body(bike);
   if (to === "rider_assigned" && booking.rider) body = `${booking.rider.name} is coming to collect your ${bike}.`;
+  if (to === "rider_assigned" && booking.pickupCode) body += ` Your pickup code is ${booking.pickupCode}. Tell it only when you hand over the bike.`;
   if (to === "in_service" && booking.mechanic) body = `${booking.mechanic.name} is working on your ${bike}${booking.bay ? ` in ${booking.bay.name}` : ""}.${booking.cameraAvailable ? " The camera is live." : ""}`;
   await notify(client, {
     customerId: booking.customer.id,

@@ -219,7 +219,8 @@ function nav() {
   const k = D && D.counts, open = k ? k.tabs.p + k.tabs.o : '', bk = k ? k.bk.pending : 0;
   const busy = D ? D.mstats.filter(m => m.now.length).length : 0;
   const mech = isMech();
-  const items = mech ? [['jobs', 'Job cards', 'doc', k ? String(open) : ''], ['mechanics', 'Mechanics', 'wrench', D ? `${busy}/${D.mstats.length}` : '']] : [
+  // the mechanic manager sees the online bookings too, view only (Sam 30 Nov: he cannot attend them)
+  const items = mech ? [['jobs', 'Job cards', 'doc', k ? String(open) : ''], ['bookings', 'Online bookings', 'cal', k ? String(bk) : '', bk > 0], ['mechanics', 'Mechanics', 'wrench', D ? `${busy}/${D.mstats.length}` : '']] : [
     ['today', 'Today', 'dash', k ? String(k.made) : ''],
     ['jobs', 'Job cards', 'doc', k ? String(open) : ''],
     ['bookings', 'Online bookings', 'cal', k ? String(bk) : '', bk > 0],
@@ -440,9 +441,9 @@ function pBookings() {
    ${rowB('Came', esc(when(b.at)))}${rowB('Address', esc(b.addr))}${rowB('Attended by', b.ab ? esc(b.ab + (b.aat ? ' · ' + when(b.aat) : '')) : '')}
    ${b.note ? `<div class="pre">${esc(b.note)}</div>` : ''}
    ${b.lat !== undefined ? `<a class="btn" href="https://www.google.com/maps?q=${+b.lat},${+b.lng}" target="_blank" rel="noopener">${ic('map')}Open the location in Maps</a>` : ''}
-   ${window.BSF.bkActs ? BSF.bkActs(b) : ''}</div>`;
+   ${isMech() ? (window.BSF.bkLines ? BSF.bkLines(b) : '') : window.BSF.bkActs ? BSF.bkActs(b) : ''}</div>`;
   }).join('');
-  return top('Online bookings', `<b>${k.today}</b> came today · <b>${k.sched}</b> booked for today · from the customer app and the website`, null, extra)
+  return top('Online bookings', `<b>${k.today}</b> came today · <b>${k.sched}</b> booked for today · from the customer app and the website${isMech() ? ' · view only: the pickup person and the advisors attend them' : ''}`, null, extra)
     + `<section class="card"><div class="bar2">${seg}</div>${D.bookings.length < k.all ? `<p class="note">The newest ${D.bookings.length} bookings are shown.</p>` : ''}${list.length ? `<div class="bgrid">${cards}</div>` : '<div class="empty">No booking here.</div>'}</section>`;
 }
 
@@ -474,7 +475,7 @@ const ROUTES = { today: pToday, jobs: pJobs, jc: pJc, bookings: pBookings, mecha
 function isMech() { return !!(ME && ME.mech); }
 // the pickup login (the server marks it): only the pickups page (pickup.js)
 function isPick() { return !!(ME && ME.pick); }
-const MECH_ROUTES = ['mm', 'trays', 'bays', 'jobs', 'jc', 'mechanics'];
+const MECH_ROUTES = ['mm', 'trays', 'bays', 'jobs', 'jc', 'bookings', 'mechanics'];
 const hold = () => !!(window.BSF && BSF.hold && BSF.hold());
 const root = document.getElementById('root');
 function render() {

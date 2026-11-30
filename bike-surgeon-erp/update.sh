@@ -1429,6 +1429,15 @@ if [ -f "$ATTW/lib/boot.php" ] && [ -f "$ATTCFG" ] && [ -f "$CODE/attendance/web
       "$ATTCFG" f410735e74749e6d178b51093b25ac92578611edb4e370636b112730da96cebd; then
     echo "OK      attendance app (APK): opens the shop screen with no login"
   else AT=1; echo "FAILED  attendance app (APK): its key could not be switched on (the app asks for an admin login until then)"; fi
+  # the staff photos on the shop screen (only counted): the old app's photos are files that came with the 17 Nov zip
+  PHC=$([ -n "$APHP" ] && "$APHP" -r '$c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+      $s=$d->prepare("SELECT f.photo FROM face_samples f JOIN users u ON u.id=f.user_id AND u.status=? WHERE f.id IN (SELECT MIN(id) FROM face_samples WHERE photo IS NOT NULL AND photo<>? GROUP BY user_id)");
+      $s->execute(["active",""]); $n=0; $m=0; foreach ($s->fetchAll(PDO::FETCH_COLUMN) as $p) { $n++; if (!is_file($argv[2]."/".$p)) $m++; } echo "$n $m";' "$ATTCFG" "$ATTP" 2>/dev/null)
+  read -r PHN PHM <<< "$PHC"
+  if [ -n "${PHM:-}" ]; then
+    if [ "$PHM" = 0 ]; then echo "OK      attendance photos: all $PHN staff photos are on this server"
+    else echo "WARN    attendance photos: $PHM of $PHN staff photos are not on this server (faces registered on the old app after 17 Nov): those cards show the first letter"; fi
+  fi
 else echo "SKIP    attendance: not found on this server ($ATTW)"; fi
 OLDPID=$(pidof_port 3022); T0=$(date +%s%3N)
 cp -r "$CODE/front-door/." "$FD/" && chown -R "$PU:" "$FD/server" "$FD/public" "$FD/tools" "$FD/tests" "$FD/package.json" "$FD/README.md"

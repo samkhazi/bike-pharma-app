@@ -1968,6 +1968,19 @@ if [ -f "$ATTW/lib/boot.php" ] && [ -f "$ATTCFG" ] && [ -f "$CODE/attendance/web
       echo $out ? implode(", ", $out) : "types already set (Admin > Staff changes them)";' "$ATTCFG" 2>&1); then
     echo "OK      incentives: $IS"
   else AT=1; echo "FAILED  incentives: the incentive types could not be set (${IS:0:160})"; fi
+  # Once (face_2dec, Sam 1 Dec 23:24 IST: "मिसमैच फेस फाउंड आ रहा है ... वो उसी का ही फेस है"): the face strictness 0.60 as in
+  # the old app (it was 0.50). A face a little over it is marked with a Face check flag; a sure mark teaches the face.
+  if [ -n "$APHP" ] && FS=$("$APHP" -r 'date_default_timezone_set("Asia/Kolkata"); $c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+      $g=$d->prepare("SELECT setting_value FROM system_settings WHERE setting_key=?"); $g->execute(["face_2dec"]);
+      $g2=$d->prepare("SELECT setting_value FROM system_settings WHERE setting_key=?"); $g2->execute(["face_threshold"]); $v=$g2->fetchColumn();
+      if ($g->fetchColumn() === "1") { echo "strictness ".($v===false?"0.60":$v)." (Admin > Settings changes it)"; exit; }
+      $now=date("Y-m-d H:i:s");
+      if ($v === false) $d->prepare("INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (?,?,?)")->execute(["face_threshold","0.60",$now]);
+      elseif ((float)$v < 0.6) $d->prepare("UPDATE system_settings SET setting_value=?, updated_at=? WHERE setting_key=?")->execute(["0.60",$now,"face_threshold"]);
+      $d->prepare("INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (?,?,?)")->execute(["face_2dec","1",$now]);
+      echo "strictness 0.60 now".($v!==false&&(float)$v<0.6?" (was ".$v.")":"").": a face a little over it is marked with a Face check flag, a sure mark teaches the face";' "$ATTCFG" 2>&1); then
+    echo "OK      attendance face: $FS"
+  else AT=1; echo "FAILED  attendance face: the strictness could not be set (${FS:0:160})"; fi
 else echo "SKIP    attendance: not found on this server ($ATTW)"; fi
 OLDPID=$(pidof_port 3022); T0=$(date +%s%3N)
 cp -r "$CODE/front-door/." "$FD/" && chown -R "$PU:" "$FD/server" "$FD/public" "$FD/tools" "$FD/tests" "$FD/package.json" "$FD/README.md"

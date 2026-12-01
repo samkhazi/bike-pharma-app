@@ -131,14 +131,35 @@ function parse_descriptor($d): ?array {
 }
 function face_distance(array $a, array $b): float { $s = 0; for ($i = 0; $i < 128; $i++) $s += ($a[$i] - $b[$i]) ** 2; return sqrt($s); }
 
-/** Best match of a live descriptor against the user's saved faces: ['ok' => bool, 'distance' => float|null]. */
+/** Best match of a live descriptor against the user's saved faces.
+ * Sam 1 Dec 23:24 IST ("मिसमैच फेस फाउंड आ रहा है ... वो उसी का ही फेस है ... थोड़ा फास्ट कर दो"): many saved faces came from
+ * the old app (its own pictures, phones and light), so the same person was often a little over the line and had to try again.
+ *   ok     within face_threshold (0.60, as in the old app): marked.
+ *   soft   a little over it (face_soft_limit): marked too, with the flag face_check and the photo for the manager to see.
+ *   learn  a sure mark (ok, and near the registered faces too) keeps that face as an extra sample, the 6 newest, so the next
+ *          mark on the shop camera and light matches at once. The registered faces stay; a new registration clears all.
+ * Returns ['ok', 'soft', 'learn' => bool, 'distance' => float|null, 'registered' => bool]. */
+const FACE_LEARNED = 'learned';
+function face_soft_limit(float $t): float { return min(0.70, $t + 0.08); }
 function face_match(int $uid, array $live): array {
-    $best = null;
-    foreach (qall('SELECT descriptor FROM face_samples WHERE user_id = ?', [$uid]) as $r) {
+    $best = null; $reg = null;
+    foreach (qall('SELECT descriptor, label FROM face_samples WHERE user_id = ?', [$uid]) as $r) {
         $d = parse_descriptor($r['descriptor']);
-        if ($d) { $x = face_distance($live, $d); $best = $best === null ? $x : min($best, $x); }
+        if (!$d) continue;
+        $x = face_distance($live, $d);
+        $best = $best === null ? $x : min($best, $x);
+        if ((string)$r['label'] !== FACE_LEARNED) $reg = $reg === null ? $x : min($reg, $x);
     }
-    return ['ok' => $best !== null && $best <= (float)setting('face_threshold'), 'distance' => $best === null ? null : round($best, 3), 'registered' => $best !== null];
+    $t = (float)setting('face_threshold'); $s = face_soft_limit($t);
+    $ok = $best !== null && $best <= $t;
+    return ['ok' => $ok, 'soft' => !$ok && $best !== null && $best <= $s, 'learn' => $ok && $reg !== null && $reg <= $s,
+        'distance' => $best === null ? null : round($best, 3), 'registered' => $best !== null];
+}
+/** A sure mark's face kept as an extra sample of that person (the 6 newest learned ones stay). */
+function face_learn(int $uid, array $live): void {
+    insert('face_samples', ['user_id' => $uid, 'descriptor' => json_encode($live), 'photo' => null, 'label' => FACE_LEARNED, 'created_at' => now_dt()]);
+    foreach (array_slice(qall('SELECT id FROM face_samples WHERE user_id = ? AND label = ? ORDER BY id DESC', [$uid, FACE_LEARNED]), 6) as $r)
+        q('DELETE FROM face_samples WHERE id = ?', [(int)$r['id']]);
 }
 
 /* ---------------- managers ---------------- */

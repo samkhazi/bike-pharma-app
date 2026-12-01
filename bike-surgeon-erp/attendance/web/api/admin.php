@@ -691,7 +691,7 @@ case 'settings_save': {
         if (!array_key_exists($k, SETTING_DEFAULTS)) continue;
         $v = trim((string)$v);
         if (in_array($k, $num, true) && !is_numeric($v)) fail("$k must be a number");
-        if ($k === 'face_threshold' && ((float)$v < 0.3 || (float)$v > 0.6)) fail('Face strictness must be 0.30 to 0.60');
+        if ($k === 'face_threshold' && ((float)$v < 0.3 || (float)$v > 0.65)) fail('Face strictness must be 0.30 to 0.65');
         if (in_array($k, ['flat_from', 'flat_to', 'daily_report_time', 'absent_alert_time'], true) && !valid_time($v)) fail("$k must be a time like 11:15");
         if ($k === 'late_pcts' && !preg_match('/^\d+(\.\d+)?(,\s*\d+(\.\d+)?)*$/', $v)) fail('Late % list like 10,20,30');
         if ($k === 'weekoff_start') continue;

@@ -61,10 +61,16 @@ function do_mark(array $u, callable $in, string $via = 'phone') {
     $fm = face_match($uid, $live);
     if (!$fm['registered']) fail('Your face is not registered. Ask your manager to open face registration.');
     $photo = save_photo((string)$in('photo', ''), $action . '_' . $uid);
-    if (!$fm['ok']) {
+    if (!$fm['ok'] && !$fm['soft']) {
         insert('security_events', ['user_id' => $uid, 'at' => now_dt(), 'action' => $action, 'what' => 'Face did not match', 'result' => 'blocked', 'ip' => $ip, 'photo' => $photo, 'face_distance' => $fm['distance']]);
         // the shop screen tries again at once with a new picture (3 tries), the camera still on
         fail('Face did not match. Look straight at the camera and try again.', 400, ['retry' => true]);
+    }
+
+    // a face a little over the line is marked, with a flag and its photo for the manager (Sam 1 Dec 23:24 IST)
+    if ($fm['soft']) {
+        $flags[] = 'face_check';
+        insert('security_events', ['user_id' => $uid, 'at' => now_dt(), 'action' => $action, 'what' => 'Face not sure: marked, check the photo', 'result' => 'check', 'ip' => $ip, 'photo' => $photo, 'face_distance' => $fm['distance']]);
     }
 
     // place
@@ -78,7 +84,7 @@ function do_mark(array $u, callable $in, string $via = 'phone') {
             'distance' => $loc['distance'], 'latitude' => $lat, 'longitude' => $lon, 'accuracy' => $acc, 'ip' => $ip, 'photo' => $photo, 'face_distance' => $fm['distance']]);
     }
     if ($loc['result'] === 'blocked') fail($loc['text']);
-    $needsCheck = $loc['result'] === 'check' || in_array('offline', $flags, true) && now_ts() - $ts > 900 ? 1 : 0;
+    $needsCheck = $loc['result'] === 'check' || $fm['soft'] || in_array('offline', $flags, true) && now_ts() - $ts > 900 ? 1 : 0;
 
     $row = day_row($uid, $date);
     $shift = user_shift($u);
@@ -133,5 +139,7 @@ function do_mark(array $u, callable $in, string $via = 'phone') {
             $msg = 'Exit marked at ' . time12($time) . '. Worked ' . floor($hours) . ' h ' . round(($hours - floor($hours)) * 60) . ' min.';
         }
     }
+    // the mark is saved: a sure face is kept to match this person at once next time (a failure here never stops the mark)
+    if ($fm['learn']) { try { face_learn($uid, $live); } catch (Throwable $e) { error_log('face learn: ' . $e->getMessage()); } }
     ok(['message' => $msg, 'popup' => $popup, 'place' => $loc['text'], 'today' => today_view(user_row($uid))]);
 }

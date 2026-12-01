@@ -556,7 +556,7 @@ PAGES.settings = async pg => {
     '<div class="full"><h3>Shop location</h3></div>' + F('office_latitude', 'Latitude') + F('office_longitude', 'Longitude') +
     F('office_radius', 'Shop radius (m)', 'Inside this = at shop') + F('block_distance', 'Block entry beyond (m)', 'Between radius and this: allowed, but you must check it') +
     '<div class="full"><label>Shop internet IPs</label><input name="shop_ips" value="' + esc(s.shop_ips) + '"><div class="hint">On the shop Wi-Fi, GPS is not needed. Your IP right now: <b>' + esc(r.your_ip) + '</b> <button type="button" class="btn s" id="addip">Add my IP</button> (only press this while on the shop Wi-Fi)</div></div>' +
-    '<div class="full"><h3>Face + phone</h3></div>' + F('face_threshold', 'Face strictness (0.30–0.60)', 'Lower = stricter. 0.50 is good.') +
+    '<div class="full"><h3>Face + phone</h3></div>' + F('face_threshold', 'Face strictness (0.30–0.65)', 'Lower = stricter. 0.60 is good (as in the old app). A face a little over it is still marked, with a Face check flag and its photo.') +
     '<div><label>Blink check</label><select name="blink_check"><option value="1"' + (s.blink_check === '1' ? ' selected' : '') + '>On</option><option value="0"' + (s.blink_check === '0' ? ' selected' : '') + '>Off</option></select></div>' +
     '<div><label>One phone per staff</label><select name="one_phone"><option value="1"' + (s.one_phone === '1' ? ' selected' : '') + '>On</option><option value="0"' + (s.one_phone === '0' ? ' selected' : '') + '>Off</option></select></div>' +
     F('offline_hours', 'Offline entry allowed (hours)', 'No internet: phone saves and sends later') +

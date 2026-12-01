@@ -31,6 +31,13 @@
 #               bash /root/bs-erp-update.sh resend     (a customer's booking confirmation again: asks the mobile number, shows the
 #                                                       customer's bookings with their time, sends the WhatsApp + SMS of the one
 #                                                       you choose; any time)
+# 1 Dec update 27 (Sam: "attendance still does not mark, the camera gets stuck; the old black app marked at once; make it a
+# web app with no Chrome link on top"; "the attendance logo like Bike Surgeon's, with Attendance in it"): the face check
+# froze the shop screen as soon as a face came in front of the camera (the fast way never gave the page a moment); now the
+# screen keeps drawing, and like the old app the mark goes as soon as the face is there (no blink: switched off here once,
+# Admin > Settings can turn it on). A face the server does not match is tried again at once (3 tries). The shop screen has
+# "Install app" (Chrome makes it an app: own icon, own window, no address bar). New icon: Bike Surgeon yellow + wrench mark
+# + ATTENDANCE.
 # 1 Dec update 26 (Sam: "the face marking gets stuck, a green box should come"; "Rihan did not reach the location, still the
 # customer's code was taken"): the attendance face check takes the fast way first (WebAssembly, ready in a second) and draws a
 # green box round the face. The pickup code works only after Start and at the customer's place (his phone within 300 m of the
@@ -1675,7 +1682,7 @@ if [ -f "$ATTW/lib/boot.php" ] && [ -f "$ATTCFG" ] && [ -f "$CODE/attendance/web
     echo "OK      attendance: the new code (backup of the old one: $BK/attendance-code.tgz)"
   else AT=1; echo "FAILED  attendance: the new code could not be copied (the old one keeps working)"; fi
   # the Android app (update 25, attendance/app): its own key (web-app/app-mode.js, not a secret) is a shop screen, so the
-  # app opens with no login; marking still needs the person's face, a blink and the shop's place. Put back on if off.
+  # app opens with no login; marking still needs the person's face and the shop's place. Put back on if off.
   APHP="$(command -v php || ls /usr/bin/php8* /usr/bin/php7* 2>/dev/null | sort -V | tail -1)"
   if [ -n "$APHP" ] && "$APHP" -r 'date_default_timezone_set("Asia/Kolkata"); $c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
       $s=$d->prepare("SELECT id FROM kiosk_devices WHERE token_hash=?"); $s->execute([$argv[2]]); $id=$s->fetchColumn();
@@ -1684,6 +1691,16 @@ if [ -f "$ATTW/lib/boot.php" ] && [ -f "$ATTCFG" ] && [ -f "$CODE/attendance/web
       "$ATTCFG" f410735e74749e6d178b51093b25ac92578611edb4e370636b112730da96cebd; then
     echo "OK      attendance app (APK): opens the shop screen with no login"
   else AT=1; echo "FAILED  attendance app (APK): its key could not be switched on (the app asks for an admin login until then)"; fi
+  # Sam 1 Dec (update 27): the face mark goes at once, like the old black app: the blink check off, once (blink_off_1dec);
+  # an owner who turns it on again in Admin > Settings keeps it on
+  if [ -n "$APHP" ] && BO=$("$APHP" -r 'date_default_timezone_set("Asia/Kolkata"); $c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+      $g=$d->prepare("SELECT setting_value FROM system_settings WHERE setting_key=?"); $g->execute(["blink_off_1dec"]);
+      if ($g->fetchColumn() === "1") { $g->execute(["blink_check"]); echo $g->fetchColumn() === "1" ? "blink check on (as the owner set it)" : "no blink needed, the mark goes at once"; exit; }
+      $now=date("Y-m-d H:i:s"); $d->prepare("UPDATE system_settings SET setting_value=?, updated_at=? WHERE setting_key=?")->execute(["0",$now,"blink_check"]);
+      $d->prepare("INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (?,?,?)")->execute(["blink_off_1dec","1",$now]);
+      echo "blink check switched off: the mark goes at once, like the old app (Admin > Settings can turn it on)";' "$ATTCFG" 2>&1); then
+    echo "OK      attendance: $BO"
+  else AT=1; echo "FAILED  attendance: the blink check could not be switched off (${BO:0:160})"; fi
   # the staff photos on the shop screen (only counted): the old app's photos are files that came with the 17 Nov zip
   PHC=$([ -n "$APHP" ] && "$APHP" -r '$c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
       $s=$d->prepare("SELECT f.photo FROM face_samples f JOIN users u ON u.id=f.user_id AND u.status=? WHERE f.id IN (SELECT MIN(id) FROM face_samples WHERE photo IS NOT NULL AND photo<>? GROUP BY user_id)");
@@ -1714,7 +1731,8 @@ if [ -f "$ATTW/lib/boot.php" ] && [ -n "$AU" ] && [ -n "$(getenv "$FD/.env" ATT_
   if [ "$AH" != 0 ] && [ "$AA" != 0 ]; then
     printf '{"to":"https://panel.bikesurgeon.online"}\n' > "$ATTW/moved.json" && chown "$AU:$AU" "$ATTW/moved.json" && chmod 644 "$ATTW/moved.json"
     echo "OK      Attendance on https://panel.bikesurgeon.online/attendance/ (shop screen), /attendance/me/ (staff), /attendance/admin/ (admin)"
-    echo "        The old link now opens the new one. Shop tablet: open the new link once and switch the screen on with an admin login."
+    echo "        The old link now opens the new one. Shop tablet: open the new link in Chrome, tap Install app (own icon, no"
+    echo "        address bar), open it from the home screen and switch the screen on once with an admin login."
   else AT=1; rm -f "$ATTW/moved.json"
     echo "FAILED  Attendance on the panel link did not answer (page $AH, app $AA): the old link keeps working. Send me a screenshot of this."; fi
 fi

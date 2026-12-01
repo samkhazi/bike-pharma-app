@@ -17,6 +17,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .row{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .chip{display:inline-block;font-size:12px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--soft);color:var(--mut)}
 .chip.g{background:var(--g2);color:var(--g)}.chip.r{background:var(--r2);color:var(--r)}.chip.o{background:var(--o2);color:var(--o)}.chip.b{background:var(--b2);color:var(--b)}.chip.y{background:var(--y2);color:#8a6400}
+button.chip{border:0;cursor:pointer;font-family:inherit}.chip.inst{font-size:13px;padding:7px 14px}
 .btn{display:block;width:100%;border:0;border-radius:14px;padding:16px;font-weight:700;font-size:17px;background:var(--y);color:var(--k);cursor:pointer;margin-bottom:12px}
 .btn:disabled{opacity:.45}
 .btn.out{background:#fff;border:2px solid var(--k)}

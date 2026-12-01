@@ -48,9 +48,9 @@ function startGps() {
     e => { S.posErr = e.code === 1 ? 'Location is off. Allow location for this site.' : 'Location not found'; placeChip(); },
     { enableHighAccuracy: true, maximumAge: 15000, timeout: 20000 });
 }
-function getPos() {
+function getPos(maxAge = 30000) {
   return new Promise(res => {
-    if (S.pos && Date.now() - S.pos.at < 30000) return res(S.pos);
+    if (S.pos && Date.now() - S.pos.at < maxAge) return res(S.pos);
     if (!navigator.geolocation) return res(null);
     navigator.geolocation.getCurrentPosition(p => { S.pos = { lat: p.coords.latitude, lon: p.coords.longitude, acc: Math.round(p.coords.accuracy), at: Date.now() }; res(S.pos); },
       () => res(S.pos || null), { enableHighAccuracy: true, timeout: 12000, maximumAge: 20000 });
@@ -83,6 +83,17 @@ function within(p, ms, msg) {
     Promise.resolve(p).then(v => { clearTimeout(t); res(v); }, e => { clearTimeout(t); rej(e); });
   });
 }
+// Sam 1 Dec 12:27 IST: "the camera gets stuck, nothing shows, blinking does nothing". The face tool's fast way
+// (WebAssembly) and its slow way (processor) answer without ever giving the page a moment, so a face check loop with no
+// wait froze the whole screen (no box, no words, no Cancel, no timers) as soon as a face was in front of the camera.
+// Tested in Chrome: 120 checks in 2.5 s and not one picture drawn; with this wait, 117 checks and 118 pictures drawn.
+// Every round of the camera screen waits for one picture of the screen first.
+const yieldUI = () => new Promise(r => {
+  let done = false;
+  const go = () => { if (!done) { done = true; r(); } };
+  requestAnimationFrame(() => setTimeout(go, 0));
+  setTimeout(go, 60);   // a page in the background draws nothing
+});
 let modelsReady = null;
 function loadModels() {
   if (modelsReady) return modelsReady;
@@ -99,9 +110,8 @@ function loadModels() {
     // a tablet's first face check is slow (each way gets ready): done here once, before anyone taps
     const warm = async () => {
       const c = document.createElement('canvas'); c.width = 640; c.height = 480; c.getContext('2d').fillRect(0, 0, 640, 480);
-      await faceapi.detectSingleFace(c, new faceapi.TinyFaceDetectorOptions({ inputSize: 224 }));
-      await faceapi.detectSingleFace(c, new faceapi.TinyFaceDetectorOptions({ inputSize: 320 }));
-      await faceapi.detectFaceLandmarks(c);
+      await faceapi.detectSingleFace(c, new faceapi.TinyFaceDetectorOptions({ inputSize: 224 })); await yieldUI();
+      await faceapi.detectFaceLandmarks(c); await yieldUI();
       await faceapi.computeFaceDescriptor(c);
     };
     // the fast way's files (wasm/, next to this page), one thread (a tablet page cannot share memory between threads)
@@ -138,10 +148,12 @@ function loadModels() {
 function ear(eye) { const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y); return (d(eye[1], eye[5]) + d(eye[2], eye[4])) / (2 * d(eye[0], eye[3])); }
 
 /**
- * Opens the front camera. mode 'mark' = needs a blink, returns {descriptor, blink, photo}.
+ * Opens the front camera. mode 'mark' = {descriptor, blink, photo} of the face as soon as it is there (a blink first only
+ * when the owner turned the blink check on); with send(face), the camera stays on while the server checks it and a face
+ * the server did not match is tried again with a new picture (3 tries), and the server's answer is returned.
  * mode 'register' = returns 3 poses [{descriptor, photo}].
  */
-function faceCapture(mode, title) {
+function faceCapture(mode, title, send) {
   return new Promise((resolve, reject) => {
     const wrap = document.createElement('div');
     wrap.className = 'cam';
@@ -222,49 +234,80 @@ function faceCapture(mode, title) {
       if (!grab()) return fail(new Error('The camera picture did not start. Tap Try again.'));
       msg.textContent = 'Bring your face inside the circle';
       const slow = FACE.how === 'cpu';
-      const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 });
+      // one size for every check (Sam 1 Dec): a face close to the camera that the quick look found was sometimes missed by a
+      // bigger look of the same picture, and the screen stayed on "Checking…"
+      const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 });
       if (mode === 'mark') {
-        // the blink with the quick check (face and eyes only, many times a second, so no blink is missed), then one full
-        // check of the same face for the match (Sam 30 Nov: the face check got stuck; the full check every time was slow)
-        const quick = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 });
-        let openEar = 0, closed = false, blink = !S.blink, t0 = Date.now();
+        // Sam 1 Dec ("it marked at once in the old black app"; its code: no blink, the face found, one picture checked and
+        // sent): the face in two pictures in a row (same place: standing still, close enough), then one full check of the
+        // last one, sent at once. A blink first only when the owner turns the blink check on (Admin > Settings): then the
+        // quick check also reads the eyes, many times a second.
+        const quick = opts;
+        let openEar = 0, closed = false, blink = !S.blink, t0 = Date.now(), prev = null, tries = 0;
+        const cancelBtn = $('.top button', wrap);
         while (!stop) {
+          await yieldUI();   // the screen shows the last answer first (see yieldUI)
+          if (stop) break;
           const pic = grab();
           if (!pic) { await wait(100); continue; }   // the picture paused: wait
-          const det = await check(faceapi.detectSingleFace(pic, quick).withFaceLandmarks(), slow ? 30000 : 15000);
+          const eyes = !blink;
+          const det = await check(eyes ? faceapi.detectSingleFace(pic, quick).withFaceLandmarks() : faceapi.detectSingleFace(pic, quick), slow ? 30000 : 15000);
           if (stop) break;
           if (det === 'stuck') return stuck();
-          if (!det) { faceBox(null); ring.className = 'ring'; msg.textContent = 'Bring your face inside the circle'; hint.textContent = 'Good light, no helmet or mask'; await wait(80); continue; }
-          const box = det.detection.box;
-          if (box.width < pic.width * 0.22) { faceBox(box, YELLOW); ring.className = 'ring ok'; msg.textContent = 'Come a little closer'; hint.textContent = ''; continue; }
+          if (!det) { prev = null; faceBox(null); ring.className = 'ring'; msg.textContent = 'Bring your face inside the circle'; hint.textContent = 'Good light, no helmet or mask'; await wait(60); continue; }
+          const box = eyes ? det.detection.box : det.box;
+          if (box.width < pic.width * 0.22) { prev = null; faceBox(box, YELLOW); ring.className = 'ring ok'; msg.textContent = 'Come a little closer'; hint.textContent = ''; continue; }
           faceBox(box, GREEN);
-          const e = (ear(det.landmarks.getLeftEye()) + ear(det.landmarks.getRightEye())) / 2;
-          if (!closed && e > openEar * 0.9) openEar = openEar ? openEar * 0.8 + e * 0.2 : e;
-          if (openEar && e < openEar * 0.75) closed = true;
-          if (closed && e > openEar * 0.88) { blink = true; closed = false; }
-          if (!blink) {
+          if (eyes) {
+            const e = (ear(det.landmarks.getLeftEye()) + ear(det.landmarks.getRightEye())) / 2;
+            if (!closed && e > openEar * 0.9) openEar = openEar ? openEar * 0.8 + e * 0.2 : e;
+            if (openEar && e < openEar * 0.75) closed = true;
+            if (closed && e > openEar * 0.88) { blink = true; closed = false; }
             ring.className = 'ring ok'; msg.textContent = 'Now blink your eyes once';
             hint.textContent = Date.now() - t0 > (slow ? 4000 : 7000) ? 'Close your eyes fully for a moment, then open' : 'This shows it is really you, not a photo';
+            prev = box;
             continue;
           }
-          if (e < openEar * 0.85) continue;   // eyes still opening
+          const still = prev && Math.abs(box.x + box.width / 2 - (prev.x + prev.width / 2)) < box.width * 0.15 && Math.abs(box.width - prev.width) < box.width * 0.15;
+          prev = box;
+          if (!still) { ring.className = 'ring ok'; msg.textContent = 'Hold still…'; hint.textContent = ''; continue; }
           ring.className = 'ring good'; msg.textContent = 'Checking…'; hint.textContent = '';
-          // the full check on this same picture (the face that blinked, eyes open)
+          await yieldUI();
+          if (stop) break;
+          // the full check on this same picture
           const full = await check(faceapi.detectSingleFace(pic, opts).withFaceLandmarks().withFaceDescriptor(), slow ? 60000 : 20000);
           if (stop) break;
           if (full === 'stuck') return stuck();
-          if (!full) continue;
+          if (!full) { prev = null; continue; }
           const b = full.detection.box;
-          // the face for the match must be the one that blinked (same place, same size)
-          if (Math.abs(b.x + b.width / 2 - (box.x + box.width / 2)) > box.width * 0.3 || Math.abs(b.width - box.width) > box.width * 0.35) { blink = !S.blink; closed = false; t0 = Date.now(); continue; }
-          msg.textContent = 'Done ✓';
-          return end(null, { descriptor: Array.from(full.descriptor), blink: 1, photo: snap() });
+          // the face for the match must be the one seen (and the one that blinked): same place, same size
+          if (Math.abs(b.x + b.width / 2 - (box.x + box.width / 2)) > box.width * 0.3 || Math.abs(b.width - box.width) > box.width * 0.35) { prev = null; blink = !S.blink; closed = false; t0 = Date.now(); continue; }
+          const face = { descriptor: Array.from(full.descriptor), blink: S.blink ? 1 : 0, photo: snap() };
+          if (!send) { msg.textContent = 'Done ✓'; return end(null, face); }
+          // the server checks it while the camera stays on
+          msg.textContent = 'Saving…'; cancelBtn.disabled = true;
+          try {
+            const r = await send(face);
+            msg.textContent = 'Done ✓';
+            return end(null, r);
+          } catch (e) {
+            cancelBtn.disabled = false;
+            if (stop) return;
+            const d = e.data || {};
+            // the face did not match: again with a new picture (the server keeps each try with its photo)
+            if (d.retry && ++tries < 3) { prev = null; faceBox(null); msg.textContent = 'Once more: look straight at the camera'; hint.textContent = ''; await wait(400); continue; }
+            // the owner turned the blink check on just now: the blink, then the same again
+            if (d.blink && !S.blink) { S.blink = true; blink = false; prev = null; t0 = Date.now(); continue; }
+            return end(e);
+          }
         }
         return;
       }
       let got = [], lastPoseAt = 0;
       setSteps(0, poses);
       while (!stop) {
+        await yieldUI();   // the screen shows the last answer first (see yieldUI)
+        if (stop) break;
         const pic = grab();
         if (!pic) { await wait(100); continue; }
         const det = await check(faceapi.detectSingleFace(pic, opts).withFaceLandmarks().withFaceDescriptor(), slow ? 60000 : 20000);

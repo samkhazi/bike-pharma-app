@@ -25,14 +25,30 @@ async function syncK() {
 }
 window.addEventListener('online', syncK);
 
+/* Sam 1 Dec: "a web app you download: opens fast, smooth, no Chrome link on top". Chrome installs this page as its own app
+   (manifest.json: its own icon on the home screen, its own window with no address bar). The button shows only in the
+   browser: not in the installed app, not in the Android app. */
+const PWA = { ev: null };
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); PWA.ev = e; });
+window.addEventListener('appinstalled', () => { PWA.ev = null; toast('Installed. Open "Attendance" from the home screen.'); draw(); });
+const inApp = () => matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || navigator.standalone === true || /; wv\)/.test(navigator.userAgent);
+const installBtn = () => inApp() ? '' : '<button type="button" class="chip y inst">Install app</button>';
+async function install() {
+  if (PWA.ev) { const ev = PWA.ev; PWA.ev = null; try { await ev.prompt(); await ev.userChoice; } catch (e) { /* closed */ } return; }
+  modal('<h2>Install the app</h2><p>In Chrome: tap the menu <b>⋮</b> (top right), then <b>Add to Home screen</b> and <b>Install</b>.</p>' +
+    '<p class="muted">It opens from the home screen in its own window, with no Chrome address bar. If Chrome shows <b>Open in app</b>, it is already installed.</p>' +
+    '<button class="btn" onclick="closeModal()">OK</button>');
+}
+
 function draw() {
   const app = $('#app');
   if (!K.token) {
     app.innerHTML = '<div class="center mt"><img class="wm big" src="logo.svg" alt="Bike Surgeon" style="margin:24px auto 12px"><h2 class="t">Shop attendance screen</h2>' +
-      '<p class="muted">Turn on this phone / tablet once with an owner, HR or manager login. After that all staff mark here with their face.</p></div>' +
+      '<p class="muted">Turn on this phone / tablet once with an owner, HR or manager login. After that all staff mark here with their face.</p>' + installBtn() + '</div>' +
       '<form id="af" style="max-width:420px;margin:0 auto"><label>Admin mobile or email</label><input name="login" required autocomplete="username"><label>Password</label><input name="password" type="password" required autocomplete="current-password">' +
       '<label>Screen name</label><input name="name" placeholder="Shop counter tablet"><button class="btn mt">Turn on this screen</button></form>' +
       '<p class="center"><a href="me/">Staff: see your days and ask for leave →</a></p>';
+    document.querySelectorAll('.inst').forEach(x => x.onclick = install);
     $('#af').onsubmit = async e => {
       e.preventDefault(); const b = $('button', e.target); b.disabled = true;
       try { const r = await kapi('activate', Object.fromEntries(new FormData(e.target))); K.token = r.token; store.set('bs_kiosk', r.token); toast('Screen is on: ' + r.name); load(); startGps(); loadModels().catch(() => {}); }
@@ -45,7 +61,7 @@ function draw() {
   const inNow = L.staff.filter(s => s.entry && !s.exit).length, done = L.staff.filter(s => s.exit).length;
   const pend = kq.all().length;
   app.innerHTML = '<div class="kbar"><img class="wm" src="logo.svg" alt="Bike Surgeon"><h1>Attendance<small>' + dLabel(L.date) + ' · ' + inNow + ' in · ' + done + ' left · ' + L.staff.length + ' staff</small></h1>' +
-    '<span id="place" class="chip">Finding location…</span><span class="clock" id="clock"></span></div>' +
+    installBtn() + '<span id="place" class="chip">Finding location…</span><span class="clock" id="clock"></span></div>' +
     (pend ? '<div class="banner b">' + pend + ' saved offline. Will send when internet is back.</div>' : '') +
     '<input class="search" id="q" placeholder="Search your name" value="' + esc(K.q) + '" autocomplete="off">' +
     '<div class="grid">' + L.staff.filter(s => !q || s.name.toLowerCase().includes(q)).map(s => {
@@ -62,6 +78,7 @@ function draw() {
     '<div class="kfoot">Staff link for leave and profile: <b>' + esc(location.host + location.pathname.replace(/[^/]*$/, '')) + 'me/</b><br><button id="off">Turn off this screen</button></div>';
   $('#q').oninput = e => { K.q = e.target.value; const pos = e.target.selectionStart; draw(); const i = $('#q'); i.focus(); i.setSelectionRange(pos, pos); };
   document.querySelectorAll('.st').forEach(c => c.onclick = () => openStaff(L.staff.find(s => s.id == c.dataset.id)));
+  document.querySelectorAll('.inst').forEach(x => x.onclick = install);
   $('#off').onclick = () => {
     modal('<h2>Turn off this screen?</h2><p>Staff cannot mark here until a manager turns it on again.</p><button class="btn dark" id="yo">Turn off</button><button class="btn out" onclick="closeModal()">Cancel</button>');
     $('#yo').onclick = async () => { try { await kapi('off'); } catch (e) {} K.token = ''; store.set('bs_kiosk', ''); closeModal(); draw(); };
@@ -134,24 +151,28 @@ function openStaff(s) {
 async function markK(s, action) {
   if (S.busy) return; S.busy = true;
   const names = { entry: 'Entry', lunch_out: 'Lunch out', lunch_in: 'Back from lunch', exit: 'Exit' };
+  let data = null;
   try {
-    const posP = getPos();
-    const f = await faceCapture('mark', s.name + ' · ' + names[action]);
-    const p = await posP;
-    const data = { user_id: s.id, action, descriptor: f.descriptor, blink: f.blink, photo: f.photo, lat: p ? p.lat : null, lon: p ? p.lon : null, acc: p ? p.acc : null };
-    try {
-      const r = await kapi('mark', data);
-      if (r.popup) modal('<h2>' + esc(s.name) + ': ' + esc(r.popup.title) + '</h2><p>' + esc(r.popup.text) + '</p><p class="muted">' + esc(r.message) + '</p><button class="btn" onclick="closeModal()">OK</button>');
-      else { modal('<div class="center"><div style="font-size:56px">✓</div><h2>' + esc(s.name) + '</h2><p>' + esc(r.message) + '</p></div>'); setTimeout(closeModal, 2500); }
-      K.q = ''; load();
-    } catch (e) {
-      if (e.offline) { const q = kq.all(); q.push({ ...data, name: s.name, offline: 1, client_time: localStamp() }); kq.save(q); toast('No internet. Saved, will send automatically.'); draw(); }
-      else if (e.data && e.data.early) modal('<h2>Shift not over</h2><p>' + esc(e.message) + '</p><p class="muted">Ask your manager on the staff link (me/) for early exit.</p><button class="btn" onclick="closeModal()">OK</button>');
-      else toast(s.name + ': ' + e.message, true);
-    }
-  } catch (e) { if (e.message !== 'cancel') toast(e.message, true); }
+    // the shop's tablet stays at the shop: its place from the last 10 minutes is good, and the mark waits at most 5 s
+    // more for a new one (Sam 1 Dec: "mark at once")
+    const posP = getPos(10 * 60000);
+    const r = await faceCapture('mark', s.name + ' · ' + names[action], async f => {
+      const p = await Promise.race([posP, wait5()]) || S.pos;
+      data = { user_id: s.id, action, descriptor: f.descriptor, blink: f.blink, photo: f.photo, lat: p ? p.lat : null, lon: p ? p.lon : null, acc: p ? p.acc : null };
+      return kapi('mark', data);
+    });
+    if (r.popup) modal('<h2>' + esc(s.name) + ': ' + esc(r.popup.title) + '</h2><p>' + esc(r.popup.text) + '</p><p class="muted">' + esc(r.message) + '</p><button class="btn" onclick="closeModal()">OK</button>');
+    else { modal('<div class="center"><div style="font-size:56px">✓</div><h2>' + esc(s.name) + '</h2><p>' + esc(r.message) + '</p></div>'); setTimeout(closeModal, 2500); }
+    K.q = ''; load();
+  } catch (e) {
+    if (e.message === 'cancel') { /* closed */ }
+    else if (e.offline && data) { const q = kq.all(); q.push({ ...data, name: s.name, offline: 1, client_time: localStamp() }); kq.save(q); toast('No internet. Saved, will send automatically.'); draw(); }
+    else if (e.data && e.data.early) modal('<h2>Shift not over</h2><p>' + esc(e.message) + '</p><p class="muted">Ask your manager on the staff link (me/) for early exit.</p><button class="btn" onclick="closeModal()">OK</button>');
+    else toast((e.data ? s.name + ': ' : '') + e.message, true);
+  }
   finally { S.busy = false; }
 }
+const wait5 = () => new Promise(r => setTimeout(() => r(null), 5000));
 
 async function register(s) {
   try {

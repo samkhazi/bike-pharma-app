@@ -1,6 +1,6 @@
 // Bike Surgeon Attendance, the Android app (attendance/app): the shop screen with no "Turn on this screen" login.
 // The key below is a shop screen on the server (update.sh adds it), so nobody logs in on the app. It is not a secret
-// (Sam 30 Nov: no login): every mark still needs that staff member's own face, a blink and the shop's place (GPS or
+// (Sam 30 Nov: no login): every mark still needs that staff member's own face and the shop's place (GPS or
 // the shop's internet), checked by the server. This file runs first, before the attendance's own scripts.
 (function () {
   var KEY = '5533d89fb02abc5e67c3cf71deaa307ce1ae547be76b145ed8b499b6579ba667';

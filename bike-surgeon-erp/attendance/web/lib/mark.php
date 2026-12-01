@@ -56,14 +56,15 @@ function do_mark(array $u, callable $in, string $via = 'phone') {
     if (!$live) fail('Face not read. Try again in good light.');
     if (setting('blink_check') === '1' && !$in('blink')) {
         insert('security_events', ['user_id' => $uid, 'at' => now_dt(), 'action' => $action, 'what' => 'No blink (photo held up?)', 'result' => 'blocked', 'ip' => $ip, 'photo' => save_photo((string)$in('photo', ''), 'noblink_' . $uid)]);
-        fail('Blink once while looking at the camera.');
+        fail('Blink once while looking at the camera.', 400, ['blink' => true]);
     }
     $fm = face_match($uid, $live);
     if (!$fm['registered']) fail('Your face is not registered. Ask your manager to open face registration.');
     $photo = save_photo((string)$in('photo', ''), $action . '_' . $uid);
     if (!$fm['ok']) {
         insert('security_events', ['user_id' => $uid, 'at' => now_dt(), 'action' => $action, 'what' => 'Face did not match', 'result' => 'blocked', 'ip' => $ip, 'photo' => $photo, 'face_distance' => $fm['distance']]);
-        fail('Face did not match. Look straight at the camera and try again.');
+        // the shop screen tries again at once with a new picture (3 tries), the camera still on
+        fail('Face did not match. Look straight at the camera and try again.', 400, ['retry' => true]);
     }
 
     // place

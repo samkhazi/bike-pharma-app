@@ -32,9 +32,14 @@ switches off the older role-email staff logins once everyone signs in with their
   WebView screen, no browser). `make-web.sh` puts the shop screen inside it (`attendance/web` files, `web-app/app-mode.js`,
   face-api from npm, the face models checked by SHA-256), so it opens at once; the staff list, photos and marks go to
   panel.bikesurgeon.online/attendance. No login: the app's key (in `app-mode.js`, not a secret by Sam's choice) is a shop
-  screen that update.sh switches on; every mark still needs that person's face, a blink and the shop's place. "Admin login"
+  screen that update.sh switches on; every mark still needs that person's face and the shop's place (a blink only when the
+  owner turns the blink check on: off since update 27, like the old app). "Admin login"
   at the bottom opens the attendance admin in the app. GitHub builds the APK and opens it on an emulator with no internet
   first (`.github/workflows/attendance-app.yml`, `test-on-emulator.sh`), signed with the NOT-secret test key in
-  `attendance/app/app/debug.keystore`, so a new APK installs over the old one.
+  `attendance/app/app/debug.keystore`, so a new APK installs over the old one. Before that, `test-shop-screen.mjs` opens
+  the shop screen in Chrome with a still face photo as the camera: the mark must go at once and the screen keep drawing.
+- The attendance as a web app (1 Dec, update 27, Sam: "no Chrome link on top"): the shop screen's "Install app" button
+  (Chrome's own install; `attendance/web/manifest.json`, standalone) puts it on the home screen with its own icon (Bike
+  Surgeon yellow, wrench mark, ATTENDANCE) and opens it in its own window with no address bar.
 - New passwords and PINs are written only on the server, to `/root/bikesurgeon-staff-logins.txt`. No secrets, phone
   numbers or customer data are kept in this repository (it is public).

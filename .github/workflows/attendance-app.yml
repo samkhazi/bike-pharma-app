@@ -37,6 +37,21 @@ jobs:
           java-version: '17'
       - name: The shop screen inside the app (page, code, face-api, face models)
         run: bash bike-surgeon-erp/attendance/app/make-web.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Sam 1 Dec: "the camera gets stuck, nothing shows; the old app marked at once". The page as the server has it, in
+      # Chrome, a still photo of a face as the camera (Go's own image test data, nothing downloaded) and a pretend server:
+      # the face is found, the green box drawn and the mark sent at once, the screen never stops drawing, a face the
+      # server did not match is tried again by itself, and with the blink check on a photo never marks.
+      - name: The shop screen in Chrome (a face marks at once, the screen never freezes)
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && (cd "$RUNNER_TEMP/pw" && npm i --no-save --no-audit --no-fund playwright@1.49.1 >/dev/null)
+          FACE="$(go env GOROOT 2>/dev/null)/src/image/testdata/video-001.png"
+          [ -f "$FACE" ] || FACE=$(ls /opt/hostedtoolcache/go/*/x64/src/image/testdata/video-001.png 2>/dev/null | head -1)
+          [ -n "$FACE" ] && [ -f "$FACE" ] || { echo "no test photo (Go's image test data) on this runner"; exit 1; }
+          PW_DIR="$RUNNER_TEMP/pw" PW_CHANNEL=chrome node bike-surgeon-erp/attendance/app/test-shop-screen.mjs \
+            bike-surgeon-erp/attendance/web bike-surgeon-erp/attendance/app/app/src/main/assets/web "$FACE" "$RUNNER_TEMP/shop-shots"
       - name: Build
         working-directory: bike-surgeon-erp/attendance/app
         run: |

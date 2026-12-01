@@ -76,7 +76,7 @@ const SETTING_DEFAULTS = [
     'block_distance' => '500',          // farther than this and not on shop internet = entry refused
     'shop_ips' => '',                   // shop internet IPs, comma separated: on these, GPS is not needed
     'face_threshold' => '0.50',         // lower = stricter face match
-    'blink_check' => '1',
+    'blink_check' => '0',               // Sam 1 Dec: marks at once, like the old app (no blink); Admin > Settings turns it on
     'one_phone' => '1',
     'grace_minutes' => '15',
     'flat_from' => '11:15', 'flat_to' => '13:15',

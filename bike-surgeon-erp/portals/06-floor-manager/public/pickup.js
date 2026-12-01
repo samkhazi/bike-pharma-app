@@ -3,7 +3,8 @@
 //   popup      a new home pickup pops up with a bell (the pickup login, the advisors, the owner); the pickup login accepts it
 //   bell       on the pickup login's page the bell rings again every 20 s while a home pickup waits for him (Sam, 30 Nov
 //              22:06 IST: "it should keep ringing in Rihan's portal, so he remembers the booking"), until he accepts it
-//   Pickups    waiting ones (Accept), his own (Start opens Google Maps, the customer's code = picked up), today's picked up ones
+//   Pickups    waiting ones (Accept), his own (Start opens Google Maps; at the customer's place the customer's code = picked up:
+//              the box opens only within the server's distance of the booking's map point, Sam 1 Dec), today's picked up ones
 //              (the advisors: Make job card), and where the pickup is now (a Google map, while his page is open)
 //   bookings   Make job card on an online booking (live.js's Online bookings page): New job card with its name and mobile number
 'use strict';
@@ -166,6 +167,18 @@ function drawMap() {
   if (moved) { MAPSRC = src; fr.src = src; }
 }
 const km = (a, b) => { const t = x => x * Math.PI / 180, dLa = t(b.lat - a.lat), dLn = t(b.lng - a.lng), h = Math.sin(dLa / 2) ** 2 + Math.cos(t(a.lat)) * Math.cos(t(b.lat)) * Math.sin(dLn / 2) ** 2; return 12742 * Math.asin(Math.sqrt(h)); };
+const nearM = () => (PK && PK.near) || 300;
+const farS = m => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
+// reached the customer: within nearM, the phone's accuracy (up to 100 m) counted in his favour, as the server checks it
+const reachedM = (m, acc) => m - Math.min(acc > 0 ? acc : 0, 100) <= nearM();
+const ptOf = b => (b && b.lat !== undefined ? { lat: +b.lat, lng: +b.lng } : null);
+// the floor: his last location (2 minutes old at most) is at the customer's place
+const atPlace = (b, p) => {
+  const pt = ptOf(b);
+  if (!pt || !p || !p.loc) return false;
+  const age = B.nowMs() - B.ms(p.loc.at);
+  return Number.isFinite(age) && age < 120000 && reachedM(km(p.loc, pt) * 1000, p.loc.acc || 0);
+};
 const agoS = at => { const s = (B.nowMs() - B.ms(at)) / 1000; return !Number.isFinite(s) ? '' : s < 60 ? `${Math.max(0, Math.round(s))} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : B.when(at); };
 function locLine(b, p) {
   if (!p.loc) return 'No location yet: it comes while the pickup page is open on his phone.';
@@ -174,12 +187,25 @@ function locLine(b, p) {
 }
 
 // ---------------- his location while the page is open (the pickup login, a pickup on the way) -----------------------------------
-let WATCH = null, FIX = null, SENT = 0, SENDING = false, LOCERR = '';
+let WATCH = null, FIX = null, SENT = 0, SENDING = false, LOCERR = '', HERE = '';
+// for each pickup on the way: reached (1), not yet (0), no map point (2)
+function hereKey() {
+  const D = B.data();
+  if (!D || !FIX) return '';
+  return Object.entries((PK && PK.list) || {}).filter(([, p]) => p.st === 'started').map(([id]) => {
+    const pt = ptOf(D.bookings.find(x => x.id === +id));
+    return `${id}:${pt ? (reachedM(km(FIX, pt) * 1000, FIX.acc) ? 1 : 0) : 2}`;
+  }).join();
+}
 const going = () => Object.values((PK && PK.list) || {}).some(p => p.st === 'started');
 function share() {
   const want = B.isPick() && B.pkOn() && going() && !document.hidden && !!navigator.geolocation;
   if (want && WATCH === null) {
-    WATCH = navigator.geolocation.watchPosition(pos => { LOCERR = ''; FIX = { lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy, t: Date.now() }; send1(); },
+    WATCH = navigator.geolocation.watchPosition(pos => {
+      LOCERR = ''; FIX = { lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy, t: Date.now() }; send1();
+      // reached or left the customer's place: the workshop learns it now, his page shows it now
+      const k = hereKey(); if (k !== HERE) { HERE = k; send1(true); if (B.ui.route === 'pickups') R(); }
+    },
       e => { const was = LOCERR; LOCERR = e.code === 1 ? 'Location is blocked: allow location for this page in the browser (the lock or ⓘ next to the address).' : "No location yet: keep the phone's location (GPS) on."; if (was !== LOCERR) R(); },
       { enableHighAccuracy: true, maximumAge: 10000, timeout: 30000 });
   } else if (!want && WATCH !== null) { navigator.geolocation.clearWatch(WATCH); WATCH = null; }
@@ -202,13 +228,20 @@ function acts(b, p) {
   if (B.isPick()) {
     if (!active(p)) return open(b) ? `<div><button class="btn pri" data-pk="acc" data-id="${id}" ${dis}>${ic('check')}Accept pickup</button></div>` : '';
     if (p.st === 'picked') return '';
-    const box = `<div class="pkf row"><input class="inp mono pkcode" data-pki="code" data-id="${id}" value="${esc(CODE[id] || '')}" inputmode="numeric" maxlength="4" autocomplete="one-time-code" placeholder="Code" aria-label="The customer's 4-digit code">
-     <button class="btn dark" data-pk="code" data-id="${id}" ${dis}>${ic('check')}Picked up</button></div>
-     <small class="muted">At the customer's place: ask for the 4-digit pickup code in their Bike Surgeon app${p.locked ? '. <b class="tone-red">Too many wrong codes: wait a few minutes.</b>' : '.'}</small>`;
-    const way = p.st === 'accepted' ? `<div><button class="btn pri" data-pk="go" data-id="${id}" ${dis}>${ic('map')}Start · Google Maps</button></div>`
-      : `<div class="row" style="flex-wrap:wrap"><button class="btn" data-pk="maps" data-id="${id}">${ic('map')}Open Google Maps again</button></div>
+    if (p.st === 'accepted') return `<div><button class="btn pri" data-pk="go" data-id="${id}" ${dis}>${ic('map')}Start · Google Maps</button></div>
+     <small class="muted">Press Start when you leave. The customer's code works when you reach their place.</small>`;
+    // on the way: the code box opens at the customer's place (the server checks it again)
+    const pt = ptOf(b), m = pt && FIX ? km(FIX, pt) * 1000 : null, here = !pt || (m !== null && reachedM(m, FIX.acc));
+    const way = `<div class="row" style="flex-wrap:wrap"><button class="btn" data-pk="maps" data-id="${id}">${ic('map')}Open Google Maps again</button></div>
        <small class="${LOCERR ? 'tone-red' : 'muted'}">${LOCERR ? esc(LOCERR) : FIX ? `📍 Your location goes to the workshop (${SENT ? `sent ${Math.max(0, Math.round((Date.now() - SENT) / 1000))} s ago` : 'sending'}). Keep this page open.` : '📍 Finding your location… keep this page open.'}</small>`;
-    return way + box;
+    const where = !pt ? '<small class="muted">This booking has no map point: the code works without the distance check.</small>'
+      : m === null ? `<small class="muted">The code works when you reach the customer's place (within ${nearM()} m).</small>`
+      : here ? `<small class="tone-green"><b>✓ You have reached the customer (${farS(m)}).</b> Ask for the 4-digit pickup code in their Bike Surgeon app.</small>`
+      : `<small><b>${farS(m)} from the customer.</b> The code works when you reach their place (within ${nearM()} m).</small>`;
+    const box = `<div class="pkf row"><input class="inp mono pkcode" data-pki="code" data-id="${id}" value="${esc(CODE[id] || '')}" inputmode="numeric" maxlength="4" autocomplete="one-time-code" placeholder="Code" aria-label="The customer's 4-digit code" ${here ? '' : 'disabled'}>
+     <button class="btn dark" data-pk="code" data-id="${id}" ${SAVING || !here ? 'disabled' : ''}>${ic('check')}Picked up</button></div>
+     ${p.locked ? '<small><b class="tone-red">Too many wrong codes: wait a few minutes.</b></small>' : ''}`;
+    return way + where + box;
   }
   const out = [];
   if (p && p.st === 'started' && p.loc) out.push(`<button class="btn" data-pk="map" data-id="${id}">${ic('map')}See on the map</button>`);
@@ -221,7 +254,9 @@ function state(b, p) {
   if (b.f === 'cancelled') return ['Cancelled', 'gray'];
   if (!active(p)) return ['Waiting', 'orange'];
   if (p.st === 'accepted') return [`Accepted by ${by}`, 'blue'];
-  if (p.st === 'started') return [`${by} on the way`, 'yel'];
+  // his own page: his phone's location now; the floor: the last one he sent
+  const pt = ptOf(b), here = B.isPick() ? !!(pt && FIX && reachedM(km(FIX, pt) * 1000, FIX.acc)) : atPlace(b, p);
+  if (p.st === 'started') return [here ? `${by} reached the customer` : `${by} on the way`, 'yel'];
   return ['Picked up', 'green'];
 }
 function lines(b, p) {
@@ -255,7 +290,7 @@ function pPickups() {
   const got = homes.filter(b => { const p = pkOf(b.id); return p && p.st === 'picked' && (open(b) || (p.pick || '').slice(0, 10) === today || (p.conv || '').slice(0, 10) === today); })
     .sort((a, b) => (pkOf(b.id).pick || '').localeCompare(pkOf(a.id).pick || ''));
   const grid = (list, empty) => list.length ? `<div class="bgrid">${list.map(bkCard).join('')}</div>` : `<div class="empty">${empty}</div>`;
-  const sub = pick ? 'Accept a pickup, Start opens Google Maps, then type the code the customer tells you · the bell rings every 20 s while one waits'
+  const sub = pick ? "Accept a pickup, Start opens Google Maps, at the customer's place type the code they tell you · the bell rings every 20 s while one waits"
     : 'Home pickups from the customer app · the pickup login accepts them; where he is shows while his page is open';
   const bellOff = pick && CAN_SOUND && !soundOn() ? `<div class="warnbox pkbell"><span>🔔 The booking bell is off on this phone until you tap the page.</span><button class="btn pri" data-pk="bell">Switch on the bell</button></div>` : '';
   OFFBOX = !!bellOff;
@@ -298,7 +333,8 @@ document.addEventListener('click', e => {
       const c = String(CODE[id] || '').replace(/\D/g, '');
       if (c.length !== 4) { toast('Type the 4-digit code the customer tells you.'); break; }
       // picked up: the code box goes away, so it lets go of the keys first (a box in use is never drawn again)
-      send('code' + id, `/pk/${id}/picked`, { code: c }).then(r => { if (r) { delete CODE[id]; const f = document.activeElement; if (f && f.closest && f.closest('.pkf')) f.blur(); share(); R(); } });
+      const at = FIX && Date.now() - FIX.t < 60000 ? { lat: FIX.lat, lng: FIX.lng, acc: FIX.acc } : {};
+      send('code' + id, `/pk/${id}/picked`, { code: c, ...at }).then(r => { if (r) { delete CODE[id]; const f = document.activeElement; if (f && f.closest && f.closest('.pkf')) f.blur(); share(); R(); } });
       break;
     }
     case 'map': MAPBK = id; MAPSRC = ''; drawMap(); if (!pkOf(id)) pkLoad(); break;

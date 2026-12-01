@@ -5,7 +5,10 @@
 //              customer's app (a_notification, the customer found by the booking's phone, like the "Service Started" message)
 //   start      Google Maps opens the way to the customer; while the pickup page is open his location is kept here and shown
 //              on a map to the advisors and the owner (the customer's app cannot show it yet: that needs a change in the app)
-//   picked     the code the customer tells him, typed here: the bike is picked up (and a "Bike Picked Up" app message)
+//   picked     the code the customer tells him, typed here: the bike is picked up (and a "Bike Picked Up" app message).
+//              The code works only after Start and at the customer's place (Sam, 1 Dec: "he did not reach the location, still
+//              the code was taken"): his phone's location within NEAR_M of the booking's map point; a booking without a map
+//              point has no distance check
 //   job card   at the workshop the advisor's New job card opens with the booking's name and mobile number; once the job card
 //              is made the booking is converted (online-bookings.php convert: attended_by, attended_by_name and attended_at
 //              when they are empty, then status 'converted'); any booking (a service center visit too) can be made so
@@ -27,6 +30,32 @@ const num = v => { const n = Number(String(v ?? '').replace(/[₹,\s]/g, '')); r
 const pad = n => String(n).padStart(2, '0');
 const ymdHis = d => `${C.ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 const TRIES = 5, LOCK_MIN = 10;   // wrong codes in a row, then a wait
+const NEAR_M = 300;                // the code works within this distance of the customer's map point
+const FIX_MAX_MS = 2 * 60000;      // his last location from the open page counts this long
+
+// ---------------- places -----------------------------------------------------------------------------------------------------
+const given = v => (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v.trim() !== '');
+// the booking's map point (the old tables keep it as text), else null
+const pointOf = (la, ln) => {
+  if (!given(la) || !given(ln)) return null;
+  const lat = Number(String(la).trim()), lng = Number(String(ln).trim());
+  return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0) ? { lat, lng } : null;
+};
+// a location sent by his page, else null
+const fixOf = b => {
+  const p = b && given(b.lat) && given(b.lng) ? pointOf(b.lat, b.lng) : null;
+  if (!p) return null;
+  const acc = given(b.acc) ? Number(b.acc) : NaN;
+  return { lat: Math.round(p.lat * 1e6) / 1e6, lng: Math.round(p.lng * 1e6) / 1e6, acc: Number.isFinite(acc) && acc >= 0 ? Math.min(Math.round(acc), 99999) : null };
+};
+const metres = (a, b) => {
+  const t = x => x * Math.PI / 180, dLa = t(b.lat - a.lat), dLn = t(b.lng - a.lng);
+  const h = Math.sin(dLa / 2) ** 2 + Math.cos(t(a.lat)) * Math.cos(t(b.lat)) * Math.sin(dLn / 2) ** 2;
+  return 12742000 * Math.asin(Math.sqrt(h));
+};
+const far = m => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
+// reached: within NEAR_M, the phone's own accuracy (up to 100 m) counted in his favour
+const reached = (m, acc) => m - Math.min(Number(acc) > 0 ? Number(acc) : 0, 100) <= NEAR_M;
 
 // ---------------- this panel's notes of each pickup --------------------------------------------------------------------------
 let made = false;
@@ -50,11 +79,12 @@ async function bookingOf(id) {
   const n = Math.floor(num(id));
   if (!(n > 0) || n > 2e9) throw fail(404, 'No such booking.');
   await ready();
-  const r = (await rows(`SELECT ${J({ id: 'id', u: 'user_id', n: sub('name', 80), ph: sub('phone', 20), pick: sub('pickupType', 20), st: sub('status', 20) })} ` +
+  const r = (await rows(`SELECT ${J({ id: 'id', u: 'user_id', n: sub('name', 80), ph: sub('phone', 20), pick: sub('pickupType', 20), st: sub('status', 20),
+    la: sub('latitude', 24), lo: sub('longitude', 24) })} ` +
     `FROM \`a_service_bookings\` WHERE id = ${n};`))[0];
   if (!r) throw fail(404, `Booking #${n} was not found.`);
   return { id: n, uid: Math.floor(num(r.u)), name: String(r.n ?? ''), phone: r.ph === null || r.ph === undefined ? '' : String(r.ph).trim(),
-    home: String(r.pick ?? '').trim().toLowerCase() === 'home', f: String(r.st ?? '').trim().toLowerCase() };
+    home: String(r.pick ?? '').trim().toLowerCase() === 'home', f: String(r.st ?? '').trim().toLowerCase(), pt: pointOf(r.la, r.lo) };
 }
 // the customer: the booking's own, else by its phone (as typed, then its last 10 digits), else 0 (like sendAppNotification)
 async function customerOf(b) {
@@ -113,14 +143,14 @@ async function start(user, id) {
 }
 
 // ---------------- his location, from the open pickup page ---------------------------------------------------------------------
+const keep = (bk, f) => db.run('UPDATE pickups SET lat = ?, lng = ?, acc = ?, loc_at = ? WHERE bk = ?', f.lat, f.lng, f.acc, ymdHis(C.now()), bk);
 async function loc(user, id, b) {
   pickOnly(user);
   const r = rowOf(id);
   if (!r || r.st !== 'started') throw fail(409, 'This pickup is not on the way.');
-  const lat = Number(b.lat), lng = Number(b.lng), acc = Number(b.acc);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || (lat === 0 && lng === 0)) throw fail(422, 'No proper location.');
-  db.run('UPDATE pickups SET lat = ?, lng = ?, acc = ?, loc_at = ? WHERE bk = ?', Math.round(lat * 1e6) / 1e6, Math.round(lng * 1e6) / 1e6,
-    Number.isFinite(acc) && acc >= 0 ? Math.min(Math.round(acc), 99999) : null, ymdHis(C.now()), r.bk);
+  const f = fixOf(b);
+  if (!f) throw fail(422, 'No proper location.');
+  keep(r.bk, f);
   bump();
   return { ok: true };
 }
@@ -131,10 +161,22 @@ async function picked(user, id, b) {
   return one(id, async () => {
     const r = rowOf(id);
     if (!r || !['accepted', 'started'].includes(r.st)) throw fail(409, r && r.st === 'picked' ? 'This bike is already picked up.' : 'Accept this pickup first.');
+    if (r.st !== 'started') throw fail(409, "Press Start first. The code works when you reach the customer's place.");
     const now = C.now().getTime();
     if (r.lock_ms && now - r.lock_ms < LOCK_MIN * 60000) throw fail(429, `Too many wrong codes. Try again after ${Math.ceil((LOCK_MIN * 60000 - (now - r.lock_ms)) / 60000)} minutes.`);
     const code = String(b.code ?? '').replace(/\D/g, '');
     if (code.length !== 4) throw fail(422, 'Type the 4-digit code the customer tells you.');
+    // where he is now (the location sent with the code, else the page's last one of the last 2 minutes): the code is looked
+    // at only at the customer's place
+    const bk0 = await bookingOf(r.bk);
+    if (bk0.pt) {
+      const sent = fixOf(b);
+      if (sent) { keep(r.bk, sent); bump(); }
+      const f = sent || (r.lat !== null && r.lng !== null && (r.loc_at || '') >= ymdHis(new Date(now - FIX_MAX_MS)) ? { lat: r.lat, lng: r.lng, acc: r.acc } : null);
+      if (!f) throw fail(409, "Your location is not here yet. Keep this page open with the phone's location (GPS) on, then press Picked up again.");
+      const m = metres(f, bk0.pt);
+      if (!reached(m, f.acc)) throw fail(409, `You are ${far(m)} from the customer. The code works when you reach the customer's place (within ${NEAR_M} m).`);
+    }
     if (!crypto.timingSafeEqual(Buffer.from(code), Buffer.from(String(r.code || '0000').padEnd(4, '0').slice(0, 4)))) {
       const t = (r.tries || 0) + 1;
       if (t >= TRIES) db.run('UPDATE pickups SET tries = 0, lock_ms = ? WHERE bk = ?', now, r.bk);
@@ -189,7 +231,7 @@ function list(user) {
     out[r.bk] = { st: r.st, by: firstName(r.by_name), acc: r.acc_at || '', go: r.go_at || '', pick: r.pick_at || '', jc: r.jc || 0, conv: r.conv_at || '',
       ...(r.lat !== null && r.lng !== null ? { loc: { lat: r.lat, lng: r.lng, acc: r.acc, at: r.loc_at || '' } } : {}), ...(locked ? { locked: true } : {}) };
   }
-  return { on: on(), rev: REV, me: { pick: !!(user && user.pick) }, list: out, now: ymdHis(C.now()) };
+  return { on: on(), rev: REV, me: { pick: !!(user && user.pick) }, list: out, now: ymdHis(C.now()), near: NEAR_M };
 }
 
 function routes(app, requireUser) {

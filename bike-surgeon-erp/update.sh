@@ -31,6 +31,11 @@
 #               bash /root/bs-erp-update.sh resend     (a customer's booking confirmation again: asks the mobile number, shows the
 #                                                       customer's bookings with their time, sends the WhatsApp + SMS of the one
 #                                                       you choose; any time)
+# 1 Dec update 26 (Sam: "the face marking gets stuck, a green box should come"; "Rihan did not reach the location, still the
+# customer's code was taken"): the attendance face check takes the fast way first (WebAssembly, ready in a second) and draws a
+# green box round the face. The pickup code works only after Start and at the customer's place (his phone within 300 m of the
+# booking's map point; a booking without a map point has no distance check); the floor shows "reached the customer".
+# bash /root/bs-erp-update.sh resend: a customer's booking confirmation (WhatsApp + SMS) again.
 # 30 Nov update 25 (Sam: "proper app, fast open, no login"; "the web link should open very fast, all the photos"; "the face
 # check gets stuck"): the attendance app is now its own Android app (attendance/app: no browser, the shop screen inside it,
 # no login: its key is switched on here as a shop screen; marking still needs the person's face, a blink and the shop's

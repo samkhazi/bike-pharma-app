@@ -162,7 +162,8 @@ function head(vb) {
       const old = /\(old\)/i.test(m);
       return { vm: m, alts, from: cut ? (old ? 0 : cut) : from, to: cut ? (old ? cut : 9999) : to };
     });
-    return { vb, brand: String(d.brand || vb), d: d.split ? null : d, vars: d.vars, vmod: d.vmod, desc: d.desc || [], asm: d.asm || [], mv, span, models };
+    return { vb, brand: String(d.brand || vb), d: d.split ? null : d, vars: d.vars, vmod: d.vmod, desc: d.desc || [], asm: d.asm || [], mv, span, models,
+      bk: Array.isArray(d.bk) ? d.bk : [], fw: String(d.fw || ''), cc: d.cc && typeof d.cc === 'object' ? d.cc : {} };   // bk, fw, cc: Find Part (findpart.js)
   });
 }
 
@@ -402,4 +403,5 @@ async function api(req, res, u, s, h) {
   throw h.err(404, 'Not found.');
 }
 
-module.exports = { init, api, _: { toks, score, scoreAlts, same, sure, decide, candidates, bikeOf, yearsOf, brandOf, fits, head, partsFor, answer, HEAD, MODEL, OURS, NAMES } };
+module.exports = { init, api, _: { toks, score, scoreAlts, same, sure, decide, candidates, bikeOf, yearsOf, brandOf, fits, head, partsFor, answer, HEAD, MODEL, OURS, NAMES,
+  bp, cached, ours, jcOf, pickKey, twinOf, BRAND_LIST, SLUGS, ORDER, OTHER_MAKERS, BRAND_WORDS } };   // the second line: Find Part (findpart.js)

@@ -15,6 +15,7 @@ const { PORTALS, OWNER_AS, KEYS } = require('./portals');
 const vehicles = require('./vehicles');   // Vehicle number page (VR Garage, the billing's job cards): vehicles.js
 const catalogue = require('./catalogue');   // Catalogue page: Bike Pharma's Find Part with Bike Surgeon's stock (catalogue.js)
 const vparts = require('./vparts');   // the Service floor's part push: the parts of a job card's vehicle (vparts.js)
+const findpart = require('./findpart');   // Find Part, Bike Surgeon's own page: sections, diagrams, parts with our stock (findpart.js)
 const attendance = require('./attendance');   // the attendance app on /attendance (no ERP sign-in; it has its own): attendance.js
 
 const COOKIE = 'bs_gate';
@@ -39,8 +40,8 @@ function open(file = env('DB_FILE') || path.join(__dirname, '..', 'data', 'front
     CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at TEXT NOT NULL, who TEXT, what TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS people (portal TEXT NOT NULL, phone TEXT NOT NULL, name TEXT NOT NULL, sample TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (portal, phone));`);
-  migrate(); addCols(); sultanToolsOff(); findPartOn();
-  vehicles.init(db); vparts.init(db);
+  migrate(); addCols(); sultanToolsOff(); findPartOn(); fpJobCardOnly();
+  vehicles.init(db); vparts.init(db); findpart.init(db);
   return db;
 }
 // people: the real staff inside each panel (name, their own number), written by tools/name-logins.js; sample = the demo
@@ -99,6 +100,19 @@ function findPartOn() {
     if (!has.includes('cat')) db.prepare('UPDATE logins SET tools = ? WHERE id = ?').run(TOOL_KEYS.filter(k => k === 'cat' || has.includes(k)).join(','), l.id);
   }
   db.prepare('INSERT INTO audit (at, who, what) VALUES (?,?,?)').run(new Date().toISOString(), 'update', FIND_PART_ON);
+}
+// Sam 1 Dec 23:18 IST: "समीर के पोर्टल में आप फाइंड पार्ट वाला क्यों दिखा रहे हो? ऊपर टॉप में ... वो नहीं दिखाना है ... खाली मैकेनिक
+// के अंदर जब व्हीकल ... पार्ट पुश करता है, वहाँ पे ही खाली कैटलॉग ओपन होगा": Prasad (the parts login) and Sameer (Samiulla, the
+// mechanic manager) have no Find Part in the menu; theirs opens inside a job card's part push. Once: a tick the owner gives back
+// later in Logins stays.
+const FP_JC_ONLY = 'Sam 1 Dec 23:18 IST: Find Part only in the part push for Prasad and Sameer';
+function fpJobCardOnly() {
+  if (db.prepare('SELECT 1 FROM audit WHERE what = ?').get(FP_JC_ONLY)) return;
+  for (const l of db.prepare("SELECT id, tools FROM logins WHERE owner = 0 AND person IN ('prasad', 'samiulla')").all()) {
+    const has = l.tools == null ? [...TOOL_KEYS] : String(l.tools).split(',').filter(k => TOOL_KEYS.includes(k));
+    db.prepare('UPDATE logins SET tools = ? WHERE id = ?').run(has.filter(k => k !== 'cat').join(','), l.id);
+  }
+  db.prepare('INSERT INTO audit (at, who, what) VALUES (?,?,?)').run(new Date().toISOString(), 'update', FP_JC_ONLY);
 }
 const TOOL_KEYS = ['gaadi', 'cat'];
 const toolsOf = l => (l.owner || l.tools == null ? [...TOOL_KEYS] : String(l.tools).split(',').filter(k => TOOL_KEYS.includes(k)));
@@ -441,13 +455,13 @@ async function gateRoute(req, res, u) {
     const app = appOrigin(req) || appRef(req);   // inside the customer app: its own start screen (the staff sign-in is there)
     return app ? redirect(res, app + '/?staff=out') : page(res, 'login.html');
   }
-  if (m === 'GET' && /^\/__gate\/(login\.js|login\.css|building\.jpg|logo-white\.svg|bar\.js|logins\.js|gate\.css|logo\.svg|shell\.js|shell\.css|inshell\.js|inshell\.css|out\.js|gaadi\.js|gaadi\.css)$/.test(p)) return page(res, p.slice(8), 200, {}, undefined, /^v=[0-9a-f]{10}$/.test(u.search.slice(1)) && u.search.slice(3) === gv(p.slice(8)));
+  if (m === 'GET' && /^\/__gate\/(login\.js|login\.css|building\.jpg|logo-white\.svg|bar\.js|logins\.js|gate\.css|logo\.svg|shell\.js|shell\.css|inshell\.js|inshell\.css|out\.js|gaadi\.js|gaadi\.css|fp\.js|fp\.css)$/.test(p)) return page(res, p.slice(8), 200, {}, undefined, /^v=[0-9a-f]{10}$/.test(u.search.slice(1)) && u.search.slice(3) === gv(p.slice(8)));
   if (m === 'POST' && p === '/__gate/login') {
     const b = await body(req); const raw = signIn(b.login ?? b.email, b.password);
     setCookie(res, raw, DAYS * 86400); preLogin(raw); return json(res, 200, { ok: true });
   }
   const s = session(req);
-  if (!s && m === 'GET' && p === '/__gate/gaadi') return req.headers['sec-fetch-dest'] === 'iframe' ? page(res, 'out.html', 200, {}, OUT_CSP) : redirect(res, '/__gate/login');
+  if (!s && m === 'GET' && (p === '/__gate/gaadi' || p === '/__gate/fp')) return req.headers['sec-fetch-dest'] === 'iframe' ? page(res, 'out.html', 200, {}, OUT_CSP) : redirect(res, '/__gate/login');
   if (!s) return m === 'GET' && p === '/__gate/logins' ? redirect(res, '/__gate/login') : json(res, 401, { error: 'Please sign in again.' });
   if (m === 'POST' && p === '/__gate/logout') { run('DELETE FROM sessions WHERE token = ?', s.token); setCookie(res, '', 0); return json(res, 200, { ok: true }); }
   if (m === 'GET' && p === '/__gate/me') return json(res, 200, { ...meOf(s), app: appOrigin(req) });   // app: shell.js remembers it (signed out: back to the app)
@@ -473,10 +487,20 @@ async function gateRoute(req, res, u) {
   if (p.startsWith('/__gate/api/vehicle')) return await vehicles.api(req, res, u, s, { json, body, err });
   // the part push of the Service floor (its parts login, the mechanic manager, the owners): the parts of a job card's vehicle
   if (p === '/__gate/api/vparts' || p.startsWith('/__gate/api/vparts/')) return await vparts.api(req, res, u, s, { json, body, err, floorMe });
-  // the Catalogue page (its address carries a ticket of this sign in; catalogue.js): the same logins
+  // Find Part, Bike Surgeon's own page (findpart.js): the menu's (the logins with the Find Part tick, the owners) and a job card's
+  // (?jc=: the part push of the Service floor: its parts login, the mechanic manager, the owners)
+  if (m === 'GET' && p === '/__gate/fp') {
+    const a = await findpart.access(s, { floorMe, toolOk });
+    if (u.searchParams.has('jc') && !a.jc && a.down) throw a.down;   // the Service floor not answering
+    if (u.searchParams.has('jc') ? !a.jc : !(a.cat || a.jc)) throw err(403, u.searchParams.has('jc') ? "A job card's Find Part is for the parts login, the mechanic manager and the owners." : 'Find Part is not on for your login. The owner can switch it on in Logins.');
+    return page(res, 'fp.html', 200, {}, FP_CSP);
+  }
+  if (p.startsWith('/__gate/api/fp/')) return await findpart.api(req, res, u, s, { body, floorMe, toolOk });
+  if (p.startsWith('/__gate/fp/img/')) return await findpart.img(req, res, u, s, { floorMe, toolOk });
+  // the menu's Find Part asks where it is (shell.js): Bike Surgeon's own page now, not Bike Pharma's (Sam 1 Dec 23:18 IST)
   if (m === 'GET' && p === '/__gate/cat-open') {
     if (!toolOk(s, 'cat')) throw err(403, 'Find Part is not on for your login. The owner can switch it on in Logins.');
-    return json(res, 200, catalogue.open(s));
+    return json(res, 200, catalogue.on() ? { url: '/__gate/fp' } : { off: true });
   }
   // owner only: the logins
   if (!s.owner) throw err(403, 'Only the owner can change logins.');
@@ -550,6 +574,7 @@ const SHELL_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline' https://
 const PROBLEM_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'; frame-ancestors 'self'";
 const OUT_CSP = "default-src 'self'; script-src 'self'; frame-ancestors 'self'";
 const GAADI_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; script-src 'self'; connect-src 'self'; frame-ancestors 'self'";
+const FP_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; script-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'";
 function redirect(res, to) { res.writeHead(302, { location: to, 'cache-control': 'no-store' }); res.end(); }
 
 async function handle(req, res) {

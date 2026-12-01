@@ -40,8 +40,9 @@ const gate = require('../server/index');
 // parts: the parts login of the Service floor (Sam 1 Dec: "पार्ट पुश खाली प्रसाद करेगा"): only the Parts push page and the job
 // cards there (the parts of the job card's own vehicle, pushed to the parts desk); its number goes on the setting parts_push.
 const C1 = 'C1', C2 = 'C2', C3 = 'C3', C4 = 'C4';
-// the front door's own pages of a person: tools true = Vehicle number + Find Part, 'cat' = only Find Part (the part push: Prasad,
-// Sameer, Sam 1 Dec), none = neither; the owners have both
+// the front door's own pages of a person: tools true = Vehicle number + Find Part, 'cat' = only Find Part, none = neither; the
+// owners have both. Prasad and Sameer have none in the menu (Sam 1 Dec 23:18 IST): their Find Part opens only inside a job card's
+// part push (front-door/server/findpart.js)
 const toolsFor = p => (p.owner || p.tools === true ? 'gaadi,cat' : typeof p.tools === 'string' ? p.tools : '');
 const counterStaff = (key, name, id, word, sample, ctr, alias = []) => ({ key, name, from: ['staff', id, word], sample, alias,
   tools: true,
@@ -70,7 +71,7 @@ const PEOPLE = [
     panels: [['floor', 'service_advisor'], ['cashier', 'advisor'], ['maintainer', 'advisor']] },
   { key: 'yaseenraza', name: 'Yaseen Raza', from: ['staff', 63, 'raza'], sample: '9819033873', alias: [],
     panels: [['floor', 'service_advisor'], ['cashier', 'advisor'], ['maintainer', 'advisor']] },
-  { key: 'prasad', name: 'Prasad', from: ['staff', 51, 'prasad'], tools: 'cat', sample: '9845012233', alias: [],   // Find Part for the part push (Sam 1 Dec)
+  { key: 'prasad', name: 'Prasad', from: ['staff', 51, 'prasad'], tools: '', sample: '9845012233', alias: [],   // Find Part only in the part push (Sam 1 Dec 23:18 IST)
     panels: [['maintainer', 'maintainer'], ['floor', 'service_advisor', { parts: true }], ['inventory', 'store']] },
   { key: 'saniya', name: 'Saniya', from: ['staff', 48, 'saniya'], tools: true, sample: '9741100222', alias: [],
     panels: [['desk', 'desk'], ['maintainer', 'desk'], ['cashier', 'desk'], ['counter', 'staff', { counter: 'WS' }], ['supervisor', 'staff', { counter: 'WS' }],
@@ -88,7 +89,7 @@ const PEOPLE = [
   counterStaff('anand', 'Anand', 0, 'anand', '', C1),
   // the mechanic manager: Samiulla does the mechanic manager's checks (Level 2) in the old mechanic portal; his number in the
   // attendance app is not known here, so he is found by name
-  { key: 'samiulla', name: 'Samiulla', from: ['staff', 0, 'samiulla'], tools: 'cat', sample: '', alias: [], panels: [['floor', 'service_advisor', { mech: true }]] },
+  { key: 'samiulla', name: 'Samiulla', from: ['staff', 0, 'samiulla'], tools: '', sample: '', alias: [], panels: [['floor', 'service_advisor', { mech: true }]] },
   // the home pickups: Rihan, no. 66 in the attendance app (Sam chose him by that number, not the other Rihan)
   { key: 'rihan', name: 'Rihan', from: ['staff', 66, 'rihan'], sample: '', alias: [], panels: [['floor', 'service_advisor', { pick: true }]] },
   { key: 'mehek', name: 'Mehek Taj', from: ['staff', 24, 'meh'], sample: '9845000333', alias: ['mehek', 'mehak', 'mehak taj'],

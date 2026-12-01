@@ -116,20 +116,21 @@
     } else if (no) { try { t.frame.contentWindow.location.hash = no; } catch { t.frame.src = '/__gate/gaadi#' + encodeURIComponent(no); } }
     return t.frame;
   }
-  // the Catalogue is sealed off (its own origin: no cookies, no reach into this screen or the panels); its address has a ticket
-  // of this sign in, asked once
+  // Find Part (Sam 1 Dec 23:18 IST): Bike Surgeon's own page on this server (/__gate/fp, findpart.js), a plain frame of this
+  // screen (its sign in; a vehicle from the Vehicle number page comes as a message); its address is asked once
   function catFrame(t, go) {
     if (t.frame && t.bad) { t.frame.remove(); t.frame = null; t.bad = false; }   // it did not open last time: once more
     if (!t.frame) {
       const f = document.createElement('iframe');
-      f.title = t.name;
-      f.setAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals allow-forms');
-      f.setAttribute('allow', 'clipboard-write'); f.setAttribute('referrerpolicy', 'no-referrer');
-      t.frame = f; $('frames').append(f); if (cur === t.key) f.classList.add('show');
+      f.title = t.name; f.setAttribute('allow', 'clipboard-write');
+      t.frame = f; t.go = go || ''; $('frames').append(f); if (cur === t.key) f.classList.add('show');
       fetch('/__gate/cat-open', { cache: 'no-store' }).then(r => { if (r.status === 401) { toLogin(); return {}; } return r.json(); })
-        .then(d => { if (d.url) f.src = d.url + (go ? '#' + go : ''); else f.srcdoc = '<p style="font:16px system-ui,sans-serif;padding:24px">Find Part is not switched on yet.</p>'; })
+        .then(d => { if (d.url && /^\/__gate\/fp$/.test(d.url)) f.src = d.url + (t.go ? '#' + t.go : ''); else f.srcdoc = '<p style="font:16px system-ui,sans-serif;padding:24px">Find Part is not switched on yet.</p>'; })
         .catch(() => { f.srcdoc = '<p style="font:16px system-ui,sans-serif;padding:24px">Cannot reach the server. Check the internet and open Find Part again.</p>'; t.bad = true; });
-    } else if (go) { try { t.frame.contentWindow.postMessage({ bsCat: go }, '*'); } catch { /* frame gone */ } }
+    } else if (go) {
+      if (!t.frame.getAttribute('src')) t.go = go;   // its address is still being asked
+      else { try { t.frame.contentWindow.postMessage({ bsCat: go }, location.origin); } catch { /* frame gone */ } }
+    }
     return t.frame;
   }
   function show(key, no) {

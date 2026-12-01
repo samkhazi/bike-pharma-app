@@ -277,16 +277,19 @@ test('30 Nov: Vehicle number and Catalogue only for the logins that have them (o
     assert.equal(me.gaadi, true); assert.equal(me.cat, false);
     assert.equal((await n('/__gate/gaadi', { headers: { accept: 'text/html' } })).status, 200);
     assert.equal((await n('/__gate/cat-open')).status, 403);
-    // both, then none again: an open Catalogue page stops (its ticket is checked again)
+    // both, then none again: Find Part is Bike Surgeon's own page (Sam 1 Dec 23:18 IST), and it stops for that login
     assert.equal((await o.patch(`/__gate/api/logins/${row.id}`, { tools: ['cat', 'gaadi', 'x'] })).status, 200);
     row = (await o('/__gate/api/logins')).body.logins.find(l => l.name === 'Nasreen');
     assert.deepEqual(row.tools, ['gaadi', 'cat']);
-    const url = (await n('/__gate/cat-open')).body.url; assert.match(url, /^\/__gate\/cat\/t\/[0-9a-f]{48}\/app\.html$/);
-    const cat = require('../server/catalogue.js'), tk = url.split('/')[4];
-    assert.ok(cat._.whoOf(tk));
+    assert.equal((await n('/__gate/cat-open')).body.url, '/__gate/fp');
+    const fpPage = await n('/__gate/fp', { headers: { accept: 'text/html' } });
+    assert.equal(fpPage.status, 200); assert.match(fpPage.headers.get('content-security-policy'), /frame-ancestors 'self'/); assert.match(fpPage.body, /\/__gate\/fp\.js\?v=[0-9a-f]{10}"/);
+    assert.doesNotMatch(fpPage.body, /Bike Pharma|SERVICE PARTS/i);
+    assert.equal((await n('/__gate/fp?jc=4576', { headers: { accept: 'text/html' } })).status, 403);   // a job card's: the floor's people
     assert.equal((await o.patch(`/__gate/api/logins/${row.id}`, { tools: [] })).status, 200);
-    cat._.whoOf('0'.repeat(48));   // (another ticket) the cache is per ticket
+    require('../server/findpart.js')._.ACC.clear();   // (its answer is kept a minute)
     assert.equal((await n('/__gate/cat-open')).status, 403);
+    assert.equal((await n('/__gate/fp', { headers: { accept: 'text/html' } })).status, 403);
     // a change that does not send the ticks keeps them
     assert.equal((await o.patch(`/__gate/api/logins/${row.id}`, { name: 'Nasreen B' })).status, 200);
     assert.deepEqual((await o('/__gate/api/logins')).body.logins.find(l => l.id === row.id).tools, []);
@@ -475,10 +478,12 @@ test('1 Dec 21:26 IST: Find Part on for the counters (their own and the shared C
   openIt();
   const R = new DatabaseSync(f);
   const tools = () => Object.fromEntries(R.prepare('SELECT id, tools FROM logins ORDER BY id').all().map(r => [r.id, r.tools]));
-  assert.deepEqual(tools(), { 1: 'cat', 2: 'gaadi,cat', 3: 'cat', 4: 'cat', 5: null, 6: '', 7: '', 8: '', 9: 'gaadi,cat' });
+  // then Sam 1 Dec 23:18 IST: Prasad and Samiulla have Find Part only inside a job card's part push, not in the menu
+  assert.deepEqual(tools(), { 1: 'cat', 2: 'gaadi', 3: '', 4: 'cat', 5: null, 6: '', 7: '', 8: '', 9: 'gaadi,cat' });
   R.prepare("UPDATE logins SET tools = '' WHERE id = 1").run();   // the owner unticks Find Part for her later
+  R.prepare("UPDATE logins SET tools = 'gaadi,cat' WHERE id = 2").run();   // and gives it back to Prasad in Logins
   openIt();
-  assert.deepEqual(tools(), { 1: '', 2: 'gaadi,cat', 3: 'cat', 4: 'cat', 5: null, 6: '', 7: '', 8: '', 9: 'gaadi,cat' });
+  assert.deepEqual(tools(), { 1: '', 2: 'gaadi,cat', 3: '', 4: 'cat', 5: null, 6: '', 7: '', 8: '', 9: 'gaadi,cat' });
   R.close();
   for (const x of [f, f + '-wal', f + '-shm']) if (fs.existsSync(x)) fs.unlinkSync(x);
 });

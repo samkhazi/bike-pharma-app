@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#FFFFFF">
+<title>Find Part · Bike Surgeon</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="/__gate/fp.css">
+</head>
+<body>
+<main class="wrap" id="app" aria-live="polite">
+  <div class="sk-h"><span class="sk w40"></span><span class="sk w25"></span></div>
+  <div class="grid">
+    <span class="tile sk-t"><span class="th sk"></span><span class="tn"><span class="sk w60"></span><span class="sk w30"></span></span></span>
+    <span class="tile sk-t"><span class="th sk"></span><span class="tn"><span class="sk w60"></span><span class="sk w30"></span></span></span>
+    <span class="tile sk-t"><span class="th sk"></span><span class="tn"><span class="sk w60"></span><span class="sk w30"></span></span></span>
+    <span class="tile sk-t"><span class="th sk"></span><span class="tn"><span class="sk w60"></span><span class="sk w30"></span></span></span>
+  </div>
+</main>
+<div class="zoom" id="zoom" role="dialog" aria-label="Diagram" hidden>
+  <div class="zoom-bar"><b id="zoom-t">Diagram</b><span class="zoom-a"><button class="btn sm" data-a="zout" aria-label="Smaller">−</button><button class="btn sm" data-a="zfit">Fit</button><button class="btn sm" data-a="zin" aria-label="Bigger">+</button><button class="btn sm pri" data-a="zclose">Close</button></span></div>
+  <div class="zoom-in" id="zoom-in"><img id="zoom-img" alt="Diagram" draggable="false"></div>
+</div>
+<script src="/__gate/fp.js"></script>
+</body>
+</html>

@@ -4,10 +4,10 @@
 // picked and pushed as a parts request (server/mech.js parts); a part that is not in the list is typed. On a job card for the
 // parts login (Prasad), the mechanic manager and the owner; the parts login also has its own page, Parts push: the open job
 // cards to push parts to.
-// Find Part (Sam 1 Dec 21:26 IST, his recording of Bike Pharma's Find Part: "मेरे को ये सारी चीज़ें चाहिए ... प्रसाद के अंदर"): the
-// box's Find Part button opens Bike Pharma's own Find Part over the page (the front door's sealed page, its ticket from
-// /__gate/cat-open) on the job card's vehicle number: the bike from its RC, its sections with the diagrams, a diagram's parts.
-// Each part there has "Add to job card #N" (front-door/server/catalogue.js pushMode): it comes into this box's list to push.
+// Find Part (Sam 1 Dec 21:26 IST: "मेरे को ये सारी चीज़ें चाहिए ... प्रसाद के अंदर"; 23:18 IST: Bike Surgeon's own, fast, no Bike
+// Pharma page or loading): the box's Find Part button opens the front door's own Find Part over the page (/__gate/fp?jc=<id>,
+// front-door/server/findpart.js) on the job card's bike: its book, its sections with their diagrams, a section's parts with our
+// stock and MRP. Add there puts the part straight into this box's list to push.
 'use strict';
 (() => {
 const B = window.BSF;
@@ -99,12 +99,12 @@ B.ppBox = box;
 // ---------------- Find Part (Bike Pharma's sections and diagrams) over the page ----------------------------------------------
 const pk = s => String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, '');
 const FP = { el: null, frame: null, jc: 0, src: '', last: '' };
-const fpRow = id => `<div class="pp-fpr"><button class="btn pri" data-pp="fp" data-id="${id}">${ic('search')}Find Part</button><span class="note">The bike's sections and diagrams, as on Bike Pharma: tap a part, then <b>Add to job card</b>.</span></div>`;
+const fpRow = id => `<div class="pp-fpr"><button class="btn pri" data-pp="fp" data-id="${id}">${ic('search')}Find Part</button><span class="note">This bike's sections with their diagrams and our stock: open a section, then <b>Add</b>.</span></div>`;
 function fpHead() {
   if (!FP.el) return;
   const id = FP.jc, s = st(id), n = s.cart.length, plate = (s.d && s.d.plate) || '';
   FP.el.querySelector('.pp-fp-h').innerHTML = `<span class="grow"><b>Find Part · job card #${id}${plate ? ` · <span class="mono">${esc(String(plate).toUpperCase())}</span>` : ''}</b>
-    <small>${FP.last ? `${ic('check')} ${esc(FP.last)} added · ` : ''}${n ? `${n} part${n === 1 ? '' : 's'} ready to push` : 'Tap a part, then + Add to job card'}</small></span>
+    <small>${FP.last ? `${ic('check')} ${esc(FP.last)} added · ` : ''}${n ? `${n} part${n === 1 ? '' : 's'} ready to push` : 'Open a section, then Add'}</small></span>
     <span class="pp-fp-a"><button class="btn" data-pp="fpclose" data-id="${id}">Back to job card</button>
     <button class="btn pri" data-pp="fppush" data-id="${id}" ${n && !s.sending ? '' : 'disabled'}>${ic('box')}${s.sending ? 'Pushing…' : `Push ${n ? n + ' ' : ''}part${n === 1 ? '' : 's'}`}</button></span>`;
 }
@@ -113,7 +113,6 @@ function fpHave() {
   if (!FP.frame || !FP.frame.contentWindow) return;
   try { FP.frame.contentWindow.postMessage({ bsJcHave: st(FP.jc).cart.filter(c => c.pn).map(c => c.pn) }, '*'); } catch { /* the frame is gone */ }
 }
-const plateOf = s => { const p = pk(s); return p.length >= 6 && p.length <= 12 && /\d/.test(p) && /[A-Z]/.test(p) ? p : ''; };
 async function fpOpen(id) {
   if (!FP.el) {
     FP.el = document.createElement('div'); FP.el.className = 'pp-fp'; FP.el.hidden = true;
@@ -127,21 +126,10 @@ async function fpOpen(id) {
   }
   FP.el.hidden = false; document.documentElement.classList.add('pp-fp-on'); fpHead();
   if (FP.src) { fpHave(); return; }   // still open for this job card
-  try {
-    const r = await fetch('/__gate/cat-open', { credentials: 'same-origin', cache: 'no-store' });
-    let j = {}; try { j = await r.json(); } catch { /* not JSON */ }
-    if (r.status === 404) throw new Error('Find Part opens only inside the ERP menu.');
-    if (!r.ok || !j.url) throw new Error(j.error || (j.off ? 'Find Part is not switched on yet. Owner: bash /root/bs-erp-update.sh catalogue' : 'Find Part did not open. Try again.'));
-    if (FP.jc !== id) return;
-    const reg = plateOf(st(id).d && st(id).d.plate);
-    FP.src = `${j.url}?bsjc=${id}${reg ? `&bsjp=${reg}#reg=${reg}` : ''}`;
-    const f = document.createElement('iframe');
-    f.title = 'Find Part'; f.src = FP.src; f.addEventListener('load', fpHave);
-    const b = FP.el.querySelector('.pp-fp-b'); b.innerHTML = ''; b.appendChild(f); FP.frame = f;
-  } catch (e) {
-    FP.src = '';
-    FP.el.querySelector('.pp-fp-b').innerHTML = `<div class="errbox">${esc(e.message || 'Find Part did not open. Try again.')}</div>`;
-  }
+  FP.src = `/__gate/fp?jc=${id}`;
+  const f = document.createElement('iframe');
+  f.title = 'Find Part'; f.src = FP.src; f.addEventListener('load', fpHave);
+  const b = FP.el.querySelector('.pp-fp-b'); b.innerHTML = ''; b.appendChild(f); FP.frame = f;
 }
 function fpClose() { if (FP.el) FP.el.hidden = true; document.documentElement.classList.remove('pp-fp-on'); R(); }
 // a part from Find Part: into this job card's list (once; up to 30)

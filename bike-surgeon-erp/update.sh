@@ -41,6 +41,13 @@
 #                                                       old app's export (.sql from Hostinger phpMyAdmin) with CloudPanel's File
 #                                                       Manager first; a backup, then only what the new one does not have yet
 #                                                       from 30 Nov on; again with a newer export adds only what is still missing)
+# 2 Dec update 31 (Sam 1 Dec 11:18 PM: "Find Part should be Bike Surgeon's own and fast on a weak phone network: no Bike
+# Pharma app, logo or loading; in the job card's part push like Bike Pharma's Pulsar 150 page, the sections with their
+# diagrams, a section's diagram with its parts, our stock and MRP, Add puts the part in the job card; no SERVICE PARTS; Prasad
+# and Sameer only inside the part push, not in the menu"): Find Part is the front door's own page (/__gate/fp, findpart.js).
+# This server asks Bike Pharma's catalogue with the key and keeps the answers and the diagrams (data/fp-cache); the diagrams
+# are drawn here (pdftoppm + ImageMagick, put in by this update once). The menu's Find Part opens the same page (a vehicle
+# number, a part number, or the brand and model).
 # 1 Dec update 30 (Sam 3:50 PM + 6:29 PM: "the whole incentive in the attendance portal: how much each person got, what
 # percent", "the service mechanic's 100 job cards: make it 70"): Admin > Incentives in the new attendance, every role, live
 # from attendance, job cards, feedback calls and bills (the admin panel gives the numbers, only read, with a key made here).
@@ -1982,6 +1989,15 @@ if [ -f "$ATTW/lib/boot.php" ] && [ -f "$ATTCFG" ] && [ -f "$CODE/attendance/web
     echo "OK      attendance face: $FS"
   else AT=1; echo "FAILED  attendance face: the strictness could not be set (${FS:0:160})"; fi
 else echo "SKIP    attendance: not found on this server ($ATTW)"; fi
+# Find Part (update 31): the front door draws the catalogues' diagrams itself (a PDF page with pdftoppm + pdfinfo, a picture's
+# small copy with ImageMagick), kept in its data/fp-cache. Put in once; without them a diagram shows as "No picture".
+if command -v pdftoppm >/dev/null && command -v pdfinfo >/dev/null && { command -v magick >/dev/null || command -v convert >/dev/null; }; then
+  echo "OK      Find Part: the diagram tools are on this server"
+elif command -v apt-get >/dev/null && { DEBIAN_FRONTEND=noninteractive apt-get install -y -qq poppler-utils imagemagick >/dev/null 2>&1 \
+    || { DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq poppler-utils imagemagick >/dev/null 2>&1; }; } \
+    && command -v pdftoppm >/dev/null && command -v pdfinfo >/dev/null; then
+  echo "OK      Find Part: the diagram tools put in (poppler-utils, imagemagick)"
+else echo "WARN    Find Part: the diagram tools could not be put in, so diagrams show as No picture. Once:  apt install -y poppler-utils imagemagick"; fi
 OLDPID=$(pidof_port 3022); T0=$(date +%s%3N)
 cp -r "$CODE/front-door/." "$FD/" && chown -R "$PU:" "$FD/server" "$FD/public" "$FD/tools" "$FD/tests" "$FD/package.json" "$FD/README.md"
 su - "$PU" -c "$NODE; cd $PANEL && npx pm2 restart front-door >/dev/null" || echo "FAILED  restart of the front door"

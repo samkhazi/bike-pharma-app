@@ -1,0 +1,521 @@
+// Find Part, Bike Surgeon's own page (Sam, 1 Dec 2026 23:18 IST, with his screenshots of the job card's parts box and of Bike
+// Pharma's Pulsar 150 sections: "सारे कैटलॉग्स आप अब हमारे पोर्टल में ही खुलेगी ... बाइक सर्जन के अंदर आना है सारा ये डेटा ... फास्ट
+// करना है"). No Bike Pharma page, logo or loading any more: this front door asks Bike Pharma's server for the catalogue data with
+// Bike Surgeon's key (catalogue.js up, vparts.js head), keeps it, and the page (public/fp.*) is drawn here:
+//   a bike     its book (the edition of its year: the RC's year when there is one), the book's sections in book order, each with
+//              its diagram as a small picture
+//   a section  its diagram in full quality and its parts: ref, part number, name, qty, MRP, Bike Surgeon's stock and rack
+//   job card   opened from a job card's part push on the Service floor (the parts login, the mechanic manager, the owners): Add
+//              puts the part straight into that job card's list (the floor page that opened it, parts.js). Prasad and Sameer have
+//              Find Part only there, not in the menu (index.js fpJobCardOnly).
+// The diagrams are inside Bike Pharma's catalogue files (pictures in zips, pages of PDF books; cat/<brand>-dg.json says which
+// picture each section has). Each is read once and kept on this server's disk (data/fp-cache, the least used dropped over
+// FP_CACHE_MB): a picture as it is (its full quality), a PDF page drawn as Bike Pharma's own page draws it (pdftoppm: up to 14
+// megapixels, white behind), and a small copy for the grid. A phone gets the small one first and the full one when the section
+// opens, so it opens fast on a weak network.
+//   GET  /__gate/fp[?jc=<job card>]                 the page (index.js)
+//   GET  /__gate/api/fp/jc?jc=<id>                  the job card's bike and its book (or the models to pick from)
+//   GET  /__gate/api/fp/book?vb=&vm=&v=             a book: its sections and their parts with our stock
+//   GET  /__gate/api/fp/models?vb=                  the models of a brand
+//   GET  /__gate/api/fp/reg?no=<vehicle number>     the bike of a vehicle number (RC: vehicles.js) and its book
+//   GET  /__gate/api/fp/pn?q=<part number>          a part number in every catalogue, with our stock
+//   POST /__gate/api/fp/pick {jc, vb, vm}           the model of the job card's vehicle (as the part push's pick)
+//   POST /__gate/api/fp/ed {jc|reg, vb, vm, v}      the book of that vehicle (kept for its next job cards)
+//   GET  /__gate/fp/img/<brand>/<diagram>?v=[&t=1]  a diagram (t=1: the small copy)
+'use strict';
+const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const zlib = require('node:zlib');
+const { execFile } = require('node:child_process');
+const catalogue = require('./catalogue');
+const vparts = require('./vparts');
+const vehicles = require('./vehicles');
+
+const C = catalogue._, V = vparts._;
+const env = k => String(process.env[k] || '').trim();
+const fail = (status, msg) => Object.assign(new Error(msg), { status });
+let db = null;
+const one = (sql, ...a) => db.prepare(sql).get(...a);
+const run = (sql, ...a) => db.prepare(sql).run(...a);
+let DIR = '', CAP = 0;
+function init(d) {
+  db = d;
+  db.exec('CREATE TABLE IF NOT EXISTS fp_ed (k TEXT PRIMARY KEY, vb TEXT NOT NULL, vm TEXT NOT NULL, vv TEXT NOT NULL, who TEXT, at TEXT NOT NULL)');
+  DIR = path.resolve(env('FP_CACHE') || path.join(__dirname, '..', 'data', 'fp-cache'));
+  CAP = Math.max(100, Number(env('FP_CACHE_MB')) || 800) * 1048576;
+  try { fs.mkdirSync(path.join(DIR, 'pdf'), { recursive: true }); } catch (e) { console.log('findpart: the picture folder:', e.message); }
+  scan();
+}
+
+// ---------------- the catalogue's words (as Bike Pharma's page writes them: catTxt, catSecFix, catNice, catFigNm) ------------
+const txt = s => String(s == null ? '' : s).replace(/&#(\d{2,6});/g, (m, n) => { try { return String.fromCodePoint(+n); } catch { return ''; } })
+  .replace(/&amp;/g, '&').replace(/(?:[\s.]*[∙·•⋅]){2,}[\s.]*|\.{4,}/g, ' ').replace(/\s+/g, ' ').trim();
+const secFix = s => String(s || '').replace(/\bALL PARTS \(NO DIAGRAM IN EPC\)/i, 'OTHER PARTS (NO DIAGRAM)').replace(/^KITS \(MATCHED BY PART CODE\)$/i, 'KITS')
+  .replace(/^ALL PARTS$/i, 'OTHER PARTS').replace(/\b(REAR|FRONT)(WHEEL|FORK|BRAKE|FENDER|MUDGUARD|VIEW|SHOCK|SUSPENSION|HUB|AXLE|LAMP|PANEL|COWL|CARRIER|SEAT|SPROCKET|DISC|TYRE|RIM|CALIPER|COVER|GUARD)/gi, '$1 $2')
+  .replace(/\b([A-Z]{4,}?)(ASSEMBLY|ASSY)\b/gi, '$1 $2');
+const nice = s => txt(secFix(s)).toLowerCase().replace(/\b([a-z])/g, c => c.toUpperCase())
+  .replace(/\b(Assy|Ks|Es|Lh|Rh|Tsl|Sai|Cdi|Efi|Bsvi|Bsiv|Sbs|Hd|Ns|Oem|Comp|Brkt|Crr|Mtg|Rr|Fr|Dia|Vrl|Ecu|Ii|Iii|Iv|Vi|Abs|Gt|Led|Tvs|Mrp|[A-Z]?\d+[A-Za-z0-9.x/]*|[A-Za-z]{1,6}\d[A-Za-z0-9]*)\b/g, w => w.toUpperCase());
+const figName = f => (/^\s*fig\.?\s*(0*|all parts?)\s*$/i.test(f || '') ? 'Other Parts' : f || '');
+const yrsText = sp => (!sp ? '' : sp[1] >= 9999 ? `${sp[0]}+` : sp[0] === sp[1] ? String(sp[0]) : `${sp[0]}-${sp[1]}`);
+// a book's name without the model's own name in front ("Pulsar 150 · BS6 OBD2B (Apr, 2025)" -> "BS6 OBD2B (Apr, 2025)")
+function edName(v, vm) {
+  const s = txt(v), m = String(vm || '').toLowerCase().trim();
+  if (m && s.toLowerCase().startsWith(m)) { const rest = s.slice(m.length).replace(/^[\s·\-–:,]+/, '').trim(); if (rest) return rest; }
+  return s;
+}
+
+// ---------------- a model: its books and its sections -------------------------------------------------------------------------
+// the books of a model, the newest first (a book with no year last)
+function editions(h, vm) {
+  return (h.mv.get(vm) || []).map((v, i) => ({ v, i, lab: edName(h.vars[v], vm), full: String(h.vars[v]), sp: h.span.get(v) || null }))
+    .sort((a, b) => (b.sp ? b.sp[0] : -1) - (a.sp ? a.sp[0] : -1) || a.i - b.i);
+}
+const MD = new Map();
+function modelData(vb, vm) {
+  return V.cached(MD, vb + '|' + vm, 6 * 3600e3, async () => {
+    const h = await V.head(vb);
+    const vs = h.mv.get(vm);
+    if (!vs || !vs.length) throw fail(404, `${vm} is not in the ${h.brand} catalogue.`);
+    const S = new Set(vs);
+    let rows, mrp;
+    if (h.d) { rows = h.d.d.filter(r => Array.isArray(r) && (r[11] || []).some(i => S.has(i))); mrp = h.d.mrp || {}; }
+    else { const r = await V.bp('POST', '/api/cat/rows', { b: vb, m: [vm] }); rows = Array.isArray(r.d) ? r.d : []; mrp = r.mrp || {}; }
+    const mk = new Map();
+    for (const k in mrp) { const v = Number(mrp[k]) || 0, x = C.pk(k); if (v > 0 && x && !mk.has(x)) mk.set(x, v); }
+    const pages = new Map();
+    for (const r of rows) {
+      if (!Array.isArray(r)) continue;
+      const mine = (r[11] || []).filter(i => S.has(i));
+      if (!mine.length) continue;
+      const key = r[0] + '.' + r[2];
+      let pg = pages.get(key);
+      if (!pg) {
+        const bk = h.bk[r[0]] || [];
+        pg = { key, g: String(r[2] == null ? '' : r[2]), asm: '', note: txt(bk[2] || ''), rows: [], vs: new Set(), all: new Set(), nofig: true };
+        pages.set(key, pg);
+      }
+      if (!pg.asm && h.asm[r[3]]) pg.asm = String(h.asm[r[3]]);
+      const pn = String(r[5] == null ? '' : r[5]).trim(), k = C.pk(pn);
+      pg.rows.push({ ref: String(r[4] == null ? '' : r[4]).trim(), pn, k, n: txt(h.desc[r[6]] || ''), q: String(r[7] == null ? '' : r[7]).trim(),
+        rem: txt(r[8] || ''), vs: mine, mrp: Number(mrp[pn]) || mrpOf(mk, k) });
+      if (r[1] !== -2) pg.nofig = false;   // -2: a line of a price list, no diagram
+      for (const v of mine) pg.vs.add(v);
+      for (const v of r[11] || []) pg.all.add(v);
+    }
+    return { vb, vm, brand: h.brand, fw: h.fw || 'Plate', cc: Number(h.cc && h.cc[vm]) || 0, eds: editions(h, vm), pages: [...pages.values()], vars: h.vars, vmod: h.vmod };
+  }, 12);
+}
+// a part's MRP by its number; Yamaha's number with or without its last 00, Hero's with or without its S (as our stock)
+function mrpOf(mk, k) {
+  if (!k) return 0;
+  return mk.get(k) || (k.length === 10 && mk.get(k + '00')) || (k.length === 12 && k.endsWith('00') && mk.get(k.slice(0, 10))) || (/^[0-9A-Z]{6,}S$/.test(k) && mk.get(k.slice(0, -1))) || 0;
+}
+// the book a vehicle gets: the one kept for it, else the one of its year (a year either side: the RC's year of making and the
+// maker's model year differ by one), else the newest
+function edPick(md, kept, year) {
+  if (kept) { const e = md.eds.find(x => x.full === kept); if (e) return e; }
+  if (year) {
+    const inY = d => md.eds.filter(x => x.sp && year >= x.sp[0] - d && year <= x.sp[1] + d);
+    const a = inY(0); if (a.length) return a[0];
+    const b = inY(1); if (b.length) return b[0];
+    const any = md.eds.find(x => !x.sp); if (any) return any;
+  }
+  return md.eds[0];
+}
+
+// ---------------- the diagrams of a brand (cat/<brand>-dg.json) --------------------------------------------------------------
+const DG = new Map();
+function dgOf(vb) {
+  return V.cached(DG, vb, 30 * 60000, async () => {
+    const d = await V.bp('GET', `/cat/${vb}-dg.json`);
+    if (!d || !Array.isArray(d.f) || !d.p || typeof d.p !== 'object') throw fail(502, `Bike Pharma's ${vb} diagram list looks different.`);
+    return { f: d.f, p: d.p, ver: crypto.createHash('sha1').update(JSON.stringify(d.f)).digest('hex').slice(0, 10) };
+  }, 12);
+}
+// the section's picture (Bike Pharma's dgFig): this book's own, else another book of this model with the same plate, else any
+// book of these lines (then marked: "Picture from another book")
+function figOf(dg, md, pg, v) {
+  if (!dg || pg.nofig) return null;
+  const has = i => { const x = dg.p[i]; return !!x && typeof x === 'object' && x[pg.g] != null && Number.isInteger(x[pg.g]) && x[pg.g] >= 0 && x[pg.g] < dg.f.length; };
+  let w = has(v) ? v : -1;
+  if (w < 0) for (const i of pg.vs) if (has(i)) { w = i; break; }
+  if (w < 0) for (const i of pg.all) if (has(i)) { w = i; break; }
+  if (w < 0) return null;
+  return { fi: dg.p[w][pg.g], other: w === v ? '' : txt(md.vars[w] || '') };
+}
+
+// ---------------- a book: its sections and their parts, with our stock -------------------------------------------------------
+const BOOK = new Map();
+function book(vb, vm, v) {
+  return V.cached(BOOK, `${vb}|${vm}|${v}`, 60000, async () => {
+    const [md, dg, o] = await Promise.all([modelData(vb, vm), dgOf(vb).catch(e => { console.log('findpart: diagrams of', vb, e.message); return null; }), V.ours().catch(() => null)]);
+    const ed = md.eds.find(x => x.v === v) || md.eds[0];
+    const secs = [], allPn = new Set();
+    let n = 0;
+    for (const pg of md.pages) {
+      if (!pg.vs.has(ed.v)) continue;
+      const seen = new Set(), pk = new Set(), p = [];
+      for (const r of pg.rows) {
+        if (!r.vs.includes(ed.v)) continue;
+        const key = r.ref + '|' + (r.k || '~' + r.n);
+        if (seen.has(key)) continue;
+        seen.add(key); pk.add(r.k || '~' + r.n); if (r.k) allPn.add(r.k);
+        const hit = o && r.k.length >= 4 ? C.stockOf(o.byKey, r.k) : null;
+        const st = hit ? hit.reduce((s, x) => s + x.st, 0) : null, rack = hit ? (hit.find(x => x.rack) || {}).rack || '' : '';
+        const mrp = r.mrp || (hit ? (hit.find(x => x.mrp) || {}).mrp || 0 : 0);
+        p.push([r.ref, r.pn, nice(r.n) || r.pn || '(no name in the catalogue)', r.q, mrp, st, rack, r.rem]);
+      }
+      if (!p.length) continue;
+      n++;
+      const fig = figOf(dg, md, pg, ed.v), g = `${md.fw} ${pg.g}`.trim();
+      secs.push({ id: pg.key, n: nice(pg.asm) || figName(g) || 'Section', tag: pg.g && pg.g.length <= 10 && figName(g) !== 'Other Parts' ? pg.g : String(n),
+        fi: fig ? fig.fi : -1, other: fig ? fig.other : '', note: pg.nofig ? pg.note || 'No diagram in the catalogue for these parts.' : '', np: pk.size, p });
+    }
+    return { vb, vm, brand: md.brand, cc: md.cc, fw: md.fw, v: ed.v, ed: ed.lab, yrs: yrsText(ed.sp), dgv: dg ? dg.ver : '',
+      eds: md.eds.map(x => ({ v: x.v, lab: x.lab, yrs: yrsText(x.sp) })), pn: allPn.size, secs };
+  }, 60).then(b => { warm(b); return b; });
+}
+
+// ---------------- the pictures: read once from Bike Pharma, kept on this server's disk ---------------------------------------
+const which = cmd => { for (const d of String(process.env.PATH || '/usr/local/bin:/usr/bin:/bin').split(':')) { const f = path.join(d, cmd); try { fs.accessSync(f, fs.constants.X_OK); return f; } catch { /* not here */ } } return ''; };
+const T = { at: 0, pdftoppm: '', pdfinfo: '', im: '' };
+function tools() {
+  if (Date.now() - T.at < 60000) return T;
+  T.pdftoppm = which('pdftoppm'); T.pdfinfo = which('pdfinfo'); T.im = which('magick') || which('convert'); T.at = Date.now();
+  return T;
+}
+const exec = (cmd, args, ms) => new Promise((ok, no) => execFile(cmd, args, { timeout: ms || 90000, maxBuffer: 8 << 20, windowsHide: true },
+  (e, out, err) => (e ? no(Object.assign(new Error(String(err || e.message).trim().slice(0, 300) || 'failed'), { code: e.code })) : ok(String(out || '')))));
+// one picture job at a time per picture; two at once in all (FP_JOBS); a picture asked for now goes before the ones made ahead
+const RUN = new Map();
+const once = (k, fn) => { let p = RUN.get(k); if (!p) { p = Promise.resolve().then(fn).finally(() => RUN.delete(k)); RUN.set(k, p); } return p; };
+const JOBS = Math.min(6, Math.max(1, Number(env('FP_JOBS')) || 2));
+let busy = 0;
+const QH = [], QL = [];
+async function slot(fn, low) {
+  if (busy >= JOBS) await new Promise(r => (low ? QL : QH).push(r));
+  busy++;
+  try { return await fn(); } finally { busy--; const n = QH.shift() || QL.shift(); if (n) n(); }
+}
+const sha = s => crypto.createHash('sha1').update(String(s)).digest('hex');
+const exists = f => fsp.stat(f).then(x => x.isFile() && x.size > 0, () => false);
+// the folder's size, the least used pictures dropped over FP_CACHE_MB (and when the disk has less than FP_MIN_FREE_MB free)
+const SZ = { n: 0, ready: false, pruning: false, at: 0 };
+async function walk(fn) {
+  for (const d of await fsp.readdir(DIR).catch(() => [])) {
+    const p = path.join(DIR, d);
+    for (const f of await fsp.readdir(p).catch(() => [])) { const x = path.join(p, f); const st = await fsp.stat(x).catch(() => null); if (st && st.isFile()) await fn(x, st); }
+  }
+}
+function scan() { SZ.n = 0; walk((f, st) => { SZ.n += st.size; }).then(() => { SZ.ready = true; prune(); }, () => { SZ.ready = true; }); }
+async function lowDisk() {
+  try { const s = await fsp.statfs(DIR); return s.bavail * s.bsize < (Number(env('FP_MIN_FREE_MB')) || 1500) * 1048576; } catch { return false; }
+}
+async function prune() {
+  if (!SZ.ready || SZ.pruning || Date.now() - SZ.at < 30000) return;
+  const low = await lowDisk();
+  if (SZ.n <= CAP && !low) return;
+  SZ.pruning = true; SZ.at = Date.now();
+  try {
+    const list = [];
+    await walk((f, st) => { if (!f.endsWith('.part')) list.push([st.mtimeMs, st.size, f]); });
+    list.sort((a, b) => a[0] - b[0]);
+    let total = list.reduce((s, x) => s + x[1], 0);
+    const goal = low ? total / 2 : CAP * 0.8;
+    for (const [, size, f] of list) { if (total <= goal) break; if (await fsp.unlink(f).then(() => true, () => false)) total -= size; }
+    SZ.n = total;
+  } finally { SZ.pruning = false; }
+}
+const added = n => { SZ.n += n; if (SZ.n > CAP) prune(); };
+const touch = f => fsp.stat(f).then(st => { if (Date.now() - st.mtimeMs > 6 * 3600e3) { const t = new Date(); return fsp.utimes(f, t, t); } }).catch(() => {});
+async function put(file, buf) {
+  await fsp.mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.part`;
+  await fsp.writeFile(tmp, buf); await fsp.rename(tmp, file); added(buf.length);
+}
+// Bike Pharma's catalogue files: only its catalogues folder, the way its own page reads them (/api/files/read)
+function relOk(rel) { const r = String(rel || ''); return r.startsWith('catalogues/') && !r.split('/').includes('..') && !r.includes('\0'); }
+async function bpRead(rel, off, len, a85) {
+  if (!relOk(rel)) throw fail(404, 'Not a catalogue file.');
+  const r = await C.up('GET', `/api/files/read?path=${encodeURIComponent(rel)}&offset=${off}&length=${len}${a85 ? '&a85=1' : ''}`, { accept: '*/*' });
+  if (r.statusCode !== 200) {
+    r.resume();
+    throw fail(r.statusCode === 404 ? 404 : r.statusCode === 401 || r.statusCode === 403 ? 503 : 502, r.statusCode === 404 ? "This diagram's file is not on Bike Pharma's server."
+      : r.statusCode === 401 || r.statusCode === 403 ? "Bike Pharma's catalogue did not take Bike Surgeon's key. Owner: run bash /root/bs-erp-update.sh catalogue" : `Bike Pharma's catalogue answered ${r.statusCode}. Try again in a minute.`);
+  }
+  return C.read(r, len + 4096);
+}
+// ASCII85 text (a picture inside a KTM book) -> the JPEG's own bytes (when Bike Pharma sent the text itself)
+function a85(b) {
+  let s = b.toString('latin1').replace(/\s+/g, ''); if (s.startsWith('<~')) s = s.slice(2);
+  const e = s.indexOf('~>'); if (e < 0) return null; s = s.slice(0, e);
+  const out = []; let acc = 0, k = 0;
+  const put4 = (v, c) => { for (let j = 0; j < c; j++) out.push((v >>> (24 - 8 * j)) & 255); };
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 122 && k === 0) { out.push(0, 0, 0, 0); continue; }
+    if (c < 33 || c > 117) return null;
+    acc = acc * 85 + (c - 33); if (++k === 5) { put4(acc >>> 0, 4); acc = 0; k = 0; }
+  }
+  if (k) { for (let j = k; j < 5; j++) acc = acc * 85 + 84; put4(acc >>> 0, k - 1); }
+  return Buffer.from(out);
+}
+const kind = b => (!b || b.length < 12 ? '' : b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47 ? 'image/png' : b[0] === 0xFF && b[1] === 0xD8 ? 'image/jpeg'
+  : b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp' : /<svg[\s>]/.test(b.toString('utf8', 0, Math.min(b.length, 600))) ? 'image/svg+xml' : '');
+// a PDF book (alone, or inside a zip as it is): fetched once, in pieces of 16 MB (Bike Pharma sends up to 32 MB at a time)
+async function pdfFile(rel, off, len) {
+  const f = path.join(DIR, 'pdf', sha(`${rel}:${off}:${len}`) + '.pdf');
+  if (await exists(f)) { touch(f); return f; }
+  return once('pdf|' + f, async () => {
+    if (await exists(f)) return f;
+    if (len > 400 * 1048576) throw fail(502, 'This catalogue book is too big to read.');
+    await fsp.mkdir(path.dirname(f), { recursive: true });
+    const tmp = `${f}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.part`;
+    const fh = await fsp.open(tmp, 'w');
+    try {
+      const CH = 16 * 1048576;
+      for (let at = 0; at < len; at += CH) {
+        const n = Math.min(CH, len - at), b = await bpRead(rel, off + at, n);
+        if (b.length !== n) throw fail(502, 'A catalogue book came in short. Try again.');
+        if (at === 0 && b.toString('latin1', 0, 1024).indexOf('%PDF') < 0) throw fail(502, 'This catalogue book is not a PDF.');
+        await fh.write(b, 0, b.length, at);
+      }
+    } catch (e) { await fh.close().catch(() => {}); await fsp.unlink(tmp).catch(() => {}); throw e; }
+    await fh.close(); await fsp.rename(tmp, f); added(len);
+    return f;
+  });
+}
+// a page's size as drawn (its crop box, turned when the page is turned)
+const PGS = new Map();
+async function pageSize(f, pg) {
+  const k = f + '|' + pg; if (PGS.has(k)) return PGS.get(k);
+  const out = await exec(tools().pdfinfo, ['-f', String(pg), '-l', String(pg), '-box', f], 30000);
+  const box = new RegExp(`Page\\s+${pg}\\s+CropBox:\\s+([-\\d.]+)\\s+([-\\d.]+)\\s+([-\\d.]+)\\s+([-\\d.]+)`).exec(out);
+  const size = new RegExp(`Page\\s+${pg}\\s+size:\\s+([\\d.]+)\\s+x\\s+([\\d.]+)`).exec(out);
+  const rot = new RegExp(`Page\\s+${pg}\\s+rot:\\s+(-?\\d+)`).exec(out);
+  let w = box ? Math.abs(+box[3] - +box[1]) : size ? +size[1] : 0, h = box ? Math.abs(+box[4] - +box[2]) : size ? +size[2] : 0;
+  if (!(w > 0 && h > 0)) throw fail(502, 'This page of the catalogue book could not be read.');
+  if (rot && Math.abs(+rot[1]) % 180 === 90) [w, h] = [h, w];
+  if (PGS.size > 5000) PGS.clear();
+  PGS.set(k, { w, h });
+  return { w, h };
+}
+const SMALL = 520;   // the grid's picture: its longer side, in pixels
+async function pdfPic(m, small, out) {
+  const t = tools(); if (!t.pdftoppm || !t.pdfinfo) throw fail(503, 'This server cannot draw PDF diagrams yet. Owner: run bash /root/bs-erp-update.sh');
+  const f = await pdfFile(m[1], +m[2], +m[3]), pg = +m[4], { w, h } = await pageSize(f, pg);
+  const x0 = Math.min(1, Math.max(0, +m[5])), y0 = Math.min(1, Math.max(0, +m[6])), x1 = Math.min(1, Math.max(x0, +m[7])), y1 = Math.min(1, Math.max(y0, +m[8]));
+  const cw = Math.max(1, (x1 - x0) * w), ch = Math.max(1, (y1 - y0) * h);
+  const sc = small ? Math.min(5, SMALL / Math.max(cw, ch)) : Math.min(5, Math.sqrt(14e6 / (cw * ch)));
+  const pre = `${out}.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+  await slot(() => exec(t.pdftoppm, ['-f', String(pg), '-l', String(pg), '-cropbox', '-r', (72 * sc).toFixed(3), '-x', String(Math.round(x0 * w * sc)), '-y', String(Math.round(y0 * h * sc)),
+    '-W', String(Math.max(1, Math.round(cw * sc))), '-H', String(Math.max(1, Math.round(ch * sc))), ...(small ? ['-jpeg', '-jpegopt', 'quality=78'] : ['-png']), '-singlefile', f, pre], 120000), small === 'warm');
+  const made = pre + (small ? '.jpg' : '.png'), st = await fsp.stat(made).catch(() => null);
+  if (!st || !st.size) throw fail(502, 'This diagram could not be drawn.');
+  await fsp.rename(made, out); added(st.size);
+}
+// a picture's small copy (white behind a see-through picture); when it cannot be made, the picture itself
+async function smallOf(full, out, low) {
+  const t = tools();
+  if (!t.im) return false;
+  const tmp = `${out}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.jpg`;
+  try {
+    await slot(() => exec(t.im, ['-define', `jpeg:size=${SMALL * 2}x${SMALL * 2}`, full + '[0]', '-thumbnail', `${SMALL}x${SMALL}>`, '-background', 'white', '-alpha', 'remove', '-alpha', 'off',
+      '-strip', '-quality', '78', 'jpg:' + tmp], 60000), low);
+    const st = await fsp.stat(tmp); if (!st.size) throw new Error('empty');
+    await fsp.rename(tmp, out); added(st.size); return true;
+  } catch (e) { await fsp.unlink(tmp).catch(() => {}); console.log('findpart: small picture not made:', e.message.slice(0, 160)); return false; }
+}
+// the file of a diagram (small or full), made when it is not on the disk yet
+async function picture(ref, small, low) {
+  const id = sha(ref), file = path.join(DIR, id.slice(0, 2), id + (small ? '-s' : '') + '.img');
+  if (await exists(file)) { touch(file); return file; }
+  return once(file, async () => {
+    if (await exists(file)) return file;
+    await fsp.mkdir(path.dirname(file), { recursive: true });
+    let m = /^pdf:(.+):(\d+):(\d+):(\d+):([\d.]+),([\d.]+),([\d.]+),([\d.]+)$/.exec(ref);
+    if (m) { if (!relOk(m[1])) throw fail(404, 'Not a catalogue file.'); await pdfPic(m, small ? (low ? 'warm' : true) : false, file); return file; }
+    m = /^p([fa]):(.+):(\d+):(\d+)$/.exec(ref);
+    if (!m) throw fail(404, 'This diagram is of a kind Find Part cannot show yet.');
+    const full = path.join(DIR, id.slice(0, 2), id + '.img');
+    if (!(await exists(full))) {
+      await once(full + '|get', async () => {
+        if (await exists(full)) return;
+        if (+m[4] > 64 * 1048576) throw fail(502, 'This diagram is too big.');
+        let b = await bpRead(m[2], +m[3], +m[4], m[1] === 'a');
+        if (m[1] === 'a' && !(b[0] === 0xFF && b[1] === 0xD8)) b = a85(b);
+        if (!kind(b)) throw fail(502, 'This diagram could not be read from the catalogue file.');
+        await put(full, b);
+      });
+    }
+    if (!small) return full;
+    return (await smallOf(full, file, low)) ? file : full;
+  });
+}
+// the small pictures of a book made ahead, one at a time, after what the phones ask for now
+const WARM = new Set();
+function warm(b) {
+  if (!b || !b.dgv || WARM.has(b.vb + '|' + b.vm + '|' + b.v) || !catalogue.on()) return;
+  WARM.add(b.vb + '|' + b.vm + '|' + b.v); if (WARM.size > 400) WARM.clear();
+  const fis = [...new Set(b.secs.map(s => s.fi).filter(x => x >= 0))].slice(0, 120);
+  (async () => {
+    const dg = await dgOf(b.vb).catch(() => null); if (!dg) return;
+    for (const fi of fis) { const ref = dg.f[fi]; if (typeof ref === 'string') await picture(ref, true, true).catch(() => null); }
+  })();
+}
+
+// ---------------- who may open it --------------------------------------------------------------------------------------------
+// the menu's Find Part: the owners and the logins that have it (Logins: the Find Part tick); a job card's: the owners, the parts
+// login and the mechanic manager of the Service floor (vparts.js)
+const ACC = new Map();
+async function access(s, h) {
+  const hit = ACC.get(s.token);
+  if (hit && Date.now() - hit.at < 60000) return hit.a;
+  const cat = !!s.owner || h.toolOk(s, 'cat');
+  let jc = !!s.owner, down = null;
+  if (!jc) {
+    try { const me = await h.floorMe(s); jc = !!me && (me.role === 'owner' || !!me.mech || !!me.pp); }
+    catch (e) { if (!cat) throw e; down = e; }   // the Service floor not answering: the menu's Find Part still opens
+  }
+  const a = { owner: !!s.owner, cat, jc, down };
+  if (!down) { if (ACC.size > 500) ACC.clear(); ACC.set(s.token, { a, at: Date.now() }); }
+  return a;
+}
+async function need(s, h, what) {
+  const a = await access(s, h);
+  if (what === 'jc' && !a.jc && a.down) throw a.down;
+  if (what === 'jc' ? a.jc : what === 'cat' ? a.cat : a.cat || a.jc) return a;
+  throw fail(403, what === 'jc' ? "A job card's Find Part is for the parts login, the mechanic manager and the owners." : 'Find Part is not on for your login. The owner can switch it on in Logins.');
+}
+const OFF_MSG = "Find Part is not switched on here yet. Owner: run bash /root/bs-erp-update.sh catalogue";
+
+// ---------------- the answers ---------------------------------------------------------------------------------------------------
+function send(req, res, status, v) {
+  const raw = Buffer.from(JSON.stringify(v)), gz = raw.length > 1400 && /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''));
+  const b = gz ? zlib.gzipSync(raw, { level: 6 }) : raw;
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'content-length': b.length, vary: 'accept-encoding',
+    'x-content-type-options': 'nosniff', ...(gz ? { 'content-encoding': 'gzip' } : {}) });
+  res.end(b);
+}
+const kept = k => { const r = one('SELECT vb, vm, vv FROM fp_ed WHERE k = ?', k); return r || null; };
+// a vehicle (a job card's, or a number typed): its bike as the part push finds it, and the bike's book
+async function bikeBook(j, key) {
+  const b = await V.bikeOf(j);
+  if (!b.bike) return { src: b.src, bike: null, pick: b.pick };
+  const md = await modelData(b.bike.vb, b.bike.vm), k = kept(key);
+  const ed = edPick(md, k && k.vb === b.bike.vb && k.vm === b.bike.vm ? k.vv : '', b.bike.year);
+  return { src: b.src, bike: b.bike, pick: null, book: await book(b.bike.vb, b.bike.vm, ed.v) };
+}
+async function jcAnswer(id) {
+  const j = await V.jcOf(id);
+  const base = { jc: j.id, plate: j.p };
+  if (!catalogue.on()) return { ...base, off: true, msg: OFF_MSG };
+  return { ...base, ...(await bikeBook(j, V.pickKey(j))) };
+}
+async function regAnswer(no, who) {
+  const reg = vehicles.clean(no);
+  if (!vehicles.isReg(reg)) throw fail(400, 'Type the full vehicle number, like KA17AB1234.');
+  if (!catalogue.on()) return { reg, off: true, msg: OFF_MSG };
+  const rc = await vehicles.rcFor(reg, who);
+  const j = { id: 0, p: reg, mk: '', mo: '' };
+  const out = await bikeBook(j, reg);
+  return { reg, rc: rc.found ? { maker: String(rc.maker || ''), model: String(rc.model || ''), year: String(rc.mfg || rc.year || rc.regDate || rc.regdate || '').slice(0, 30) } : null, rcErr: rc.found ? '' : rc.error || '', ...out };
+}
+// a part number in every catalogue (Bike Pharma's pnlook), with our stock and the books it is in
+async function pnAnswer(q) {
+  const k = C.pk(q);
+  if (k.length < 4) throw fail(400, 'Type at least 4 letters or numbers of the part number.');
+  // Bike Pharma answers { hits: [{ vb: 'Honda' (the brand's name), part, desc, asm, qty, mrp, vv: [books], vmod: { book: model } }], twin }
+  const [r, o] = await Promise.all([V.bp('GET', `/api/pnlook?q=${encodeURIComponent(k.slice(0, 40))}`), V.ours().catch(() => null)]);
+  const hits = Array.isArray(r && r.hits) ? r.hits : [];
+  const slug = name => { const n = String(name || '').toLowerCase().trim(); const b = V.BRAND_LIST.find(x => x.brand.toLowerCase() === n || x.vb === n); return b ? b.vb : ''; };
+  const out = [];
+  for (const x of hits.slice(0, 60)) {
+    const pk = C.pk(x.part || x.pk || ''); if (!pk) continue;
+    const hit = o ? C.stockOf(o.byKey, pk) : null, vm = x.vmod && typeof x.vmod === 'object' ? x.vmod : {};
+    const models = [...new Set((Array.isArray(x.vv) ? x.vv : []).map(v => String(vm[v] || '').trim()).filter(Boolean))].slice(0, 40);
+    out.push({ vb: slug(x.vb), brand: String(x.vb || ''), pn: String(x.part || ''), n: nice(x.desc || ''), sec: nice(x.asm || ''), q: String(x.qty == null ? '' : x.qty),
+      mrp: Number(x.mrp) || (hit ? (hit.find(y => y.mrp) || {}).mrp || 0 : 0), st: hit ? hit.reduce((s, y) => s + y.st, 0) : null, rack: hit ? (hit.find(y => y.rack) || {}).rack || '' : '', models });
+  }
+  return { q: String(q).slice(0, 40), twin: r && r.twin ? String(r.twin) : '', n: out.length, lines: out };
+}
+async function api(req, res, u, s, h) {
+  const p = u.pathname, m = req.method, q = k => String(u.searchParams.get(k) || '');
+  if (m === 'GET' && p === '/__gate/api/fp/jc') { await need(s, h, 'jc'); return send(req, res, 200, await jcAnswer(q('jc'))); }
+  if (m === 'GET' && p === '/__gate/api/fp/book') {
+    await need(s, h, 'any');
+    if (!catalogue.on()) return send(req, res, 200, { off: true, msg: OFF_MSG });
+    const vb = q('vb'), vm = q('vm'), v = Number(q('v'));
+    if (!V.SLUGS.includes(vb)) throw fail(400, 'Pick a brand.');
+    const md = await modelData(vb, vm);
+    return send(req, res, 200, await book(vb, vm, md.eds.some(x => x.v === v) ? v : edPick(md, '', 0).v));
+  }
+  if (m === 'GET' && p === '/__gate/api/fp/models') {
+    await need(s, h, 'any');
+    if (!catalogue.on()) return send(req, res, 200, { off: true, msg: OFF_MSG });
+    const vb = q('vb'); if (!V.SLUGS.includes(vb)) throw fail(400, 'Pick a brand.');
+    const hd = await V.head(vb);
+    return send(req, res, 200, { vb, brand: hd.brand, models: hd.models.map(x => ({ vm: x.vm, cc: Number(hd.cc && hd.cc[x.vm]) || 0, yrs: x.from && x.to < 9999 ? `${x.from}-${x.to}` : x.from ? `${x.from}+` : '' })) });
+  }
+  if (m === 'GET' && p === '/__gate/api/fp/brands') { await need(s, h, 'any'); return send(req, res, 200, { on: catalogue.on(), brands: V.BRAND_LIST }); }
+  if (m === 'GET' && p === '/__gate/api/fp/reg') { await need(s, h, 'cat'); return send(req, res, 200, await regAnswer(q('no'), String(s.name || 'staff').slice(0, 80))); }
+  if (m === 'GET' && p === '/__gate/api/fp/pn') {
+    await need(s, h, 'cat');
+    if (!catalogue.on()) return send(req, res, 200, { off: true, msg: OFF_MSG });
+    return send(req, res, 200, await pnAnswer(q('q')));
+  }
+  if (m === 'POST' && p === '/__gate/api/fp/pick') {
+    await need(s, h, 'jc');
+    const b = await h.body(req), j = await V.jcOf(b.jc), key = V.pickKey(j), vb = String(b.vb || ''), vm = String(b.vm || '');
+    if (!vm) run('DELETE FROM vpart_pick WHERE k = ?', key);
+    else {
+      if (!V.SLUGS.includes(vb)) throw fail(400, 'Pick a brand.');
+      const hd = await V.head(vb);
+      if (!hd.models.some(x => x.vm === vm)) throw fail(400, 'This model is not in the catalogue.');
+      run('INSERT INTO vpart_pick (k, vb, vm, who, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(k) DO UPDATE SET vb = excluded.vb, vm = excluded.vm, who = excluded.who, at = excluded.at',
+        key, vb, vm, String(s.name || 'staff').slice(0, 80), new Date().toISOString());
+    }
+    return send(req, res, 200, await jcAnswer(j.id));
+  }
+  if (m === 'POST' && p === '/__gate/api/fp/ed') {
+    const b = await h.body(req), vb = String(b.vb || ''), vm = String(b.vm || ''), v = Number(b.v);
+    let key;
+    if (b.jc != null) { await need(s, h, 'jc'); key = V.pickKey(await V.jcOf(b.jc)); }
+    else { await need(s, h, 'cat'); key = vehicles.clean(b.reg); if (!vehicles.isReg(key)) throw fail(400, 'No vehicle number.'); }
+    if (!V.SLUGS.includes(vb)) throw fail(400, 'Pick a brand.');
+    const md = await modelData(vb, vm), ed = md.eds.find(x => x.v === v);
+    if (!ed) throw fail(400, 'This book is not in the catalogue.');
+    run('INSERT INTO fp_ed (k, vb, vm, vv, who, at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(k) DO UPDATE SET vb = excluded.vb, vm = excluded.vm, vv = excluded.vv, who = excluded.who, at = excluded.at',
+      key, vb, vm, ed.full, String(s.name || 'staff').slice(0, 80), new Date().toISOString());
+    return send(req, res, 200, { ok: true });
+  }
+  throw fail(404, 'Not found.');
+}
+// a diagram: the small one for the grid, the full one for the section
+async function img(req, res, u, s, h) {
+  const mt = /^\/__gate\/fp\/img\/([a-z-]{2,20})\/(\d{1,6})$/.exec(u.pathname);
+  if (!mt || req.method !== 'GET' || !V.SLUGS.includes(mt[1])) throw fail(404, 'Not found.');
+  await need(s, h, 'any');
+  if (!catalogue.on()) throw fail(503, OFF_MSG);
+  const dg = await dgOf(mt[1]), fi = +mt[2], small = u.searchParams.get('t') === '1';
+  if (u.searchParams.get('v') !== dg.ver) { res.writeHead(410, { 'content-type': 'text/plain', 'cache-control': 'no-store' }); return res.end('The diagrams were updated: open the page again.'); }
+  const ref = dg.f[fi];
+  if (typeof ref !== 'string') throw fail(404, 'No such diagram.');
+  const file = await picture(ref, small, false);
+  const tag = `"${path.basename(file, '.img')}"`;
+  const head = { 'cache-control': 'private, max-age=2592000, immutable', etag: tag, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+    'content-security-policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:" };
+  if (req.headers['if-none-match'] === tag) { res.writeHead(304, head); return res.end(); }
+  const fh = await fsp.open(file, 'r');
+  try {
+    const st = await fh.stat(), b = Buffer.alloc(Math.min(600, st.size));
+    await fh.read(b, 0, b.length, 0);
+    const type = kind(b) || 'application/octet-stream';
+    res.writeHead(200, { ...head, 'content-type': type, 'content-length': st.size });
+    await new Promise((ok, no) => { const r = fh.createReadStream({ start: 0, autoClose: false }); r.on('error', no); r.on('end', ok); r.pipe(res); });
+  } finally { await fh.close().catch(() => {}); }
+}
+
+module.exports = { init, api, img, access, _: { txt, nice, secFix, figName, edName, editions, edPick, modelData, book, dgOf, figOf, picture, pdfFile, pageSize, a85, kind, tools, prune, SZ, MD, BOOK, DG, ACC, mrpOf } };

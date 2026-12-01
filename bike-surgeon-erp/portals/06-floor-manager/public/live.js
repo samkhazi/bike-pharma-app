@@ -72,7 +72,7 @@ function dur(m) {
 const paused = c => c.tab === 'c' && c.st === 'STREAM_STOPPED';
 const completed = c => c.tab === 'c' && !paused(c);
 function stat(c) {
-  if (c.tab === 'p') return ['Pending approval', 'violet'];
+  if (c.tab === 'p') return ['Waiting for mechanic', 'violet'];   // no customer approval at Bike Surgeon (Sam, 1 Dec): a new job card waits for its mechanic
   if (c.tab === 'o') return ['Ongoing', 'blue'];
   if (paused(c)) return ['Paused', 'orange'];
   if (c.tab === 'c') return ['Completed', 'green'];
@@ -81,7 +81,7 @@ function stat(c) {
 }
 // how much of the job card is left: [text, tone]
 function left(c) {
-  if (c.tab === 'p') { const w = since(c.at); return [w === null ? 'Waiting for approval' : `Waiting for approval ${dur(w)}`, 'violet']; }
+  if (c.tab === 'p') { const w = since(c.at); return [w === null ? 'Waiting for a mechanic' : `Waiting for a mechanic ${dur(w)}`, 'violet']; }
   if (c.tab === 'o') {
     if (c.due) { const m = (ms(c.due) - nowMs()) / 60000; if (Number.isFinite(m)) return m >= 0 ? [`${dur(m)} left`, m < 30 ? 'orange' : 'green'] : [`Late by ${dur(-m)}`, 'red']; }
     const w = since(c.go || c.at); return [w === null ? 'In work · no delivery time' : `In work ${dur(w)} · no delivery time`, 'gray'];
@@ -99,9 +99,8 @@ function billPill(c) {
   return pill(b.st ? `Bill ${b.st.toLowerCase()}` : 'Bill not paid', 'orange');
 }
 function dots(c) {
-  const ap = c.ap === 'APPROVED' || c.tab === 'o' || c.tab === 'c';
-  const s = [1, c.tab === 'n' ? 'red' : ap, !!c.mid, completed(c), !!c.bill];
-  return `<span class="dots" title="Made · Approved · Mechanic · Completed · Billed">${s.map(x => `<i class="${x === 'red' ? 'red' : x ? 'on' : ''}"></i>`).join('')}</span>`;
+  const s = [1, c.tab === 'n' ? 'red' : !!c.mid, completed(c), !!c.bill];   // no approval step (Sam, 1 Dec); an old "Not approved" card shows red
+  return `<span class="dots" title="Made · Mechanic · Completed · Billed">${s.map(x => `<i class="${x === 'red' ? 'red' : x ? 'on' : ''}"></i>`).join('')}</span>`;
 }
 function prLine(c) {
   const p = c.pr; if (!p || !(c.tab === 'p' || c.tab === 'o')) return '';
@@ -281,7 +280,7 @@ function attention() {
     if ((c.tab === 'o' || c.tab === 'p') && c.pr && c.pr.wait) { const m = since(c.pr.at); out.push({ c, w: m > 15 ? 6 : 5, tone: m > 15 ? 'red' : 'orange', ico: 'box', t: `Spares asked ${dur(m)} ago, nobody attended`, s: `${plural(c.pr.n, 'part')} · ${c.mech || 'no mechanic'}` }); }
     else if ((c.tab === 'o' || c.tab === 'p') && c.pr && c.pr.chk) out.push({ c, w: 2, tone: 'blue', ico: 'box', t: `Stock being checked for ${plural(c.pr.chk, 'part')}`, s: `Asked ${when(c.pr.at)}` });
     if (c.tab === 'o' && c.due && fresh) { const m = since(c.due); if (m > 0) out.push({ c, w: 4, tone: 'red', ico: 'clock', t: `Past the expected delivery by ${dur(m)}`, s: `Expected ${when(c.due)} · ${c.mech || 'no mechanic'}` }); }
-    if (c.tab === 'p' && fresh) { const m = since(c.at); if (m >= 60) out.push({ c, w: 3, tone: 'violet', ico: 'user', t: `Waiting for the customer's approval ${dur(m)}`, s: `Made ${when(c.at)} by ${c.by || '—'}` }); }
+    if (c.tab === 'p' && fresh) { const m = since(c.at); if (m >= 60) out.push({ c, w: 3, tone: 'violet', ico: 'wrench', t: `Waiting for a mechanic ${dur(m)}`, s: `Made ${when(c.at)} by ${c.by || '—'}` }); }
     if (c.tab === 'o' && !c.mid) out.push({ c, w: 3, tone: 'orange', ico: 'wrench', t: 'Ongoing without a mechanic', s: `Made ${when(c.at)} by ${c.by || '—'}` });
     if (completed(c) && !c.bill && (c.done || c.at).slice(0, 10) >= cutBill) out.push({ c, w: 1, tone: 'teal', ico: 'receipt', t: 'Completed, no bill yet', s: `Out ${when(c.done) || '—'} · ${c.mech || 'no mechanic'}` });
   }
@@ -299,7 +298,7 @@ function pToday() {
   const kpi = (go, l, v, n, hot, data = '') => `<button class="kpi ${hot ? 'hot' : ''}" data-go="${go}" ${data}><span class="l">${l}</span><span class="v">${v}</span><span class="n">${n}</span></button>`;
   const kpis = `<div class="kpis k6">
   ${kpi('jobs', 'Job cards made today', k.made, me ? `You made <b>${k.mine}</b>` : adv.length ? adv.slice(0, 3).map(([n, x]) => `${esc(n.split(' ')[0])} <b>${x}</b>`).join(' · ') : 'None yet', false, 'data-tab="all" data-age="today"')}
-  ${kpi('jobs', 'Pending approval', k.tabs.p, `<b>${k.todayTabs.p}</b> of today's · <b>${oldP}</b> older than 7 days`, false, 'data-tab="p" data-age=""')}
+  ${kpi('jobs', 'Waiting for mechanic', k.tabs.p, `<b>${k.todayTabs.p}</b> of today's · <b>${oldP}</b> older than 7 days`, false, 'data-tab="p" data-age=""')}
   ${kpi('jobs', 'Ongoing', k.tabs.o, `<b>${k.todayTabs.o}</b> of today's · <b>${oldO}</b> older than 7 days${k.paused ? ` · <b>${k.paused}</b> paused` : ''}`, false, 'data-tab="o" data-age=""')}
   ${kpi('jobs', 'Completed today', k.doneToday, `<b>${k.tabs.c}</b> in the Completed tab${k.naToday ? ` · <b>${k.naToday}</b> not approved today` : ''}`, false, 'data-tab="c" data-age=""')}
   ${kpi('bookings', 'Online bookings waiting', D.has.bk ? k.bk.pending : '—', D.has.bk ? `<b>${k.bk.today}</b> came today · <b>${k.bk.sched}</b> booked for today` : 'Bookings cannot be read', D.has.bk && k.bk.pending > 0)}
@@ -307,7 +306,7 @@ function pToday() {
  </div>`;
   const att = attention(), attHtml = att.length ? `<div>${att.slice(0, 10).map(x => `<a class="att" href="#jc-${x.c.id}"><span class="ico p-${x.tone}">${ic(x.ico)}</span><span class="grow"><b>${esc(x.t)}</b><small>#${x.c.id} · ${esc(x.c.p || '—')} · ${esc(x.s)}</small></span>${ic('chev', 'i chev')}</a>`).join('')}</div>${att.length > 10 ? `<p class="note">And ${att.length - 10} more.</p>` : ''}`
     : '<div class="empty">Nothing needs attention right now.</div>';
-  const stale = oldP + oldO ? `<p class="note"><b>${oldP}</b> pending and <b>${oldO}</b> ongoing job cards were made more than 7 days ago and are still open. <button class="link" data-go="jobs" data-tab="p" data-age="old">See the old pending ones</button></p>` : '';
+  const stale = oldP + oldO ? `<p class="note"><b>${oldP}</b> waiting for a mechanic and <b>${oldO}</b> ongoing job cards were made more than 7 days ago and are still open. <button class="link" data-go="jobs" data-tab="p" data-age="old">See the old waiting ones</button></p>` : '';
   const bks = D.has.bk ? D.bookings.filter(b => b.f === 'pending').slice(0, 4) : [];
   const busy = D.mstats.filter(m => m.now.length).sort((a, b) => b.now.length - a.now.length || a.n.localeCompare(b.n));
   const side = card('Online bookings waiting', bks.length ? `<div>${bks.map(b => `<button class="att" data-go="bookings"><span class="ico p-orange">${ic('cal')}</span><span class="grow"><b>${esc(b.n || 'Customer')}</b><small>${esc([b.type, b.sched ? 'for ' + when(b.sched, false) : '', 'came ' + when(b.at)].filter(Boolean).join(' · '))}</small></span></button>`).join('')}</div>`
@@ -321,13 +320,13 @@ function pToday() {
 }
 
 // ---------------- Job cards ------------------------------------------------------------------------------------------------------
-const TABS = [['p', 'Pending approval'], ['o', 'Ongoing'], ['c', 'Completed'], ['n', 'Not approved'], ['x', 'Other status'], ['all', 'All']];
+const TABS = [['p', 'Waiting for mechanic'], ['o', 'Ongoing'], ['c', 'Completed'], ['n', 'Not approved'], ['x', 'Other status'], ['all', 'All']];
 function pJobs() {
   if (!D) return waiting('Job cards');
   // while another tab is asked, the counts stay; the rows of the old tab stay only while the search is typed
   const L = LIST && LIST.key === listKey() ? LIST : null, stale = LIST && !L && JSON.parse(LIST.key)[0] === UI.tab ? LIST : null, show = L || stale;
   const cnt = (LIST && LIST.counts) || D.counts.tabs, all = Object.values(cnt).reduce((a, n) => a + n, 0);
-  const seg = `<div class="seg" role="tablist">${TABS.filter(([t]) => t !== 'x' || cnt.x || UI.tab === 'x').map(([t, l]) => `<button class="${UI.tab === t ? 'on' : ''}" data-act="tab" data-t="${t}" role="tab" aria-selected="${UI.tab === t}">${l}<b>${t === 'all' ? all : cnt[t] || 0}</b></button>`).join('')}</div>`;
+  const seg = `<div class="seg" role="tablist">${TABS.filter(([t]) => (t !== 'x' && t !== 'n') || cnt[t] || UI.tab === t).map(([t, l]) => `<button class="${UI.tab === t ? 'on' : ''}" data-act="tab" data-t="${t}" role="tab" aria-selected="${UI.tab === t}">${l}<b>${t === 'all' ? all : cnt[t] || 0}</b></button>`).join('')}</div>`;
   const ag = (L && L.ages) || null;
   const ages = `<div class="chips">${[['', 'Any day'], ['today', 'Made today'], ['week', 'Last 7 days'], ['old', 'Older']].map(([a, l]) => `<button class="chip ${UI.age === a ? 'on' : ''}" data-act="age" data-a="${a}">${l}${a && ag ? ` <i>${ag[a]}</i>` : ''}</button>`).join('')}
   ${D.me ? `<button class="chip ${UI.mine ? 'on' : ''}" data-act="mine">${ic('user')}Only mine</button>` : ''}</div>`;
@@ -368,15 +367,16 @@ function pJc() {
   if (!JC || JC.jc.id !== id) return top(`Job card #${id}`, '', ['jobs', 'Job cards']) + '<div class="card"><div class="empty">Reading the job card…</div></div>';
   const j = JC.jc, [sl, sc] = stat(j), [lt, tone] = left(j), bill = JC.bills[0];
   const model = [j.mk, j.mo].filter(Boolean).join(' ');
-  const approved = j.ap === 'APPROVED' || j.tab === 'o' || j.tab === 'c';
+  // no customer approval step (Sam, 1 Dec): only an old "Not approved" job card still shows it
   const st = [
     ['Made', 'ok', when(j.at) + (j.by ? ` · ${j.by}` : '')],
-    j.tab === 'n' ? ['Not approved', 'no', j.done ? when(j.done) : 'Customer said no'] : ['Approved', approved ? 'ok' : '', approved ? 'Customer said yes' : 'Waiting for the customer'],
+    j.tab === 'n' ? ['Not approved', 'no', j.done ? when(j.done) : 'Customer said no'] : null,
     ['Mechanic', j.mech ? 'ok' : '', j.mech ? `${j.mech}${j.go ? ' · ' + when(j.go) : ''}` : 'Not assigned'],
     ['Work', completed(j) ? 'ok' : paused(j) ? 'pa' : '', completed(j) ? 'Done' : paused(j) ? 'Paused (more than one day)' : j.tab === 'o' ? `In work${j.go ? ' ' + dur(since(j.go)) : ''}` : '—'],
     ['Completed', completed(j) ? 'ok' : '', completed(j) ? when(j.done) || 'Yes' : 'Not yet'],
     ['Billed', bill ? 'ok' : '', bill ? `${bill.no}${bill.st ? ' · ' + pretty(bill.st.toLowerCase()) : ''}` : 'No bill yet'],
-  ];
+
+  ].filter(Boolean);
   const track = `<section class="card"><div class="track2">${st.map(([l, c, s], i) => `<div class="st2 ${c}"><span class="c">${c === 'ok' ? '✓' : c === 'no' ? '✕' : c === 'pa' ? 'II' : i + 1}</span><b>${esc(l)}</b><small>${esc(s)}</small></div>`).join('')}</div></section>`;
   const tile = (l, v, n, cls = '') => `<div class="kpi ${cls}"><span class="l">${l}</span><span class="v">${v}</span><span class="n">${n}</span></div>`;
   const tiles = `<div class="kpis">

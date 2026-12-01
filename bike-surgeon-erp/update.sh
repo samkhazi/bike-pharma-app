@@ -28,6 +28,9 @@
 #                                                       a login that may only add and update online bookings, once)
 #               bash /root/bs-erp-update.sh whatsapp   (the customer app's booking WhatsApp: booked + cancelled, with the job card
 #                                                       WhatsApp's SmartPing key; a test message to your number first, once)
+#               bash /root/bs-erp-update.sh resend     (a customer's booking confirmation again: asks the mobile number, shows the
+#                                                       customer's bookings with their time, sends the WhatsApp + SMS of the one
+#                                                       you choose; any time)
 # 30 Nov update 25 (Sam: "proper app, fast open, no login"; "the web link should open very fast, all the photos"; "the face
 # check gets stuck"): the attendance app is now its own Android app (attendance/app: no browser, the shop screen inside it,
 # no login: its key is switched on here as a shop screen; marking still needs the person's face, a blink and the shop's
@@ -217,7 +220,7 @@ if [ "${BS_ERP_FRESH:-}" != 1 ]; then
   fi
 fi
 # the word is checked after the download: a word this copy does not know yet may be one the newest copy (which took over above) knows
-case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|mechanic|pickup|partinfo|app|whatsapp) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, mechanic, pickup, partinfo, app or whatsapp). Nothing changed."; exit 1;; esac
+case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|mechanic|pickup|partinfo|app|whatsapp|resend) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, mechanic, pickup, partinfo, app, whatsapp or resend). Nothing changed."; exit 1;; esac
 CODE=$SRC/bike-surgeon-erp
 case "$MODE" in ""|names) echo "Code from GitHub: $(TZ=Asia/Kolkata git -C "$SRC" log -1 --format='%h, %cd' --date=format-local:'%d %b %H:%M IST' 2>/dev/null)";; esac
 
@@ -846,6 +849,44 @@ if [ "$MODE" = whatsapp ]; then
   UP=0; for i in $(seq 1 30); do sleep 2; curl -fsS -m 3 "http://127.0.0.1:$APORT/health/ready" >/dev/null 2>&1 && { UP=1; break; }; done
   if [ $UP != 1 ]; then echo "FAILED  the app does not answer after the restart. Send me a screenshot of:  su - $AU -c 'pm2 logs bs-app --lines 30 --nostream'"; exit 1; fi
   echo "OK      the app is up: a WhatsApp goes to the customer when an app booking is made and when it is cancelled"
+  echo "All done."; exit 0
+fi
+if [ "$MODE" = resend ]; then
+  # A customer's booking confirmation again (Sam 1 Dec: "booking check what time, then I need to send the confirmation on
+  # WhatsApp and SMS; I will enter the number"), any time. Asks for the customer's mobile number, shows the customer's newest
+  # bookings (the app's, and the old app's or website's) with their time and what each message did, then sends the booking
+  # WhatsApp + SMS of the one you choose (app_booking_confirmed and the Renflair booking SMS, the same as for a new app
+  # booking). Nothing else changes; the number is not kept.
+  AU=bikesurgeon-api; AENV=/home/$AU/shared/.env
+  [ -f "$AENV" ] || { echo "The customer app is not on this server ($AENV not found). Nothing changed."; exit 1; }
+  ANB=$(ls -d /home/$AU/.nvm/versions/node/v22*/bin 2>/dev/null | sort -V | tail -1)
+  [ -n "$ANB" ] && [ -x "$ANB/node" ] || { echo "The customer app's node was not found. Nothing changed. Send me a screenshot of this."; exit 1; }
+  # the app's newest code must be there first (this tool): its own 5-minute update, started now
+  BMJ=/home/$AU/current/app-backend/dist/scripts/booking-messages.js
+  if ! grep -q 'old app or website' "$BMJ" 2>/dev/null; then
+    echo "== The app's newest code from GitHub (a few minutes)"
+    su - "$AU" -s /bin/bash -c 'bash "$HOME/update.sh" >> "$HOME/logs/update.log" 2>&1' || true
+    for i in $(seq 1 40); do grep -q 'old app or website' "$BMJ" 2>/dev/null && break; sleep 10; done
+    if ! grep -q 'old app or website' "$BMJ" 2>/dev/null; then
+      echo "FAILED  the app's new code is not there yet. Nothing changed. Wait 5 minutes and run this line again. The app's update log:"
+      tail -n 6 "/home/$AU/logs/update.log" 2>/dev/null | sed 's/^/        /'; exit 1
+    fi
+    echo "OK      the app has the newest code"
+  fi
+  CPH=""; BNO=""
+  read -r -p "The customer's mobile number (10 digits): " CPH </dev/tty
+  CPH=$(printf '%s' "$CPH" | tr -cd '0-9'); CPH=${CPH: -10}
+  [[ "$CPH" =~ ^[6-9][0-9]{9}$ ]] || { echo "That is not a 10-digit mobile number. Nothing changed."; exit 1; }
+  bmsg() { su - "$AU" -s /bin/bash -c "export PATH=$ANB:\$PATH; cd ~/current/app-backend && node --env-file=\$HOME/shared/.env dist/scripts/booking-messages.js $*"; }
+  echo ""
+  bmsg "$CPH"; R=$?
+  [ $R = 3 ] && { echo "Nothing sent."; exit 0; }
+  [ $R = 0 ] || { echo "Nothing sent. Send me a screenshot of this."; exit 1; }
+  echo ""
+  read -r -p "Which booking gets the confirmation (WhatsApp + SMS) now? Type its number from the list, e.g. 1 (Enter = none): " BNO </dev/tty
+  BNO=$(printf '%s' "$BNO" | tr -cd '0-9' | head -c 2)
+  [ -n "$BNO" ] && [ "$BNO" != 0 ] || { echo "Nothing sent."; exit 0; }
+  bmsg "$CPH" send "$BNO" || { echo "Send me a screenshot of this."; exit 1; }
   echo "All done."; exit 0
 fi
 if [ "$MODE" = partinfo ]; then

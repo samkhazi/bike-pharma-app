@@ -151,6 +151,11 @@ export function slotText(start: Date, end: Date, timeZone: string) {
   return `${day}, ${time(start)}–${time(end)}`;
 }
 
+/** The 5 values of the booked WhatsApp (WA_CAMPAIGN_BOOKED): name, day and time, bike, services, pickup or visit. */
+export function bookedParams(name: string, when: string, bike: string, services: string | null, pickup: boolean) {
+  return [name, when, bike, services || "Service", pickup ? "We pick up your bike from your address" : "You bring your bike to the workshop"];
+}
+
 /**
  * The customer's booking WhatsApp (BOOKING_WHATSAPP, SmartPing API campaigns of 2 approved templates), once per app booking
  * and kind: WA_CAMPAIGN_BOOKED when it is made (name, day and time, bike, services, pickup or visit) and WA_CAMPAIGN_CANCELLED
@@ -190,9 +195,7 @@ export async function deliverBookingWhatsapp(db: Db, config: Config, providers: 
       const name = row.name.trim() || "Customer";
       const when = slotText(new Date(row.slot_start), new Date(row.slot_end), config.TIMEZONE);
       const bike = [row.make, row.model, row.registration_number].map((part) => part.trim()).filter(Boolean).join(" ");
-      const params = row.kind === "booked"
-        ? [name, when, bike, row.services || "Service", row.mode === "pickup" ? "We pick up your bike from your address" : "You bring your bike to the workshop"]
-        : [name, when, bike];
+      const params = row.kind === "booked" ? bookedParams(name, when, bike, row.services, row.mode === "pickup") : [name, when, bike];
       try {
         await providers.whatsapp.send(row.phone, row.kind === "booked" ? config.WA_CAMPAIGN_BOOKED : config.WA_CAMPAIGN_CANCELLED, name, params);
         await client.query(

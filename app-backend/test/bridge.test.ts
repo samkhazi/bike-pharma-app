@@ -19,7 +19,8 @@ import { pickupEventOf, runBridgeOnce, shopLinkOf, type BridgeDeps } from "../sr
 import { loadConfig } from "../src/config.js";
 import { createPool } from "../src/db.js";
 import { BACKEND_ROOT, migrate, seed } from "../src/migrations.js";
-import { createProviders } from "../src/providers.js";
+import { createProviders, type Providers } from "../src/providers.js";
+import { deliverBookingSms, deliverBookingWhatsapp } from "../src/worker.js";
 
 const enabled = Boolean(process.env.OLD_DB_TEST);
 const SCHEMA = "bs_bridge_test";
@@ -468,4 +469,102 @@ test("first login of a shop customer: no name question, their bikes and job card
   assert.equal(fresh.data.isNewCustomer, true);
   assert.equal(fresh.data.shopRecords, "none");
   assert.equal(fresh.data.customer.name, "");
+});
+
+/** The root word "resend" runs scripts/booking-messages.ts like this: its printout and exit code. */
+function bookingMessages(env: Record<string, string>, ...args: string[]) {
+  return new Promise<{ code: number | null; out: string }>((resolve) => {
+    const child = spawn(process.execPath, ["--import", "tsx", join(BACKEND_ROOT, "scripts", "booking-messages.ts"), ...args], {
+      cwd: BACKEND_ROOT,
+      env: { ...process.env, DB_SCHEMA: SCHEMA, OLD_DB_BS: OLD_DB, OTP_PROVIDER: "console", ...env },
+    });
+    let out = "";
+    child.stdout.on("data", (chunk) => (out += chunk));
+    child.stderr.on("data", (chunk) => (out += chunk));
+    child.on("close", (code) => resolve({ code, out }));
+  });
+}
+
+test("resend: a customer's bookings with their time (app and website), then the booking confirmation again", { skip: !enabled }, async () => {
+  // the SMS gateway and the WhatsApp API, played here
+  const got: { path: string; query: Record<string, string>; body: Json | null }[] = [];
+  const fake = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const url = new URL(req.url ?? "/", "http://x");
+      got.push({ path: url.pathname, query: Object.fromEntries(url.searchParams), body: body ? JSON.parse(body) : null });
+      res.writeHead(200, { "content-type": "application/json" }).end(url.pathname === "/wa" ? '{"success":"true"}' : '{"status":"success","message":"sent"}');
+    });
+  });
+  const fakeBase = await new Promise<string>((resolve) => fake.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(fake.address() as AddressInfo).port}`)));
+  const on = {
+    SMARTPING_API_KEY: "resend.test-key-0123456789", SMARTPING_API_URL: `${fakeBase}/wa`,
+    BOOKING_SMS: "renflair", RENFLAIR_API_KEY: "abc123KEY", RENFLAIR_BOOKING_URL: `${fakeBase}/sms`,
+  };
+  try {
+    // a booking from the website for tomorrow (a day, no hour) and a new app booking of the same customer
+    const tomorrow = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(Date.now() + 86_400_000));
+    const day = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short" }).format(new Date(`${tomorrow}T12:00:00+05:30`));
+    await mysql(`INSERT INTO a_service_bookings (user_id, name, phone, type, pickupType, address, latitude, longitude, bike_details, note, date_time, scheduled_for, status)
+      VALUES (501, 'Ravi W', '+91 ${PHONE}', 'General Service', 'home', 'Near the bus stand', '', '', 'Honda Shine KA17HR3447', '', '2026-11-30 18:00:00', '${tomorrow}', 'pending');`, OLD_DB);
+    const bike = await call("POST", "/v1/vehicles", { token: state.token, body: { registrationNumber: "KA17RS1001", make: "Bajaj", model: "Pulsar 150", bodyType: "naked" } });
+    assert.equal(bike.status, 201, JSON.stringify(bike.data));
+    const services = (await call("GET", "/v1/services")).data;
+    const first = (services.services ?? services.items ?? services)[0];
+    const [start, end] = appSlot(17);
+    const booked = await call("POST", "/v1/bookings", { token: state.token, body: { vehicleId: bike.data.id, serviceIds: [first.id], mode: "visit", slotStart: start, slotEnd: end } });
+    assert.equal(booked.status, 201, JSON.stringify(booked.data));
+    await run();   // the bridge puts the app booking in the old list too: it is not listed twice
+
+    const list = await bookingMessages(on, PHONE);
+    assert.equal(list.code, 0, list.out);
+    assert.match(list.out, new RegExp(`\\[1\\] App booking ${booked.data.number} · booked`), list.out);
+    assert.equal(list.out.match(/\(old app or website\)/g)?.length, 1, list.out);
+    const web = list.out.match(/\[(\d+)\] Booking #(\d+) \(old app or website\) · pending · Ravi W\n {6}Day: {7}(.+)\n/);
+    assert.ok(web, list.out);
+    assert.equal(web[3], day);
+    assert.match(list.out, /Work: {6}General Service · pickup from home/);
+    assert.equal((await bookingMessages(on, "9811199999")).code, 3, "a number without bookings");
+
+    // the website booking: its WhatsApp (the day) and SMS (its booking number) go straight away
+    const sent = await bookingMessages(on, PHONE, "send", web[1]);
+    assert.equal(sent.code, 0, sent.out);
+    assert.match(sent.out, /OK {6}booking SMS sent to \*{6}0001/);
+    assert.match(sent.out, /OK {6}booking WhatsApp sent to \*{6}0001/);
+    const wa = got.find((g) => g.path === "/wa");
+    assert.equal(wa?.body?.destination, `+91${PHONE}`);
+    assert.equal(wa?.body?.campaignName, "app_booking_confirmed");
+    assert.deepEqual(wa?.body?.templateParams, ["Ravi W", day, "Honda Shine KA17HR3447", "General Service", "We pick up your bike from your address"]);
+    const sms = got.find((g) => g.path === "/sms");
+    assert.deepEqual([sms?.query.PHONE, sms?.query.OID], [PHONE, web[2]]);
+    assert.ok(Number(sms?.query.HOUR) >= 1);
+
+    // the app booking: its first messages as for every new booking, then the same again from the app's queue
+    const calls: string[] = [];
+    const worker = { ...config, bookingSms: true, bookingWhatsapp: true };
+    const fakes: Providers = {
+      ...createProviders(config),
+      bookingSms: { send: async (phone, number) => void calls.push(`sms ${phone.slice(-4)} ${number}`) },
+      whatsapp: { send: async (phone, campaign, _name, params) => void calls.push(`wa ${phone.slice(-4)} ${campaign} ${params[1]}`) },
+    };
+    const work = async () => { await deliverBookingSms(db, worker, fakes); await deliverBookingWhatsapp(db, worker, fakes); };
+    await work();
+    const before = calls.length;
+    let done = false;
+    const child = bookingMessages(on, PHONE, "send", "1").finally(() => (done = true));
+    while (!done) {
+      await work();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    const again = await child;
+    assert.equal(again.code, 0, again.out);
+    assert.match(again.out, new RegExp(`== The booking confirmation of App booking ${booked.data.number}`));
+    assert.match(again.out, /OK {6}booking SMS sent/);
+    assert.match(again.out, /OK {6}booking WhatsApp sent/);
+    assert.deepEqual(calls.slice(before).map((line) => line.split(" ").slice(0, 2).join(" ")).sort(), ["sms 0001", "wa 0001"]);
+    assert.ok(calls.slice(before).some((line) => line.startsWith("wa 0001 app_booking_confirmed")));
+  } finally {
+    fake.close();
+  }
 });

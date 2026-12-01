@@ -32,7 +32,12 @@
   // the panels read this (inshell.js): without the Vehicle number page their buttons to it hide (the details stay as text)
   window.__bsTools = { gaadi: !!toolOf('gaadi') };
   let cur = (last && (toolOf(last.key) || byKey(last.key)) ? last.key : G[0] && G[0].key) || '';
-  if (G.length > 3) G.forEach(g => { g.shut = g.key !== cur; });
+  // 1 Dec (Sam, the staff login in the app: "web app lagging"): a phone opens only the panels that are used. Every panel of a
+  // login open together (11 for the owner) shares the phone's one main thread, and the big ones (Inventory) drew their pages
+  // there too, so the page on screen lagged. On a phone (and in the app) a panel opens when its part of the menu is opened;
+  // a computer opens them all as before.
+  const PHONE = (() => { try { return matchMedia('(max-width: 900px), (pointer: coarse)').matches; } catch { return false; } })();
+  if (G.length > 3 || PHONE) G.forEach(g => { g.shut = g.key !== cur; });
 
   $('who').textContent = me.owner ? 'Owner · everything in one place' : 'Your pages';
   $('mename').textContent = me.name; $('memail').textContent = me.email;
@@ -241,7 +246,7 @@
   // the other panels one after another, each when the one before has loaded (or after 10 s), so they do not slow the open page;
   // the open page gets a head start of 1.5 s for its own data (28 Nov, Sam: "data load hone me bahut time"). Once loaded, a
   // panel that is not on screen rests (inshell.js): it asks the server once in 30 s instead of every 3-4 s.
-  const queue = G.filter(g => g !== first);
+  const queue = PHONE ? [] : G.filter(g => g !== first);
   const next = () => { const g = queue.shift(); if (!g) return; if (g.frame) return next();
     makeFrame(g); let done = false; const go = () => { if (!done) { done = true; next(); } };
     g.frame.addEventListener('load', () => setTimeout(go, 300), { once: true }); setTimeout(go, 10000); };

@@ -31,6 +31,12 @@
 #               bash /root/bs-erp-update.sh resend     (a customer's booking confirmation again: asks the mobile number, shows the
 #                                                       customer's bookings with their time, sends the WhatsApp + SMS of the one
 #                                                       you choose; any time)
+#               bash /root/bs-erp-update.sh sms        (the customer app's SMS with the old app's own SMS key again: the login
+#                                                       code says "verification code for bikesurgeon"; a test SMS to your number
+#                                                       first; any time)
+# 1 Dec update 28 (Sam: "the app's OTP SMS now says Thank you for using BIGDOP; before it said verification code for Bike
+# Surgeon"): on 30 Nov the word app took the SMS key of an old page of the old app (proxy.php, its first login), another
+# Renflair account. The word sms gives the app the key of the old app's own login page (otp-send.php: login + sign-up).
 # 1 Dec update 27 (Sam: "attendance still does not mark, the camera gets stuck; the old black app marked at once; make it a
 # web app with no Chrome link on top"; "the attendance logo like Bike Surgeon's, with Attendance in it"): the face check
 # froze the shop screen as soon as a face came in front of the camera (the fast way never gave the page a moment); now the
@@ -234,7 +240,7 @@ if [ "${BS_ERP_FRESH:-}" != 1 ]; then
   fi
 fi
 # the word is checked after the download: a word this copy does not know yet may be one the newest copy (which took over above) knows
-case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|mechanic|pickup|partinfo|app|whatsapp|resend) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, mechanic, pickup, partinfo, app, whatsapp or resend). Nothing changed."; exit 1;; esac
+case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|mechanic|pickup|partinfo|app|whatsapp|resend|sms) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, mechanic, pickup, partinfo, app, whatsapp, resend or sms). Nothing changed."; exit 1;; esac
 CODE=$SRC/bike-surgeon-erp
 case "$MODE" in ""|names) echo "Code from GitHub: $(TZ=Asia/Kolkata git -C "$SRC" log -1 --format='%h, %cd' --date=format-local:'%d %b %H:%M IST' 2>/dev/null)";; esac
 
@@ -695,6 +701,23 @@ if [ "$MODE" = pickup ]; then
   else echo "NEXT    the pickup login (Rihan):  bash $ME names"; fi
   echo "All done."; exit 0
 fi
+# The Renflair key of the old customer app's own login: otp-send.php (its login and sign-up pages send the code with it),
+# else its sms_helper.php; app.bikesurgeon.online first, then the shortest path. Its SMS say "<code> is your verification
+# code for bikesurgeon". Read only. Sets SMSKEY and SMSKEYF (the file); nothing is printed.
+oldsmskey() {
+  SMSKEY=""; SMSKEYF=""
+  local Q="[\"']" f k n
+  for n in otp-send.php sms_helper.php; do
+    while IFS= read -r f; do
+      [ -f "$f" ] && grep -qi renflair "$f" 2>/dev/null || continue
+      k=$(sed -nE 's/^[[:space:]]*\$API[[:space:]]*=[[:space:]]*'"$Q"'([A-Za-z0-9_-]{6,200})'"$Q"'.*/\1/p
+        s/^[[:space:]]*define\([[:space:]]*'"$Q"'RENFLAIR_API'"$Q"'[[:space:]]*,[[:space:]]*'"$Q"'([A-Za-z0-9_-]{6,200})'"$Q"'.*/\1/p' "$f" 2>/dev/null | head -1)
+      [ -n "$k" ] && { SMSKEY=$k; SMSKEYF=$f; return 0; }
+    done < <(find /home/*/htdocs -maxdepth 6 -type f -name "$n" -size -1000k 2>/dev/null \
+      | awk '{ d = gsub("/", "/"); printf "%d\t%02d\t%s\n", (index($0, "app.bikesurgeon.online") ? 0 : 1), d, $0 }' | sort | cut -f3-)
+  done
+  return 1
+}
 if [ "$MODE" = app ]; then
   # The Bike Surgeon customer app (api.bikesurgeon.online, Sam 30 Nov 18:51 + 18:59 IST), once (again any time: what works is
   # kept). Nothing secret is printed.
@@ -730,8 +753,9 @@ if [ "$MODE" = app ]; then
 
   echo "== 1. Login with an SMS code (Renflair)"
   KEY=$(getenv "$AENV" RENFLAIR_API_KEY); FROM="kept from the app's settings"
+  if [ -z "$KEY" ] && oldsmskey; then KEY=$SMSKEY; FROM="the old app's login page ($SMSKEYF)"; fi
   if [ -z "$KEY" ]; then
-    # the old app's PHP files (read only): the key in a Renflair link (V1.php?API=...)
+    # else any Renflair link in the old app's PHP files (read only): V1.php?API=...
     KEY=$(find /home/*/htdocs -maxdepth 6 -type f -name '*.php' -size -2M -print0 2>/dev/null | xargs -0 grep -hoE 'renflair\.in/V1\.php\?API=[A-Za-z0-9_-]{6,200}' 2>/dev/null | head -1 | sed 's/.*API=//')
     FROM="found in the old app's files"
   fi
@@ -901,6 +925,61 @@ if [ "$MODE" = resend ]; then
   BNO=$(printf '%s' "$BNO" | tr -cd '0-9' | head -c 2)
   [ -n "$BNO" ] && [ "$BNO" != 0 ] || { echo "Nothing sent."; exit 0; }
   bmsg "$CPH" send "$BNO" || { echo "Send me a screenshot of this."; exit 1; }
+  echo "All done."; exit 0
+fi
+if [ "$MODE" = sms ]; then
+  # The customer app's SMS like before (Sam 1 Dec 12:46 IST: "the OTP SMS now says Thank you for using BIGDOP, the sender
+  # looks like a legal ID; before it said verification code for Bike Surgeon"). The app gets the SMS key of the old app's
+  # own login page (the login code and the booking SMS), a test SMS to your number goes first, then the app restarts.
+  # Any time; no key is shown. A failed test changes nothing.
+  AU=bikesurgeon-api; AENV=/home/$AU/shared/.env
+  [ -f "$AENV" ] || { echo "The customer app is not on this server ($AENV not found). Nothing changed."; exit 1; }
+  ANB=$(ls -d /home/$AU/.nvm/versions/node/v22*/bin 2>/dev/null | sort -V | tail -1)
+  [ -n "$ANB" ] && [ -x "$ANB/pm2" ] || { echo "The customer app's pm2 was not found. Nothing changed. Send me a screenshot of this."; exit 1; }
+  APORT=$(getenv "$AENV" PORT); [ -n "$APORT" ] || APORT=3050
+  [ "$(getenv "$AENV" OTP_PROVIDER)" = renflair ] || { echo "The app does not send SMS codes yet. Nothing changed. Run this first:  bash $ME app"; exit 1; }
+  echo "== 1. The SMS key of the old app's own login"
+  oldsmskey || { echo "FAILED  the old app's login page (otp-send.php) with its SMS key was not found on this server. Nothing changed. Send me a screenshot of this."; exit 1; }
+  [[ "$SMSKEY" =~ ^[A-Za-z0-9_-]{6,200}$ ]] || { echo "FAILED  the key in $SMSKEYF does not look like a Renflair key. Nothing changed. Send me a screenshot of this."; exit 1; }
+  echo "OK      found in $SMSKEYF (the key is not shown)"
+  NOWK=$(getenv "$AENV" RENFLAIR_API_KEY); SAME=0; [ "$NOWK" = "$SMSKEY" ] && SAME=1
+  if [ $SAME = 1 ]; then echo "OK      the app already sends its SMS with this key"
+  else echo "OK      the app sends with another Renflair key now (an old page of the old app): it changes to this one"; fi
+
+  echo "== 2. A test SMS with this key"
+  TPH=""
+  [ -t 0 ] && read -r -p "Your mobile number for the test SMS (10 digits; Enter = no test): " TPH </dev/tty
+  TPH=$(printf '%s' "$TPH" | tr -cd '0-9'); TPH=${TPH: -10}
+  if [[ "$TPH" =~ ^[6-9][0-9]{9}$ ]]; then
+    TC=$(shuf -i 100000-999999 -n 1)
+    # the key goes in a file read by curl, never on the command line
+    ( umask 077; printf 'url = "https://sms.renflair.in/V1.php?API=%s&PHONE=%s&OTP=%s"\n' "$SMSKEY" "$TPH" "$TC" > "$T/sms.cfg" )
+    ANS=$(curl -s -m 20 -K "$T/sms.cfg" 2>/dev/null | head -c 300); : > "$T/sms.cfg"
+    if printf '%s' "$ANS" | grep -qi 'success'; then
+      echo "OK      test SMS sent to ******${TPH: -4} with the code $TC. It should read: $TC is your verification code for bikesurgeon"
+    else
+      echo "FAILED  Renflair's answer to the test SMS: $(printf '%s' "$ANS" | sed "s/$SMSKEY/***/g" | tr -d '\r\n' | head -c 200)"
+      echo "        Nothing changed: the app keeps its key. Check the SMS balance of the old app's Renflair account on renflair.in, then run this line again."
+      exit 1
+    fi
+  else echo "SKIP    no test SMS"; fi
+
+  if [ $SAME = 1 ]; then
+    echo "All done: nothing to change. If the test SMS also says BIGDOP, Renflair changed the text of this account: ask Renflair (renflair.in) to show Bike Surgeon."
+    exit 0
+  fi
+  echo "== 3. The app's key and a restart"
+  setenv "$AENV" RENFLAIR_API_KEY "$SMSKEY"
+  chown "$AU" "$AENV"; chmod 600 "$AENV"
+  appup() { su - "$AU" -s /bin/bash -c "export PATH=$ANB:\$PATH; pm2 restart bs-app --update-env >/dev/null" || return 1
+    local i; for i in $(seq 1 30); do sleep 2; curl -fsS -m 3 "http://127.0.0.1:$APORT/health/ready" >/dev/null 2>&1 && return 0; done; return 1; }
+  if ! appup; then
+    [ -n "$NOWK" ] && setenv "$AENV" RENFLAIR_API_KEY "$NOWK"; chown "$AU" "$AENV"; chmod 600 "$AENV"; appup
+    unset SMSKEY NOWK
+    echo "FAILED  the app did not come up with the new key: the old key is back. Send me a screenshot of:  su - $AU -c 'pm2 logs bs-app --lines 30 --nostream'"; exit 1
+  fi
+  unset SMSKEY NOWK
+  echo "OK      the app is up: login codes and booking SMS now go with the old app's own SMS key (Bike Surgeon)"
   echo "All done."; exit 0
 fi
 if [ "$MODE" = partinfo ]; then

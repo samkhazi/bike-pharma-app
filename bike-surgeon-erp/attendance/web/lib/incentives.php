@@ -1,207 +1,249 @@
 <?php
 /**
- * Monthly incentives (Bike Surgeon, Nov 2026).
- * Attendance + punctuality come from attendance. Vehicles, 5-star ratings and repeat customers come from the
- * billing database when includes/billing-db.php is filled, else the manager types them. Everything else is typed
- * by the manager. Nobody gets an amount without the work behind it. The owner approves the month.
+ * Monthly incentives (Bike Surgeon). Rules: Sam's sheets of 17 and 30 Nov 2026 and his rules of 1 Dec (mechanic target 70
+ * job cards; a repeat customer goes to the people of the vehicle's earlier job card; the mechanic manager's own scheme on hold).
+ * Attendance and punctuality come from attendance. Job cards, feedback calls, the Bike Pharma counter bills and The Moto Lab
+ * bills come from the admin panel on this server (its incentives feed: the same numbers as its reports). The rest is typed:
+ * the counter checks by the Bike Pharma manager, the manager's targets and scores by the owner. Nobody gets an amount without
+ * the work behind it. After the month ends the owner approves it; then it is locked.
  */
 if (!defined('APP_ACCESS')) { die('Direct access not permitted'); }
 require_once __DIR__ . '/weekoff.php';
 
+const BS_MECH_VEHICLES = 70;                 // Sam 1 Dec 18:29 IST: 70 completed job cards (was 100)
+const BS_ML_START = 600000;                  // The Moto Lab: the sales incentive starts at 6 lakh (without GST)
+const BS_ML_STEP = 50000;                    // +1,000 for every full 50,000 more
+const BS_ML_MIN = 500000;                    // the minimum target: below it the month shows red
+const BS_COUNTER_TARGET = 200000;            // a Bike Pharma counter's monthly target (the KTM counter: its own)
+/** Month targets the owner types: key => [scheme, input]. A target stays for the next months until a new one is typed. */
+function bs_target_keys(): array { return ['branch_target_amt' => ['pharma_manager', 'amount'], 'margin_target' => ['pharma_manager', 'pct'], 'sales_target' => ['pharma_staff', 'amount']]; }
+
 /*
- * KPI fields
- *  src   : attendance | punctuality | billing | manual
- *  input : pct (0-100) | yesno (1/0) | count | amount (Rs) | score (0-100)
- *  rule  : how the amount is worked out, see bs_kpi_amount()
+ * KPI fields: src attendance | punctuality | feed (the admin panel) | typed; rule: see bs_kpi_amount();
+ * by: who types a typed part (manager = the department's manager or owner/admin/HR; owner = owner or admin);
+ * fix: a feed number the manager may correct (comebacks).
  */
 function bs_incentive_schemes(): array {
-    $att  = ['key' => 'attendance',  'label' => 'Attendance (25 of 26 days)', 'max' => 500, 'src' => 'attendance', 'rule' => 'auto'];
-    $pun  = ['key' => 'punctuality', 'label' => 'Punctuality (100% on time)',  'max' => 500, 'src' => 'punctuality', 'rule' => 'auto'];
+    $att = ['key' => 'attendance', 'label' => 'Attendance', 'max' => 500, 'src' => 'attendance', 'rule' => 'auto', 'help' => 'Present on at least 25 of 26 working days (95%). A half day counts half; a leave counts as absent.'];
+    $pun = ['key' => 'punctuality', 'label' => 'Punctuality', 'max' => 500, 'src' => 'punctuality', 'rule' => 'auto', 'help' => 'No late day in the month (late = after the shift start + the grace minutes).'];
+    $ml = function (int $base, string $label) use ($att, $pun): array {
+        return ['label' => $label, 'group' => 'motolab', 'chip' => 'motolab', 'kpis' => [$att, ['label' => 'On-time login'] + $pun,
+            ['key' => 'ml_sales', 'label' => 'Sales incentive', 'max' => $base, 'src' => 'feed', 'rule' => 'ml', 'base' => $base,
+             'help' => 'The Moto Lab sales of the month without GST: ₹6 lakh = ' . bs_inr($base) . ', then +₹1,000 for every full ₹50,000 more. Below ₹6 lakh ₹0; below ₹5 lakh the month is under the minimum target.']]];
+    };
     return [
-        'pharma_staff' => ['label' => 'Bike Pharma staff', 'kpis' => [
-            $att, $pun,
-            ['key' => 'sales', 'label' => 'Monthly counter sales (target Rs 2,00,000)', 'max' => 2000, 'src' => 'manual', 'input' => 'amount', 'rule' => 'target', 'target' => 200000,
-             'help' => 'Sales of the counter this month in Rs. Target can be changed per staff (KTM counter).'],
-            ['key' => 'barcode', 'label' => 'Inventory arranged with barcode (every part)', 'max' => 500, 'src' => 'manual', 'input' => 'yesno', 'rule' => 'yes'],
-            ['key' => 'estimation', 'label' => 'Estimation preparing (95%+)', 'max' => 500, 'src' => 'manual', 'input' => 'pct', 'rule' => 'min', 'full' => 95],
-            ['key' => 'order_ontime', 'label' => 'On-time order managing (95%+)', 'max' => 2000, 'src' => 'manual', 'input' => 'pct', 'rule' => 'min', 'full' => 95],
-            ['key' => 'notification', 'label' => 'Service notification cleared before end time (100%)', 'max' => 1000, 'src' => 'manual', 'input' => 'pct', 'rule' => 'band', 'full' => 100, 'invalid' => 95],
+        'mechanic' => ['label' => 'Service mechanic', 'group' => 'mechanic', 'chip' => 'mechanic', 'kpis' => [$att, $pun,
+            ['key' => 'vehicles', 'label' => 'Vehicles serviced', 'max' => 1000, 'src' => 'feed', 'rule' => 'min', 'full' => BS_MECH_VEHICLES,
+             'help' => BS_MECH_VEHICLES . ' or more job cards with his name, completed in the month.'],
+            ['key' => 'comebacks', 'label' => 'First-time fix', 'max' => 2000, 'src' => 'feed', 'rule' => 'zero', 'fix' => 'manager', 'input' => 'count',
+             'help' => 'No comeback by his fault. A comeback = the feedback call says the problem was not solved. Customer misuse, a part defect, advice the customer declined earlier and a new problem do not count: the mechanic manager or the owner types the right number.'],
+            ['key' => 'rating', 'label' => 'Customer rating', 'max' => 1000, 'src' => 'feed', 'rule' => 'share',
+             'help' => '₹1,000 × the share of his answered feedback calls with 5 stars.'],
+            ['key' => 'repeat', 'label' => 'Repeat customers', 'max' => 2000, 'src' => 'feed', 'rule' => 'each', 'each' => 40,
+             'help' => '₹40 for each vehicle that came again this month after his earlier job (in the 12 months before), at most 50. Each vehicle once a month.'],
         ]],
-        'mechanic' => ['label' => 'Mechanic', 'kpis' => [
-            $att, $pun,
-            ['key' => 'vehicles', 'label' => 'Vehicles serviced (100+)', 'max' => 1000, 'src' => 'billing', 'input' => 'count', 'rule' => 'min', 'full' => 100],
-            ['key' => 'comebacks', 'label' => 'First-time fix: comebacks by mechanic fault (0 = full)', 'max' => 2000, 'src' => 'manual', 'input' => 'count', 'rule' => 'zero',
-             'help' => 'Count only the mechanic\'s fault. Customer misuse, part defect, advice declined earlier and a new problem do not count.'],
-            ['key' => 'rating', 'label' => '5-star customer rating (share of rated jobs)', 'max' => 1000, 'src' => 'billing', 'input' => 'pct', 'rule' => 'share'],
-            ['key' => 'repeat', 'label' => 'Repeat customers (Rs 40 each)', 'max' => 2000, 'src' => 'billing', 'input' => 'count', 'rule' => 'each', 'each' => 40],
+        'advisor' => ['label' => 'Service advisor', 'group' => 'advisor', 'chip' => 'advisor', 'kpis' => [$att, $pun,
+            ['key' => 'vehicles', 'label' => 'Service vehicles', 'max' => 2000, 'src' => 'feed', 'rule' => 'top',
+             'help' => 'Completed job cards he made. The advisor with the most gets ₹2,000; the others get their share of the top count.'],
+            ['key' => 'rating', 'label' => 'Customer rating', 'max' => 1000, 'src' => 'feed', 'rule' => 'share',
+             'help' => '₹1,000 × the share of answered feedback calls on his job cards with 5 stars.'],
+            ['key' => 'repeat', 'label' => 'Repeat customers', 'max' => 1000, 'src' => 'feed', 'rule' => 'each', 'each' => 25,
+             'help' => '₹25 for each vehicle that came again this month after a job card he made earlier (in the 12 months before), at most 40. It goes to the advisor of the earlier job card, whoever makes the new one.'],
         ]],
-        'advisor' => ['label' => 'Service advisor', 'kpis' => [
-            $att, $pun,
-            ['key' => 'vehicles', 'label' => 'Service vehicles (top advisor full, others by share)', 'max' => 2000, 'src' => 'billing', 'input' => 'count', 'rule' => 'top'],
-            ['key' => 'rating', 'label' => '5-star customer rating (share of rated jobs)', 'max' => 1000, 'src' => 'billing', 'input' => 'pct', 'rule' => 'share'],
-            ['key' => 'repeat', 'label' => 'Repeat customers (Rs 25 each)', 'max' => 1000, 'src' => 'billing', 'input' => 'count', 'rule' => 'each', 'each' => 25],
+        'pharma_manager' => ['label' => 'Bike Pharma manager', 'group' => 'pharma', 'chip' => 'pharma_manager', 'kpis' => [$att, $pun,
+            ['key' => 'branch_target', 'label' => 'Branch sales target', 'max' => 3000, 'src' => 'feed', 'rule' => 'band', 'full' => 100, 'invalid' => 90, 'target_key' => 'branch_target_amt',
+             'help' => 'All Bike Pharma counter bills of the month as % of the month\'s target (the owner types it): 100% full, 90–99% half, below 90% ₹0.'],
+            ['key' => 'gross_margin', 'label' => 'Gross margin', 'max' => 2000, 'src' => 'feed', 'rule' => 'min', 'target_key' => 'margin_target',
+             'help' => '(Counter sales − purchase cost) ÷ counter sales, at or above the target margin the owner types. A part with no purchase price counts with no profit.'],
+            ['key' => 'collection', 'label' => 'Collection on time', 'max' => 1500, 'src' => 'feed', 'rule' => 'band', 'full' => 95, 'invalid' => 90,
+             'help' => 'Dealer credit bills due in the month: the share paid by the due date. 95%+ full, 90–94% half, below 90% ₹0.'],
+            ['key' => 'inv_accuracy', 'label' => 'Inventory accuracy', 'max' => 1500, 'src' => 'typed', 'by' => 'owner', 'input' => 'pct', 'rule' => 'band', 'full' => 98, 'invalid' => 95,
+             'help' => 'From the monthly stock check: 98%+ full, 95–97% half, below 95% ₹0.'],
+            ['key' => 'staff_perf', 'label' => 'Staff performance', 'max' => 1000, 'src' => 'typed', 'by' => 'owner', 'input' => 'score', 'rule' => 'score', 'help' => 'The owner\'s score, 0 to 100%.'],
+            ['key' => 'satisfaction', 'label' => 'Customer / mechanic satisfaction', 'max' => 1000, 'src' => 'typed', 'by' => 'owner', 'input' => 'score', 'rule' => 'score', 'help' => 'The owner\'s score, 0 to 100%.'],
+            ['key' => 'reporting', 'label' => 'Reporting & discipline', 'max' => 1000, 'src' => 'typed', 'by' => 'owner', 'input' => 'score', 'rule' => 'score', 'help' => 'The owner\'s score, 0 to 100%.'],
         ]],
-        'pharma_manager' => ['label' => 'Bike Pharma manager', 'kpis' => [
-            $att, $pun,
-            ['key' => 'branch_target', 'label' => 'Branch sales target achieved % (100% full, below 90% nil)', 'max' => 3000, 'src' => 'manual', 'input' => 'pct', 'rule' => 'band', 'full' => 100, 'invalid' => 90],
-            ['key' => 'gross_margin', 'label' => 'Target gross margin maintained', 'max' => 2000, 'src' => 'manual', 'input' => 'yesno', 'rule' => 'yes'],
-            ['key' => 'collection', 'label' => 'Dues collected within due date % (95%+ full, below 90% nil)', 'max' => 1500, 'src' => 'manual', 'input' => 'pct', 'rule' => 'band', 'full' => 95, 'invalid' => 90],
-            ['key' => 'inv_accuracy', 'label' => 'Inventory accuracy % (98%+ full, below 95% nil)', 'max' => 1500, 'src' => 'manual', 'input' => 'pct', 'rule' => 'band', 'full' => 98, 'invalid' => 95],
-            ['key' => 'staff_perf', 'label' => 'Staff performance monitored (score 0-100)', 'max' => 1000, 'src' => 'manual', 'input' => 'score', 'rule' => 'score'],
-            ['key' => 'satisfaction', 'label' => 'Customer / mechanic satisfaction (score 0-100)', 'max' => 1000, 'src' => 'manual', 'input' => 'score', 'rule' => 'score'],
-            ['key' => 'reporting', 'label' => 'Reporting & discipline (score 0-100)', 'max' => 1000, 'src' => 'manual', 'input' => 'score', 'rule' => 'score'],
+        'pharma_staff' => ['label' => 'Bike Pharma counter staff', 'group' => 'pharma', 'chip' => 'pharma_staff', 'kpis' => [$att, $pun,
+            ['key' => 'sales', 'label' => 'Monthly target', 'max' => 2000, 'src' => 'feed', 'rule' => 'target', 'target' => BS_COUNTER_TARGET, 'target_key' => 'sales_target',
+             'help' => 'The Bike Pharma bills made at his counter (paid or on dealer credit) reach ₹2,00,000. The KTM counter has its own target (the owner types it).'],
+            ['key' => 'barcode', 'label' => 'Inventory with barcode', 'max' => 500, 'src' => 'typed', 'by' => 'manager', 'input' => 'yesno', 'rule' => 'yes', 'help' => 'Every part added in inventory with a barcode.'],
+            ['key' => 'estimation', 'label' => 'Estimation preparing', 'max' => 500, 'src' => 'typed', 'by' => 'manager', 'input' => 'pct', 'rule' => 'min', 'full' => 95, 'help' => '95% or more of the estimates prepared.'],
+            ['key' => 'order_ontime', 'label' => 'On-time orders', 'max' => 2000, 'src' => 'typed', 'by' => 'manager', 'input' => 'pct', 'rule' => 'min', 'full' => 95, 'help' => '95% or more of the orders handled on time.'],
+            ['key' => 'notification', 'label' => 'Service notification', 'max' => 1000, 'src' => 'typed', 'by' => 'manager', 'input' => 'pct', 'rule' => 'band', 'full' => 100, 'invalid' => 95,
+             'help' => 'Workshop notifications cleared before the end time: 100% full, 95–99% half, below 95% ₹0.'],
         ]],
+        'motolab_manager' => $ml(5000, 'Moto Lab manager'),
+        'motolab_staff' => $ml(4000, 'Moto Lab sales executive'),
     ];
 }
+const BS_GROUPS = ['mechanic' => 'Service mechanics', 'advisor' => 'Service advisors', 'pharma' => 'Bike Pharma', 'motolab' => 'The Moto Lab'];
 
 /** Scheme of a user: users.incentive_scheme, else by department. '' = no incentive. */
 function bs_user_scheme(array $u): string {
     $s = trim((string)($u['incentive_scheme'] ?? ''));
     if ($s !== '') return $s === 'none' ? '' : $s;
-    $byDept = ['mechanic' => 'mechanic', 'service_advisor' => 'advisor', 'bs_pharma_warriors' => 'pharma_staff'];
+    $byDept = ['mechanic' => 'mechanic', 'service_advisor' => 'advisor', 'bs_pharma_warriors' => 'pharma_staff', 'motor_lab' => 'motolab_staff'];
     return $byDept[$u['department'] ?? ''] ?? '';
 }
 
-/** Amount for one KPI. $v = value (null = not entered), $ctx = extra (top advisor vehicles, target). */
+/** The typed part (or month target) $kpi of a scheme: ['by' => manager|owner, 'input' => ...] or null. */
+function bs_typed_def(string $scheme, string $kpi): ?array {
+    $tk = bs_target_keys();
+    if (isset($tk[$kpi])) return $tk[$kpi][0] === $scheme ? ['by' => 'owner', 'input' => $tk[$kpi][1]] : null;
+    foreach (bs_incentive_schemes()[$scheme]['kpis'] ?? [] as $k) {
+        if ($k['key'] !== $kpi) continue;
+        if ($k['src'] === 'typed') return ['by' => $k['by'], 'input' => $k['input']];
+        if (!empty($k['fix'])) return ['by' => $k['fix'], 'input' => $k['input'] ?? 'count'];
+    }
+    return null;
+}
+
+/** Amount for one KPI ($v = its value, null = not there). */
 function bs_kpi_amount(array $k, $v, array $ctx = []): float {
     if ($v === null || $v === '') return 0.0;
     $v = (float)$v;
     $max = (float)$k['max'];
     switch ($k['rule']) {
-        case 'auto':   return $v >= 1 ? $max : 0.0;
+        case 'auto':
         case 'yes':    return $v >= 1 ? $max : 0.0;
-        case 'min':    return $v >= $k['full'] ? $max : 0.0;
+        case 'min':    $f = (float)($ctx['full'] ?? $k['full'] ?? 0); return $v >= $f ? $max : 0.0;
         case 'zero':   return $v <= 0 ? $max : 0.0;
-        case 'band':   return $v >= $k['full'] ? $max : ($v >= $k['invalid'] ? round($max / 2, 2) : 0.0);
+        case 'band':   return $v >= $k['full'] ? $max : ($v >= $k['invalid'] ? round($max / 2) : 0.0);
         case 'share':
-        case 'score':  return round($max * max(0, min(100, $v)) / 100, 2);
-        case 'each':   return (float)min($max, $v * $k['each']);
+        case 'score':  return round($max * max(0, min(100, $v)) / 100);
+        case 'each':   return (float)min($max, floor($v) * $k['each']);
         case 'target': $t = (float)($ctx['target'] ?? $k['target']); return $t > 0 && $v >= $t ? $max : 0.0;
-        case 'top':    $top = (float)($ctx['top'] ?? 0); return $top > 0 ? round($max * min(1, $v / $top), 2) : 0.0;
+        case 'top':    $top = (float)($ctx['top'] ?? 0); return $top > 0 ? round($max * min(1, $v / $top)) : 0.0;
+        case 'ml':     return $v >= BS_ML_START ? (float)($k['base'] + 1000 * floor(($v - BS_ML_START) / BS_ML_STEP)) : 0.0;
     }
     return 0.0;
 }
 
-/** Attendance KPIs from a period summary. */
-function bs_attendance_kpis(array $s): array {
-    $wd = (int)$s['working_days'];
-    $base = min(BS_WORK_DAYS, $wd);
-    $need = $base > 0 ? (int)ceil($base * 0.95) : 0;
-    $att = $wd > 0 && $s['attended'] >= $need;
-    $pun = $s['attended'] > 0 && (int)$s['late'] === 0;
-    $got = rtrim(rtrim(number_format($s['attended'], 1), '0'), '.');
-    $left = (int)($s['upcoming_days'] ?? 0);
-    if ($left > 0 && !$att) $text = $got . ' so far, need ' . $need . ' · ' . ($s['attended'] + $left >= $need ? 'on track' : 'cannot reach now');
-    else $text = $got . ' of ' . $wd . ' days (need ' . $need . ')';
-    return [
-        'attendance'  => ['value' => $att ? 1 : 0, 'text' => $text],
-        'punctuality' => ['value' => $pun ? 1 : 0, 'text' => (int)$s['late'] . ' late' . ($left > 0 && $pun ? ' so far' : '')],
-    ];
-}
-
-/** Billing database (optional). Returns PDO or null. Sam fills includes/billing-db.php himself. */
-function bs_billing_db(): ?PDO {
-    static $done = false, $pdo = null;
-    if ($done) return $pdo;
-    $done = true;
-    $cfg = app_config()['billing'] ?? null;
-    if (!is_array($cfg) || empty($cfg['dsn'])) return null;
-    try {
-        $pdo = new PDO($cfg['dsn'], $cfg['user'] ?? null, $cfg['pass'] ?? null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 5,
-            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
-    } catch (Throwable $e) {
-        error_log('billing db: ' . $e->getMessage());
-        $pdo = null;
+/* ---------------- the admin panel's numbers ---------------- */
+function bs_feed_url(): string { return (string)(app_config()['feed_url'] ?? 'http://127.0.0.1:3040/api/feed/incentives'); }
+/** The month's numbers from the admin panel (cached for this request): ['ok' => true, ...] or ['ok' => false, 'error' => ...]. */
+function bs_feed(string $month): array {
+    static $cache = [];
+    if (isset($cache[$month])) return $cache[$month];
+    $kf = app_private_dir() . '/feed_key';
+    $key = is_file($kf) ? trim((string)@file_get_contents($kf)) : '';
+    if (strlen($key) < 32) return $cache[$month] = ['ok' => false, 'error' => 'The billing link for incentives is not set up yet: the server update makes it.'];
+    $url = bs_feed_url() . '?month=' . rawurlencode($month);
+    $body = null; $code = 0; $err = '';
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 25, CURLOPT_CONNECTTIMEOUT => 4, CURLOPT_PROXY => '',
+            CURLOPT_HTTPHEADER => ['X-Att-Key: ' . $key, 'Accept: application/json']]);
+        $b = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        if ($b === false) $err = curl_error($ch); else $body = (string)$b;
+        curl_close($ch);
+    } else {
+        $ctx = stream_context_create(['http' => ['method' => 'GET', 'header' => "X-Att-Key: $key\r\nAccept: application/json\r\n", 'timeout' => 25, 'ignore_errors' => true]]);
+        $b = @file_get_contents($url, false, $ctx);
+        if ($b === false) $err = 'no answer'; else $body = $b;
+        foreach ($http_response_header ?? [] as $h) if (preg_match('#^HTTP/\S+\s+(\d{3})#', $h, $m)) $code = (int)$m[1];
     }
-    return $pdo;
+    $j = $body !== null ? json_decode($body, true) : null;
+    if ($code === 200 && is_array($j) && !empty($j['ok'])) return $cache[$month] = $j;
+    $why = is_array($j) && !empty($j['error']) ? (string)$j['error'] : ($err !== '' ? 'the admin panel did not answer' : 'answer ' . $code);
+    error_log('incentives feed: ' . $why . ($err !== '' ? ' (' . $err . ')' : ''));
+    return $cache[$month] = ['ok' => false, 'error' => 'The billing numbers could not be read just now (' . mb_substr($why, 0, 140) . ').'];
 }
 
-function bs_vehicle_key($v): string { return strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string)$v)); }
-
+/* ---------------- who is who in the billing ---------------- */
+function bs_name_words(string $s): array {
+    $skip = ['syed', 'mohammed', 'mohammad', 'mohamad', 'mohmad', 'mohamed', 'mohd', 'banu', 'begum'];
+    $w = preg_split('/[^a-z]+/', strtolower($s)) ?: [];
+    return array_values(array_unique(array_filter($w, function ($x) use ($skip) { return strlen($x) > 2 && !in_array($x, $skip, true); })));
+}
+/** The one candidate ($key => name) whose name is nearest to $name (same word 2, one letter off 1), else null. */
+function bs_best_match(string $name, array $cands) {
+    $mine = bs_name_words($name);
+    if (!$mine) return null;
+    $best = null; $bestScore = 0; $tie = false;
+    foreach ($cands as $key => $other) {
+        $score = 0;
+        $theirs = bs_name_words((string)$other);
+        foreach ($mine as $a) {
+            $s = 0;
+            foreach ($theirs as $b) {
+                if ($a === $b) { $s = 2; break; }
+                if (strlen($a) >= 5 && strlen($b) >= 5 && levenshtein($a, $b) <= 1) $s = 1;
+            }
+            $score += $s;
+        }
+        if ($score > $bestScore) { $best = $key; $bestScore = $score; $tie = false; }
+        elseif ($score > 0 && $score === $bestScore) $tie = true;
+    }
+    return $best !== null && !$tie ? $best : null;
+}
+/** Counter links set on the Incentives page: [user_id => [billing login names]]. */
+function bs_counter_links(): array {
+    $j = json_decode(setting('inc_counter_links') ?: '{}', true);
+    return is_array($j) ? $j : [];
+}
 /**
- * Billing numbers of a month: ['mechanic' => [id => [vehicles, rated, five, repeat]], 'adviser' => [...],
- * 'people' => ['mechanic' => [id => [name, phone]], 'adviser' => [...]]]. null when no billing link.
+ * The billing person of a staff member: mechanic / advisor by users.billing_ref ('mechanic:3'), else the same phone, else the
+ * nearest name; counter staff by the logins set on the Incentives page, else the nearest login name. billing_ref 'none' = not
+ * in the billing. Returns ['kind', 'id' | 'names', 'name', 'how' => set|phone|name] or null.
  */
-function bs_billing_month(?PDO $b, string $month): ?array {
-    if (!$b) return null;
-    [$y, $m] = array_map('intval', explode('-', $month));
-    $out = ['mechanic' => [], 'adviser' => [], 'people' => ['mechanic' => [], 'adviser' => []]];
-    try {
-        foreach ($b->query('SELECT id, name, phone FROM mechanic')->fetchAll(PDO::FETCH_ASSOC) as $r)
-            $out['people']['mechanic'][(int)$r['id']] = ['name' => $r['name'], 'phone' => bs_phone10($r['phone'])];
-        foreach ($b->query('SELECT id, name, phone FROM service_adviser')->fetchAll(PDO::FETCH_ASSOC) as $r)
-            $out['people']['adviser'][(int)$r['id']] = ['name' => $r['name'], 'phone' => bs_phone10($r['phone'])];
-
-        $seenV = []; $seenP = []; $jobs = [];
-        $st = $b->query('SELECT id, phone, vehicle_number, status, mm, yy, mechanic_id, created_by FROM job_card ORDER BY id');
-        while ($r = $st->fetch(PDO::FETCH_ASSOC)) {
-            $vk = bs_vehicle_key($r['vehicle_number']);
-            $pk = bs_phone10($r['phone']);
-            $inMonth = (int)$r['yy'] === $y && (int)$r['mm'] === $m;
-            $done = strpos(strtoupper(trim((string)$r['status'])), 'COMPLETED') === 0;
-            if ($inMonth && $done) {
-                $repeat = ($vk !== '' && isset($seenV[$vk])) || ($pk !== '' && isset($seenP[$pk]));
-                $jobs[(int)$r['id']] = ['mech' => (int)$r['mechanic_id'], 'adv' => (int)$r['created_by'], 'repeat' => $repeat, 'veh' => $vk ?: ('P' . $pk)];
-            }
-            if ($vk !== '') $seenV[$vk] = true;
-            if ($pk !== '') $seenP[$pk] = true;
-        }
-        $rating = [];
-        if ($jobs) {
-            $ids = array_keys($jobs);
-            foreach (array_chunk($ids, 500) as $chunk) {
-                $q = $b->prepare('SELECT job_card_id, MAX(overall_rating) r FROM feedback_calls WHERE overall_rating > 0 AND job_card_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ') GROUP BY job_card_id');
-                $q->execute($chunk);
-                foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $rating[(int)$r['job_card_id']] = (int)$r['r'];
-            }
-        }
-        $blank = ['vehicles' => 0, 'rated' => 0, 'five' => 0, 'repeat' => 0, 'rep' => []];
-        foreach ($jobs as $id => $j) {
-            foreach (['mechanic' => $j['mech'], 'adviser' => $j['adv']] as $kind => $pid) {
-                if ($pid <= 0) continue;
-                $o = &$out[$kind][$pid];
-                if ($o === null) $o = $blank;
-                $o['vehicles']++;
-                if (isset($rating[$id])) { $o['rated']++; if ($rating[$id] >= 5) $o['five']++; }
-                if ($j['repeat'] && !isset($o['rep'][$j['veh']])) { $o['rep'][$j['veh']] = true; $o['repeat']++; }
-                unset($o);
-            }
-        }
-        foreach (['mechanic', 'adviser'] as $kind) foreach ($out[$kind] as &$o) unset($o['rep']);
-        unset($o);
-    } catch (Throwable $e) {
-        error_log('billing month: ' . $e->getMessage());
-        return null;
-    }
-    return $out;
-}
-
-/** Billing person of a user: users.billing_ref ('mechanic:3'), else by phone, else by first name (advisers). */
-function bs_billing_match(array $u, string $scheme, array $people): ?array {
-    $kind = $scheme === 'mechanic' ? 'mechanic' : ($scheme === 'advisor' ? 'adviser' : null);
-    if (!$kind) return null;
+function bs_billing_link(array $u, string $scheme, array $feed, array $counterLinks): ?array {
     $ref = trim((string)($u['billing_ref'] ?? ''));
-    if ($ref !== '' && preg_match('/^(mechanic|adviser):(\d+)$/', $ref, $m)) return [$m[1], (int)$m[2], 'set'];
-    $ph = bs_phone10($u['mobile'] ?? '');
-    $hits = [];
-    foreach ($people[$kind] ?? [] as $id => $p) if ($ph !== '' && $p['phone'] === $ph) $hits[] = $id;
-    if (count($hits) === 1) return [$kind, $hits[0], 'phone'];
-    $words = fn($s) => array_values(array_filter(preg_split('/[^a-z]+/', strtolower((string)$s)), fn($w) => strlen($w) > 2 && !in_array($w, ['syed', 'mohammed', 'mohammad', 'mohamad', 'mohmad'], true)));
-    $mine = $words($u['name'] ?? '');
-    $hits = [];
-    foreach ($people[$kind] ?? [] as $id => $p) if (array_intersect($mine, $words($p['name']))) $hits[] = $id;
-    if (count($hits) === 1) return [$kind, $hits[0], 'name'];
+    if ($ref === 'none') return null;
+    if ($scheme === 'mechanic' || $scheme === 'advisor') {
+        $kind = $scheme === 'mechanic' ? 'mechanic' : 'adviser';
+        $people = [];
+        foreach ($feed['people'][$kind] ?? [] as $p) $people[(int)$p['id']] = $p;
+        if (preg_match('/^(mechanic|adviser):(\d+)$/', $ref, $m)) {
+            if ($m[1] !== $kind) return null;
+            return ['kind' => $kind, 'id' => (int)$m[2], 'name' => $people[(int)$m[2]]['name'] ?? ('#' . $m[2]), 'how' => 'set'];
+        }
+        $ph = bs_phone10($u['mobile'] ?? '');
+        $hits = [];
+        foreach ($people as $id => $p) if ($ph !== '' && ($p['phone'] ?? '') === $ph) $hits[] = $id;
+        if (count($hits) === 1) return ['kind' => $kind, 'id' => $hits[0], 'name' => $people[$hits[0]]['name'], 'how' => 'phone'];
+        $names = [];
+        foreach ($people as $id => $p) $names[$id] = $p['name'];
+        $best = bs_best_match((string)$u['name'], $names);
+        return $best !== null ? ['kind' => $kind, 'id' => (int)$best, 'name' => $names[$best], 'how' => 'name'] : null;
+    }
+    if ($scheme === 'pharma_staff') {
+        $set = $counterLinks[(string)$u['id']] ?? null;
+        if (is_array($set) && $set) return ['kind' => 'counter', 'names' => array_values($set), 'name' => implode(', ', $set), 'how' => 'set'];
+        $names = [];
+        foreach (array_merge($feed['pharma']['names'] ?? [], $feed['pharma']['staff'] ?? []) as $n) $names[strtolower(trim((string)$n['name']))] = trim((string)$n['name']);
+        $best = bs_best_match((string)$u['name'], $names);
+        return $best !== null ? ['kind' => 'counter', 'names' => [$names[$best]], 'name' => $names[$best], 'how' => 'name'] : null;
+    }
     return null;
 }
 
-/** Stored values: [user_id => [kpi => [value, note]]]. */
+/* ---------------- typed values ---------------- */
+/** Stored values: [user_id => [kpi => [value, note, by, at]]]. */
 function bs_incentive_values(PDO $db, string $month): array {
     $out = [];
     try {
-        $st = $db->prepare('SELECT user_id, kpi, value, note FROM incentive_values WHERE month = ?');
+        $st = $db->prepare('SELECT user_id, kpi, value, note, entered_by, updated_at FROM incentive_values WHERE month = ?');
         $st->execute([$month]);
-        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $out[(int)$r['user_id']][$r['kpi']] = ['value' => $r['value'], 'note' => $r['note']];
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            if ($r['value'] === null || $r['value'] === '') continue;
+            $out[(int)$r['user_id']][$r['kpi']] = ['value' => (float)$r['value'], 'note' => (string)($r['note'] ?? ''), 'by' => (string)($r['entered_by'] ?? ''), 'at' => (string)($r['updated_at'] ?? '')];
+        }
     } catch (PDOException $e) { error_log('incentive values: ' . $e->getMessage()); }
+    return $out;
+}
+/** Month targets typed in an earlier month, used until a new one is typed: [user_id => [kpi => [value, month]]]. */
+function bs_incentive_carry(PDO $db, string $month): array {
+    $out = [];
+    try {
+        $st = $db->prepare("SELECT user_id, kpi, value, month FROM incentive_values WHERE kpi IN ('branch_target_amt', 'margin_target', 'sales_target') AND month < ? AND value IS NOT NULL ORDER BY month DESC");
+        $st->execute([$month]);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $u = (int)$r['user_id'];
+            if (!isset($out[$u][$r['kpi']])) $out[$u][$r['kpi']] = ['value' => (float)$r['value'], 'month' => $r['month']];
+        }
+    } catch (PDOException $e) { error_log('incentive carry: ' . $e->getMessage()); }
     return $out;
 }
 
@@ -215,90 +257,331 @@ function bs_month_state(PDO $db, string $month): array {
     return ['month' => $month, 'status' => 'draft', 'approved_by' => null, 'approved_at' => null, 'snapshot' => null];
 }
 
+/* ---------------- words ---------------- */
+function bs_inr($v): string {
+    $n = (int)round((float)$v);
+    $s = (string)abs($n);
+    if (strlen($s) > 3) $s = preg_replace('/\B(?=(\d{2})+(?!\d))/', ',', substr($s, 0, -3)) . ',' . substr($s, -3);
+    return ($n < 0 ? '−' : '') . '₹' . $s;
+}
+function bs_lakh($v): string { return '₹' . rtrim(rtrim(number_format((float)$v / 100000, 1), '0'), '.') . ' L'; }
+function bs_num($v): string { return rtrim(rtrim(number_format((float)$v, 1, '.', ''), '0'), '.'); }
+function bs_plural(int $n, string $one, string $many = ''): string { return $n . ' ' . ($n === 1 ? $one : ($many !== '' ? $many : $one . 's')); }
+
+/* ---------------- one part of one person ---------------- */
 /**
- * Full month sheet. $dept limits it to one department (managers). Returns
- * ['month','status','billing' => bool, 'rows' => [...], 'total' => Rs].
+ * $r: the row (summary, stats, link, typed, target), $c: the month (closed, frac, pace (bool), top, feed_ok, feed).
+ * status: done (earned in full) · part (some) · ok (on track) · risk · behind · lost (not this month any more) ·
+ * miss (month closed, not earned) · type (waits to be typed) · link (not linked to the billing) · wait (nothing yet) · err.
  */
-function bs_incentive_sheet(PDO $db, string $month, ?string $dept = null, ?PDO $billing = null, ?string $today = null): array {
-    $schemes = bs_incentive_schemes();
+function bs_kpi_eval(array $k, array $r, array $c): array {
+    $max = (int)$k['max'];
+    $o = ['key' => $k['key'], 'label' => $k['label'], 'max' => $max, 'help' => $k['help'] ?? '', 'src' => $k['src'], 'rule' => $k['rule'],
+        'input' => $k['input'] ?? null, 'by' => $k['by'] ?? ($k['fix'] ?? null), 'value' => null, 'amount' => 0, 'pace' => null, 'pace_amount' => null,
+        'reach' => 0.0, 'status' => '', 'text' => '', 'warn' => '', 'hint' => '', 'typed' => null];
+    $closed = $c['closed']; $frac = $c['frac']; $usePace = $c['pace'];
+    $s = $r['summary'];
+    $fin = function (bool $full, bool $some = false) use ($closed) { return $full ? 'done' : ($some ? 'part' : ($closed ? 'miss' : 'lost')); };
+    if ($k['src'] === 'attendance') {
+        $wd = (int)$s['working_days']; $need = $wd > 0 ? (int)ceil(min(BS_WORK_DAYS, $wd) * 0.95) : 0;
+        $got = (float)$s['attended']; $left = (int)$s['upcoming_days'];
+        $o['value'] = $got; $o['reach'] = $need > 0 ? min(1, $got / $need) : 0;
+        if ($wd <= 0) { $o['status'] = $closed ? 'miss' : 'wait'; $o['text'] = 'No working day in the month'; }
+        elseif ($closed || $left <= 0) {
+            $ok = $got >= $need; $o['amount'] = $ok ? $max : 0; $o['status'] = $fin($ok);
+            $o['text'] = bs_num($got) . ' of ' . $wd . ' days (needs ' . $need . ')';
+        } else {
+            $can = $got + $left >= $need;
+            $o['amount'] = $can ? $max : 0;
+            $o['text'] = bs_num($got) . ' of ' . ($wd - $left) . ' days so far · needs ' . $need . ' of ' . $wd;
+            if (!$can) { $o['status'] = 'lost'; $o['warn'] = 'Cannot reach ' . $need . ' days this month any more'; }
+            elseif ($got >= $need) $o['status'] = 'done';
+            elseif ($got + $left - $need < 1) { $o['status'] = 'risk'; $o['warn'] = 'One more absent day makes it ₹0 (needs ' . $need . ' of ' . $wd . ')'; }
+            else { $o['status'] = 'ok'; $o['hint'] = 'Can miss ' . bs_num($got + $left - $need) . ' more working day' . ($got + $left - $need == 1 ? '' : 's') . ' and keep it.'; }
+        }
+        $o['pace_amount'] = $o['amount'];
+        return $o;
+    }
+    if ($k['src'] === 'punctuality') {
+        $late = (int)$s['late']; $got = (float)$s['attended'];
+        $o['value'] = $late; $o['reach'] = $late === 0 && $got > 0 ? 1 : 0;
+        if ($late > 0) { $o['status'] = $closed ? 'miss' : 'lost'; $o['text'] = bs_plural($late, 'late day'); }
+        elseif ($got <= 0) { $o['status'] = $closed ? 'miss' : 'wait'; $o['text'] = $closed ? 'No day present' : 'No entry yet'; }
+        else { $o['amount'] = $max; $o['status'] = $closed ? 'done' : 'ok'; $o['text'] = '0 late days' . ($closed ? '' : ' so far'); if (!$closed) $o['hint'] = 'One late day makes it ₹0.'; }
+        $o['pace_amount'] = $o['amount'];
+        return $o;
+    }
+    // typed by the manager or the owner
+    if ($k['src'] === 'typed') {
+        $t = $r['typed'][$k['key']] ?? null;
+        $o['typed'] = $t;
+        if ($t === null) { $o['status'] = 'type'; $o['text'] = $k['by'] === 'owner' ? 'The owner types it' : 'The manager types it'; $o['pace_amount'] = 0; return $o; }
+        $v = (float)$t['value']; $o['value'] = $v;
+        $o['amount'] = (int)bs_kpi_amount($k, $v);
+        $o['reach'] = $k['input'] === 'yesno' ? ($v >= 1 ? 1 : 0) : min(1, max(0, $v / (float)($k['full'] ?? 100)));
+        $o['text'] = $k['input'] === 'yesno' ? ($v >= 1 ? 'Yes' : 'No') : ($k['input'] === 'score' ? 'Score ' . bs_num($v) . '%' : bs_num($v) . '%');
+        $o['status'] = $fin($o['amount'] >= $max, $o['amount'] > 0);
+        $o['pace_amount'] = $o['amount'];
+        return $o;
+    }
+    // from the billing
+    if (empty($c['feed_ok'])) { $o['status'] = 'err'; $o['text'] = 'Billing not readable now'; $o['pace_amount'] = 0; return $o; }
+    $f = $c['feed'];
+    $proj = function (float $v) use ($usePace, $frac) { return $usePace && $frac > 0 ? $v / $frac : null; };
+    $key = $k['key'];
+    if (in_array($key, ['vehicles', 'comebacks', 'rating', 'repeat', 'sales'], true) && !$r['link']) {
+        $o['status'] = 'link'; $o['text'] = 'Not linked to the billing yet'; $o['pace_amount'] = 0; return $o;
+    }
+    $st = $r['stats'];
+    switch ($k['rule']) {
+        case 'min':
+            if ($key === 'vehicles') {
+                $v = (int)($st['vehicles'] ?? 0); $full = (int)$k['full'];
+                $o['value'] = $v; $o['reach'] = min(1, $v / $full); $o['amount'] = $v >= $full ? $max : 0;
+                if ($closed) { $o['status'] = $fin($v >= $full); $o['text'] = $v . ' job cards (needs ' . $full . ')'; $o['pace_amount'] = $o['amount']; break; }
+                $p = $proj($v); $o['pace'] = $p; $o['pace_amount'] = $p !== null ? ($p >= $full ? $max : 0) : null;
+                $o['text'] = $v . ' of ' . $full . ($p !== null ? ' · on pace for ' . (int)round($p) : '');
+                $o['status'] = $v >= $full ? 'done' : ($p === null ? 'ok' : ($p >= $full * 1.1 ? 'ok' : ($p >= $full ? 'risk' : 'behind')));
+                break;
+            }
+            // gross margin against the owner's target
+            $t = $r['target']['margin_target'] ?? null; $m = $f['pharma']['margin'] ?? null;
+            $o['target'] = $t;
+            if ($t === null) { $o['status'] = 'type'; $o['by'] = 'owner'; $o['text'] = 'The owner types the target margin %'; $o['pace_amount'] = 0; break; }
+            $tv = (float)$t['value'];
+            if ($m === null) { $o['status'] = $closed ? 'miss' : 'wait'; $o['text'] = 'No counter sale yet · target ' . bs_num($tv) . '%'; $o['pace_amount'] = 0; break; }
+            $o['value'] = (float)$m; $o['amount'] = $m >= $tv ? $max : 0; $o['reach'] = $tv > 0 ? max(0, min(1, $m / $tv)) : 1;
+            $o['text'] = bs_num($m) . '% · target ' . bs_num($tv) . '%';
+            if ((float)($f['pharma']['no_cost'] ?? 0) > 0) $o['hint'] = bs_inr($f['pharma']['no_cost']) . ' of parts sold with no purchase price in the billing count with no profit.';
+            $o['status'] = $closed ? $fin($m >= $tv) : ($m >= $tv ? 'ok' : 'behind');
+            $o['pace_amount'] = $o['amount'];
+            break;
+        case 'zero':                                                    // comebacks
+            $auto = (int)($st['comebacks'] ?? 0); $t = $r['typed'][$key] ?? null;
+            if ($t === null && in_array('bs.feedback_calls', $f['missing'] ?? [], true)) {
+                $o['status'] = 'err'; $o['text'] = 'Feedback calls not readable now (the manager can type the number)'; $o['pace_amount'] = 0; $o['auto'] = 0; break;
+            }
+            $v = $t !== null ? (int)$t['value'] : $auto; $veh = (int)($st['vehicles'] ?? 0);
+            $o['value'] = $v; $o['auto'] = $auto; $o['typed'] = $t;
+            if ($veh <= 0) { $o['status'] = $closed ? 'miss' : 'wait'; $o['text'] = 'No completed job card yet'; }
+            elseif ($v > 0) {
+                $o['status'] = $closed ? 'miss' : 'lost'; $cb = $st['cb'][0] ?? null;
+                $o['text'] = bs_plural($v, 'comeback') . ($cb && $t === null ? ' · ' . $cb['vehicle'] . ', ' . date('j M', strtotime($cb['done'])) . ': problem not solved' : '');
+            } else {
+                $o['amount'] = $max; $o['reach'] = 1; $o['status'] = $closed ? 'done' : 'ok';
+                $o['text'] = '0 comebacks' . ($closed ? '' : ' so far'); if (!$closed) $o['hint'] = 'One comeback by his fault makes it ₹0.';
+            }
+            if ($t !== null) $o['text'] .= ' · set by ' . preg_replace('/\s*\(.*\)$/', '', $t['by']) . ($auto !== $v ? ' (feedback: ' . $auto . ')' : '');
+            $o['pace_amount'] = $o['amount'];
+            break;
+        case 'share':                                                   // 5-star share
+            if (in_array('bs.feedback_calls', $f['missing'] ?? [], true)) { $o['status'] = 'err'; $o['text'] = 'Feedback calls not readable now'; $o['pace_amount'] = 0; break; }
+            $rated = (int)($st['rated'] ?? 0); $five = (int)($st['five'] ?? 0);
+            if ($rated <= 0) { $o['status'] = $closed ? 'miss' : 'wait'; $o['text'] = 'No feedback call answered yet'; $o['pace_amount'] = 0; break; }
+            $sh = $five / $rated;
+            $o['value'] = round(100 * $sh, 1); $o['amount'] = (int)round($max * $sh); $o['reach'] = $sh;
+            $o['text'] = $five . ' of ' . $rated . ' five-star (' . round(100 * $sh) . '%)';
+            $o['status'] = $closed ? $fin($five === $rated, $five > 0) : 'ok';
+            $o['pace_amount'] = $o['amount'];
+            break;
+        case 'each':                                                    // repeat customers
+            $n = (int)($st['repeat'] ?? 0); $each = (int)$k['each']; $cap = (int)floor($max / $each);
+            $o['value'] = $n; $o['amount'] = (int)min($max, $n * $each); $o['reach'] = min(1, $n / $cap);
+            $o['text'] = $n . ' × ₹' . $each . ($n >= $cap ? ' (max reached)' : '');
+            if ($closed) { $o['status'] = $fin($n >= $cap, $n > 0); $o['pace_amount'] = $o['amount']; break; }
+            $p = $proj($n); $o['pace'] = $p;
+            $o['pace_amount'] = $p !== null ? (int)min($max, round($p) * $each) : null;
+            if ($p !== null && $n < $cap) $o['text'] .= ' · on pace for ' . min($cap, (int)round($p)) . (round($p) >= $cap ? ' (max)' : '');
+            $o['status'] = $n >= $cap ? 'done' : 'ok';
+            break;
+        case 'top':                                                     // advisor vehicles: share of the top advisor
+            $v = (int)($st['vehicles'] ?? 0); $top = (int)$c['top'];
+            $o['value'] = $v; $o['amount'] = $top > 0 ? (int)round($max * min(1, $v / $top)) : 0; $o['reach'] = $top > 0 ? $v / $top : 0;
+            $o['text'] = $v > 0 && $v === $top ? $v . ' job cards (top)' : $v . ' of top ' . $top . ' job cards';
+            $o['status'] = $closed ? $fin($v > 0 && $v === $top, $v > 0) : ($v > 0 ? 'ok' : 'wait');
+            $o['pace_amount'] = $o['amount'];
+            break;
+        case 'band':
+            if ($key === 'collection') {
+                $cl = $f['pharma']['collection'] ?? ['pct' => null];
+                if ($cl['pct'] === null) {
+                    $o['amount'] = $max; $o['reach'] = 1; $o['status'] = $closed ? 'done' : 'ok';
+                    $o['text'] = 'No dealer bill fell due' . ($closed ? ' in the month' : ' yet');
+                } else {
+                    $pc = (float)$cl['pct']; $o['value'] = $pc; $o['amount'] = (int)bs_kpi_amount($k, $pc); $o['reach'] = min(1, $pc / 95);
+                    $o['text'] = bs_inr($cl['on_time']) . ' of ' . bs_inr($cl['due']) . ' paid by the due date (' . round($pc) . '%) · ' . bs_plural((int)$cl['bills'], 'bill');
+                    $o['status'] = $closed ? $fin($pc >= 95, $pc >= 90) : ($pc >= 95 ? 'ok' : 'behind');
+                }
+                $o['pace_amount'] = $o['amount'];
+                break;
+            }
+            // branch target: counter sales as % of the owner's target
+            $t = $r['target']['branch_target_amt'] ?? null; $sales = (float)($f['pharma']['sales'] ?? 0);
+            $o['target'] = $t;
+            if ($t === null || (float)$t['value'] <= 0) { $o['status'] = 'type'; $o['by'] = 'owner'; $o['text'] = bs_inr($sales) . ' sold · the owner types the month\'s target'; $o['pace_amount'] = 0; break; }
+            $tv = (float)$t['value']; $pc = 100 * $sales / $tv;
+            $o['value'] = round($pc, 1); $o['amount'] = (int)bs_kpi_amount($k, $pc); $o['reach'] = min(1, $pc / 100);
+            $o['text'] = bs_inr($sales) . ' of ' . bs_inr($tv) . ' (' . round($pc) . '%)';
+            if ($closed) { $o['status'] = $fin($pc >= 100, $pc >= 90); $o['pace_amount'] = $o['amount']; break; }
+            $p = $proj($pc); $o['pace'] = $p; $o['pace_amount'] = $p !== null ? (int)bs_kpi_amount($k, $p) : null;
+            if ($p !== null) $o['text'] .= ' · on pace for ' . round($p) . '%';
+            $q = $p ?? $pc;
+            $o['status'] = $pc >= 100 ? 'done' : ($p === null ? 'ok' : ($q >= 105 ? 'ok' : ($q >= 100 ? 'risk' : 'behind')));
+            break;
+        case 'target':                                                  // counter sales of his billing login(s)
+            $sales = 0.0; $bills = 0;
+            $mine = array_map('strtolower', array_map('trim', $r['link']['names'] ?? []));
+            foreach ($f['pharma']['staff'] ?? [] as $x) if (in_array(strtolower(trim((string)$x['name'])), $mine, true)) { $sales += (float)$x['sales']; $bills += (int)$x['bills']; }
+            $t = $r['target']['sales_target'] ?? null; $tv = $t !== null && (float)$t['value'] > 0 ? (float)$t['value'] : (float)$k['target'];
+            $o['target'] = $t; $o['target_value'] = $tv;
+            $o['value'] = $sales; $o['amount'] = $sales >= $tv ? $max : 0; $o['reach'] = min(1, $sales / $tv);
+            $o['text'] = bs_inr($sales) . ' of ' . bs_inr($tv) . ' · ' . bs_plural($bills, 'bill');
+            if ($closed) { $o['status'] = $fin($sales >= $tv); $o['pace_amount'] = $o['amount']; break; }
+            $p = $proj($sales); $o['pace'] = $p; $o['pace_amount'] = $p !== null ? ($p >= $tv ? $max : 0) : null;
+            if ($p !== null && $sales < $tv) $o['text'] .= ' · on pace for ' . bs_lakh($p);
+            $o['status'] = $sales >= $tv ? 'done' : ($p === null ? 'ok' : ($p >= $tv * 1.1 ? 'ok' : ($p >= $tv ? 'risk' : 'behind')));
+            break;
+        case 'ml':                                                      // The Moto Lab sales without GST
+            $ml = $f['motolab'] ?? ['ok' => false];
+            if (empty($ml['ok'])) { $o['status'] = 'err'; $o['text'] = 'The Moto Lab bills are not readable now'; $o['pace_amount'] = 0; break; }
+            $net = (float)$ml['net'];
+            $o['value'] = $net; $o['amount'] = (int)bs_kpi_amount($k, $net); $o['reach'] = min(1, $net / BS_ML_START);
+            $p = $closed ? null : $proj($net); $o['pace'] = $p;
+            $o['pace_amount'] = $closed ? $o['amount'] : ($p !== null ? (int)bs_kpi_amount($k, $p) : null);
+            $o['ml'] = ['net' => $net, 'pace' => $p, 'bills' => (int)$ml['bills'], 'gst' => (float)$ml['gst']];
+            $o['text'] = bs_inr($net) . ' without GST' . ($p !== null ? ' · on pace for ' . bs_lakh($p) . ' = ' . bs_inr($o['pace_amount']) : '');
+            $q = $closed ? $net : ($p ?? $net);
+            if ($q < BS_ML_MIN && ($closed || $p !== null)) $o['warn'] = 'Below the ₹5 lakh minimum target' . ($closed ? '' : ' at this pace');
+            if ($closed) $o['status'] = $fin($net >= BS_ML_START);
+            else $o['status'] = $net >= BS_ML_START ? 'ok' : ($p === null ? 'ok' : ($p >= BS_ML_START * 1.05 ? 'ok' : ($p >= BS_ML_START ? 'risk' : 'behind')));
+            break;
+    }
+    return $o;
+}
+
+/* ---------------- the month ---------------- */
+/**
+ * The month's sheet: ['month', 'status', 'closed', 'day', 'days', 'feed' => [ok, error, built, missing], 'rows' => [...],
+ * 'total', 'pace_total', 'max', ...]. $dept limits the rows to one department (a manager's page); the top advisor and the
+ * comparisons are still worked out over everybody.
+ */
+function bs_incentive_sheet(PDO $db, string $month, ?string $dept = null, ?string $today = null): array {
+    $today = $today ?? today();
     $from = $month . '-01';
     $to = date('Y-m-t', strtotime($from));
     $state = bs_month_state($db, $month);
     if ($state['status'] === 'approved' && $state['snapshot']) {
         $snap = json_decode($state['snapshot'], true) ?: [];
-        if ($dept !== null) $snap['rows'] = array_values(array_filter($snap['rows'] ?? [], fn($r) => $r['department'] === $dept));
-        $snap['total'] = array_sum(array_column($snap['rows'] ?? [], 'total'));
+        $snap['rows'] = array_values(array_filter($snap['rows'] ?? [], function ($r) use ($dept) { return $dept === null || $r['department'] === $dept; }));
+        $snap = bs_sheet_totals($snap);
         $snap['status'] = 'approved'; $snap['approved_by'] = $state['approved_by']; $snap['approved_at'] = $state['approved_at'];
         return $snap;
     }
+    $schemes = bs_incentive_schemes();
+    $dim = (int)date('t', strtotime($from));
+    $closed = $today > $to;
+    $day = $today < $from ? 0 : ($closed ? $dim : (int)substr($today, 8, 2));
+    $feed = $today < $from ? ['ok' => false, 'error' => 'This month has not started yet.'] : bs_feed($month);
+    $c = ['closed' => $closed, 'frac' => $dim > 0 ? $day / $dim : 0, 'pace' => !$closed && $day >= 3, 'feed_ok' => !empty($feed['ok']), 'feed' => $feed, 'top' => 0];
 
-    $sql = "SELECT * FROM users WHERE status = 'active'";
-    $users = $db->query($sql)->fetchAll(PDO::FETCH_ASSOC);
-    $users = array_values(array_filter($users, fn($u) => bs_user_scheme($u) !== '' && ($dept === null || $u['department'] === $dept)));
-    usort($users, fn($a, $b) => [bs_user_scheme($a), strtolower($a['name'])] <=> [bs_user_scheme($b), strtolower($b['name'])]);
-
-    $ids = array_map(fn($u) => (int)$u['id'], $users);
+    $users = array_values(array_filter($db->query("SELECT * FROM users WHERE status = 'active'")->fetchAll(PDO::FETCH_ASSOC),
+        function ($u) use ($schemes) { $s = bs_user_scheme($u); return $s !== '' && isset($schemes[$s]); }));
+    $order = array_flip(array_keys($schemes));
+    usort($users, function ($a, $b) use ($order) { return [$order[bs_user_scheme($a)], strtolower($a['name'])] <=> [$order[bs_user_scheme($b)], strtolower($b['name'])]; });
+    $ids = array_map(function ($u) { return (int)$u['id']; }, $users);
     $map = bs_weekoff_map($db, $ids);
     $att = bs_attendance_rows($db, $ids, $from, $to);
     $vals = bs_incentive_values($db, $month);
-    $bm = bs_billing_month($billing, $month);
+    $carry = bs_incentive_carry($db, $month);
+    $links = bs_counter_links();
 
     $rows = [];
     foreach ($users as $u) {
         $uid = (int)$u['id'];
         $scheme = bs_user_scheme($u);
-        if (!isset($schemes[$scheme])) continue;
         $sum = bs_period_summary($u, $from, $to, $att[$uid] ?? [], $map, $today)['summary'];
-        $ak = bs_attendance_kpis($sum);
-        $match = $bm ? bs_billing_match($u, $scheme, $bm['people']) : null;
-        $bill = $match ? ($bm[$match[0]][$match[1]] ?? ['vehicles' => 0, 'rated' => 0, 'five' => 0, 'repeat' => 0]) : null;
-        $kpis = [];
-        foreach ($schemes[$scheme]['kpis'] as $k) {
-            $key = $k['key'];
-            $stored = $vals[$uid][$key] ?? null;
-            $auto = null; $text = '';
-            if ($k['src'] === 'attendance' || $k['src'] === 'punctuality') { $auto = $ak[$key]['value']; $text = $ak[$key]['text']; }
-            elseif ($k['src'] === 'billing' && $bill !== null) {
-                if ($key === 'vehicles') { $auto = $bill['vehicles']; $text = $bill['vehicles'] . ' completed job cards'; }
-                if ($key === 'repeat')   { $auto = $bill['repeat'];   $text = $bill['repeat'] . ' repeat customers'; }
-                if ($key === 'rating')   { $auto = $bill['rated'] ? round(100 * $bill['five'] / $bill['rated'], 1) : 0; $text = $bill['five'] . ' five-star of ' . $bill['rated'] . ' rated'; }
-            }
-            $manual = $stored !== null && $stored['value'] !== null && $stored['value'] !== '' ? (float)$stored['value'] : null;
-            $value = $manual ?? $auto;
-            $kpis[$key] = ['key' => $key, 'value' => $value, 'auto' => $auto, 'manual' => $manual, 'text' => $text,
-                'note' => $stored['note'] ?? '', 'max' => $k['max'], 'amount' => 0.0];
+        $link = $c['feed_ok'] ? bs_billing_link($u, $scheme, $feed, $links) : null;
+        $stats = [];
+        if ($link && ($link['kind'] === 'mechanic' || $link['kind'] === 'adviser')) $stats = $feed[$link['kind']][(string)$link['id']] ?? [];
+        $target = [];
+        foreach (bs_target_keys() as $tk => $def) {
+            if ($def[0] !== $scheme) continue;
+            if (isset($vals[$uid][$tk])) $target[$tk] = ['value' => $vals[$uid][$tk]['value'], 'month' => $month, 'by' => $vals[$uid][$tk]['by']];
+            elseif (isset($carry[$uid][$tk])) $target[$tk] = ['value' => $carry[$uid][$tk]['value'], 'month' => $carry[$uid][$tk]['month'], 'by' => ''];
         }
-        $target = isset($vals[$uid]['sales_target']['value']) && $vals[$uid]['sales_target']['value'] !== null ? (float)$vals[$uid]['sales_target']['value'] : null;
-        $rows[] = ['user_id' => $uid, 'name' => $u['name'], 'department' => $u['department'], 'scheme' => $scheme,
-            'scheme_label' => $schemes[$scheme]['label'], 'billing' => $match ? ($match[0] . ':' . $match[1]) : '', 'billing_how' => $match[2] ?? '',
-            'billing_name' => $match ? ($bm['people'][$match[0]][$match[1]]['name'] ?? '') : '',
-            'sales_target' => $target, 'attendance' => $sum, 'kpis' => $kpis, 'max' => array_sum(array_column($schemes[$scheme]['kpis'], 'max')), 'total' => 0.0];
+        $rows[] = ['user_id' => $uid, 'name' => $u['name'], 'department' => $u['department'], 'scheme' => $scheme, 'scheme_label' => $schemes[$scheme]['label'],
+            'group' => $schemes[$scheme]['group'], 'chip' => $schemes[$scheme]['chip'], 'link' => $link, 'summary' => $sum, 'stats' => $stats,
+            'typed' => $vals[$uid] ?? [], 'target' => $target];
     }
+    foreach ($rows as $r) if ($r['scheme'] === 'advisor' && $r['link']) $c['top'] = max($c['top'], (int)($r['stats']['vehicles'] ?? 0));
 
-    // top advisor vehicles
-    $top = 0;
-    foreach ($rows as $r) if ($r['scheme'] === 'advisor') $top = max($top, (float)($r['kpis']['vehicles']['value'] ?? 0));
-    if ($dept === 'service_advisor') {
-        // a manager sees only advisors, the top is still across all advisors
-        $all = bs_incentive_sheet_top_advisor($db, $month, $billing, $today);
-        $top = max($top, $all);
-    }
-    foreach ($rows as &$r) {
-        $def = array_column($schemes[$r['scheme']]['kpis'], null, 'key');
-        foreach ($r['kpis'] as $key => &$k) {
-            $k['amount'] = bs_kpi_amount($def[$key], $k['value'], ['top' => $top, 'target' => $r['sales_target'] ?? ($def[$key]['target'] ?? null)]);
+    $avgStaff = []; $out = [];
+    foreach ($rows as $r) {
+        $kpis = [];
+        foreach ($schemes[$r['scheme']]['kpis'] as $k) $kpis[] = bs_kpi_eval($k, $r, $c);
+        $max = 0; $total = 0; $pace = 0; $type = ['manager' => 0, 'owner' => 0]; $n = ['lost' => 0, 'behind' => 0, 'risk' => 0, 'link' => 0, 'miss' => 0, 'err' => 0];
+        foreach ($kpis as $k) {
+            $max += $k['max']; $total += $k['amount']; $pace += $k['pace_amount'] ?? $k['amount'];
+            if ($k['status'] === 'type') $type[$k['by'] === 'owner' ? 'owner' : 'manager']++;
+            if (isset($n[$k['status']])) $n[$k['status']]++;
         }
-        unset($k);
-        $r['total'] = round(array_sum(array_column($r['kpis'], 'amount')), 2);
+        $s = $r['summary'];
+        $row = ['user_id' => $r['user_id'], 'name' => $r['name'], 'department' => $r['department'], 'scheme' => $r['scheme'], 'scheme_label' => $r['scheme_label'],
+            'group' => $r['group'], 'chip' => $r['chip'], 'link' => $r['link'], 'targets' => $r['target'], 'kpis' => $kpis, 'max' => $max, 'total' => $total,
+            'pace_total' => $c['pace'] ? $pace : null, 'to_type' => $type, 'counts' => $n,
+            'attendance' => ['working_days' => (int)$s['working_days'], 'attended' => (float)$s['attended'], 'late' => (int)$s['late'], 'absent' => (int)$s['absent'],
+                'leaves' => (int)$s['leaves'], 'half_days' => (int)$s['half_days'], 'upcoming' => (int)$s['upcoming_days']],
+            'details' => ['repeat' => $r['stats']['rep'] ?? [], 'comebacks' => $r['stats']['cb'] ?? [], 'vehicles' => (int)($r['stats']['vehicles'] ?? 0),
+                'rated' => (int)($r['stats']['rated'] ?? 0), 'five' => (int)($r['stats']['five'] ?? 0)]];
+        $row['state'] = bs_row_state($row, $closed);
+        if ($r['scheme'] === 'pharma_staff' && $max > 0) $avgStaff[] = ($c['pace'] ? $pace : $total) / $max;
+        $out[] = $row;
     }
-    unset($r);
-    return ['month' => $month, 'status' => $state['status'], 'billing' => $bm !== null, 'top_advisor_vehicles' => $top,
-        'rows' => $rows, 'total' => round(array_sum(array_column($rows, 'total')), 2)];
+    // comparisons for the details (over everybody)
+    $cmp = ['mechanic' => [], 'advisor' => []];
+    foreach ($out as $r) if (isset($cmp[$r['scheme']]) && $r['link']) $cmp[$r['scheme']][] = ['name' => $r['name'], 'v' => $r['details']['vehicles']];
+    foreach ($cmp as &$l) usort($l, function ($a, $b) { return $b['v'] <=> $a['v']; });
+    unset($l);
+    if ($dept !== null) $out = array_values(array_filter($out, function ($r) use ($dept) { return $r['department'] === $dept; }));
+    $sheet = ['month' => $month, 'status' => $state['status'], 'closed' => $closed, 'day' => $day, 'days' => $dim, 'pace' => $c['pace'],
+        'feed' => ['ok' => $c['feed_ok'], 'error' => $c['feed_ok'] ? '' : (string)($feed['error'] ?? ''), 'built' => (string)($feed['built'] ?? ''), 'missing' => $feed['missing'] ?? []],
+        'top_advisor_vehicles' => $c['top'], 'compare' => $cmp, 'staff_avg' => $avgStaff ? round(100 * array_sum($avgStaff) / count($avgStaff)) : null,
+        'rows' => $out];
+    return bs_sheet_totals($sheet);
 }
 
-function bs_incentive_sheet_top_advisor(PDO $db, string $month, ?PDO $billing, ?string $today): float {
-    $s = bs_incentive_sheet($db, $month, null, $billing, $today);
-    return (float)($s['top_advisor_vehicles'] ?? 0);
+/** The chip of a person: what to look at first. */
+function bs_row_state(array $row, bool $closed): array {
+    $n = $row['counts'];
+    if ($n['err']) return ['text' => 'Billing not read', 'cls' => 'o', 'key' => 'err'];
+    if ($n['link']) return ['text' => 'Not linked', 'cls' => 'o', 'key' => 'link'];
+    if ($closed) {
+        $t = $row['to_type']['manager'] + $row['to_type']['owner'];
+        if ($t) return ['text' => $t . ' to type', 'cls' => 'y', 'key' => 'type'];
+        if ($row['max'] > 0 && $row['total'] >= $row['max']) return ['text' => 'Full', 'cls' => 'g', 'key' => 'full'];
+        if ($row['total'] <= 0) return ['text' => 'Nothing earned', 'cls' => 'r', 'key' => 'none'];
+        return ['text' => (int)round(100 * $row['total'] / max(1, $row['max'])) . '% earned', 'cls' => 'b', 'key' => 'part'];
+    }
+    if ($n['lost']) return ['text' => bs_plural($n['lost'], 'part') . ' lost', 'cls' => 'r', 'key' => 'lost'];
+    if ($n['behind']) return ['text' => 'Behind', 'cls' => 'o', 'key' => 'behind'];
+    if ($n['risk']) return ['text' => 'At risk', 'cls' => 'y', 'key' => 'risk'];
+    return ['text' => 'On track', 'cls' => 'g', 'key' => 'on'];
+}
+
+function bs_sheet_totals(array $s): array {
+    $rows = $s['rows'] ?? [];
+    $s['total'] = array_sum(array_column($rows, 'total'));
+    $s['max'] = array_sum(array_column($rows, 'max'));
+    $s['pace_total'] = !empty($s['pace']) ? array_sum(array_map(function ($r) { return $r['pace_total'] ?? $r['total']; }, $rows)) : null;
+    $s['to_type'] = ['manager' => 0, 'owner' => 0];
+    $s['tally'] = []; $s['groups'] = [];
+    foreach ($rows as $r) {
+        $s['to_type']['manager'] += $r['to_type']['manager'] ?? 0; $s['to_type']['owner'] += $r['to_type']['owner'] ?? 0;
+        $k = $r['state']['key'] ?? '';
+        if ($k !== '') $s['tally'][$k] = ($s['tally'][$k] ?? 0) + 1;
+        $s['groups'][$r['chip']] = ($s['groups'][$r['chip']] ?? 0) + 1;
+    }
+    return $s;
 }
 
 /** Save one typed value (null clears it). */
@@ -306,10 +589,11 @@ function bs_incentive_save(PDO $db, int $userId, string $month, string $kpi, $va
     $st = $db->prepare('SELECT id FROM incentive_values WHERE user_id = ? AND month = ? AND kpi = ?');
     $st->execute([$userId, $month, $kpi]);
     $id = $st->fetchColumn();
-    if ($value === null && $note === '') {
+    if ($value === null) {
         if ($id) $db->prepare('DELETE FROM incentive_values WHERE id = ?')->execute([$id]);
         return;
     }
-    if ($id) $db->prepare('UPDATE incentive_values SET value = ?, note = ?, entered_by = ? WHERE id = ?')->execute([$value, $note, $by, $id]);
-    else $db->prepare('INSERT INTO incentive_values (user_id, month, kpi, value, note, entered_by) VALUES (?,?,?,?,?,?)')->execute([$userId, $month, $kpi, $value, $note, $by]);
+    $now = date('Y-m-d H:i:s', now_ts());
+    if ($id) $db->prepare('UPDATE incentive_values SET value = ?, note = ?, entered_by = ?, updated_at = ? WHERE id = ?')->execute([$value, $note, $by, $now, $id]);
+    else $db->prepare('INSERT INTO incentive_values (user_id, month, kpi, value, note, entered_by, updated_at) VALUES (?,?,?,?,?,?,?)')->execute([$userId, $month, $kpi, $value, $note, $by, $now]);
 }

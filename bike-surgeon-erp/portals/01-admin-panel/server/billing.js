@@ -191,13 +191,14 @@ const cents = v => Number(decUnits(v, 2));                          // DECIMAL(�
 // Columns read from each table (null = every column). A column or table the billing does not have yet is skipped.
 const NEED = {
   bs: {
-    invoice: null, invoice_items: null, service_invoice: ['id', 'invoice_id', 'job_card_id', 'date'], job_card: null, mechanic: ['id', 'name', 'mechanic_name'],
+    invoice: null, invoice_items: null, service_invoice: ['id', 'invoice_id', 'job_card_id', 'date'], job_card: null, mechanic: ['id', 'name', 'mechanic_name', 'phone', 'status'],
     job_labour_items: ['id', 'job_card_id', 'labour_name', 'labour_price', 'is_custom'],
     labour_charges: ['id', 'category', 'job_description', 'price_110cc', 'price_125cc', 'price_150cc', 'price_200cc', 'price_300cc', 'price_650cc'],
     cms_products: ['id', 'name', 'serial_no', 'hsn', 'tax_rate', 'discount_to_user', 'brand', 'net_cost_price', 'gross_selling_price', 'stock', 'rack'],
     dealers: null, dealer_credit_notes: null, dealer_credit_alloc: null,
     vendors: null, vendor_bills: null, vendor_bill_items: null, vendor_payments: null, bs_settings: null,
     bay: ['id', 'name', 'url', 'status'],
+    service_adviser: ['id', 'name', 'phone', 'status'], feedback_calls: ['id', 'job_card_id', 'overall_rating', 'issue_resolved', 'call_status', 'called_at', 'complaint'],
   },
   ml: {
     invoice: null, invoice_items: null, ml_invoice_labour: null,
@@ -205,7 +206,7 @@ const NEED = {
   },
 };
 // Tables only one page needs: when this login cannot read one, that page says so and every other page still works
-const OPTIONAL = new Set(['bs.bay']);
+const OPTIONAL = new Set(['bs.bay', 'bs.service_adviser', 'bs.feedback_calls']);
 let OB = null;
 const ob = () => OB || (OB = require('./oldbill'));
 const colCache = { bs: null, ml: null };
@@ -2830,6 +2831,127 @@ async function liveCheck() {
   return { bays, why: bays.length ? '' : 'the bay table is empty' };
 }
 
+/* ============================== the staff incentives (the attendance app's Incentives page, Sam 1 Dec) ============================== */
+// GET /api/feed/incentives?month=YYYY-MM (routes.js, X-Att-Key): the numbers behind each incentive of the month, worked out
+// from the same job cards and bills as the reports. Per mechanic and advisor: job cards completed, 5-star share of the
+// answered feedback calls, comebacks ("problem not solved"), repeat customers (credited to the mechanic and the advisor of
+// the vehicle's earlier job card). Bike Pharma: the counter bills (sales, margin, each billing login's sales) and the dealer
+// dues paid by their due date. The Moto Lab: sales without GST. Names and counts only, no customer phone goes out.
+const incPlate = v => upA(String(v ?? '')).replace(/[^A-Z0-9]/g, '');
+const incPh = v => { const d = String(v ?? '').replace(/\D/g, ''); return d.length >= 10 ? d.slice(-10) : ''; };
+const incYmd = (y, m, d) => (y >= 2000 && m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y}-${pad2(m)}-${pad2(d)}` : '');
+function incJcDay(j) {                                               // the job card's own day: its dd, mm, yy, else created_at
+  let y = iv(j.yy); if (y > 0 && y < 100) y += 2000;
+  const own = incYmd(y, iv(j.mm), iv(j.dd)); if (own) return own;
+  const s = String(j.created_at ?? ''); let t = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  if (t) return incYmd(+t[1], +t[2], +t[3]);
+  t = /^(\d{1,2})-(\d{1,2})-(\d{4})/.exec(s); return t ? incYmd(+t[3], +t[2], +t[1]) : '';
+}
+const incAddDays = (ymd, n) => { const t = pymd(ymd); t.setUTCDate(t.getUTCDate() + n); return ymdOf(t); };
+function incentiveFeed(S, month) {
+  return memo(S, 'inc:' + month, () => {
+    const [Y, Mo] = month.split('-').map(Number), from = `${month}-01`, dim = new Date(Date.UTC(Y, Mo, 0)).getUTCDate(), to = `${month}-${pad2(dim)}`;
+    const upto = S.today < to ? S.today : to, day = S.today < from ? 0 : S.today > to ? dim : iv(S.today.slice(8, 10));
+    const rup = p => rp(p / 100, 2);
+    // the people of the billing
+    const st = v => upA(ptrim(v ?? ''));
+    const mech = new Map((S.T.bs.mechanic || []).map(m => [iv(m.id), { id: iv(m.id), name: ptrim(m.name ?? '') || ptrim(m.mechanic_name ?? '') || `Mechanic ${iv(m.id)}`, phone: incPh(m.phone), status: st(m.status) }]));
+    const adv = new Map((S.T.bs.service_adviser || []).map(a => [iv(a.id), { id: iv(a.id), name: ptrim(a.name ?? '') || `Advisor ${iv(a.id)}`, phone: incPh(a.phone), status: st(a.status) }]));
+    // each job card's latest answered feedback call (call status Connected)
+    const fb = new Map();
+    for (const f of S.T.bs.feedback_calls || []) {
+      if (lowA(ptrim(f.call_status ?? '')) !== 'connected') continue;
+      const k = iv(f.job_card_id), o = k ? fb.get(k) : null;
+      if (k && (!o || iv(f.id) > iv(o.id))) fb.set(k, f);
+    }
+    const jcs = [];
+    for (const j of S.T.bs.job_card || []) {
+      const id = iv(j.id); if (id <= 0) continue;
+      const done = st(j.status).startsWith('COMPLETED'), own = incJcDay(j), c = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(j.completed_at ?? ''));
+      const vno = upA(ptrim(j.vehicle_number ?? '')), ph = incPh(j.phone), a = iv(j.created_by);
+      if (a > 0 && !adv.has(a)) adv.set(a, { id: a, name: ptrim(j.created_by_name ?? '') || `Advisor ${a}`, phone: '', status: '' });
+      jcs.push({ id, done, day: own, cday: done ? ((c && incYmd(+c[1], +c[2], +c[3])) || own) : '', key: incPlate(vno) || (ph ? 'P' + ph : ''), vno: vno || '—', mech: iv(j.mechanic_id), adv: a });
+    }
+    jcs.sort((a, b) => a.id - b.id);
+    const out = { mechanic: new Map(), adviser: new Map() };
+    const one = (kind, pid) => { let o = out[kind].get(pid); if (!o) out[kind].set(pid, o = { vehicles: 0, rated: 0, five: 0, comebacks: 0, repeat: 0, cb: [], rep: [] }); return o; };
+    const nameOf = (kind, pid) => { const p = (kind === 'mechanic' ? mech : adv).get(pid); return p ? p.name : (pid > 0 ? `#${pid}` : '—'); };
+    for (const j of jcs) {
+      if (!j.done || !j.cday || j.cday < from || j.cday > to) continue;
+      const f = fb.get(j.id), r = f ? iv(f.overall_rating) : 0;
+      for (const [kind, pid] of [['mechanic', j.mech], ['adviser', j.adv]]) {
+        if (pid <= 0) continue;
+        const o = one(kind, pid); o.vehicles++;
+        if (r > 0) { o.rated++; if (r >= 5) o.five++; }
+      }
+      if (f && j.mech > 0 && lowA(ptrim(f.issue_resolved ?? '')) === 'no') {
+        const o = one('mechanic', j.mech); o.comebacks++;
+        if (o.cb.length < 40) o.cb.push({ jc: j.id, vehicle: j.vno, done: j.cday, called: String(f.called_at ?? '').slice(0, 10), stars: r, note: ptrim(f.complaint ?? '').slice(0, 120) });
+      }
+    }
+    // repeat customers: a vehicle with a job card made this month whose last completed job card before this month (in the 12
+    // months before) was someone's work: its mechanic and its advisor get the repeat customer, once a vehicle a month
+    const prev = new Map(), seen = new Set();
+    for (const j of jcs) if (j.done && j.key && j.cday && j.cday < from) { const p = prev.get(j.key); if (!p || j.cday > p.cday || (j.cday === p.cday && j.id > p.id)) prev.set(j.key, j); }
+    for (const j of jcs) {
+      if (!j.key || !j.day || j.day < from || j.day > to || seen.has(j.key)) continue;
+      const p = prev.get(j.key); if (!p || p.cday < incAddDays(j.day, -365)) continue;
+      seen.add(j.key);
+      const row = { vehicle: j.vno, earlier: { jc: p.id, day: p.cday, adv: nameOf('adviser', p.adv), mech: nameOf('mechanic', p.mech) }, now: { jc: j.id, day: j.day, adv: nameOf('adviser', j.adv), done: j.done } };
+      for (const [kind, pid] of [['mechanic', p.mech], ['adviser', p.adv]]) {
+        if (pid <= 0) continue;
+        const o = one(kind, pid); o.repeat++; if (o.rep.length < 60) o.rep.push(row);
+      }
+    }
+    // Bike Pharma: the counter bills (no job card), paid or on dealer credit, at the bill total of the Sales Report; the cost of
+    // a part without a purchase price is its selling price (no profit), so the margin is never shown higher than it is
+    const cost = brCost(S), by = new Map(), names = new Map(), dayOf = memo(S, 'inc:days', () => new Map(S.bsDay));
+    let sales = 0, costP = 0, bills = 0, noCost = 0;
+    const from120 = incAddDays(from, -120);
+    for (const id of inRange(S.bsDay, from120 < from ? from120 : from, upto)) {
+      const c = S.bs.get(id); if (!c || c.kind === 'service' || (!c.paid && !c.credit)) continue;
+      const who = ptrim(c.invoice.created_by_name ?? ''), k = lowA(who), d = dayOf.get(id) || '';
+      if (who !== '') { const n = names.get(k) || { name: who, bills: 0 }; n.bills++; names.set(k, n); }
+      if (d < from) continue;
+      const net = brP(c.net_payable); let bc = 0;
+      for (const l of c.parts) {
+        const u = l.product_id > 0 ? (cost.get(l.product_id) || NOCOST)[0] : 0;
+        if (u > 0) bc += brP(u * l.qty); else { const t = brP(l.total); bc += t; noCost += t; }
+      }
+      sales += net; costP += bc; bills++;
+      const x = by.get(k) || { name: who || '(no name)', sales: 0, bills: 0 }; x.sales += net; x.bills++; by.set(k, x);
+    }
+    // dealer dues whose due date falls in the month (up to today): the share paid by its due date (notes not cancelled)
+    const paidBy = new Map();
+    for (const a of S.T.bs.dealer_credit_alloc || []) {
+      const n = S.notes.get(iv(a.note_id)); if (!n || Number(n.cancelled) !== 0) continue;
+      const k = iv(a.invoice_id); if (!paidBy.has(k)) paidBy.set(k, []); paidBy.get(k).push([String(n.note_date ?? '').slice(0, 10), cents(a.amount)]);
+    }
+    let due = 0, onTime = 0, dueBills = 0;
+    for (const b of dlCreditBills(S)) {
+      const dd = String(b.due).slice(0, 10); if (dd < from || dd > upto) continue;
+      const net = brP(b.net); if (net <= 0) continue;
+      let p = 0; for (const [nd, amt] of paidBy.get(b.id) || []) if (nd && nd <= dd) p += amt;
+      dueBills++; due += net; onTime += Math.min(net, p);
+    }
+    const M = mlSummary(S, from, upto);
+    const per = kind => { const o = {}; for (const [pid, x] of out[kind]) o[pid] = x; return o; };
+    const people = m => [...m.values()].sort((a, b) => a.id - b.id);
+    return {
+      ok: true, month, from, to, upto, today: S.today, days: dim, day, built: S.builtAt || '',
+      missing: (S.missing || []).filter(t => ['bs.service_adviser', 'bs.feedback_calls', 'bs.job_card', 'bs.mechanic'].includes(t)),
+      people: { mechanic: people(mech), adviser: people(adv) }, mechanic: per('mechanic'), adviser: per('adviser'),
+      pharma: { sales: rup(sales), cost: rup(costP), margin: sales > 0 ? rp((sales - costP) / sales * 100, 2) : null, bills, no_cost: rup(noCost),
+        staff: [...by.values()].map(x => ({ name: x.name, sales: rup(x.sales), bills: x.bills })).sort((a, b) => b.sales - a.sales),
+        names: [...names.values()].sort((a, b) => b.bills - a.bills),
+        collection: { bills: dueBills, due: rup(due), on_time: rup(onTime), pct: due > 0 ? rp(onTime / due * 100, 2) : null } },
+      motolab: M.success ? { ok: true, sales: M.summary.total_sales, gst: M.summary.gst_total, net: rp(M.summary.total_sales - M.summary.gst_total, 2), bills: M.reconcile.paid_count }
+        : { ok: false, error: String(M.error || 'not read') },
+    };
+  });
+}
+async function incentives(month) { return incentiveFeed(await snapshot(), month); }
+
 const API = { sales: salesApi, invoices: invoicesApi, vendors: vendorsApi, vendor: vendorApi, dealers: dealersApi, dealer: dealerApi, pnl: pnlApi, chart: chartApi, bays: liveBaysApi };
 const on = () => ob().on();
 async function zoho(q = {}, me = {}) { return zohoFile(await snapshot(), q || {}, me || {}); }
@@ -2846,4 +2968,4 @@ async function api(what, q = {}, me = {}) {
 }
 
 module.exports = { api, on, zoho, liveCam, liveCheck, liveBaysApi, camTarget, camRewrite, vendorFile, creditNote, dealerStatement, pnlFile, printThermal, printInvoice, printService, printBill, billPrintHtml, pnlApi, chartApi, pnlExcel, pnlSheets, bizReport, brCollect, brSales, brXlsx, rpm, hEven, dealerStatementHtml, vendorsApi, vendorApi, vendorZoho, dealersApi, dealerApi, creditNoteHtml, amountWords, dateRange, salesApi, invoicesApi, zohoFile, xlsxSheet, csvOf, zohoItemName, PInt, pstr, empty, billRows, billMatches, listFilters, invView, strtotime, fmtDt, timeTaken, fl, iv, rp, nf, ptrim, strToDate, natcasesort, decUnits, bsEngine, mlEngine, bsPayBucket, mlPayBucket, staffOf, useSource, snapshot, freshen,
-  build, sales, mlSummary, dlCreditBills, dlStatus, dlNotesInRange, dlReport, dlPaidMap, dlDealers, pharmaBreakdown };
+  build, sales, mlSummary, dlCreditBills, dlStatus, dlNotesInRange, dlReport, dlPaidMap, dlDealers, pharmaBreakdown, incentiveFeed, incentives };

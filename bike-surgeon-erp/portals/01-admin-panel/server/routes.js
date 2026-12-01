@@ -190,6 +190,29 @@ router.get('/feed/livecheck', async (req, res) => {
   if (!billing.on()) return res.json({ bays: [], why: 'the billing link is off' });
   try { res.json(await billing.liveCheck()); } catch (e) { res.json({ bays: [], why: String(e.message).slice(0, 160) }); }
 });
+// The attendance app's Incentives page (same server, Sam 1 Dec) reads the numbers of a month: GET /api/feed/incentives?month=
+// YYYY-MM with the header X-Att-Key: <ATT_FEED_KEY>. bs-erp-update.sh makes the key once, in this panel's .env and in the
+// attendance's private folder; the .env is read again when it changed, so the key works without a restart.
+let attKey = { at: -1, key: '' };
+function attFeedKey() {
+  const f = require('node:path').join(__dirname, '..', '.env'), fs = require('node:fs');
+  try {
+    const at = fs.statSync(f).mtimeMs;
+    if (at !== attKey.at) { const m = /^ATT_FEED_KEY=(.*)$/m.exec(fs.readFileSync(f, 'utf8')); attKey = { at, key: m ? m[1].trim().replace(/^(["'])(.*)\1$/, '$2') : '' }; }
+  } catch { attKey = { at: -1, key: '' }; }
+  return attKey.key || process.env.ATT_FEED_KEY || '';
+}
+router.get('/feed/incentives', async (req, res) => {
+  const key = attFeedKey();
+  if (key.length < 32) return res.status(503).json({ error: 'The incentives feed is not switched on yet (no ATT_FEED_KEY on this server).' });
+  const got = Buffer.from(String(req.headers['x-att-key'] || '')), want = Buffer.from(key);
+  if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return res.status(401).json({ error: 'Wrong key.' });
+  const month = String(req.query.month || '');
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return res.status(400).json({ error: 'Give month=YYYY-MM.' });
+  const billing = require('./billing');
+  if (!billing.on()) return res.status(503).json({ error: 'The billing link of the admin panel is off.' });
+  try { res.json(await billing.incentives(month)); } catch (e) { res.status(502).json({ error: 'The billing could not be read: ' + String(e.message).slice(0, 160) }); }
+});
 // The Workshop desk reads who is the backup today: GET /api/requests/backup -> {name, ph, setBy, at} or {}
 router.get('/requests/backup', (req, res) => {
   if (!spareKey(req, res)) return;

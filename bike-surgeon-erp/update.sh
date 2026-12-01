@@ -41,6 +41,9 @@
 #                                                       old app's export (.sql from Hostinger phpMyAdmin) with CloudPanel's File
 #                                                       Manager first; a backup, then only what the new one does not have yet
 #                                                       from 30 Nov on; again with a newer export adds only what is still missing)
+# 1 Dec update 30 (Sam 3:50 PM + 6:29 PM: "the whole incentive in the attendance portal: how much each person got, what
+# percent", "the service mechanic's 100 job cards: make it 70"): Admin > Incentives in the new attendance, every role, live
+# from attendance, job cards, feedback calls and bills (the admin panel gives the numbers, only read, with a key made here).
 # 1 Dec update 29 (Sam 4 PM: "yesterday evening's attendance, this morning's and the lunch are in the old database: pull them
 # into the new attendance; in the evening the new app goes on the shop phone"): the word attpull takes the old app's export
 # and adds to the new attendance only what it does not have yet (attendance/tools/pull-old-app.php), after a backup.
@@ -1932,6 +1935,39 @@ if [ -f "$ATTW/lib/boot.php" ] && [ -f "$ATTCFG" ] && [ -f "$CODE/attendance/web
     if [ "$PHM" = 0 ]; then echo "OK      attendance photos: all $PHN staff photos are on this server"
     else echo "WARN    attendance photos: $PHM of $PHN staff photos are not on this server (faces registered on the old app after 17 Nov): those cards show the first letter"; fi
   fi
+  # Incentives (Sam 1 Dec): Admin > Incentives reads the month's job cards, feedback calls and bills from the admin panel
+  # (127.0.0.1:3040/api/feed/incentives, only read) with a key the two share, made here once (ATT_FEED_KEY in the admin
+  # panel's .env, feed_key in the app's private folder; the admin panel reads its .env again by itself, no restart).
+  # Once (inc_setup_1dec): Samiulla (Sameer, mechanic manager) no incentive for now, Mehak the Moto Lab manager, Ganesh the
+  # Bike Pharma manager, each only when nobody set an incentive type for them yet.
+  if [ -n "$ADM" ] && [ -f "$ADM/.env" ]; then
+    FK=$(getenv "$ADM/.env" ATT_FEED_KEY)
+    if [ ${#FK} -lt 32 ] || [ "$(cat "$ATTP/feed_key" 2>/dev/null)" != "$FK" ]; then
+      [ ${#FK} -ge 32 ] || FK=$("$B/node" -e 'process.stdout.write(require("crypto").randomBytes(32).toString("hex"))')
+      ( umask 027; printf '%s\n' "$FK" > "$ATTP/feed_key" ) && chown "$AU:$AU" "$ATTP/feed_key" && chmod 640 "$ATTP/feed_key" \
+        && setenv "$ADM/.env" ATT_FEED_KEY "$FK" && { [ "$(stat -c %U "$ADM/.env")" != "$PU" ] || chmod 600 "$ADM/.env"; } || { AT=1; FK=""; }
+    fi
+    if [ ${#FK} -ge 32 ]; then
+      ( umask 077; printf 'X-Att-Key: %s\n' "$FK" > "$T/fhdr" )
+      FR=$(curl -s -m 90 -H @"$T/fhdr" "http://127.0.0.1:3040/api/feed/incentives?month=$(TZ=Asia/Kolkata date +%Y-%m)" | "$B/node" -e 'let t="";process.stdin.on("data",c=>t+=c).on("end",()=>{
+        let o="no answer";try{const d=JSON.parse(t);o=d.ok?"ok "+d.people.mechanic.length+" "+d.people.adviser.length+" "+((d.missing||[]).join(",")||"-")+" "+(d.motolab&&d.motolab.ok?1:0):String(d.error||"no answer").slice(0,160)}catch{}console.log(o)})')
+      rm -f "$T/fhdr"; read -r FO FM FA FX FL <<< "$FR"
+      if [ "$FO" = ok ]; then echo "OK      incentives: the attendance reads this month's job cards, feedback calls and bills ($FM mechanics, $FA advisors in the billing)"
+        [ "$FX" = - ] || echo "WARN    incentives: the admin panel's billing login cannot read: $FX (those parts show 0). Send me a screenshot of this."
+        [ "$FL" = 1 ] || echo "WARN    incentives: the Moto Lab bills are not readable now (the Moto Lab sales part waits)"
+      else echo "WARN    incentives: the admin panel did not give the numbers yet ($FR): the Incentives page shows attendance only until it does"; fi
+    else echo "FAILED  incentives: the key for the billing numbers could not be made"; fi
+  else echo "WARN    incentives: the admin panel was not found: the Incentives page shows attendance only"; fi
+  if [ -n "$APHP" ] && IS=$("$APHP" -r 'date_default_timezone_set("Asia/Kolkata"); $c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+      $g=$d->prepare("SELECT setting_value FROM system_settings WHERE setting_key=?"); $g->execute(["inc_setup_1dec"]);
+      if ($g->fetchColumn() === "1") { echo "types already set (Admin > Staff changes them)"; exit; }
+      $out=[]; foreach ([["mechanic","samiulla%","none","no incentive for now"],["motor_lab","meh%k%","motolab_manager","Moto Lab manager"],["bs_pharma_warriors","ganesh%","pharma_manager","Bike Pharma manager"]] as $x) {
+        $s=$d->prepare("SELECT id, name FROM users WHERE department=? AND LOWER(name) LIKE ? AND status=? AND (incentive_scheme IS NULL OR incentive_scheme=?)"); $s->execute([$x[0],$x[1],"active",""]);
+        foreach ($s->fetchAll(PDO::FETCH_ASSOC) as $u) { $d->prepare("UPDATE users SET incentive_scheme=? WHERE id=?")->execute([$x[2],$u["id"]]); $out[]=$u["name"]." = ".$x[3]; } }
+      $d->prepare("INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (?,?,?)")->execute(["inc_setup_1dec","1",date("Y-m-d H:i:s")]);
+      echo $out ? implode(", ", $out) : "types already set (Admin > Staff changes them)";' "$ATTCFG" 2>&1); then
+    echo "OK      incentives: $IS"
+  else AT=1; echo "FAILED  incentives: the incentive types could not be set (${IS:0:160})"; fi
 else echo "SKIP    attendance: not found on this server ($ATTW)"; fi
 OLDPID=$(pidof_port 3022); T0=$(date +%s%3N)
 cp -r "$CODE/front-door/." "$FD/" && chown -R "$PU:" "$FD/server" "$FD/public" "$FD/tools" "$FD/tests" "$FD/package.json" "$FD/README.md"

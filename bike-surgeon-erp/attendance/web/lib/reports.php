@@ -130,16 +130,18 @@ function fines_table(array $ad, string $month): array {
     return [$head, $out];
 }
 
-function incentive_table(string $month, ?string $dept = null): array {
-    $sheet = bs_incentive_sheet(db(), $month, $dept, bs_billing_db(), today());
+function incentive_table(string $month, ?string $dept = null, ?int $userId = null): array {
+    $sheet = bs_incentive_sheet(db(), $month, $dept, today());
     $out = [];
     foreach ($sheet['rows'] as $r) {
-        $line = [$r['name'], $r['scheme_label']];
+        if ($userId && (int)$r['user_id'] !== $userId) continue;
         $parts = [];
-        foreach ($r['kpis'] as $k) $parts[] = $k['key'] . ': ' . ($k['value'] === null ? '-' : $k['value']) . ' = ' . round($k['amount']);
-        $out[] = array_merge($line, [implode(' | ', $parts), $r['max'], $r['total']]);
+        foreach ($r['kpis'] as $k) $parts[] = $k['label'] . ': ' . ($k['text'] !== '' ? $k['text'] : '-') . ' = Rs ' . (int)$k['amount'] . ' of ' . (int)$k['max'];
+        $out[] = [$r['name'], $r['scheme_label'], (int)$r['total'], (int)$r['max'], $r['pace_total'] === null ? '' : (int)$r['pace_total'], $r['state']['text'] ?? '', implode(' | ', $parts)];
     }
-    return [['Name', 'Type', 'Details (value = Rs)', 'Max', 'Total Rs'], $out, $sheet['total']];
+    $head = ['Name', 'Role', 'Earned Rs', 'Max Rs', 'At this pace Rs', 'Status', 'Parts (what, Rs earned of max)'];
+    if (!empty($sheet['feed']) && empty($sheet['feed']['ok'])) $out[] = ['Note: ' . $sheet['feed']['error'], '', '', '', '', '', ''];
+    return [$head, $out, $sheet['total']];
 }
 
 /* ---------------- CSV ---------------- */
@@ -170,7 +172,8 @@ function export_csv(array $ad, string $kind, array $in): never {
         case 'incentives':
             $dept = $full ? null : bs_manager_dept($ad['role']);
             if (!$full && $dept === null) fail('No access', 403);
-            [$hd, $rows] = incentive_table($m, $dept); $name = "incentives-$m"; break;
+            $one = (int)($in['user_id'] ?? 0);
+            [$hd, $rows] = incentive_table($m, $dept, $one ?: null); $name = "incentives-$m" . ($one && $rows ? '-' . preg_replace('/[^a-z0-9]+/', '-', strtolower($rows[0][0])) : ''); break;
         default: fail('Unknown file');
     }
     audit($ad['name'], 'export', $name);

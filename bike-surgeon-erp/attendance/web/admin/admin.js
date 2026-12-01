@@ -159,8 +159,8 @@ function staffForm(x) {
         '<div><label>Free sick days a month</label><input name="sick_free" inputmode="numeric" value="' + esc(x?.sick_free ?? 2) + '"></div>' +
         '<div><label><input type="checkbox" name="pf_applicable" ' + (!x || x.pf_applicable ? 'checked' : '') + '> PF cut</label><input name="pf_amount" inputmode="numeric" value="' + esc(x?.pf_amount ?? 200) + '"></div>' : '') +
       (me.boss ? '<div><label>Incentive type</label><select name="incentive_scheme"><option value="">Automatic (by department)</option><option value="none"' + (x?.incentive_scheme === 'none' ? ' selected' : '') + '>No incentive</option>' +
-        opt([['pharma_staff', 'Bike Pharma staff'], ['mechanic', 'Mechanic'], ['advisor', 'Service advisor'], ['pharma_manager', 'Bike Pharma manager']], x?.incentive_scheme) + '</select></div>' +
-        '<div><label>Billing link (optional)</label><input name="billing_ref" placeholder="mechanic:12 or adviser:3" value="' + esc(x?.billing_ref) + '"><div class="hint">Empty = matched by name</div></div>' : '') +
+        opt([['pharma_staff', 'Bike Pharma counter staff'], ['mechanic', 'Service mechanic'], ['advisor', 'Service advisor'], ['pharma_manager', 'Bike Pharma manager'], ['motolab_manager', 'Moto Lab manager'], ['motolab_staff', 'Moto Lab sales executive']], x?.incentive_scheme) + '</select></div>' +
+        '<div><label>Billing link (optional)</label><input name="billing_ref" placeholder="mechanic:12, adviser:3 or none" value="' + esc(x?.billing_ref) + '"><div class="hint">Empty = matched by phone or name. Easier: Incentives → Details → Billing link</div></div>' : '') +
       (x ? '<div><label>Status</label><select name="status">' + opt([['active', 'Active'], ['inactive', 'Inactive (left)']], x.status) + '</select></div>' : '') +
       tools + '<div class="full mbtns"><button type="button" class="btn" onclick="closeModal()">Cancel</button><button class="btn y">Save</button></div></form>', true);
     $('#sf').onsubmit = e => { e.preventDefault(); act($('.btn.y', e.target), async () => { const d = formData(e.target); if (x) d.id = x.id; const res = await api('staff_save', d); closeModal(); toast(res.message); go('staff', A.arg); }); };
@@ -313,34 +313,178 @@ PAGES.salary = async (pg, arg) => {
   $('#sm').onchange = e => go('salary', { month: e.target.value });
 };
 
-/* ---------- Incentives ---------- */
+/* ---------- Incentives (Sam 1 Dec: every role, who gets how much, what is reached, at this pace) ---------- */
+const inr = n => n === null || n === undefined ? '—' : (n < 0 ? '−' : '') + '₹' + Math.round(Math.abs(n)).toLocaleString('en-IN');
+const INC_CHIPS = [['all', 'All'], ['mechanic', 'Mechanics'], ['advisor', 'Service advisors'], ['pharma_manager', 'Bike Pharma manager'], ['pharma_staff', 'Counter staff'], ['motolab', 'Moto Lab']];
+const INC_NOTE = { pharma: 'manager + counter staff · every counter has its own target', motolab: 'sales without GST · the incentive starts at ₹6 lakh' };
+const initials = n => String(n || '').replace(/\(.*?\)/g, ' ').split(/[^A-Za-z]+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || '?';
+const incBad = st => st === 'lost' || st === 'miss';
+function incMonthEnd(m) { return new Date(+m.slice(0, 4), +m.slice(5, 7), 0).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }); }
+function incBar(k) {
+  if (k.key === 'ml_sales' && k.ml) {
+    const net = k.ml.net, pace = k.ml.pace, top = Math.max(900000, (pace || 0) * 1.08, net * 1.08), pc = v => (100 * Math.min(v, top) / top).toFixed(1) + '%';
+    return '<div class="mlbar"><div class="bar big"><i style="width:' + pc(net) + '"></i>' + [500000, 600000, 800000].map(v => '<b class="tick" style="left:' + pc(v) + '"></b>').join('') +
+      (pace ? '<em class="pace" style="left:' + pc(pace) + '" title="at this pace"></em>' : '') + '</div><div class="marks">' +
+      [[500000, '₹5L', 'minimum target'], [600000, '₹6L', 'the incentive starts'], [800000, '₹8L', '+₹4,000 more']].map(([v, l, t]) => '<span style="left:' + pc(v) + '" title="' + t + '">' + l + '</span>').join('') + '</div>' +
+      '<small>₹5L minimum · ₹6L incentive starts · +₹1,000 every ₹50,000' + (pace ? ' · dashed line = at this pace' : '') + '</small></div>';
+  }
+  return '<div class="bar"><i style="width:' + Math.round(100 * Math.max(0, Math.min(1, k.reach || 0))) + '%"></i></div>';
+}
+function incTyped(x, k) {
+  const t = k.typed, by = t && t.by ? '<small>Typed by ' + esc(t.by.replace(/\s*\(.*\)$/, '')) + '</small>' : '';
+  if (!k.can_type) return t ? '<div class="ti">' + by + '</div>' : '';
+  const v = t ? t.value : '';
+  const inp = k.input === 'yesno'
+    ? '<select data-ik="' + k.key + '" data-iu="' + x.user_id + '"><option value="">— pick —</option><option value="1"' + (v === 1 ? ' selected' : '') + '>Yes</option><option value="0"' + (v === 0 ? ' selected' : '') + '>No</option></select>'
+    : '<input data-ik="' + k.key + '" data-iu="' + x.user_id + '" inputmode="decimal" value="' + (v === '' ? '' : v) + '" placeholder="' + (k.key === 'comebacks' ? 'feedback: ' + (k.auto ?? 0) : '0–100') + '">' + (k.input === 'pct' || k.input === 'score' ? '<span class="mut">%</span>' : '');
+  return '<div class="ti"><label>' + (k.key === 'comebacks' ? 'Comebacks by his fault' : k.input === 'yesno' ? 'Done?' : 'Type') + '</label>' + inp + by + '</div>';
+}
+function incTarget(x, k) {
+  const tk = { branch_target: 'branch_target_amt', gross_margin: 'margin_target', sales: 'sales_target' }[k.key];
+  if (!tk) return '';
+  const t = (x.targets || {})[tk], cur = t ? t.value : '';
+  const from = t && t.month && t.month !== A.inc.month ? ' (from ' + mL(t.month) + ')' : '';
+  const label = tk === 'margin_target' ? 'Target margin %' : tk === 'sales_target' ? 'Own counter target ₹ (e.g. KTM)' : 'Month target ₹';
+  if (!x.can_target) return t ? '<div class="ti"><small>' + label + ': ' + (tk === 'margin_target' ? cur + '%' : inr(cur)) + from + '</small></div>' : '';
+  return '<div class="ti"><label>' + label + '</label><input data-ik="' + tk + '" data-iu="' + x.user_id + '" inputmode="decimal" value="' + (t && !from ? cur : '') + '" placeholder="' +
+    (t ? (tk === 'margin_target' ? cur : Math.round(cur)) + from : tk === 'sales_target' ? '200000' : 'type it') + '">' + '</div>';
+}
+function incPart(x, k) {
+  const full = k.max > 0 && k.amount >= k.max;
+  return '<div class="ip ' + esc(k.status) + '"><div class="ipl"><span>' + esc(k.label) + '</span><b class="' + (full ? 'g' : incBad(k.status) ? 'r' : '') + '">' + inr(k.amount) + ' <i>of ' + inr(k.max) + '</i></b></div>' +
+    incBar(k) + '<small>' + esc(k.text) + '</small>' + (k.warn ? '<small class="o">' + esc(k.warn) + '</small>' : '') + incTyped(x, k) + incTarget(x, k) + '</div>';
+}
+function incCard(x, sh) {
+  const st = x.state || {};
+  return '<div class="icard' + (st.cls === 'o' || st.cls === 'r' ? ' warn' : '') + '">' +
+    '<div class="ih"><span class="av">' + esc(initials(x.name)) + '</span><div class="nm"><b>' + esc(x.name) + '</b><small>' + esc(x.scheme_label) + (x.link ? ' · billing: ' + esc(x.link.name) : '') + '</small></div>' +
+    '<span class="chip ' + esc(st.cls) + '">' + esc(st.text) + '</span></div>' +
+    '<div class="itot"><b>' + inr(x.total) + '</b><span>of ' + inr(x.max) + (x.group === 'motolab' ? ' at ₹6 L' : '') + '</span>' +
+    (x.pace_total !== null && x.pace_total !== undefined ? '<small>' + inr(x.pace_total) + ' at this pace</small>' : '') + '</div>' +
+    x.kpis.map(k => incPart(x, k)).join('') +
+    '<div class="ift"><small>' + (sh.feed && sh.feed.built ? 'Billing read ' + t12(sh.feed.built.slice(11, 16)) : '') + '</small><button class="lk" data-det="' + x.user_id + '">Details →</button></div></div>';
+}
+function incRows(sh) {
+  const chip = A.incChip || 'all', q = (A.incQ || '').trim().toLowerCase();
+  return sh.rows.filter(x => (chip === 'all' || x.chip === chip) && (!q || x.name.toLowerCase().includes(q) || (x.link && x.link.name.toLowerCase().includes(q))));
+}
 PAGES.incentives = async (pg, arg) => {
-  const m = arg.month || thisMonth();
-  const r = await api('incentives', { month: m });
-  const sh = r.sheet, approved = sh.status === 'approved';
-  const groups = {};
-  sh.rows.forEach(x => (groups[x.scheme] = groups[x.scheme] || []).push(x));
-  pg.innerHTML = pageTop('Incentives · ' + mL(m), approved ? 'Approved by ' + esc(sh.approved_by) + ' · locked' : 'Draft. Auto numbers come from attendance and billing; type the rest. Only the owner approves.',
-    monthPicker('im', m) + '<a class="btn" href="' + exportUrl('incentives', { month: m }) + '">Export</a>' +
-    (r.can_approve ? (approved ? '<button class="btn" id="reo">Reopen</button>' : '<button class="btn y" id="apr">Approve ' + rs(sh.total) + '</button>') : '')) +
-    (!r.billing_ok ? '<div class="alert">Billing is not linked (' + (r.billing_set ? 'cannot connect' : 'not set in config') + '): vehicles, 5-star and repeat customers must be typed by hand.</div>' : '') +
-    '<div class="tiles"><div class="tile"><b>' + rs(sh.total) + '</b><span>Total this month</span></div><div class="tile"><b>' + sh.rows.length + '</b><span>Staff with incentive</span></div></div>' +
-    Object.entries(groups).map(([sc, rows]) => {
-      const kdefs = r.schemes[sc].kpis;
-      return '<h3>' + esc(r.schemes[sc].label) + '</h3>' + table(['Staff'].concat(kdefs.map(k => ({ t: k.label + ' (max ' + k.max + ')' }))).concat([{ t: 'Total', n: 1 }]), rows.map(x =>
-        '<tr><td><b>' + esc(x.name) + '</b>' + (x.billing_name ? '<div class="mut">billing: ' + esc(x.billing_name) + '</div>' : '') + (sc === 'pharma_staff' ? '<div class="kpi"><small>Sales target</small>' + (x.can_edit ? '<input data-k="sales_target" data-u="' + x.user_id + '" value="' + (x.sales_target ?? '') + '" placeholder="200000">' : rs(x.sales_target ?? 200000)) + '</div>' : '') + '</td>' +
-        kdefs.map(k => { const v = x.kpis[k.key]; const auto = k.src === 'attendance' || k.src === 'punctuality';
-          const inp = k.input === 'yesno' ? '<select data-k="' + k.key + '" data-u="' + x.user_id + '"><option value="">—</option><option value="1"' + (v.manual === 1 ? ' selected' : '') + '>Yes</option><option value="0"' + (v.manual === 0 ? ' selected' : '') + '>No</option></select>'
-            : '<input data-k="' + k.key + '" data-u="' + x.user_id + '" value="' + (v.manual ?? '') + '" placeholder="' + (v.auto ?? '') + '" title="' + esc(k.help || '') + '">';
-          return '<td class="kpi">' + (auto || !x.can_edit ? '<b>' + (v.value ?? '—') + '</b>' : inp) + '<small>' + esc(v.text || (k.src === 'billing' && v.auto === null ? 'type it' : '')) + '</small><small class="' + (v.amount > 0 ? 'g' : '') + '">= ' + rs(v.amount) + '</small></td>'; }).join('') +
-        '<td class="n bold">' + rs(x.total) + '</td></tr>'));
-    }).join('') + (sh.rows.length ? '' : '<p class="mut">No staff with incentives.</p>');
+  const r = await api('incentives', arg.month ? { month: arg.month } : {});
+  A.inc = r;
+  const m = r.month, sh = r.sheet, approved = sh.status === 'approved', view = A.incView || 'cards', running = !sh.closed;
+  const sub = approved ? 'Approved by ' + esc(sh.approved_by || '') + (sh.approved_at ? ' · ' + dL(sh.approved_at) : '') + ' · locked'
+    : sh.closed ? 'Month closed · ' + (r.can_approve ? 'check the typed parts, then approve' : 'waits for the owner\'s approval')
+    : 'Running · live from attendance, job cards and bills · day ' + sh.day + ' of ' + sh.days;
+  const acts = monthPicker('im', m) + '<div class="seg" id="iv"><button data-v="cards"' + (view === 'cards' ? ' class="on"' : '') + '>Cards</button><button data-v="table"' + (view === 'table' ? ' class="on"' : '') + '>Table</button></div>' +
+    '<a class="btn" href="' + exportUrl('incentives', { month: m }) + '">Export</a>' +
+    (r.can_approve ? (approved ? '<button class="btn" id="reo">Reopen</button>' : sh.closed ? '<button class="btn y" id="apr">Approve ' + inr(sh.total) + '</button>'
+      : '<button class="btn" disabled title="A month is approved after it ends">Approve after ' + incMonthEnd(m) + '</button>') : '');
+  const notLinked = sh.rows.filter(x => x.state && x.state.text === 'Not linked').length;
+  const alerts = (!sh.feed.ok && !approved ? '<div class="alert">' + esc(sh.feed.error || 'The billing numbers could not be read.') + ' Job cards, ratings, sales and the Moto Lab show when the billing answers; attendance still counts.</div>' : '') +
+    ((sh.feed.missing || []).includes('bs.feedback_calls') ? '<div class="alert b">The billing login of the admin panel cannot read the feedback calls: ratings and comebacks wait until it can (the manager can type comebacks).</div>' : '') +
+    (notLinked && r.can_link ? '<div class="alert b">' + notLinked + ' staff ' + (notLinked === 1 ? 'is' : 'are') + ' not linked to the billing: open Details → Billing link.</div>' : '');
+  const counts = Object.assign({ all: sh.rows.length }, sh.groups || {});
+  const tt = sh.to_type || { manager: 0, owner: 0 }, tl = sh.tally || {};
+  const TL = running ? [['risk', 'at risk', 'o'], ['behind', 'behind', 'o'], ['lost', 'lost a part', 'r'], ['link', 'not linked', 'o'], ['err', 'billing not read', 'o']]
+    : [['part', 'part earned', 'b'], ['none', 'nothing earned', 'r'], ['type', 'to type', 'o'], ['link', 'not linked', 'o'], ['err', 'billing not read', 'o']];
+  const tiles = '<div class="tiles"><div class="tile"><b>' + inr(sh.total) + '</b><span>' + (running ? 'Earned so far' : 'Earned') + ' · ' + sh.rows.length + ' staff' + (sh.pace_total !== null && sh.pace_total !== undefined ? '<br>' + inr(sh.pace_total) + ' at this pace' : '') + '</span></div>' +
+    '<div class="tile"><b>' + inr(sh.max) + '</b><span>Max this month' + (counts.motolab ? ' (Moto Lab grows with sales)' : '') + '</span></div>' +
+    '<div class="tile"><b class="g">' + (tl[running ? 'on' : 'full'] || 0) + '</b><span>' + (running ? 'on track' : 'full') + TL.filter(([k]) => tl[k]).map(([k, l, c]) => ' · <b class="' + c + '">' + tl[k] + ' ' + l + '</b>').join('') + '</span></div>' +
+    '<div class="tile"><b' + (tt.manager + tt.owner ? ' class="o"' : '') + '>' + (tt.manager + tt.owner) + '</b><span>to type · manager ' + tt.manager + ' · owner ' + tt.owner + '</span></div></div>';
+  const chips = '<div class="ichips">' + INC_CHIPS.filter(([k]) => k === 'all' || counts[k]).map(([k, l]) => '<button data-ch="' + k + '"' + ((A.incChip || 'all') === k ? ' class="on"' : '') + '>' + l + '<i>' + (counts[k] || 0) + '</i></button>').join('') +
+    '<input id="iq" placeholder="Search a name" value="' + esc(A.incQ || '') + '"></div>';
+  pg.innerHTML = pageTop('Incentives · ' + mL(m), sub, acts) + alerts + tiles + chips + '<div id="ibody"></div>' +
+    '<p class="ifoot">Bar = how much of the part is reached so far. Green amount = earned in full. "At this pace" = what the month gives if the rest of the month goes like the days so far. ' +
+    'Typed parts: the Bike Pharma manager or the owner types them; everything else updates by itself from attendance, job cards, feedback calls and bills. After the month ends the owner approves it and the month locks.</p>';
+  const body = () => {
+    const rows = incRows(sh);
+    if (!rows.length) { $('#ibody').innerHTML = '<p class="mut">' + (sh.rows.length ? 'Nobody matches.' : 'No staff with incentives.') + '</p>'; return; }
+    if ((A.incView || 'cards') === 'table') {
+      $('#ibody').innerHTML = table(['Staff', 'Role', { t: 'Earned', n: 1 }, { t: 'Max', n: 1 }, { t: 'At this pace', n: 1 }, 'Status', 'Parts'], rows.map(x =>
+        '<tr class="click" data-det="' + x.user_id + '"><td><b>' + esc(x.name) + '</b>' + (x.link ? '<div class="mut">billing: ' + esc(x.link.name) + '</div>' : '') + '</td><td>' + esc(x.scheme_label) + '</td>' +
+        '<td class="n bold">' + inr(x.total) + '</td><td class="n">' + inr(x.max) + '</td><td class="n">' + (x.pace_total === null || x.pace_total === undefined ? '—' : inr(x.pace_total)) + '</td>' +
+        '<td><span class="chip ' + esc(x.state.cls) + '">' + esc(x.state.text) + '</span></td><td class="parts">' +
+        x.kpis.map(k => '<span class="' + (k.max > 0 && k.amount >= k.max ? 'g' : incBad(k.status) ? 'r' : '') + '">' + esc(k.label) + ' ' + inr(k.amount) + '</span>').join(' · ') + '</td></tr>'));
+    } else {
+      $('#ibody').innerHTML = Object.entries(r.groups).map(([g, label]) => {
+        const list = rows.filter(x => x.group === g); if (!list.length) return '';
+        return '<div class="isec"><h3>' + esc(label) + '</h3><small>' + list.length + ' staff · ' + inr(list.reduce((a, x) => a + x.total, 0)) + (running ? ' so far' : '') + (INC_NOTE[g] ? ' · ' + INC_NOTE[g] : '') + '</small></div>' +
+          '<div class="icards">' + list.map(x => incCard(x, sh)).join('') + '</div>';
+      }).join('');
+    }
+    $$('[data-det]', $('#ibody')).forEach(b => b.onclick = e => { if (e.target.closest('input,select,label')) return; incDetail(+b.dataset.det); });
+    $$('[data-ik]', $('#ibody')).forEach(i => i.onchange = () => incSave(+i.dataset.iu, i.dataset.ik, i.value));
+  };
+  body();
   $('#im').onchange = e => go('incentives', { month: e.target.value });
-  $$('[data-k]').forEach(i => i.onchange = () => act(null, async () => { await api('incentive_save', { month: m, user_id: +i.dataset.u, kpi: i.dataset.k, value: i.value }); toast('Saved'); go('incentives', { month: m }); }));
-  if ($('#apr')) $('#apr').onclick = e => { modal('<h2>Approve incentives?</h2><p>' + mL(m) + ': total <b>' + rs(sh.total) + '</b>. After this the numbers are locked (you can reopen).</p><div class="mbtns"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn y" id="yes">Approve</button></div>');
-    $('#yes').onclick = ev => act(ev.target, async () => { toast((await api('incentive_approve', { month: m })).message); closeModal(); draw(); }); };
-  if ($('#reo')) $('#reo').onclick = e => act(e.target, async () => { toast((await api('incentive_approve', { month: m, reopen: 1 })).message); draw(); });
+  $$('#iv button').forEach(b => b.onclick = () => { A.incView = b.dataset.v; $$('#iv button').forEach(x => x.classList.toggle('on', x === b)); body(); });
+  $$('[data-ch]').forEach(b => b.onclick = () => { A.incChip = b.dataset.ch; $$('[data-ch]').forEach(x => x.classList.toggle('on', x === b)); body(); });
+  $('#iq').oninput = e => { A.incQ = e.target.value; body(); };
+  if ($('#apr')) $('#apr').onclick = () => {
+    const left = (sh.to_type.manager || 0) + (sh.to_type.owner || 0);
+    modal('<h2>Approve incentives?</h2><p>' + mL(m) + ': total <b>' + inr(sh.total) + '</b> for ' + sh.rows.length + ' staff.' + (left ? ' <b class="o">' + left + ' typed part' + (left > 1 ? 's are' : ' is') + ' still empty and count as ₹0.</b>' : '') +
+      ' After this the numbers are locked (you can reopen).</p><div class="mbtns"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn y" id="yes">Approve</button></div>');
+    $('#yes').onclick = ev => act(ev.target, async () => { toast((await api('incentive_approve', { month: m })).message); closeModal(); incReload(); });
+  };
+  if ($('#reo')) $('#reo').onclick = e => act(e.target, async () => { toast((await api('incentive_approve', { month: m, reopen: 1 })).message); incReload(); });
 };
+async function incReload() {
+  const y = window.scrollY, pg = $('#page');
+  try { await PAGES.incentives(pg, Object.assign({}, A.arg, { month: A.inc ? A.inc.month : undefined })); window.scrollTo(0, y); } catch (e) { toast(e.message, true); }
+}
+function incSave(uid, kpi, value) {
+  act(null, async () => {
+    const res = await api('incentive_save', { month: A.inc.month, user_id: uid, kpi, value });
+    toast(res.message); closeModal(); await incReload();
+  });
+}
+function incDetail(uid) {
+  const r = A.inc, sh = r.sheet, x = sh.rows.find(y => y.user_id === uid);
+  if (!x) return;
+  const a = x.attendance, d = x.details || {}, ak = x.kpis.find(k => k.key === 'attendance') || {}, pk = x.kpis.find(k => k.key === 'punctuality') || {};
+  const parts = '<div class="tw"><table><thead><tr><th>Part</th><th>This month</th><th class="n">Earned</th><th class="n">Max</th></tr></thead><tbody>' + x.kpis.map(k =>
+    '<tr><td><b>' + esc(k.label) + '</b><div class="mut">' + esc(k.help) + '</div></td><td>' + esc(k.text) + (k.warn ? '<div class="o">' + esc(k.warn) + '</div>' : '') + (k.hint ? '<div class="mut">' + esc(k.hint) + '</div>' : '') +
+    (k.typed && k.typed.by ? '<div class="mut">Typed by ' + esc(k.typed.by) + (k.typed.note ? ': ' + esc(k.typed.note) : '') + '</div>' : '') + '</td>' +
+    '<td class="n ' + (k.max > 0 && k.amount >= k.max ? 'g' : incBad(k.status) ? 'r' : '') + '"><b>' + inr(k.amount) + '</b>' + (k.pace_amount !== null && k.pace_amount !== undefined && k.pace_amount !== k.amount ? '<div class="mut">' + inr(k.pace_amount) + ' at pace</div>' : '') + '</td><td class="n">' + inr(k.max) + '</td></tr>').join('') + '</tbody></table></div>';
+  const att = '<div class="dbox2"><div class="dbox"><h4>Attendance</h4><p>' + a.attended + ' of ' + (a.working_days - a.upcoming) + ' working days so far' + (a.upcoming ? ' · ' + a.upcoming + ' to come' : '') + '<br>Absent ' + a.absent + ' · leave ' + a.leaves + ' · half days ' + a.half_days + '</p>' +
+    (ak.warn ? '<p class="o">' + esc(ak.warn) + '</p>' : ak.hint ? '<p class="mut">' + esc(ak.hint) + '</p>' : '') + '</div>' +
+    '<div class="dbox"><h4>Punctuality</h4><p>' + a.late + ' late day' + (a.late === 1 ? '' : 's') + '</p>' + (pk.hint ? '<p class="mut">' + esc(pk.hint) + '</p>' : '') + '</div></div>';
+  let cmp = '';
+  const list = (sh.compare || {})[x.scheme] || [];
+  if (list.length > 1) {
+    const top = Math.max(1, ...list.map(c => c.v));
+    cmp = '<h3>' + (x.scheme === 'advisor' ? 'Service vehicles of each advisor (top = ₹2,000, the others by share)' : 'Job cards of each mechanic (' + (x.kpis.find(k => k.key === 'vehicles') || {}).text + ')') + '</h3><div class="cmp">' +
+      list.slice(0, 14).map(c => '<div class="' + (c.name === x.name ? 'me' : '') + '"><span>' + esc(c.name) + '</span><div class="bar"><i style="width:' + Math.round(100 * c.v / top) + '%"></i></div><b>' + c.v + '</b></div>').join('') + '</div>';
+  }
+  const rep = d.repeat && d.repeat.length ? '<h3>Repeat customers credited to him (' + d.repeat.length + ')</h3><p class="mut">A vehicle with a job card this month that had a completed job card before this month (in the 12 months before) goes to the ' +
+    (x.scheme === 'advisor' ? 'advisor' : 'mechanic') + ' of that earlier job card, whoever makes the new one. Each vehicle once a month.</p>' +
+    table(['Vehicle', 'Earlier job card', 'This month', 'Credit to'], d.repeat.map(v => '<tr><td><b>' + esc(v.vehicle) + '</b></td><td>#' + v.earlier.jc + ' · ' + dL(v.earlier.day) + '<div class="mut">made by ' + esc(v.earlier.adv) + ' · mechanic ' + esc(v.earlier.mech) + '</div></td>' +
+      '<td>#' + v.now.jc + ' · ' + dL(v.now.day) + '<div class="mut">made by ' + esc(v.now.adv) + (v.now.done ? '' : ' · not completed yet') + '</div></td><td><b>' + esc(x.name) + '</b></td></tr>')) : '';
+  const cb = d.comebacks && d.comebacks.length ? '<h3>Comebacks from the feedback calls</h3>' + table(['Vehicle', 'Completed', 'Called', 'Customer said'], d.comebacks.map(c =>
+    '<tr><td><b>' + esc(c.vehicle) + '</b><div class="mut">job card #' + c.jc + '</div></td><td>' + dL(c.done) + '</td><td>' + (c.called ? dL(c.called) : '—') + '</td><td>Problem not solved' + (c.note ? ': ' + esc(c.note) : '') + '</td></tr>')) : '';
+  let link = '';
+  if (r.can_link && r.links && ['mechanic', 'advisor', 'pharma_staff'].includes(x.scheme)) {
+    if (x.scheme === 'pharma_staff') {
+      const have = new Set(((x.link && x.link.names) || []).map(n => n.toLowerCase()));
+      link = '<h3>Billing link</h3><p class="mut">The billing logins of his counter. Everyone linked to the same logins shares the counter\'s sales.' + (x.link ? ' Now: <b>' + esc(x.link.name) + '</b> (' + (x.link.how === 'set' ? 'set by the owner' : 'matched by name') + ').' : ' Not linked.') + '</p>' +
+        '<div class="lks">' + r.links.counter.map(n => '<label><input type="checkbox" value="' + esc(n.name) + '"' + (have.has(n.name.toLowerCase()) ? ' checked' : '') + '> ' + esc(n.name) + ' <span class="mut">' + n.bills + ' bills</span></label>').join('') + '</div>' +
+        '<div class="acts"><button class="btn y s" id="lks">Save logins</button><button class="btn s" data-lk="auto">Match by name</button><button class="btn s" data-lk="none">Not in the billing</button></div>';
+    } else {
+      const kind = x.scheme === 'mechanic' ? 'mechanic' : 'adviser', cur = x.link && x.link.how === 'set' ? x.link.id : '';
+      link = '<h3>Billing link</h3><p class="mut">' + (x.link ? 'Now: <b>' + esc(x.link.name) + '</b> (' + ({ set: 'set by the owner', phone: 'same phone number', name: 'matched by name' }[x.link.how] || '') + ').' : 'Not linked.') + '</p>' +
+        '<div class="acts"><select id="lkid"><option value="">Pick his name in the billing</option>' + r.links[kind].map(p => '<option value="' + p.id + '"' + (p.id === cur ? ' selected' : '') + '>' + esc(p.name) + (p.status && p.status !== 'ACTIVE' && p.status !== 'BUSY' ? ' (' + esc(p.status.toLowerCase()) + ')' : '') + '</option>').join('') + '</select>' +
+        '<button class="btn y s" id="lkset">Link</button><button class="btn s" data-lk="auto">Match by phone or name</button><button class="btn s" data-lk="none">Not in the billing</button></div>';
+    }
+  }
+  modal('<div class="dh"><span class="av">' + esc(initials(x.name)) + '</span><div><h2>' + esc(x.name) + '</h2><small>' + esc(x.scheme_label) + ' · ' + mL(r.month) + (x.link ? ' · billing: ' + esc(x.link.name) : '') + '</small></div>' +
+    '<div class="dt"><b>' + inr(x.total) + '</b><small>of ' + inr(x.max) + (x.pace_total !== null && x.pace_total !== undefined ? ' · ' + inr(x.pace_total) + ' at this pace' : '') + '</small></div></div>' +
+    parts + att + cmp + rep + cb + link +
+    '<div class="mbtns"><a class="btn" href="' + exportUrl('incentives', { month: r.month, user_id: x.user_id }) + '">Export his month</a><button class="btn" onclick="closeModal()">Close</button></div>', true);
+  const linkAct = data => act(null, async () => { toast((await api('incentive_link', Object.assign({ user_id: x.user_id }, data))).message); closeModal(); await incReload(); });
+  $$('[data-lk]').forEach(b => b.onclick = () => linkAct({ kind: b.dataset.lk }));
+  if ($('#lkset')) $('#lkset').onclick = () => { const v = +$('#lkid').value; if (!v) return toast('Pick a name', true); linkAct({ kind: x.scheme === 'mechanic' ? 'mechanic' : 'adviser', id: v }); };
+  if ($('#lks')) $('#lks').onclick = () => { const names = $$('.lks input:checked').map(i => i.value); if (!names.length) return toast('Tick at least one login', true); linkAct({ kind: 'counter', names }); };
+}
 
 /* ---------- Reports ---------- */
 PAGES.reports = async pg => {

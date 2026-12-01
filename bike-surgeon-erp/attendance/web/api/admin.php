@@ -176,7 +176,7 @@ case 'staff_save': {
         if ($sc !== '' && $sc !== 'none' && !isset(bs_incentive_schemes()[$sc])) fail('Wrong incentive type');
         $row['incentive_scheme'] = $sc === '' ? null : $sc;
         $ref = (string)arg('billing_ref', '');
-        if ($ref !== '' && !preg_match('/^(mechanic|adviser):\d+$/', $ref)) fail('Wrong billing link');
+        if ($ref !== '' && !preg_match('/^((mechanic|adviser):\d+|none)$/', $ref)) fail('Wrong billing link');
         $row['billing_ref'] = $ref === '' ? null : $ref;
     }
     if ($id) {
@@ -481,47 +481,85 @@ case 'incentives': {
     $all = full($ad);
     $dept = $all ? null : bs_manager_dept($ad['role']);
     if (!$all && $dept === null) fail('No access', 403);
-    $month = (string)arg('month', substr(today(), 0, 7));
-    if (!valid_month($month)) fail('Pick a month');
-    $billing = bs_billing_db();
-    $sheet = bs_incentive_sheet(db(), $month, $dept, $billing, today());
+    $month = (string)arg('month', '');
+    if ($month === '') {   // the first days of a month open the month before, until the owner approved it
+        $prev = date('Y-m', strtotime(substr(today(), 0, 7) . '-01 -1 month'));
+        $month = (int)substr(today(), 8, 2) <= 5 && bs_month_state(db(), $prev)['status'] !== 'approved' ? $prev : substr(today(), 0, 7);
+    }
+    if (!valid_month($month) || $month > substr(today(), 0, 7)) fail('Pick a month');
+    $sheet = bs_incentive_sheet(db(), $month, $dept, today());
     $locked = $sheet['status'] === 'approved';
-    foreach ($sheet['rows'] as &$r) { $u = user_row((int)$r['user_id']); $r['can_edit'] = !$locked && ($all ? true : !is_self($ad, $u)); }
+    foreach ($sheet['rows'] as &$r) {
+        $u = user_row((int)$r['user_id']);
+        $mine = $u && is_self($ad, $u);
+        $canMgr = !$locked && $u && ($all ? !($mine && $ad['role'] !== 'owner') : !$mine);
+        $r['can_edit'] = $canMgr;
+        foreach ($r['kpis'] as &$k) $k['can_type'] = ($k['src'] === 'typed' || $k['key'] === 'comebacks') && ($k['by'] === 'owner' ? !$locked && boss($ad) : $canMgr);
+        unset($k);
+        $r['can_target'] = !$locked && boss($ad);
+    }
     unset($r);
-    $people = null;
-    if (boss($ad) && $billing) { $bm = bs_billing_month($billing, $month); $people = $bm['people'] ?? null; }
-    ok(['sheet' => $sheet, 'schemes' => bs_incentive_schemes(), 'can_approve' => $ad['role'] === 'owner', 'can_link' => boss($ad), 'people' => $people,
-        'billing_ok' => $billing !== null, 'billing_set' => !empty(app_config()['billing']['dsn'])]);
+    $links = null;
+    if (boss($ad) && !$locked && !empty($sheet['feed']['ok'])) {   // names to link staff to (no phones)
+        $f = bs_feed($month);
+        $nm = function ($l) { return array_map(function ($p) { return ['id' => (int)$p['id'], 'name' => $p['name'], 'status' => $p['status'] ?? '']; }, $l ?: []); };
+        $links = ['mechanic' => $nm($f['people']['mechanic'] ?? []), 'adviser' => $nm($f['people']['adviser'] ?? []),
+            'counter' => array_map(function ($n) { return ['name' => $n['name'], 'bills' => (int)$n['bills']]; }, $f['pharma']['names'] ?? [])];
+    }
+    ok(['sheet' => $sheet, 'groups' => BS_GROUPS, 'can_approve' => $ad['role'] === 'owner', 'can_link' => boss($ad) && !$locked, 'links' => $links, 'month' => $month,
+        'me' => ['name' => $ad['name'], 'role' => $ad['role']]]);
 }
 
 case 'incentive_save': {
     $ad = admin();
-    $all = full($ad);
     $month = (string)arg('month');
     if (!valid_month($month)) fail('Pick a month');
     if (bs_month_state(db(), $month)['status'] === 'approved') fail('This month is approved. The owner can reopen it.');
     $u = staff_or_fail($ad, (int)arg('user_id'), true);
-    $scheme = bs_user_scheme($u);
-    $schemes = bs_incentive_schemes();
-    if (!isset($schemes[$scheme])) fail('No incentive for this staff member');
     $kpi = (string)arg('kpi');
-    $def = null;
-    foreach ($schemes[$scheme]['kpis'] as $k) if ($k['key'] === $kpi) $def = $k;
-    if ($kpi === 'sales_target' && $scheme === 'pharma_staff') $def = ['src' => 'manual', 'input' => 'amount'];
-    if (!$def || in_array($def['src'], ['attendance', 'punctuality'], true)) fail('This number comes from attendance');
-    $raw = trim((string)arg('value', ''));
+    $def = bs_typed_def(bs_user_scheme($u), $kpi);
+    if (!$def) fail('This number comes by itself (attendance or billing)');
+    if ($def['by'] === 'owner' && !boss($ad)) fail('Only the owner types this', 403);
+    $raw = trim(str_replace([',', '₹', '%'], '', (string)arg('value', '')));
     $val = null;
     if ($raw !== '') {
         if (!is_numeric($raw)) fail('Type a number');
         $val = round((float)$raw, 2);
-        $in = $def['input'] ?? 'count';
-        if ($val < 0) fail('Number cannot be below 0');
+        $in = $def['input'];
+        if ($val < 0) fail('The number cannot be below 0');
         if (in_array($in, ['pct', 'score'], true) && $val > 100) fail('Type 0 to 100');
         if ($in === 'yesno' && !in_array($val, [0.0, 1.0], true)) fail('Pick Yes or No');
         if ($in === 'count') $val = round($val);
+        if ($in === 'amount' && $val > 100000000) fail('The amount is too big');
     }
-    bs_incentive_save(db(), (int)$u['id'], $month, $kpi, $val, mb_substr((string)arg('note', ''), 0, 250), who($ad));
-    ok(['message' => 'Saved']);
+    bs_incentive_save(db(), (int)$u['id'], $month, $kpi, $val, mb_substr(trim((string)arg('note', '')), 0, 250), who($ad));
+    audit(who($ad), 'incentive typed', $u['name'] . ' ' . $month . ' ' . $kpi . ' = ' . ($val === null ? 'cleared' : $val));
+    ok(['message' => $val === null ? 'Cleared' : 'Saved']);
+}
+
+case 'incentive_link': {   // the owner links a staff member to his name in the billing (or to his counter's logins)
+    $ad = admin(); need_boss($ad);
+    $u = staff_or_fail($ad, (int)arg('user_id'));
+    $scheme = bs_user_scheme($u);
+    $kind = (string)arg('kind');
+    $links = bs_counter_links();
+    $uid = (string)$u['id'];
+    if ($kind === 'auto' || $kind === 'none') {
+        update('users', ['billing_ref' => $kind === 'none' ? 'none' : null], 'id = ?', [$u['id']]);
+        unset($links[$uid]);
+    } elseif (($kind === 'mechanic' && $scheme === 'mechanic') || ($kind === 'adviser' && $scheme === 'advisor')) {
+        $id = (int)arg('id');
+        if ($id <= 0) fail('Pick a name');
+        update('users', ['billing_ref' => $kind . ':' . $id], 'id = ?', [$u['id']]);
+    } elseif ($kind === 'counter' && $scheme === 'pharma_staff') {
+        $names = array_values(array_unique(array_filter(array_map(function ($n) { return mb_substr(trim((string)$n), 0, 60); }, (array)arg('names', [])), 'strlen')));
+        if (!$names || count($names) > 8) fail('Pick 1 to 8 billing logins');
+        $links[$uid] = $names;
+        update('users', ['billing_ref' => null], 'id = ?', [$u['id']]);
+    } else fail('Wrong link for this staff member');
+    setting_save('inc_counter_links', json_encode($links, JSON_UNESCAPED_UNICODE));
+    audit(who($ad), 'incentive link', $u['name'] . ': ' . $kind . ' ' . json_encode(arg('id') ?: arg('names')));
+    ok(['message' => 'Linked']);
 }
 
 case 'incentive_approve': {
@@ -535,12 +573,14 @@ case 'incentive_approve': {
         audit(who($ad), 'incentives reopened', $month);
         ok(['message' => 'Reopened']);
     }
-    $sheet = bs_incentive_sheet(db(), $month, null, bs_billing_db(), today());
+    if (today() <= date('Y-m-t', strtotime($month . '-01'))) fail('A month is approved after it ends (from ' . date('j M', strtotime($month . '-01 +1 month')) . ').');
+    $sheet = bs_incentive_sheet(db(), $month, null, today());
     if ($sheet['status'] === 'approved') fail('Already approved');
-    $row = ['status' => 'approved', 'approved_by' => who($ad), 'approved_at' => now_dt(), 'snapshot' => json_encode($sheet)];
+    if (empty($sheet['feed']['ok'])) fail('The billing numbers are not readable just now, so the month cannot be approved. Try again in a few minutes.');
+    $row = ['status' => 'approved', 'approved_by' => who($ad), 'approved_at' => now_dt(), 'snapshot' => json_encode($sheet, JSON_UNESCAPED_UNICODE)];
     if ($exists) update('incentive_months', $row, 'month = ?', [$month]); else insert('incentive_months', ['month' => $month] + $row);
     audit(who($ad), 'incentives approved', $month . ' Rs ' . $sheet['total']);
-    ok(['message' => 'Approved: Rs ' . number_format($sheet['total']) . ' for ' . date('F Y', strtotime($month . '-01'))]);
+    ok(['message' => 'Approved: ' . bs_inr($sheet['total']) . ' for ' . date('F Y', strtotime($month . '-01'))]);
 }
 
 /* ---------- security ---------- */
@@ -638,7 +678,7 @@ case 'settings': {
     $ad = admin(); need_boss($ad);
     $out = [];
     foreach (array_keys(SETTING_DEFAULTS) as $k) $out[$k] = setting($k);
-    ok(['settings' => $out, 'your_ip' => client_ip(), 'mail_ready' => mail_ready(), 'billing_ok' => bs_billing_db() !== null]);
+    ok(['settings' => $out, 'your_ip' => client_ip(), 'mail_ready' => mail_ready(), 'billing_ok' => !empty(bs_feed(substr(today(), 0, 7))['ok'])]);
 }
 
 case 'settings_save': {

@@ -34,6 +34,9 @@
 #               bash /root/bs-erp-update.sh sms        (the customer app's SMS with the old app's own SMS key again: the login
 #                                                       code says "verification code for bikesurgeon"; a test SMS to your number
 #                                                       first; any time)
+#               bash /root/bs-erp-update.sh appdelete  (a test booking or job card out of the customer app for good: asks the
+#                                                       mobile number, shows that customer's bookings in the app, deletes the one
+#                                                       you choose after you type YES; never one with a bill; any time)
 # 1 Dec update 28 (Sam: "the app's OTP SMS now says Thank you for using BIGDOP; before it said verification code for Bike
 # Surgeon"): on 30 Nov the word app took the SMS key of an old page of the old app (proxy.php, its first login), another
 # Renflair account. The word sms gives the app the key of the old app's own login page (otp-send.php: login + sign-up).
@@ -240,7 +243,7 @@ if [ "${BS_ERP_FRESH:-}" != 1 ]; then
   fi
 fi
 # the word is checked after the download: a word this copy does not know yet may be one the newest copy (which took over above) knows
-case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|mechanic|pickup|partinfo|app|whatsapp|resend|sms) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, mechanic, pickup, partinfo, app, whatsapp, resend or sms). Nothing changed."; exit 1;; esac
+case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, mechanic, pickup, partinfo, app, whatsapp, resend, sms or appdelete). Nothing changed."; exit 1;; esac
 CODE=$SRC/bike-surgeon-erp
 case "$MODE" in ""|names) echo "Code from GitHub: $(TZ=Asia/Kolkata git -C "$SRC" log -1 --format='%h, %cd' --date=format-local:'%d %b %H:%M IST' 2>/dev/null)";; esac
 
@@ -925,6 +928,51 @@ if [ "$MODE" = resend ]; then
   BNO=$(printf '%s' "$BNO" | tr -cd '0-9' | head -c 2)
   [ -n "$BNO" ] && [ "$BNO" != 0 ] || { echo "Nothing sent."; exit 0; }
   bmsg "$CPH" send "$BNO" || { echo "Send me a screenshot of this."; exit 1; }
+  echo "All done."; exit 0
+fi
+if [ "$MODE" = appdelete ]; then
+  # A test booking or job card out of the customer app for good (Sam 1 Dec: "I deleted the booking and the job card in
+  # phpMyAdmin, but the app still shows it"): the app keeps its own copy of every booking and job card. Asks the customer's
+  # mobile number, shows that customer's bookings and job cards in the app, and deletes the one you choose after you type YES:
+  # with its notifications and status steps; the customer and the bike stay. Never one with a bill, wallet money or a
+  # referral reward. Its copy in the old booking list is marked cancelled (delete the old rows in phpMyAdmin as before).
+  AU=bikesurgeon-api; AENV=/home/$AU/shared/.env
+  [ -f "$AENV" ] || { echo "The customer app is not on this server ($AENV not found). Nothing changed."; exit 1; }
+  ANB=$(ls -d /home/$AU/.nvm/versions/node/v22*/bin 2>/dev/null | sort -V | tail -1)
+  [ -n "$ANB" ] && [ -x "$ANB/node" ] || { echo "The customer app's node was not found. Nothing changed. Send me a screenshot of this."; exit 1; }
+  # the app's newest code must be there first (this tool): its own 5-minute update, started now
+  BDJ=/home/$AU/current/app-backend/dist/scripts/booking-delete.js
+  if [ ! -f "$BDJ" ]; then
+    echo "== The app's newest code from GitHub (a few minutes)"
+    su - "$AU" -s /bin/bash -c 'bash "$HOME/update.sh" >> "$HOME/logs/update.log" 2>&1' || true
+    for i in $(seq 1 40); do [ -f "$BDJ" ] && break; sleep 10; done
+    if [ ! -f "$BDJ" ]; then
+      echo "FAILED  the app's new code is not there yet. Nothing changed. Wait 5 minutes and run this line again. The app's update log:"
+      tail -n 6 "/home/$AU/logs/update.log" 2>/dev/null | sed 's/^/        /'; exit 1
+    fi
+    echo "OK      the app has the newest code"
+  fi
+  CPH=""; BNO=""; YES=""
+  read -r -p "The customer's mobile number (10 digits): " CPH </dev/tty
+  CPH=$(printf '%s' "$CPH" | tr -cd '0-9'); CPH=${CPH: -10}
+  [[ "$CPH" =~ ^[6-9][0-9]{9}$ ]] || { echo "That is not a 10-digit mobile number. Nothing changed."; exit 1; }
+  bdel() { su - "$AU" -s /bin/bash -c "export PATH=$ANB:\$PATH; cd ~/current/app-backend && node --env-file=\$HOME/shared/.env dist/scripts/booking-delete.js $*"; }
+  echo ""
+  bdel "$CPH"; R=$?
+  [ $R = 3 ] && { echo "Nothing deleted."; exit 0; }
+  [ $R = 0 ] || { echo "Nothing deleted. Send me a screenshot of this."; exit 1; }
+  echo ""
+  read -r -p "Which one goes out of the app? Type its number from the list, e.g. 1 (Enter = none): " BNO </dev/tty
+  BNO=$(printf '%s' "$BNO" | tr -cd '0-9' | head -c 2)
+  [ -n "$BNO" ] && [ "$BNO" != 0 ] || { echo "Nothing deleted."; exit 0; }
+  OUT=$(bdel "$CPH" show "$BNO"); R=$?
+  printf '%s\n' "$OUT" | grep -v '^KEY='
+  [ $R = 0 ] || { echo "Nothing deleted."; exit 0; }
+  KEY=$(printf '%s\n' "$OUT" | sed -n 's/^KEY=\([0-9a-f]\{8\}\)$/\1/p' | head -1)
+  [ -n "$KEY" ] || { echo "Nothing deleted. Send me a screenshot of this."; exit 1; }
+  read -r -p "Type YES to delete it from the app (it cannot be brought back): " YES </dev/tty
+  [ "$YES" = YES ] || { echo "Nothing deleted."; exit 0; }
+  bdel "$CPH" delete "$BNO" "$KEY" || { echo "Send me a screenshot of this."; exit 1; }
   echo "All done."; exit 0
 fi
 if [ "$MODE" = sms ]; then

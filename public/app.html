@@ -4909,7 +4909,9 @@ let VIN_ON=true;   /* on again: Sam 2026-10-19 10:19Z "enable karo" */
 const VIN_WMI={MBL:['Hero'],ME4:['Honda'],MD2:['Bajaj','KTM','Husqvarna'],ME3:['Royal Enfield'],ME1:['Yamaha'],MD6:['TVS'],MB8:['Suzuki']};
 const VIN_YR='ABCDEFGHJKLMNPRSTVWXY';
 function vinClean(q){return String(q||'').toUpperCase().replace(/[\s\-_.\/]/g,'').replace(/O/g,'0').replace(/I/g,'1').replace(/Q/g,'0');}
-function vinYear(c){const ch=c[9];const i=VIN_YR.indexOf(ch);if(i>-1){let y=2010+i;while(y>new Date().getFullYear()+1)y-=30;return y;}return /[1-9]/.test(ch)?2000+(+ch):0;}
+const vinOldBajaj=c=>/^MD2D[A-Z]{3}ZZ/.test(c);
+function vinYear(c){if(vinOldBajaj(c))return 0;   /* 24zp: an old Bajaj chassis has no year letter */
+ const ch=c[9];const i=VIN_YR.indexOf(ch);if(i>-1){let y=2010+i;while(y>new Date().getFullYear()+1)y-=30;return y;}return /[1-9]/.test(ch)?2000+(+ch):0;}
 const vinKey=c=>c.slice(0,8);
 const vinBrands=c=>(VIN_WMI[c.slice(0,3)]||[]).filter(b=>BRANDS_V[b]);
 const vinMgr=()=>['manager','admin'].includes(S.user.role);
@@ -4940,7 +4942,15 @@ async function vinAsk(c){const s=S.ui.vin;let vb=vinSite(c);s.look={busy:1,vb};r
  try{const x=await fetch('/api/vinlook?c='+encodeURIComponent(c),{credentials:'same-origin'});r=await x.json().catch(()=>({error:'Our server did not answer the chassis search ('+x.status+')'}));if(!x.ok&&!r.error)r={error:'Search failed ('+x.status+')'};}catch(e){r={error:'No internet connection'};}
  if(S.ui.vin!==s||s.c!==c)return;if(r.none&&vb==='Hero'){VIN_HERO=false;s.look=null;return vinFind();}
  /* MD2 is Bajaj, KTM and Husqvarna: when Bajaj's site has no answer, a model code saved the old way still opens */
- if(!r.found&&vb==='Bajaj'){const m=(DB.vinMap||{})[vinKey(c)];if(m&&BRANDS_V[m.vb]){s.look=null;return vinOpen(c,m.vb,m.vm);}}
+ if(!r.found&&vb==='Bajaj'){const m=(DB.vinMap||{})[vinKey(c)];if(m&&BRANDS_V[m.vb]){s.look=null;return vinOpen(c,m.vb,m.vm);}
+  /* 24zp (Sam 2026-12-01, MD2DHDHZZTCH87055 showed nothing): a Bajaj chassis of the old kind (before 2011, "MD2D" + 3 letters + "ZZ") is not on
+     Bajaj's site; its letters 6-7 are the model's code, the same as in Bajaj's SKU codes (DH = Pulsar 150, DJ = Pulsar 180, DK = Pulsar 220):
+     the bike whose books of 2012 or before have that code opens, with no year (the 10th letter is not a year in these numbers) */
+  if(vinOldBajaj(c)){const cd=c.slice(5,7),e=CAT_ALL.find(x=>x.vb==='Bajaj');if(e){try{const h=e.d||await fetch(e.url,{credentials:'same-origin'}).then(x=>x.json());if(S.ui.vin!==s||s.c!==c)return;
+   const ms=[...new Set((h.vars||[]).filter(v=>{const k=String(v).match(/ · 00([A-Z]{2})[A-Z0-9]{2}ZZ$/),y=String(v).match(/\b(19|20)\d\d\b/);return k&&k[1]===cd&&y&&+y[0]<=2012;}).map(v=>(h.vmod&&h.vmod[v])||String(v).split(' · ')[0]))].filter(m=>(BRANDS_V.Bajaj||[]).includes(m));
+   if(ms.length===1){/* its newest book of 2012 or before opens (the year page still lets staff change it) */
+    const yv=v=>+((String(v).match(/\b(19|20)\d\d\b/)||[0])[0]),bk=(h.vars||[]).filter(v=>{const k=String(v).match(/ · (00([A-Z]{2})[A-Z0-9]{2}ZZ)$/);return k&&k[2]===cd&&yv(v)<=2012&&((h.vmod&&h.vmod[v])||String(v).split(' · ')[0])===ms[0];}).sort((x,y)=>yv(y)-yv(x))[0],sku=bk&&String(bk).split(' · ').pop();
+    s.look={found:true,vb:'Bajaj',name:'Old Bajaj chassis, code '+cd+(sku?' ('+sku+')':''),model:ms[0],code:sku||''};return vinOpen(c,'Bajaj',ms[0],'old chassis code '+cd+' = '+ms[0]);}}catch(_){}}}}
  const vb0=vb;vb=r.found&&r.vb&&BRANDS_V[r.vb]?r.vb:vb;s.look={...r,vb:vb0};
  /* Bajaj's site names KTM bikes without "KTM" and in its own word order ("Duke 125 UG" = KTM 125 Duke): every MD2 brand is tried */
  if(r.found&&vb0==='Bajaj'&&!vinMatch(vb,r.model).length){const b2=[...new Set([vb,'Bajaj','KTM','Husqvarna'])].find(b=>BRANDS_V[b]&&vinMatch(b,r.model).length);if(b2)vb=b2;}

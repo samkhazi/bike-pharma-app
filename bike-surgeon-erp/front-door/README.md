@@ -33,6 +33,16 @@ person) until `bash /root/bs-erp-update.sh old-off`. `bash /root/bs-erp-update.s
 at a time. A staff member's own PIN is the one a screen asks for (the cashier's evening closing takes the cashier's and
 the accountant's own PINs).
 
+## Staff sign-in inside the customer app (Sam, 1 Dec 2026)
+
+Hidden in the customer app (app-frontend/src/staff.ts): its mobile number box takes an email only after it is held down,
+and an email asks for the password. The app (https://localhost inside the APK) posts email + password to
+`/__gate/app-login` (CORS only for the app's own address; the same check, 5-try lock and audit as the sign-in page) and
+gets a one-time ticket for 1 minute. It then opens `/__gate/app-in?t=<ticket>` in its own screen, which sets the
+front door's cookie there plus `bs_app` (the app's address), and the one screen opens. On every start the app opens the
+one screen straight away; signing out (or a finished sign-in) sends `/__gate/login` back to the app's login screen
+(`https://localhost/?staff=out`). The one screen keeps clear of the phone's status bar and buttons (safe-area insets).
+
 ## Vehicle number page (Sam, 27 Nov 2026: "VR Garage in job card + billing counter")
 `/__gate/gaadi` (public/gaadi.html + gaadi.js, server/vehicles.js) is at the top of every login's menu in the one screen. A
 registration number gives the chassis, model, engine number and owner from VR Garage; staff can change the customer name and

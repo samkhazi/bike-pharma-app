@@ -10,7 +10,10 @@ html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--sideTxt);font-family:var(--display);font-size:14px;-webkit-font-smoothing:antialiased;overflow:hidden}
 button{font:inherit;cursor:pointer}
 :focus-visible{outline:2px solid var(--sel);outline-offset:2px}
-.sh{display:grid;grid-template-columns:260px minmax(0,1fr);height:100vh;height:100dvh}
+/* inside the customer app (staff sign-in, 1 Dec) the screen runs under the phone's status bar and buttons: keep clear of them
+   (the phone gives the sizes as env(); Capacitor also gives them as --safe-area-inset-* where the WebView does not) */
+:root{--top:max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px));--bot:max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px))}
+.sh{display:grid;grid-template-columns:260px minmax(0,1fr);height:100vh;height:100dvh;padding:var(--top) 0 var(--bot)}
 .menu{background:var(--side);color:var(--sideTxt);border-right:1px solid var(--line);display:flex;flex-direction:column;gap:14px;padding:22px 16px 14px;overflow-y:auto;min-height:0}
 .brand{display:grid;gap:8px;padding:0 4px 6px}
 .brand img,.brand svg{width:190px;max-width:100%;height:auto;display:block}
@@ -49,13 +52,13 @@ button{font:inherit;cursor:pointer}
 .frames iframe.show{visibility:visible}
 .mbar,.shade{display:none}
 @media (max-width:900px){
-  .sh{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}
-  .mbar{display:flex;align-items:center;gap:12px;background:var(--side);color:var(--sideTxt);border-bottom:1px solid var(--line);padding:10px 14px;padding-top:calc(10px + env(safe-area-inset-top,0px))}
+  .sh{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr);padding-top:0}
+  .mbar{display:flex;align-items:center;gap:12px;background:var(--side);color:var(--sideTxt);border-bottom:1px solid var(--line);padding:10px 14px;padding-top:calc(10px + var(--top))}
   .mbar button{background:var(--side2);border:0;border-radius:10px;width:42px;height:42px;display:grid;place-items:center;flex:none}
   .mbar svg{width:22px;height:22px;stroke:var(--sideIc);stroke-width:2;stroke-linecap:round;fill:none}
   .mbar b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
   .mbar img,.mbar .lg svg{height:20px;width:auto;display:block}
-  .menu{position:fixed;inset:0 auto 0 0;width:min(300px,86vw);z-index:60;transform:translateX(-100%);transition:transform .2s;padding-top:calc(22px + env(safe-area-inset-top,0px))}
+  .menu{position:fixed;inset:0 auto 0 0;width:min(300px,86vw);z-index:60;transform:translateX(-100%);transition:transform .2s;padding-top:calc(22px + var(--top));padding-bottom:calc(14px + var(--bot))}
   .sh.open .menu{transform:none;box-shadow:0 0 40px rgba(0,0,0,.18)}
   .sh.open .shade{display:block;position:fixed;inset:0;background:rgba(0,0,0,.32);z-index:50}
 }

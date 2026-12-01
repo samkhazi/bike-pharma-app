@@ -5,6 +5,7 @@ import { closeOverlay, hasOverlay, hideLaunchScreen, leaveApp, onHardwareBack, p
 import "./native.css";
 import { hasSession, live } from "./live";
 import { NoticeAsk } from "./notice-ask";
+import { staffCameBack } from "./staff";
 
 const onboarding = ["Starting page", "Login / Sign up", "OTP", "Create account"];
 const roots = ["Home", "Starting page", "Login / Sign up"];
@@ -23,7 +24,8 @@ function nextStack(stack: string[], to: string) {
 export function App() {
   const [theme, setTheme] = useState<Theme>(() => (store.get("theme") === "dark" ? "dark" : "light"));
   const [experience, setExperience] = useState<Experience>(() => (store.get("experience") === "returning" ? "returning" : "first"));
-  const [stack, setStack] = useState<string[]>(() => [(live ? hasSession() : store.get("signedIn") === "yes") ? "Home" : "Starting page"]);
+  // signed out of the ERP inside the app (staff.ts): straight back to the login screen
+  const [stack, setStack] = useState<string[]>(() => [(live ? hasSession() : store.get("signedIn") === "yes") ? "Home" : staffCameBack() ? "Login / Sign up" : "Starting page"]);
   const screen = stack[stack.length - 1];
   const stackRef = useRef(stack);
   stackRef.current = stack;

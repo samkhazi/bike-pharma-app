@@ -36,6 +36,8 @@
 # green box round the face. The pickup code works only after Start and at the customer's place (his phone within 300 m of the
 # booking's map point; a booking without a map point has no distance check); the floor shows "reached the customer".
 # bash /root/bs-erp-update.sh resend: a customer's booking confirmation (WhatsApp + SMS) again.
+# Staff sign-in inside the customer app (Sam: "Rihan, Sameer, managers, owners log in to their portal in the app"; hidden): the
+# front door gives the app a one-time ticket for email + password (/__gate/app-login) and opens the one screen inside the app.
 # 30 Nov update 25 (Sam: "proper app, fast open, no login"; "the web link should open very fast, all the photos"; "the face
 # check gets stuck"): the attendance app is now its own Android app (attendance/app: no browser, the shop screen inside it,
 # no login: its key is switched on here as a shop screen; marking still needs the person's face, a blink and the shop's

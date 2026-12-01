@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bike Surgeon</title>
+<!-- The app shows this page when the ERP could not open in it (no internet, or the server not answering): staff sign-in,
+     staff.ts. Try again opens the ERP once more; Customer app goes back to the app's own login screen. -->
+<style>
+  :root { color-scheme: light; }
+  html, body { margin: 0; height: 100%; background: #fff; color: #1f1f1f; font-family: system-ui, sans-serif; }
+  main { min-height: 100%; box-sizing: border-box; display: grid; place-content: center; gap: 14px; padding: 32px 24px; text-align: center; }
+  h1 { margin: 0; font-size: 20px; }
+  p { margin: 0; color: #76746e; font-size: 15px; line-height: 1.5; }
+  button { font: inherit; font-weight: 700; border: 0; border-radius: 14px; min-height: 52px; padding: 0 24px; cursor: pointer; }
+  #again { background: #1f1f1f; color: #fff; margin-top: 8px; }
+  #customer { background: none; color: #76746e; font-weight: 600; min-height: 44px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Could not open Bike Surgeon</h1>
+  <p>Check the internet, then try again.</p>
+  <button id="again" type="button">Try again</button>
+  <button id="customer" type="button">Customer app</button>
+</main>
+<script>
+  var panel = "https://panel.bikesurgeon.online/";
+  try { panel = localStorage.getItem("bs.staffPanel") || panel; } catch (e) {}
+  document.getElementById("again").onclick = function () { location.replace(panel); };
+  document.getElementById("customer").onclick = function () { location.replace("/?staff=out"); };
+</script>
+</body>
+</html>

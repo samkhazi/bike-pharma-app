@@ -115,6 +115,43 @@ const lockLeft = k => { const f = k && fails.get(k); return f && f.n >= 5 ? Math
 const lockMin = l => Math.ceil(Math.max(lockLeft(l.phone), lockLeft(l.email)) / 60000);
 function cookieOf(req) { const m = (req.headers.cookie || '').split(/;\s*/).find(c => c.startsWith(COOKIE + '=')); return m ? m.slice(COOKIE.length + 1) : ''; }
 const setCookie = (res, v, age) => res.setHeader('Set-Cookie', `${COOKIE}=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${env('COOKIE_SECURE') === '1' ? '; Secure' : ''}`);
+
+// ---------------- staff sign-in inside the customer app (Sam, 1 Dec) ---------------------------------------------------
+// Hidden in the customer app: its mobile number box takes an email only after it is held down, and an email asks for the
+// password. The app (its own address inside the phone: https://localhost on Android) sends email + password to
+// /__gate/app-login (the same check, 5-try lock and audit as the sign-in page) and gets a one-time ticket for 1 minute; it
+// then opens /__gate/app-in?t=<ticket> in its own screen, which sets this front door's cookie there and opens the one screen.
+// bs_app remembers the app's address there, so signing out (or a finished sign-in) inside the app goes back to the app.
+const APP_ORIGINS = new Set(['https://localhost', 'capacitor://localhost', ...env('APP_ORIGINS').split(',').map(s => s.trim()).filter(Boolean)]);
+const tickets = new Map(), TICKET_MS = 60 * 1000;
+function appOrigin(req) {
+  const c = (req.headers.cookie || '').split(/;\s*/).find(x => x.startsWith('bs_app='));
+  let o = ''; try { o = c ? decodeURIComponent(c.slice(7)) : ''; } catch { o = ''; }
+  return APP_ORIGINS.has(o) ? o : '';
+}
+async function appLogin(req, res, m) {
+  const origin = String(req.headers.origin || '');
+  if (!APP_ORIGINS.has(origin)) throw err(403, 'Cross-site request blocked.');
+  res.setHeader('access-control-allow-origin', origin); res.setHeader('vary', 'Origin');
+  if (m === 'OPTIONS') {
+    res.writeHead(204, { 'access-control-allow-methods': 'POST', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '600' }); return res.end();
+  }
+  if (m !== 'POST') throw err(405, 'Not allowed.');
+  const b = await body(req, 4000);
+  const raw = signIn(b.login ?? b.email, b.password); preLogin(raw);
+  const t = crypto.randomBytes(24).toString('base64url');
+  for (const [k, v] of tickets) if (v.until < Date.now()) tickets.delete(k);
+  tickets.set(sha(t), { raw, origin, until: Date.now() + TICKET_MS });
+  return json(res, 200, { ok: true, open: '/__gate/app-in?t=' + t });
+}
+function appIn(req, res, u) {
+  const k = sha(u.searchParams.get('t') || ''), v = tickets.get(k); tickets.delete(k);
+  if (!v || v.until < Date.now()) return redirect(res, session(req) ? '/' : '/__gate/login');
+  const sec = env('COOKIE_SECURE') === '1' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', [`${COOKIE}=${v.raw}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${DAYS * 86400}${sec}`,
+    `bs_app=${encodeURIComponent(v.origin)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${400 * 86400}${sec}`]);
+  return redirect(res, '/');
+}
 function session(req) {
   const raw = cookieOf(req); if (!raw) return null;
   const s = one(`SELECT s.*, l.name, l.email, l.phone, l.owner, l.tools FROM sessions s JOIN logins l ON l.id = s.login_id
@@ -334,8 +371,14 @@ function savePanels(id, panels, keepOld) {
 
 async function gateRoute(req, res, u) {
   const p = u.pathname, m = req.method;
+  if (p === '/__gate/app-login') return await appLogin(req, res, m);   // the customer app's staff sign-in (its own origin check)
+  if (m === 'GET' && p === '/__gate/app-in') return appIn(req, res, u);
   if (m !== 'GET' && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) throw err(403, 'Cross-site request blocked.');
-  if (m === 'GET' && p === '/__gate/login') return session(req) ? redirect(res, '/') : page(res, 'login.html');
+  if (m === 'GET' && p === '/__gate/login') {
+    if (session(req)) return redirect(res, '/');
+    const app = appOrigin(req);   // inside the customer app: its own start screen (the staff sign-in is there)
+    return app ? redirect(res, app + '/?staff=out') : page(res, 'login.html');
+  }
   if (m === 'GET' && /^\/__gate\/(login\.js|login\.css|building\.jpg|logo-white\.svg|bar\.js|logins\.js|gate\.css|logo\.svg|shell\.js|shell\.css|inshell\.js|inshell\.css|out\.js|gaadi\.js|gaadi\.css)$/.test(p)) return page(res, p.slice(8), 200, {}, undefined, /^v=[0-9a-f]{10}$/.test(u.search.slice(1)) && u.search.slice(3) === gv(p.slice(8)));
   if (m === 'POST' && p === '/__gate/login') {
     const b = await body(req); const raw = signIn(b.login ?? b.email, b.password);

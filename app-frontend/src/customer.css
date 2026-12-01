@@ -1320,6 +1320,12 @@ span.cx-plate.small > b { padding: 4px 6px 3px 4px; }
 .cx-auth.typing .cx-auth-sheet .cx-keyboard { margin: 6px -20px 0; }
 .cx-auth.typing .cx-story-art, .cx-auth.typing .cx-story p { display: none; }
 .cx-auth.typing .cx-story h1 { font-size: 24px; }
+/* staff sign-in (staff.ts): the email box and the password use the phone's own keyboard, not the app's keypad */
+.cx-auth.typing.mail .cx-auth-sheet { padding-bottom: 20px; }
+.cx-auth-sheet .cx-input-group input[type="email"], .cx-auth-sheet .cx-input-group input.cx-pass { padding-left: 16px; }
+.cx-auth-sheet .cx-input-group input[readonly] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.cx-eye { align-self: stretch; display: grid; place-items: center; width: 52px; border: 0; background: none; color: var(--graphite); }
+.cx-eye svg { width: 20px; height: 20px; }
 
 .cx-quiet {
   display: grid;

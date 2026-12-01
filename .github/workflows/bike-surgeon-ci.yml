@@ -70,7 +70,7 @@ jobs:
           npm run db:seed:demo
           nohup npx tsx --env-file=.env src/index.ts > ../api.log 2>&1 &
           cd ../app-frontend
-          VITE_API_URL=http://localhost:8080 npx vite build --outDir dist-live
+          VITE_API_URL=http://localhost:8080 VITE_PANEL_URL=http://127.0.0.1:3022 npx vite build --outDir dist-live
           command -v ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null)
           mkdir -p dist-live/hls
           ffmpeg -loglevel error -i public/bay-cam.mp4 -an -c:v libx264 -g 30 -f hls -hls_time 2 -hls_list_size 0 dist-live/hls/cam3.m3u8
@@ -81,7 +81,10 @@ jobs:
           google-chrome --version
           set +e; PW_CHANNEL=chrome node e2e/live-smoke.mjs; code=$?; set -e
           if [ $code -ne 0 ]; then echo "--- api.log"; tail -n 40 ../api.log; fi
-          exit $code
+          # the hidden staff sign-in (src/staff.ts): starts the ERP's front door on :3022 with a stand-in panel itself
+          set +e; PW_CHANNEL=chrome node e2e/staff-login.mjs; staff=$?; set -e
+          [ $code -ne 0 ] && exit $code
+          exit $staff
       - name: Commit the regenerated API spec and screenshots
         if: always() && github.ref == 'refs/heads/claude/project-thread-vczbd1'
         run: |

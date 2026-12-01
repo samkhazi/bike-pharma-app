@@ -366,3 +366,52 @@ test('30 Nov: /attendance goes to the attendance app (no ERP sign-in), with the 
     assert.equal(r.status, 503); assert.match((await r.json()).error, /attendance is not answering/);
   } finally { for (const k of ['ATT_UP', 'ATT_SITE', 'ATT_PROXY_KEY']) delete process.env[k]; }
 });
+
+test('1 Dec: staff sign-in inside the customer app: a one-time ticket, the cookie set in the app, signing out goes back to the app', async () => {
+  const A = { origin: 'https://localhost', 'content-type': 'application/json' };
+  const post = (b, h = A) => fetch(base + '/__gate/app-login', { method: 'POST', headers: h, body: JSON.stringify(b) });
+  // the phone's own check before the post
+  let r = await fetch(base + '/__gate/app-login', { method: 'OPTIONS', headers: { origin: 'https://localhost', 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' } });
+  assert.equal(r.status, 204); assert.equal(r.headers.get('access-control-allow-origin'), 'https://localhost'); assert.match(r.headers.get('access-control-allow-headers'), /content-type/);
+  // only the app's own address: no sign-in from other sites, nothing for them to read
+  r = await post({ login: 'sultan@shop.in', password: 'sultan-new-1' }, { ...A, origin: 'https://evil.example' });
+  assert.equal(r.status, 403); assert.equal(r.headers.get('access-control-allow-origin'), null);
+  assert.equal((await post({ login: 'sultan@shop.in', password: 'sultan-new-1' }, { 'content-type': 'application/json' })).status, 403);
+  // a wrong password: the app reads the same message as the sign-in page
+  r = await post({ login: 'Sultan@Shop.in', password: 'nope' });
+  assert.equal(r.status, 401); assert.equal(r.headers.get('access-control-allow-origin'), 'https://localhost');
+  assert.match((await r.json()).error, /Wrong mobile number, email or password/);
+  // right: a ticket and no cookie yet (the app's own page cannot keep the front door's cookie)
+  r = await post({ login: ' Sultan@Shop.in ', password: 'sultan-new-1' });
+  assert.equal(r.status, 200); assert.equal(r.headers.get('set-cookie'), null);
+  const { open } = await r.json(); assert.match(open, /^\/__gate\/app-in\?t=[\w-]{32}$/);
+  // the app opens the ticket in its own screen: the cookie and the app's address, then the one screen
+  r = await fetch(base + open, { redirect: 'manual' });
+  assert.equal(r.status, 302); assert.equal(r.headers.get('location'), '/');
+  const sc = r.headers.getSetCookie(); assert.equal(sc.length, 2);
+  assert.match(sc[0], /^bs_gate=[\w-]{43}; Path=\/; HttpOnly; SameSite=Lax; Max-Age=1209600$/);
+  assert.equal(sc[1], 'bs_app=https%3A%2F%2Flocalhost; Path=/; HttpOnly; SameSite=Lax; Max-Age=34560000');
+  const jar = sc.map(c => c.split(';')[0]).join('; ');
+  const me = await fetch(base + '/__gate/me', { headers: { cookie: jar } });
+  assert.equal(me.status, 200); assert.equal((await me.json()).email, 'sultan@shop.in');
+  r = await fetch(base + '/', { redirect: 'manual', headers: { cookie: jar } });
+  assert.equal(r.status, 200); assert.match(await r.text(), /id="frames"/);
+  // a ticket works once
+  r = await fetch(base + open, { redirect: 'manual' });
+  assert.equal(r.status, 302); assert.equal(r.headers.get('location'), '/__gate/login');
+  // signed in, the sign-in page opens the one screen; signed out inside the app, it goes back to the app's start
+  r = await fetch(base + '/__gate/login', { redirect: 'manual', headers: { cookie: jar } });
+  assert.equal(r.headers.get('location'), '/');
+  assert.equal((await fetch(base + '/__gate/logout', { method: 'POST', headers: { cookie: jar } })).status, 200);
+  r = await fetch(base + '/__gate/login', { redirect: 'manual', headers: { cookie: jar } });
+  assert.equal(r.status, 302); assert.equal(r.headers.get('location'), 'https://localhost/?staff=out');
+  // a browser (no bs_app, or a made-up one) still gets the sign-in page
+  for (const c of ['', 'bs_app=https%3A%2F%2Fevil.example', 'bs_app=%E0%A4%A']) {
+    r = await fetch(base + '/__gate/login', { redirect: 'manual', headers: c ? { cookie: c } : {} });
+    assert.equal(r.status, 200, c); assert.match(await r.text(), /Mobile number or email/);
+  }
+  // the 5-try lock counts the app's tries too
+  for (let i = 0; i < 5; i++) await post({ login: 'owner@shop.in', password: 'bad' });
+  r = await post({ login: 'owner@shop.in', password: 'new-owner-pass' });
+  assert.equal(r.status, 429); assert.match((await r.json()).error, /Try again in 10 minutes/);
+});

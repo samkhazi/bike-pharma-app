@@ -19,6 +19,8 @@ import {
   Copy,
   ContactRound,
   Delete,
+  Eye,
+  EyeOff,
   ExternalLink,
   Gift,
   History,
@@ -58,6 +60,7 @@ import { toast } from "sonner";
 import { Capacitor } from "@capacitor/core";
 import { Share } from "@capacitor/share";
 import { haptic, phoneNotice } from "./native";
+import { looksLikeEmail, openPanel, staffSignIn, warmPanel } from "./staff";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -1274,9 +1277,19 @@ function Auth({ open }: { open: (screen: string) => void }) {
   const [phone, setPhone] = useState("");
   const [typing, setTyping] = useState(false);
   const [sending, setSending] = useState(false);
-  const send = (channel: "sms" | "whatsapp") => {
+  // Staff sign-in (Sam, 1 Dec; staff.ts), shown to nobody: holding the number box down (or typing a letter on a computer)
+  // lets it take an email; an email asks for the password and opens the ERP inside the app. A number still gets the code.
+  const [mail, setMail] = useState(false);
+  const [text, setText] = useState("");
+  const [asking, setAsking] = useState(false);
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+  const mailBox = useRef<HTMLInputElement>(null);
+  const hold = useRef<{ timer: number; held: boolean; box: HTMLElement | null; pointer: number }>({ timer: 0, held: false, box: null, pointer: 0 });
+  const send = (channel: "sms" | "whatsapp", number = phone.replace(/\D/g, "")) => {
     setSending(true);
-    sendLoginCode(phone.replace(/\D/g, ""), channel)
+    sendLoginCode(number, channel)
       .then(() => {
         if (channel === "whatsapp") toast("We’ll send the code on WhatsApp");
         open("OTP");
@@ -1286,11 +1299,16 @@ function Auth({ open }: { open: (screen: string) => void }) {
   };
   const digits = phone.replace(/\D/g, "");
   const valid = digits.length === 10;
+  // in the email box a mobile number still works (+91 or a 0 in front too)
+  const typed = text.replace(/\D/g, "");
+  const typedNumber = /^[\d\s()+-]+$/.test(text.trim()) && (typed.length === 10 || (typed.length === 11 && typed.startsWith("0")) || (typed.length === 12 && typed.startsWith("91"))) ? typed.slice(-10) : "";
+  const isEmail = looksLikeEmail(text);
   useEffect(() => {
     if (typing) return;
     const timer = window.setTimeout(() => setStory((value) => (value + 1) % authStories.length), 4200);
     return () => window.clearTimeout(timer);
   }, [story, typing]);
+  useEffect(() => () => window.clearTimeout(hold.current.timer), []);
   const format = (value: string) => value.length > 5 ? `${value.slice(0, 5)} ${value.slice(5)}` : value;
   const press = (key: string) =>
     setPhone((value) => {
@@ -1298,15 +1316,57 @@ function Auth({ open }: { open: (screen: string) => void }) {
       if (key === "del") return format(typed.slice(0, -1));
       return typed.length < 10 ? format(typed + key) : value;
     });
+  const toMail = (start: string) => {
+    window.clearTimeout(hold.current.timer);
+    if (mail) return;
+    // the number box is swapped for the email box under the finger: its lifting still comes here (onPointerUp)
+    try {
+      hold.current.box?.setPointerCapture(hold.current.pointer);
+    } catch {
+      // the finger is already up (a computer keyboard typed the letter)
+    }
+    setText(start);
+    setMail(true);
+    setTyping(true);
+    haptic.edge();
+  };
+  const next = () => {
+    if (isEmail) {
+      setAsking(true);
+      warmPanel();
+    } else if (typedNumber && !sending) {
+      setPhone(format(typedNumber));
+      setMail(false);
+      send("sms", typedNumber);
+    }
+  };
+  const logIn = () => {
+    if (!password || signingIn) return;
+    setSigningIn(true);
+    staffSignIn(text, password)
+      .then((url) => {
+        haptic.done();
+        return openPanel(url);
+      })
+      .catch((error) => {
+        setSigningIn(false);
+        toast.error(error instanceof Error ? error.message : "Could not log in. Try again.");
+      });
+  };
   const current = authStories[story];
   return (
-    <div className={`cx-phone cx-auth ${typing ? "typing" : ""}`}>
+    <div className={`cx-phone cx-auth ${typing ? "typing" : ""} ${mail ? "mail" : ""}`}>
       <div className="cx-status"><span>9:41</span><span>5G 94%</span></div>
       <section
         className="cx-stories"
         aria-roledescription="carousel"
         aria-label="How Bike Surgeon works"
-        onClick={() => typing && setTyping(false)}
+        onClick={() => {
+          if (!typing || signingIn) return;
+          setTyping(false);
+          if (mail && !text.trim() && !asking) setMail(false);
+          mailBox.current?.blur();
+        }}
       >
         <div className="cx-story-bars" role="tablist" aria-label="Choose a story">
           {authStories.map((item, index) => (
@@ -1331,47 +1391,146 @@ function Auth({ open }: { open: (screen: string) => void }) {
           <p>{current.body}</p>
         </div>
       </section>
+      {asking ? (
+        <section className="cx-auth-sheet">
+          <label className="cx-field">
+            <span>Password</span>
+            <div className="cx-input-group">
+              <input
+                className="cx-pass"
+                aria-label="Password"
+                type={showPassword ? "text" : "password"}
+                autoComplete="current-password"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                autoFocus
+                value={password}
+                onFocus={() => setTyping(true)}
+                onChange={(event) => setPassword(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  logIn();
+                }}
+              />
+              <button type="button" className="cx-eye" aria-label={showPassword ? "Hide password" : "Show password"} onClick={() => setShowPassword((value) => !value)}>
+                {showPassword ? <EyeOff /> : <Eye />}
+              </button>
+            </div>
+          </label>
+          <button className="cx-btn cx-btn-primary" disabled={!password || signingIn} onClick={logIn}>{signingIn ? "Opening…" : "Log in"}</button>
+          <p className="cx-fine">
+            {text.trim()} · <button className="cx-link" disabled={signingIn} onClick={() => {
+              setAsking(false);
+              setPassword("");
+            }}>Change</button>
+          </p>
+        </section>
+      ) : (
       <section className="cx-auth-sheet">
         <label className="cx-field">
-          <span>Mobile number</span>
-          <div className="cx-input-group">
-            <em>+91</em>
-            {/* The app's own keypad below is the keyboard. readOnly keeps the phone's keyboard closed (with only
-                inputMode="none" the Android app still opened it), and a computer keyboard still types through onKeyDown. */}
-            <input
-              type="tel"
-              inputMode="none"
-              readOnly
-              autoComplete="tel-national"
-              placeholder="98765 43210"
-              value={phone}
-              onFocus={() => setTyping(true)}
-              onClick={() => setTyping(true)}
-              onKeyDown={(event) => {
-                if (/^\d$/.test(event.key)) press(event.key);
-                else if (event.key === "Backspace" || event.key === "Delete") press("del");
-                else if (event.key === "Enter" && valid && !sending) send("sms");
-                else return;
-                event.preventDefault();
-              }}
-              onPaste={(event) => {
-                const pasted = event.clipboardData.getData("text").replace(/\D/g, "").slice(-10);
-                if (!pasted) return;
-                event.preventDefault();
-                setPhone(format(pasted));
-              }}
-              onChange={(event) => setPhone(format(event.target.value.replace(/\D/g, "").slice(0, 10)))}
-            />
+          <span>{mail ? "Mobile number or email" : "Mobile number"}</span>
+          {/* Held down (contextmenu on Android, the timer elsewhere) the box takes an email; when the finger lifts the
+              phone's own keyboard opens for it. */}
+          <div
+            className="cx-input-group"
+            onPointerDown={(event) => {
+              if (mail) return;
+              window.clearTimeout(hold.current.timer);
+              hold.current.held = false;
+              hold.current.box = event.currentTarget;
+              hold.current.pointer = event.pointerId;
+              hold.current.timer = window.setTimeout(() => {
+                hold.current.held = true;
+                toMail(digits);
+              }, 650);
+            }}
+            onPointerUp={() => {
+              window.clearTimeout(hold.current.timer);
+              if (!hold.current.held) return;
+              hold.current.held = false;
+              const box = mailBox.current;
+              if (box) {
+                box.blur();
+                box.focus();
+              }
+            }}
+            onPointerCancel={() => window.clearTimeout(hold.current.timer)}
+            onContextMenu={(event) => {
+              if (mail) return;
+              event.preventDefault();
+              hold.current.held = true;
+              toMail(digits);
+            }}
+          >
+            {mail ? (
+              <input
+                key="mail"
+                ref={mailBox}
+                type="email"
+                inputMode="email"
+                autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                aria-label="Mobile number or email"
+                value={text}
+                onFocus={() => setTyping(true)}
+                onChange={(event) => setText(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  next();
+                }}
+              />
+            ) : (
+              <>
+                <em>+91</em>
+                {/* The app's own keypad below is the keyboard. readOnly keeps the phone's keyboard closed (with only
+                    inputMode="none" the Android app still opened it), and a computer keyboard still types through onKeyDown. */}
+                <input
+                  key="tel"
+                  type="tel"
+                  inputMode="none"
+                  readOnly
+                  autoComplete="tel-national"
+                  placeholder="98765 43210"
+                  value={phone}
+                  onFocus={() => setTyping(true)}
+                  onClick={() => setTyping(true)}
+                  onKeyDown={(event) => {
+                    if (/^\d$/.test(event.key)) press(event.key);
+                    else if (event.key === "Backspace" || event.key === "Delete") press("del");
+                    else if (event.key === "Enter" && valid && !sending) send("sms");
+                    else if (/^[a-z@]$/i.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) toMail(digits + event.key);
+                    else return;
+                    event.preventDefault();
+                  }}
+                  onPaste={(event) => {
+                    const pasted = event.clipboardData.getData("text").replace(/\D/g, "").slice(-10);
+                    if (!pasted) return;
+                    event.preventDefault();
+                    setPhone(format(pasted));
+                  }}
+                  onChange={(event) => setPhone(format(event.target.value.replace(/\D/g, "").slice(0, 10)))}
+                />
+              </>
+            )}
           </div>
         </label>
-        <button className="cx-btn cx-btn-primary" disabled={!valid || sending} onClick={() => send("sms")}>Continue</button>
+        {mail ? (
+          <button className="cx-btn cx-btn-primary" disabled={!(isEmail || typedNumber) || sending} onClick={next}>Continue</button>
+        ) : (
+          <button className="cx-btn cx-btn-primary" disabled={!valid || sending} onClick={() => send("sms")}>Continue</button>
+        )}
         {!typing && !onServer && <button className="cx-link cx-auth-alt" onClick={() => {
           if (!onServer) { setPhone("98765 43210"); toast("We’ll send the code on WhatsApp"); }
           else if (valid) send("whatsapp");
           else toast("Enter your mobile number first");
         }}>Get the code on WhatsApp instead</button>}
         <p className="cx-fine">Only used to log in and send service updates. By continuing you agree to our <button className="cx-link">terms</button> and <button className="cx-link">privacy policy</button>.</p>
-        {typing && (
+        {typing && !mail && (
           <div className="cx-keyboard">
             {!onServer && (
               <button className="cx-suggest" onClick={() => setPhone("98765 43210")}>
@@ -1391,6 +1550,7 @@ function Auth({ open }: { open: (screen: string) => void }) {
           </div>
         )}
       </section>
+      )}
     </div>
   );
 }

@@ -3,7 +3,8 @@
   --display:"Plus Jakarta Sans",ui-sans-serif,system-ui,sans-serif}
 /* always light, also when the phone or computer is set to dark (Sam 28 Nov "overall white") */
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--display);font-size:14px;-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--display);font-size:14px;-webkit-font-smoothing:antialiased;
+  padding:max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px)) 0 max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px))}   /* inside the customer app: clear of the status bar */
 .wrap{min-height:100vh;display:grid;place-items:center;padding:16px}
 .box{width:100%;max-width:380px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:28px;display:grid;gap:16px}
 .logo{background:var(--side);border-radius:12px;padding:18px;display:grid;place-items:center}

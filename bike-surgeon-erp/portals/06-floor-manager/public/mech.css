@@ -68,3 +68,12 @@
  .mrow{grid-template-columns:52px minmax(0,1fr) auto;gap:8px}.mrow>span:nth-child(3){display:none}
  .pt .sel{max-width:none;width:100%}
 }
+/* a bay's camera (Sam 1 Dec): Watch camera on the Bays page, the window over the page */
+.bay .camb{align-self:flex-start;gap:8px}
+.camdot{width:8px;height:8px;border-radius:50%;background:#FF4D3D;box-shadow:0 0 0 3px rgba(255,77,61,.18)}
+.camscrim{z-index:70;align-items:center}
+.camwin{gap:12px}
+.camwin h2{font-size:18px;margin:0}
+.camframe{aspect-ratio:16/9;background:#000;border-radius:14px;overflow:hidden}
+.camframe iframe{width:100%;height:100%;border:0;display:block;background:#000}
+@media (max-width:700px){.camscrim{padding:12px}}

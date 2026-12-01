@@ -157,15 +157,17 @@ const NAV_ROLES={'part-info':['owner'],transfer:['owner','manager'],salary:['own
 const NO_SVC=new Set(['inventory','low-stock','dead-stock','item-new','order-sheet','vendors','vendor','transfer','pending-images','catalogue','export','gst','counter-reports','mechanic-sales']);
 // A bill desk login (Saniya and the counter staff, Sam 29 Nov) has only the bills and the parts requests; the server sends it empty lists
 const DESK=new Set(['invoice-new','bill','jc','finalize','parts-requests','invoices','ongoing']);
-// the managers' reports (Ganesh and Sultan, Sam 30 Nov): the Sales report, and All invoices + Ongoing invoices to look at
-const REP=new Set(['sales','invoices','ongoing']);
+// the managers' reports (Ganesh and Sultan, Sam 30 Nov): the Sales report, and All invoices + Ongoing invoices to look at;
+// Sultan (the service manager) also the Live floor: every bay with its camera and job card (Sam 1 Dec)
+const REP_LF=ME.role==='service'?['live-floor']:[];
+const REP=new Set(['sales','invoices','ongoing',...REP_LF]);
 const navOk=r=>ME.desk?DESK.has(r):ME.rep?REP.has(r):(!NAV_ROLES[r]||NAV_ROLES[r].includes(ME.role))&&!(ME.role==='service'&&NO_SVC.has(r));
 // cost prices are not shown to reception (round 4; the server leaves them out of its data too). Reception may still type a cost on a new item.
 const CP=()=>ME.role!=='reception';
 const NAV0=NAV_ALL.map(g=>[g[0],g[1].filter(i=>navOk(i[0])),...g.slice(2)]).filter(g=>g[1].length);
 // the bill desk and the reports logins have a few pages only: each one is its own menu item, in the old billing's order
 // (Sam 30 Nov: All invoices and Ongoing invoices must be seen at once, not behind "Sales")
-const FLAT=ME.desk?['invoice-new','invoices','ongoing','finalize','parts-requests']:ME.rep?['invoices','ongoing','sales']:null;
+const FLAT=ME.desk?['invoice-new','invoices','ongoing','finalize','parts-requests']:ME.rep?['invoices','ongoing','sales',...REP_LF]:null;
 const NAV=FLAT?FLAT.map(r=>NAV0.flatMap(g=>g[1]).find(i=>i[0]===r)).filter(Boolean).map(i=>[i[1],[i]]):NAV0;
 const ACTIVE={bill:'invoice-new',invoice:'invoices',customer:'customers',quote:'quotations',vendor:'vendors',dealers:'credit',dealer:'credit'};
 const secOf=r=>NAV.find(([,items])=>items.some(x=>x[0]===r))||NAV[0];

@@ -229,6 +229,9 @@ function nav() {
   // the pickups (pickup.js): the advisors and the owner see them after the online bookings; the pickup login has only them
   const pkB = PKON && window.BSF.pkBadge ? BSF.pkBadge() : ['', false];
   if (PKON && !mech) items.splice(items.findIndex(x => x[0] === 'bookings') + 1, 0, ['pickups', 'Pickups', 'bike', pkB[0], pkB[1]]);
+  // the service manager's Bays page (mech.js): every running bay with its job card and camera (Sam, 1 Dec)
+  const mb = D && D.mm;
+  if (ME && ME.role === 'service_manager' && !mech && !isPick() && mb) items.push(['bays', 'Live bays', 'dash', `${mb.bays.filter(b => b.now.length).length}/${mb.bays.length}`]);
   if (isPick()) return `<aside class="side ${UI.menu ? 'open' : ''}" id="side"><button class="brand" data-go="pickups">${logo('#FFFFFF')}<small>Service floor · Pickup</small></button>
  <nav class="navg" aria-label="PICKUP"><h4>PICKUP</h4><button class="nav ${UI.route === 'pickups' ? 'on' : ''}" data-go="pickups">${ic('bike')}<span>Pickups</span>${pkB[0] !== '' ? `<span class="badge${pkB[1] ? ' blink' : ''}">${esc(pkB[0])}</span>` : ''}</button></nav>
  <button class="me" data-act="logout" title="Sign out"><span class="avatar">${esc(initials(ME ? ME.name : ''))}</span><span><b>${esc(ME ? ME.name : '')}</b><span>Sign out</span></span></button></aside>`;

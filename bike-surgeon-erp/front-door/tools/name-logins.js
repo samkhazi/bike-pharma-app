@@ -55,7 +55,7 @@ const PEOPLE = [
       ['accounts', 'manager', { business: 'bs' }], ['counter', 'manager'], ['supervisor', 'manager']] },
   { key: 'nagaraj', name: 'Nagaraj', from: ['staff', 12, 'nagaraj'], tools: true, sample: '9876543211', alias: ['nagaraja'],
     panels: [['supervisor', 'supervisor'], ['inventory', 'supervisor'], ['counter', 'supervisor'], ['spares', 'supervisor'], ['maintainer', 'supervisor']] },
-  { key: 'sultan', name: 'Sultan Yattina Halli', from: ['staff', 19, 'sultan'], tools: true, sample: '9876543212', alias: ['sultan'],
+  { key: 'sultan', name: 'Sultan Yattina Halli', from: ['staff', 19, 'sultan'], sample: '9876543212', alias: ['sultan'],   // no Vehicle number / Catalogue (Sam 1 Dec)
     panels: [['floor', 'service_manager'], ['maintainer', 'manager'], ['desk', 'viewer'], ['cashier', 'smgr'], ['admin', 'service', { business: 'bs', reports: true }]] },
   { key: 'misba', name: 'Misba', from: ['staff', 47, 'misba'], sample: '9811120456', alias: [],
     panels: [['cashier', 'cashier'], ['inventory', 'cashier'], ['admin', 'reception', { business: 'bs', desk: true }], ['accounts', 'cashier', { business: 'bs' }]] },

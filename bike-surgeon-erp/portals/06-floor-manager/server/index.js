@@ -16,6 +16,8 @@ const newjc = require('./newjc');
 const mech = require('./mech');
 // 29 Nov 2026 (Sam: "Rihan ka pickup portal"): the customer app's home pickups, accepted and picked up here (server/pickup.js)
 const pickup = require('./pickup');
+// 1 Dec 2026 (Sam: Sultan's and the owner's portal show every running bay with its camera): the bay cameras (server/cams.js)
+const cams = require('./cams');
 
 function createApp() {
   const app = express();
@@ -24,7 +26,7 @@ function createApp() {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('X-Frame-Options', 'DENY');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; font-src https://fonts.gstatic.com; img-src 'self' data:; script-src 'self'; frame-src https://www.google.com https://maps.google.com");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; font-src https://fonts.gstatic.com; img-src 'self' data:; script-src 'self'; frame-src 'self' https://www.google.com https://maps.google.com");
     next();
   });
   app.use('/api/newjc', express.json({ limit: '4mb' }));   // a photo of the new job card (one per request, about 100 kB)
@@ -59,6 +61,7 @@ function createApp() {
     if (newjc.on()) newjc.routes(app, requireUser);
     if (mech.on()) mech.routes(app, requireUser);
     if (pickup.on()) pickup.routes(app, requireUser);
+    cams.routes(app, requireUser);
     // read only until switch day: approvals, bookings and mechanics are changed in the service app (the billing); a new job
     // card is made above (/api/newjc). Sign in, sign out, a PIN change and the other panels' feeds still work.
     app.use('/api', (req, res, next) => {

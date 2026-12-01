@@ -15,6 +15,10 @@ const { esc, ic, pill, inr, toast, card } = B;
 const R = () => B.render();
 const num = v => { const n = Number(String(v ?? '').replace(/[₹,\s]/g, '')); return Number.isFinite(n) ? n : 0; };
 const isMM = () => { const me = B.me(); return !!me && (me.role === 'owner' || me.mech === true); };
+// the Bays page: also the service manager's (Sam, 1 Dec: Sultan sees every running bay); the bay cameras: the owner and the
+// service manager (server/cams.js says the same)
+const canCam = () => { const me = B.me(); return !!me && !me.mech && !me.pick && ['owner', 'service_manager'].includes(me.role); };
+const canBays = () => isMM() || canCam();
 
 // ---------------- state -----------------------------------------------------------------------------------------------------------
 const MD = {};        // job card -> its buttons' data (GET /api/mm/jc/:id), or { err }
@@ -86,8 +90,9 @@ function trayRow(t, small) {
   ${t.notes && !small ? `<div class="pre">${esc(t.notes)}</div>` : ''}${btn ? `<div>${btn}</div>` : ''}</div>`;
 }
 function bayCard(b, small) {
-  const n = b.now.length;
-  return `<div class="bay ${n ? 'busy' : ''}"><div class="between"><b>${esc(b.n)}</b>${n ? pill(n > 1 ? `Busy · ${n}` : 'Busy', 'orange') : pill('Free', 'green')}</div>
+  const n = b.now.length, cam = !small && canCam() ? (b.cam ? `<button class="btn camb" data-mm="cam" data-id="${b.id}"><span class="camdot"></span>Watch camera</button>`
+    : '<small class="muted">No camera link for this bay</small>') : '';
+  return `<div class="bay ${n ? 'busy' : ''}"><div class="between"><b>${esc(b.n)}</b>${n ? pill(n > 1 ? `Busy · ${n}` : 'Busy', 'orange') : pill('Free', 'green')}</div>${cam}
   ${b.now.map(c => { const [t, tone] = B.left({ ...c, tab: 'o' }); return `<a class="jb" href="#jc-${c.id}"><span><b class="mono">${esc(c.p || '—')}</b><br><small class="muted">#${c.id}${c.mo ? ' · ' + esc(c.mo) : ''}${c.mech ? ' · ' + esc(c.mech) : ''}</small></span>${small ? '' : `<small class="tone-${tone}" style="text-align:right">${esc(t)}</small>`}</a>`; }).join('')}
   ${b.old && !small ? `<span class="note">${b.old === 1 ? '1 older ongoing job card' : b.old + ' older ongoing job cards'} of this bay ${b.old === 1 ? 'was' : 'were'} never closed.</span>` : ''}</div>`;
 }
@@ -143,12 +148,36 @@ function pTrays() {
 // ---------------- Bays ---------------------------------------------------------------------------------------------------------------
 function pBays() {
   const D = B.data();
-  if (!isMM()) return notFor('Bays');
+  if (!canBays()) return notFor('Bays');
   if (!D || !D.mm) return B.waiting('Bays');
   const bays = D.mm.bays, n = bays.filter(b => b.now.length).length;
-  return B.top('Bays', `<b>${n}</b> of <b>${bays.length}</b> busy now · an ongoing job card of today or yesterday makes a bay busy`)
-    + `<div class="baygrid">${bays.map(b => bayCard(b)).join('')}</div>`;
+  // the busy bays first for the service manager and the owner (Sam, 1 Dec: which job cards are open, what work is going on)
+  const list = canCam() ? [...bays.filter(b => b.now.length), ...bays.filter(b => !b.now.length)] : bays;
+  return B.top('Bays', `<b>${n}</b> of <b>${bays.length}</b> busy now · an ongoing job card of today or yesterday makes a bay busy${canCam() ? ' · Watch camera to see the bay live' : ''}`)
+    + `<div class="baygrid">${list.map(b => bayCard(b)).join('')}</div>`;
 }
+
+// ---------------- a bay's camera (server/cams.js plays it through this panel) ----------------------------------------------
+// The window lives outside the page (the page is drawn again every few seconds, and a frame drawn again starts again): opened
+// with Watch camera, closed with Close, Esc, a tap outside or another page.
+let CAMW = null;
+function camKey(e) { if (e.key === 'Escape') camClose(); }
+function camClose() { if (CAMW) { CAMW.remove(); CAMW = null; document.removeEventListener('keydown', camKey); } }
+function camOpen(id) {
+  camClose();
+  const D = B.data(), b = ((D && D.mm && D.mm.bays) || []).find(x => x.id === id);
+  if (!b || !b.cam) return;
+  const j = b.now[0], el = document.createElement('div');
+  el.className = 'scrim camscrim';
+  el.innerHTML = `<div class="modal wide camwin" role="dialog" aria-modal="true" aria-labelledby="camT"><div class="between"><h2 id="camT">${esc(b.n)} camera</h2><button type="button" class="btn" data-camx="1">Close</button></div>
+  <div class="camframe"><iframe src="api/live/player/${encodeURIComponent(id)}" title="${esc(b.n)} camera" allow="autoplay; fullscreen" allowfullscreen></iframe></div>
+  <small class="muted">${j ? `${esc(j.p || '—')} · job card #${j.id}${j.mo ? ' · ' + esc(j.mo) : ''}${j.mech ? ' · ' + esc(j.mech) : ''}${b.now.length > 1 ? ` · +${b.now.length - 1} more in this bay` : ''}` : 'Free bay'}</small></div>`;
+  el.addEventListener('click', e => { if (e.target === el || e.target.closest('[data-camx]')) camClose(); });
+  document.body.appendChild(el); CAMW = el;
+  document.addEventListener('keydown', camKey);
+  el.querySelector('[data-camx]').focus();
+}
+window.addEventListener('hashchange', camClose);
 
 // ---------------- Mechanics: a new mechanic ----------------------------------------------------------------------------------
 B.mechTop = () => {
@@ -277,6 +306,7 @@ document.addEventListener('click', e => {
   const f = id ? form(id) : null;
   switch (a) {
     case 'older': OPEN[k] = !OPEN[k]; R(); break;
+    case 'cam': camOpen(id); break;
     case 'jump': { const el = document.getElementById({ 'New job cards': 'mm-new', Ongoing: 'mm-ong', Paused: 'mm-pau', 'Completed today': 'mm-done' }[k] || ''); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); break; }
     case 'ttab': TT = k; R(); break;
     case 'tacc': send('t' + id, `/mm/tray/${id}/accept`); break;

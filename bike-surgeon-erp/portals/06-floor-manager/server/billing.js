@@ -105,7 +105,8 @@ function sources(x) {
       byn: sub('created_by_name', 40), free: 'is_free_service_claim', tab: TAB, ms: MS,
       td: `CASE WHEN dd='${x.dd}' AND mm='${x.mm}' AND yy='${x.yy}' THEN 1 ELSE 0 END` })} FROM \`job_card\`` },
     mech: { tables: ['mechanic'], sql: `SELECT ${J({ id: 'id', n: sub('name', 60), st: sub('status', 20) })} FROM \`mechanic\`` },
-    bay: { tables: ['bay'], sql: `SELECT ${J({ id: 'id', n: sub('name', 30) })} FROM \`bay\`` },
+    // u = the bay's camera link (an HLS playlist on the camera server): stays on this server (server/cams.js), never sent to a page
+    bay: { tables: ['bay'], sql: `SELECT ${J({ id: 'id', n: sub('name', 30), u: sub('url', 400) })} FROM \`bay\`` },
     adv: { tables: ['service_adviser'], sql: `SELECT ${J({ id: 'id', n: sub('name', 60), ph: sub('phone', 20), st: sub('status', 16) })} FROM \`service_adviser\`` },
     bk: { tables: ['a_service_bookings'], sql: `SELECT ${J({ id: 'id', n: sub('name', 80), ph: sub('phone', 20), type: sub('type', 60),
       pick: sub('pickupType', 20), addr: sub('address', 200), lat: sub('latitude', 24), lng: sub('longitude', 24), bike: sub('bike_details', 120),
@@ -266,8 +267,11 @@ function view() {
   // the mechanic manager's trays (tray-notifications.php), newest first, and the bays in the order of their names
   const trays = (R.tr || []).map(t => { const b = bays.get(String(num(t.bay))); return { id: num(t.id), jc: num(t.jc), p: plate(t.p), bay: b ? s(b.n, 30) : '', bi: num(t.bay),
     no: num(t.no), by: s(t.by, 60), at: when(t.at), st: up(t.st), notes: s(t.notes, 300), acc: when(t.acc), done: when(t.done) }; }).sort((a, b) => b.id - a.id);
-  const bayList = (R.bay || []).map(b => ({ id: num(b.id), n: s(b.n, 30) })).filter(b => b.id > 0).sort((a, b) => a.n.localeCompare(b.n, 'en', { numeric: true }));
-  return { at: Date.now(), today, cards, tabs, bookings, bk, rem, quotes: num(((R.quo || [])[0] || {}).n), mechs, advisors, trays, bayList,
+  const camOf = b => { const u = String(b.u ?? '').trim(); return /^https?:\/\/[^\s]+$/i.test(u) ? u : ''; };
+  const bayList = (R.bay || []).map(b => ({ id: num(b.id), n: s(b.n, 30), cam: !!camOf(b) })).filter(b => b.id > 0).sort((a, b) => a.n.localeCompare(b.n, 'en', { numeric: true }));
+  // the camera links of the bays (server/cams.js plays them through this server); not in what the pages get
+  const cams = new Map((R.bay || []).filter(b => num(b.id) > 0 && camOf(b)).map(b => [num(b.id), camOf(b)]));
+  return { at: Date.now(), today, cards, tabs, bookings, bk, rem, quotes: num(((R.quo || [])[0] || {}).n), mechs, advisors, trays, bayList, cams,
     has: { bk: !L.warn.bk && !!R.bk, pr: !L.warn.pr && !!R.pr, cl: !L.warn.cl && !!R.cl, qc: !L.warn.qc && !!R.qc, rem: !L.warn.rem && !!R.rem, bill: !L.warn.inv && !!R.inv,
       tr: !L.warn.tr && !!R.tr } };
 }
@@ -312,14 +316,15 @@ function live(user, rev) {
       paused: V.cards.filter(paused).length,
       bk: V.bk, quotes: V.quotes, rem: { mine: me ? V.rem[String(me.id)] || 0 : 0, all: Object.values(V.rem).reduce((a, n) => a + n, 0) } },
     cards, bookings: V.bookings.slice(0, 300), mechs: V.mechs, advisors: V.advisors, has: V.has,
-    ...(user && (user.mech || user.role === 'owner') ? { mm: mmView() } : {}) };
+    // the mechanic manager's floor; also for the service manager, whose Bays page shows each bay with its camera (Sam 1 Dec)
+    ...(user && (user.mech || user.role === 'owner' || user.role === 'service_manager') ? { mm: mmView() } : {}) };
 }
 // the mechanic manager's floor (index.php): the counts of its own lists, the trays and each bay with its ongoing job cards. A
 // bay is busy with an ongoing job card of today or yesterday; older ones that were never closed are counted apart (Live floor)
 function mmView() {
   const today = V.today, yest = C.ymd(C.addDays(C.now(), -1)), recent = c => (c.go || c.at).slice(0, 10) >= yest;
   const ong = V.cards.filter(c => c.ms === 'o');
-  const bays = V.bayList.map(b => { const here = ong.filter(c => c.bi === b.id); return { id: b.id, n: b.n, old: here.filter(c => !recent(c)).length,
+  const bays = V.bayList.map(b => { const here = ong.filter(c => c.bi === b.id); return { id: b.id, n: b.n, cam: b.cam, old: here.filter(c => !recent(c)).length,
     now: here.filter(recent).map(c => ({ id: c.id, p: c.p, mo: c.mo, mech: c.mech, go: c.go, due: c.due })) }; });
   const t = V.trays;
   return { counts: { n: V.tabs.p, o: ong.length, s: V.cards.filter(c => c.ms === 's').length, c: V.cards.filter(c => c.ms === 'c' && (c.done || c.at).slice(0, 10) === today).length,
@@ -425,4 +430,6 @@ async function card(id) {
   return v;
 }
 
-module.exports = { on, start, live, list, card, status, tick, when, view: () => V, CARD_KEYS };
+// a bay's camera link (server/cams.js), '' when it has none or the bays are not read yet
+const camUrl = id => (V && V.cams.get(Math.floor(num(id)))) || '';
+module.exports = { on, start, live, list, card, status, tick, when, view: () => V, camUrl, CARD_KEYS };

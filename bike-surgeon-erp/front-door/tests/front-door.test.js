@@ -415,3 +415,35 @@ test('1 Dec: staff sign-in inside the customer app: a one-time ticket, the cooki
   r = await post({ login: 'owner@shop.in', password: 'new-owner-pass' });
   assert.equal(r.status, 429); assert.match((await r.json()).error, /Try again in 10 minutes/);
 });
+
+test('1 Dec: Sultan has no Vehicle number and no Catalogue (his login and an older one of only his panels), once; a later tick stays', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { spawnSync } = require('node:child_process');
+  const { DatabaseSync } = require('node:sqlite');
+  const f = path.join(os.tmpdir(), `fd-sultan-${process.pid}.db`);
+  for (const x of [f, f + '-wal', f + '-shm']) if (fs.existsSync(x)) fs.unlinkSync(x);
+  const D = new DatabaseSync(f);
+  D.exec(`CREATE TABLE logins (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE, phone TEXT UNIQUE, pass TEXT NOT NULL,
+      owner INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, person TEXT UNIQUE, tools TEXT);
+    CREATE TABLE panels (login_id INTEGER NOT NULL, portal TEXT NOT NULL, phone TEXT NOT NULL, pin TEXT NOT NULL, pos INTEGER NOT NULL, PRIMARY KEY (login_id, portal));
+    CREATE TABLE people (portal TEXT NOT NULL, phone TEXT NOT NULL, name TEXT NOT NULL, sample TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT '', PRIMARY KEY (portal, phone));
+    INSERT INTO logins VALUES (1, 'Sultan Yattina Halli', NULL, '7000000019', 'x', 0, 1, '2026-11-26', 'sultan', 'gaadi,cat');
+    INSERT INTO logins VALUES (2, 'Sultan', 'sultan@gmail.com', NULL, 'x', 0, 1, '2026-11-20', NULL, 'gaadi,cat');
+    INSERT INTO logins VALUES (3, 'Ganesh', NULL, '7000000018', 'x', 0, 1, '2026-11-26', 'ganesh', 'gaadi,cat');
+    INSERT INTO logins VALUES (4, 'Desk', 'desk@gmail.com', NULL, 'x', 0, 1, '2026-11-20', NULL, 'gaadi,cat');
+    INSERT INTO panels VALUES (2, 'floor', '7000000019', 'p', 0), (2, 'maintainer', '7000000019', 'p', 1), (4, 'desk', '7000000018', 'p', 0), (4, 'floor', '7000000019', 'p', 1);
+    INSERT INTO people (portal, phone, name) VALUES ('floor', '7000000019', 'Sultan Yattina Halli'), ('maintainer', '7000000019', 'Sultan'), ('desk', '7000000018', 'Ganesh');`);
+  D.close();
+  const openIt = () => {
+    const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '-e', `require(${JSON.stringify(path.join(__dirname, '..', 'server', 'index.js'))}).open(${JSON.stringify(f)})`], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  openIt();
+  const R = new DatabaseSync(f);
+  const tools = () => Object.fromEntries(R.prepare('SELECT id, tools FROM logins ORDER BY id').all().map(r => [r.id, r.tools]));
+  assert.deepEqual(tools(), { 1: '', 2: '', 3: 'gaadi,cat', 4: 'gaadi,cat' });   // a login that opens other people's panels too stays
+  R.prepare("UPDATE logins SET tools = 'cat' WHERE id = 1").run();   // the owner ticks Catalogue for him again later
+  openIt();
+  assert.deepEqual(tools(), { 1: 'cat', 2: '', 3: 'gaadi,cat', 4: 'gaadi,cat' });
+  R.close();
+  for (const x of [f, f + '-wal', f + '-shm']) if (fs.existsSync(x)) fs.unlinkSync(x);
+});

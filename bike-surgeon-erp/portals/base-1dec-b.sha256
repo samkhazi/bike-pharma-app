@@ -1,0 +1,10 @@
+20a5770f477b6d0d6397df59fd1cc6aff504591e9bc2eaca5392568c87ab02bf  01-admin-panel/server/routes.js
+82ee72cae4edce0b8f58515c6caa4151c6324462ddb2faa3f8dbbac30796cef7  01-admin-panel/public/app.js
+8100d256531a0d889a0d2b8ce7103e947c93fc27be17cb4a5b32f464a2116486  06-floor-manager/server/billing.js
+4123696b735a7e5ab53f72d3f1de7b1718aee8dec2e69f58dddb442f84e13feb  06-floor-manager/server/index.js
+bac768adad0d4f0da309cda2fecb0ab2da7a7953fd963b8111c4579a3cf1d4fd  06-floor-manager/server/cams.js
+92a8d9e99d5f37e9897d825ff2f3bd48949891d87e23626fdf5407a114557b5d  06-floor-manager/public/mech.js
+6dff132778461e32ad1dda6f537e2a7349a3cc20ffa5f7b897ddeb0ec0359cad  06-floor-manager/public/mech.css
+deee1b9c8b34fac504a92d9e1dee511c848b2c9770c578f42d1cb44c63a28061  06-floor-manager/public/live.js
+0b620f0160c7420ac065420a6c7fb47bdbba6b54efc2c585afaa07a3ac80476c  06-floor-manager/public/live.html
+1eb763c17585657740c268f48857963d13ef4b5bd5a7c64e2a1515cd9a8f99a5  06-floor-manager/public/hls.light.min.js

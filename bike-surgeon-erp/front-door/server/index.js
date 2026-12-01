@@ -38,7 +38,7 @@ function open(file = env('DB_FILE') || path.join(__dirname, '..', 'data', 'front
     CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at TEXT NOT NULL, who TEXT, what TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS people (portal TEXT NOT NULL, phone TEXT NOT NULL, name TEXT NOT NULL, sample TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (portal, phone));`);
-  migrate(); addCols();
+  migrate(); addCols(); sultanToolsOff();
   vehicles.init(db);
   return db;
 }
@@ -69,6 +69,19 @@ function addCols() {
   const has = (t, c) => db.prepare(`PRAGMA table_info(${t})`).all().some(x => x.name === c);
   if (!has('logins', 'tools')) db.exec('ALTER TABLE logins ADD COLUMN tools TEXT');
   if (!has('people', 'label')) db.exec("ALTER TABLE people ADD COLUMN label TEXT NOT NULL DEFAULT ''");
+}
+// Sam 1 Dec: Sultan (service manager) has no Vehicle number and no Catalogue page: his own login and an older login that opens
+// only his panels. Once: a tick the owner gives him again later in Logins stays.
+const SULTAN_OFF = 'Sam 1 Dec: no Vehicle number and no Catalogue for Sultan';
+function sultanToolsOff() {
+  if (db.prepare('SELECT 1 FROM audit WHERE what = ?').get(SULTAN_OFF)) return;
+  const ids = new Set(db.prepare("SELECT id FROM logins WHERE person = 'sultan' AND owner = 0").all().map(r => r.id));
+  for (const l of db.prepare('SELECT id FROM logins WHERE person IS NULL AND owner = 0').all()) {
+    const who = db.prepare('SELECT pe.name FROM panels p LEFT JOIN people pe ON pe.portal = p.portal AND pe.phone = p.phone WHERE p.login_id = ?').all(l.id);
+    if (who.length && who.every(w => /sultan/i.test(w.name || ''))) ids.add(l.id);
+  }
+  for (const id of ids) db.prepare("UPDATE logins SET tools = '' WHERE id = ?").run(id);
+  db.prepare('INSERT INTO audit (at, who, what) VALUES (?,?,?)').run(new Date().toISOString(), 'update', SULTAN_OFF);
 }
 const TOOL_KEYS = ['gaadi', 'cat'];
 const toolsOf = l => (l.owner || l.tools == null ? [...TOOL_KEYS] : String(l.tools).split(',').filter(k => TOOL_KEYS.includes(k)));

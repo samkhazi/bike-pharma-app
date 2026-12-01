@@ -445,10 +445,13 @@ const repSet = () => { try { const l = JSON.parse(db.setting('report_view', '[]'
 const REP_OK = [/^\/me$/, /^\/me\/pin$/, /^\/state$/, /^\/rev$/, /^\/billing\/sales$/,
   // + All invoices and Ongoing invoices to look at and print (Sam 30 Nov: "also show in manager"); nothing is made or changed
   /^\/billing\/invoices$/, /^\/billing\/print\/(bill|invoice|service|thermal)$/, /^\/bill\/(state|pending|pending-parts|svc-search)$/];
+// Sam 1 Dec: Sultan (the service manager, whose reports login has the role service) also sees the Live floor: every bay with
+// its camera and the job card in it
+const REP_SVC_OK = [/^\/billing\/bays$/, /^\/live\/cam\/\d+\/(index\.m3u8|sub\.m3u8|seg)$/, /^\/live\/player(\/\d+|\.js)$/];
 router.use((req, res, next) => {
   if (!req.me || req.me.desk || ['owner', 'accountant'].includes(req.me.role) || !repSet().has(String(req.me.phone))) return next();
   req.me.rep = true; req.me.roleLabel = 'Reports';
-  if (REP_OK.some(r => r.test(req.path))) return next();
+  if (REP_OK.some(r => r.test(req.path)) || (req.me.role === 'service' && REP_SVC_OK.some(r => r.test(req.path)))) return next();
   res.status(403).json({ error: 'Your login is for the reports only: Sales report, All invoices and Ongoing invoices.' });
 });
 

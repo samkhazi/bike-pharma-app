@@ -152,7 +152,7 @@ async function hydrate(db: Queryable, rows: BookingRow[]) {
     payAtDelivery: row.pay_at_delivery,
     paid: row.invoice_status === "paid",
     invoiceId: row.invoice_id,
-    cameraAvailable: CAMERA_STATUSES.includes(row.status) && Boolean(row.bay_has_camera),
+    cameraAvailable: CAMERA_STATUSES.includes(row.status) && Boolean(row.mechanic_name) && Boolean(row.bay_has_camera),
     extras: extras.filter((e) => e.job_card_id === row.id).map((e) => ({
       id: e.id,
       partName: e.part_name,

@@ -369,7 +369,7 @@ export function registerCustomerRoutes(app: App, { db, config, providers, shop }
   app.openapi(
     createRoute({
       method: "get", path: "/v1/bookings/{id}/camera", tags: ["Bookings"], summary: "Live bay camera for a bike that is in the workshop", ...secured,
-      description: "Returns a short-lived playbackUrl that proxies the assigned bay's stream. Only available while the job card is at_workshop or in_service and its bay has a camera.",
+      description: "Returns a short-lived playbackUrl that proxies the assigned bay's stream. Only available while the job card is in_service with a mechanic and its bay has a camera.",
       request: { params: IdParam }, responses: { 200: json(S.Camera, "Playback URL"), ...errors },
     }),
     async (c) => {

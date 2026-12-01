@@ -207,7 +207,8 @@ function statusFor(job: OldJob, hasBill: boolean, history: boolean): JobStatus {
     return done && Date.now() - new Date(done).getTime() > 24 * 3600_000 ? "delivered" : "in_service";
   }
   if (/^CANCEL/.test(s)) return "cancelled";
-  if (s === "ONGOING" || s === "STREAM_STOPPED" || s === "WORK IN PROGRESS" || s === "IN_PROGRESS") return "in_service";
+  // Being serviced only once a mechanic is on it (Sam, 1 Dec): an ongoing card without a mechanic is still just checked in
+  if (s === "ONGOING" || s === "STREAM_STOPPED" || s === "WORK IN PROGRESS" || s === "IN_PROGRESS") return int(job.mechanic) > 0 ? "in_service" : "at_workshop";
   return "at_workshop"; // PENDING, NOT_APPROVED and anything new: the bike is checked in
 }
 

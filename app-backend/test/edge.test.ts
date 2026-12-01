@@ -223,6 +223,10 @@ test("camera: scoped to the bay and the stage, cannot be steered elsewhere", asy
   const booking = (await book(c.accessToken, await bike(c.accessToken, "KA01EE0005"))).data;
   await int("PATCH", `/integration/v1/job-cards/${booking.number}/assignment`, { bayCode: "BAY-09" });
   await int("PUT", `/integration/v1/job-cards/${booking.number}/status`, { status: "in_service" });
+  // Sam, 1 Dec: no live camera until a mechanic is on the bike, even in a bay with a camera
+  assert.equal((await call("GET", `/v1/bookings/${booking.id}/camera`, { token: c.accessToken })).status, 409, "no mechanic yet: no camera");
+  assert.equal((await call("GET", `/v1/bookings/${booking.id}`, { token: c.accessToken })).data.cameraAvailable, false);
+  await int("PATCH", `/integration/v1/job-cards/${booking.number}/assignment`, { mechanicCode: "MEC-RAHUL" });
   const cam = await call("GET", `/v1/bookings/${booking.id}/camera`, { token: c.accessToken });
   assert.equal(cam.status, 200);
   const base = new URL(cam.data.playbackUrl).pathname;

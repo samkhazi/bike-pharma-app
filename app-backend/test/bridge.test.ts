@@ -303,6 +303,24 @@ test("app booking goes to the old booking list, and reception's job card links b
   const same = (await call("GET", `/v1/bookings/${booked.data.id}`, { token: state.token })).data;
   assert.equal(same.status, "at_workshop", "the app booking itself moved; no second job card");
   assert.equal(same.bay.name, "Bay 2");
+  assert.equal(same.cameraAvailable, false, "checked in: no live camera");
+
+  // Sam, 1 Dec: an ongoing job card without a mechanic is still only checked in (not Being serviced, no camera);
+  // the mechanic manager's Assign (mechanic + bay + ONGOING) starts the service and the camera
+  await mysql("UPDATE job_card SET approval = 'APPROVED', status = 'ONGOING' WHERE id = 3004;", OLD_DB);
+  await run();
+  const waiting = (await call("GET", `/v1/bookings/${booked.data.id}`, { token: state.token })).data;
+  assert.equal(waiting.status, "at_workshop", "ongoing without a mechanic: still checked in");
+  assert.equal(waiting.cameraAvailable, false);
+  await mysql("UPDATE job_card SET mechanic_id = 3 WHERE id = 3004;", OLD_DB);
+  await run();
+  const started = (await call("GET", `/v1/bookings/${booked.data.id}`, { token: state.token })).data;
+  assert.equal(started.status, "in_service");
+  assert.equal(started.mechanic.name, "Irfan Test");
+  assert.equal(started.cameraAvailable, true);
+  const told: Json[] = ((d) => d.notifications ?? d.items ?? d)((await call("GET", "/v1/notifications", { token: state.token })).data);
+  assert.ok(told.some((n) => n.title === "Checked in"), "checked in message at the job card");
+  assert.ok(told.some((n) => /Irfan Test is working on your Pulsar 150 in Bay 2/.test(n.body)), "service started message with the mechanic");
   state.pulsar = same;
 });
 

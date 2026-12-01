@@ -282,7 +282,7 @@ function offerFits(offer: (typeof offerList)[number], cart: string[]) {
   return cart.includes(offer.needs) && (!(offer.withOther ?? offer.needs === "wash") || cart.length > 1);
 }
 
-const stages = ["Booked", "Rider assigned", "Picked up", "At the workshop", "Being serviced", "Job card closed", "Delivered"];
+const stages = ["Booked", "Rider assigned", "Picked up", "Checked in", "Being serviced", "Job card closed", "Delivered"];
 
 const stageHeadline = [
   "Booking confirmed",
@@ -391,6 +391,11 @@ function selectedBooking(state: DemoState) {
 
 function updateBooking(state: DemoState, id: string, update: (item: ServiceBooking) => ServiceBooking): DemoState {
   return { ...state, bookings: state.bookings.map((item) => item.id === id ? update(item) : item) };
+}
+
+/** The bay camera shows only once a mechanic works on the bike (Sam, 1 Dec): Being serviced, with the bay's camera on. */
+function liveNow(item: ServiceBooking) {
+  return item.stage === 4 && (!onServer || Boolean(item.camera));
 }
 
 function bookingStatus(item: ServiceBooking) {
@@ -1211,7 +1216,7 @@ function Splash({ open }: { open: (screen: string) => void }) {
 
 const authStories = [
   { id: "pickup", title: "We collect it from your door", body: "A named rider picks up your bike, photographs it and hands it over at the workshop." },
-  { id: "live", title: "Watch it being serviced", body: "Your bay camera goes live the moment your bike reaches the workshop." },
+  { id: "live", title: "Watch it being serviced", body: "Your bay camera goes live the moment the mechanic starts work on your bike." },
   { id: "approve", title: "Nothing extra without your OK", body: "If we find something extra, you get a short note and the price, then you decide." },
 ];
 
@@ -2081,13 +2086,13 @@ function whoHas(item: ServiceBooking) {
 function BookingCard({ item, onOpen, onAction, compact = false }: { item: ServiceBooking; onOpen: () => void; onAction?: (destination: string) => void; compact?: boolean }) {
   const vehicle = vehicles[item.vehicleId];
   const pending = item.extras.filter((extra) => extra.status === "pending");
-  const inBay = item.stage >= 3 && item.stage <= 4;
+  const live = liveNow(item);
   const pendingTotal = pending.reduce((sum, extra) => sum + extra.amount, 0);
   const homeTrack = compact && item.stage >= 2;
   const trackSteps = [
     { label: "Booked", stage: 0 },
-    { label: "Picked up", stage: 2 },
-    { label: "In bay", stage: 3 },
+    { label: "Checked in", stage: 3 },
+    { label: "Servicing", stage: 4 },
     { label: "Closed", stage: 5 },
     { label: "Delivered", stage: 6 },
   ];
@@ -2131,7 +2136,7 @@ function BookingCard({ item, onOpen, onAction, compact = false }: { item: Servic
             <em>{action.verb}</em>
           </button>
         )}
-        {inBay && (
+        {live && (
           <button className="cx-job-bay" onClick={onOpen}>
             <i />
             <Video />
@@ -2149,7 +2154,7 @@ function BookingCard({ item, onOpen, onAction, compact = false }: { item: Servic
           <span className="cx-booking-title"><b>{vehicle.name}</b><small>{vehicle.plate}</small></span>
           <small>{serviceTitle(item)}</small>
           <strong>{bookingStatus(item)}</strong>
-          <small>{item.stage === 0 ? item.scheduled : item.eta}{inBay && <span className="cx-live-mark">Live</span>}</small>
+          <small>{item.stage === 0 ? item.scheduled : item.eta}{live && <span className="cx-live-mark">Live</span>}</small>
         </span>
         <ChevronRight className="cx-chevron" />
       </button>
@@ -2291,8 +2296,8 @@ const offerTones = ["y", "d", "s"] as const;
 
 const homeSteps = [
   { label: "Booked", stage: 0 },
-  { label: "Picked up", stage: 2 },
-  { label: "Servicing", stage: 3 },
+  { label: "Checked in", stage: 3 },
+  { label: "Servicing", stage: 4 },
   { label: "Job closed", stage: 5 },
   { label: "Delivered", stage: 6 },
 ];
@@ -2373,7 +2378,7 @@ function HomeScreen({ state, setState, open, firstTime }: AppProps) {
         act: () => openGarageLine(shown, line),
       }));
   const stepIndex = job ? homeSteps.reduce((current, step, index) => (job.stage >= step.stage ? index : current), 0) : 0;
-  const inBay = job ? job.stage >= 3 && job.stage <= 4 : false;
+  const live = job ? liveNow(job) : false;
   const ready = job ? readyTime(job) : null;
   return (
     <PhoneFrame tab="Home" onTab={open} tone="white">
@@ -2416,7 +2421,7 @@ function HomeScreen({ state, setState, open, firstTime }: AppProps) {
                 <h3>{serviceTitle(job)}</h3>
                 <div className="ah-meta">{vehicles[job.vehicleId].name} · {vehicles[job.vehicleId].plate}</div>
               </div>
-              {inBay && (
+              {live && (
                 <button className="ah-live" onClick={(event) => { event.stopPropagation(); openJob(job.id); }}>
                   <span className="ah-rdot" />WATCH LIVE
                 </button>
@@ -3407,14 +3412,14 @@ function Tracker({ state, setState, open }: AppProps) {
         <span className="cx-booking-art"><BikeArt tone={vehicle.tone} type={vehicle.type} /></span>
         <span><b>{vehicle.name}</b><Plate value={vehicle.plate} small /></span>
       </div>
-      {inBay && (!onServer || item.camera) ? (
+      {liveNow(item) ? (
         <div className="cx-feed-wrap">
           <CameraFeed item={item} />
         </div>
       ) : (
         <div className="cx-feed-off">
           <BikeArt tone={vehicle.tone} type={vehicle.type} />
-          <p>{item.stage < 3 ? `The bay camera turns on when your bike reaches ${onServer ? "the bay" : "Bay 03"}.` : inBay ? "The bay camera is off right now." : "The bay camera is off now that the service is done."}</p>
+          <p>{item.stage < 4 ? "The bay camera turns on when the mechanic starts work on your bike." : inBay ? "The bay camera is off right now." : "The bay camera is off now that the service is done."}</p>
         </div>
       )}
 

@@ -1920,6 +1920,7 @@ const PR_ST={pending:['New','orange'],seen:['Attended','blue'],missed:['Overdue'
 const IT_ST={in_stock:['In stock','green'],arranged:['Arranged','green'],arranging:['Arranging','orange'],checking:['Checking','blue']};
 const BW_WEEK=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 const bprUrl=()=>'/api/bill/parts'+(UI.tab.prm?'?missed='+encodeURIComponent(UI.tab.prm):'');
+const bprLines=r=>r.items.length?r.items.map(x=>({t:x.name,k:x.k||x.name,s:x})):r.parts.map((p,i)=>({t:p,k:(r.pk||[])[i]||p,s:null}));
 function pPartsLive(){const head=topbar('Parts requests','Parts asked for by the mechanics: attend within 15 minutes, then the parts go into the vehicle’s bill');
  const st=jget(bprUrl()),D=st.data;if(!D)return head+bWait(st,'the parts requests');
  const L=D.list,tab=tabOf('prl','open'),busy=UI.bwBusy?'disabled':'';
@@ -1927,13 +1928,17 @@ function pPartsLive(){const head=topbar('Parts requests','Parts asked for by the
  const one=r=>{const s=PR_ST[r.st]||[r.st||'—','gray'],ret=r.type==='return',open=r.st==='pending'||r.st==='missed';
   const when=r.st==='pending'?`Pushed ${esc(r.at.slice(11,16))} · ${cd(tIST(r.at)+900000)} to attend`:r.st==='missed'?`Pushed ${esc(bwDT(r.at))} · overdue since ${esc(bwDT(r.missedAt))}`
    :`Pushed ${esc(r.at.slice(11,16))}${r.by?` · attended by ${esc(r.by)}${r.atd?' at '+esc(r.atd.slice(11,16)):''}`:''}`;
-  const lines=r.items.length?r.items.map(x=>({t:x.name,k:x.k||x.name,s:x})):r.parts.map((p,i)=>({t:p,k:(r.pk||[])[i]||p,s:null}));
+  const lines=bprLines(r),ob=r.onBill||{},bst=r.bill?r.bill.st:'';
+  // Sam 1 Dec (Saniya): Add to invoice: the same parts go on the job card's bill; each part shows when it is on the bill
+  const rest=ret?[]:lines.filter(l=>!(ob[l.k]>0)),toBill=D.act&&!ret&&r.jc>0&&bst!=='PAID'&&bst!=='CREDIT'&&rest.length>0;
   const parts=lines.map((l,i)=>{const t=l.s?IT_ST[l.s.st]:null,sp=!l.s?'':t?pill(l.s.st==='arranging'&&l.s.label?'Arranging, '+l.s.label:t[0],t[1]):'<small class="muted">Not checked yet</small>';
-   return `<div class="cell2" style="gap:4px"><div class="between" style="gap:8px"><span class="row" style="gap:6px">${ic('box')}<b>${esc(l.t)}</b></span>${sp}</div>${ret?'':bprStock(D,r,l.k,i,busy,bprNeed(l.t))}</div>`;}).join('');
+   return `<div class="cell2" style="gap:4px"><div class="between" style="gap:8px"><span class="row" style="gap:6px">${ic('box')}<b>${esc(l.t)}</b></span>${sp}</div>${ret?'':bprStock(D,r,l.k,i,busy,bprNeed(l.t),ob[l.k]||0)}</div>`;}).join('');
   const a=[];
-  if(D.act&&open)a.push(ret?`<button class="btn pri" data-act="bpr-ret" data-id="${r.id}" ${busy}>${ic('check')} Approve return</button>`:`<button class="btn pri" data-act="bpr-att" data-id="${r.id}" data-jc="${r.jc}" ${busy}>${ic('check')} Attend</button>`);
+  if(toBill)a.push(r.st==='done'?`<button class="btn" data-act="bpr-tobill" data-id="${r.id}" ${busy}>${ic('receipt')} Add the rest to invoice</button>`
+   :`<button class="btn pri" data-act="bpr-tobill" data-id="${r.id}" ${busy}>${ic('receipt')} Add to invoice</button>`);
+  if(D.act&&open)a.push(ret?`<button class="btn pri" data-act="bpr-ret" data-id="${r.id}" ${busy}>${ic('check')} Approve return</button>`:`<button class="btn ${toBill?'':'pri'}" data-act="bpr-att" data-id="${r.id}" data-jc="${r.jc}" ${busy}>${ic('check')} Attend</button>`);
   if(r.bill)a.push(`<button class="btn" data-go="bill" data-param="${r.bill.id}">${ic('receipt')} Open ${esc(r.bill.no)}</button>`);
-  else if(D.act&&!ret&&r.jc>0&&r.st==='seen')a.push(`<button class="btn" data-act="bpr-bill" data-jc="${r.jc}" ${busy}>${ic('receipt')} Create invoice</button>`);
+  else if(!toBill&&D.act&&!ret&&r.jc>0&&r.st==='seen')a.push(`<button class="btn" data-act="bpr-bill" data-jc="${r.jc}" ${busy}>${ic('receipt')} Create invoice</button>`);
   if(D.act&&r.st==='seen'&&r.allDone)a.push(`<button class="btn" data-act="bpr-done" data-id="${r.id}" ${busy}>${ic('check')} Mark done</button>`);
   if(r.jc>0)a.push(`<button class="btn" data-act="bpr-hist" data-jc="${r.jc}">${ic('clock')} History</button>`);
   if(D.owner)a.push(`<button class="btn" data-act="bpr-del" data-id="${r.id}" ${busy}>${ic('x')} Delete</button>`);
@@ -1954,17 +1959,30 @@ function bprWho(D,busy){const opt=sel=>`<option value="">No one</option>${D.staf
 // Sam 1 Dec (Saniya): each requested part with our stock (part number, or a typed part by its name) and what is on order;
 // Order puts it on today's Daily Order Sheet of the billing, under the brand
 const bprNeed=t=>{const m=/\s×\s*(\d{1,3})$/.exec(String(t||'').trim());return m?Math.max(1,+m[1]):1;};   // "× 3" at the end of the line: 3 asked
-function bprStock(D,r,k,i,busy,need){const p=D.ps&&D.ps[k];if(!p)return D.psErr&&i===0?`<small class="muted">The stock could not be read: ${esc(D.psErr)}</small>`:'';
- const s=p.st,sp=s?pill(s.n>0?`In stock ${s.n}${s.rack?' · rack '+s.rack:''}`:'Out of stock',s.n>=need?'green':s.n>0?'orange':'red')
+function bprStock(D,r,k,i,busy,need,onb){const p=D.ps&&D.ps[k],obp=onb>0?pill(`On the bill ×${onb}`,'green'):'',left=Math.max(0,need-Math.max(0,onb));   // left: still to go on the bill
+ if(!p||(onb>0&&!left))return obp?`<div class="row" style="gap:6px;flex-wrap:wrap;padding-left:22px">${obp}</div>`:D.psErr&&i===0?`<small class="muted">The stock could not be read: ${esc(D.psErr)}</small>`:'';
+ const s=p.st,sp=s?pill(s.n>0?`In stock ${s.n}${s.rack?' · rack '+s.rack:''}`:'Out of stock',s.n>=left?'green':s.n>0?'orange':'red')
   :pill(p.many?`${p.many} parts have this name: check`:p.typed?'Typed part: check the stock':'Not in our stock list','gray');
- const op=p.ord?pill(`On order ${p.ord.q} · ${p.ord.b}`,'violet'):'',can=D.order&&D.order.on&&r.st!=='done'&&!p.ord&&!(s&&s.n>=need);
- return `<div class="row" style="gap:6px;flex-wrap:wrap;padding-left:22px">${sp}${op}${can?`<button class="btn" style="padding:4px 10px;font-size:12.5px" data-act="bpr-order" data-id="${r.id}" data-i="${i}" ${busy}>${ic('cart')} Order</button>`:''}</div>`;}
+ const op=p.ord?pill(`On order ${p.ord.q} · ${p.ord.b}`,'violet'):'',can=D.order&&D.order.on&&r.st!=='done'&&!p.ord&&!(s&&s.n>=left);
+ return `<div class="row" style="gap:6px;flex-wrap:wrap;padding-left:22px">${obp}${sp}${op}${can?`<button class="btn" style="padding:4px 10px;font-size:12.5px" data-act="bpr-order" data-id="${r.id}" data-i="${i}" ${busy}>${ic('cart')} Order</button>`:''}</div>`;}
 XOV.bprord=()=>`<div class="scrim" data-act="close-ov"><form class="modal" data-stop data-form="bpr-order" role="dialog" aria-label="Order the part" style="max-width:460px;gap:12px"><div class="between"><h2 style="font-size:18px">Order the part</h2><button type="button" class="btn" data-act="close-ov">${ic('x')}</button></div>
  <div class="cell2"><b>${esc(OV.name)}</b><small class="muted">${OV.pn?'Part no. '+esc(OV.pn)+' · ':''}${esc(OV.plate)}${OV.model?' · '+esc(OV.model):''}${OV.stock!=null?' · in stock '+OV.stock:''}</small></div>
  <label class="field">The order list of<select class="sel" id="bprOb"><option value="">Pick the brand</option>${OV.brands.map(b=>`<option ${b===OV.brand?'selected':''}>${esc(b)}</option>`).join('')}</select></label>
  <label class="field">Quantity<input class="inp" id="bprOq" type="number" min="1" max="999" step="1" inputmode="numeric" value="${esc(OV.q)}"></label>
  <small class="muted">It goes on today's Daily Order Sheet of the billing, under this brand.</small>
  <button class="btn pri" type="submit" ${UI.bwBusy?'disabled':''}>${ic('cart')} Add to the order list</button></form></div>`;
+// Add to invoice: what happened to each part (shown when a part could not go on the bill; else the bill opens at once)
+const BPR_RES={added:['Added','green'],short:['Added, short of stock','orange'],on:['On the bill already','green'],out:['Out of stock: order it','red'],
+ none:['Not in our stock list: add it on the bill','gray'],typed:['Typed part: add it on the bill','gray'],many:['Many parts have this name: add it on the bill','gray'],fail:['Not added','red']};
+XOV.bprbill=()=>{const r=OV.r;return `<div class="scrim" data-act="close-ov"><div class="modal" data-stop role="dialog" aria-label="Parts on the bill" style="max-width:520px;gap:12px"><div class="between"><h2 style="font-size:18px">${r.added?`${r.added} part${r.added===1?'':'s'} added to ${esc(r.bill.no)}`:`Nothing new added to ${esc(r.bill.no)}`}</h2><button type="button" class="btn" data-act="close-ov">${ic('x')}</button></div>
+ ${r.bill.made?'<small class="muted">The bill of this job card was made now.</small>':''}<div class="list" style="gap:8px">${r.parts.map(x=>{const s=BPR_RES[x.st]||[x.st,'gray'];return `<div class="between" style="gap:8px;border-top:1px solid var(--line);padding-top:8px"><span class="cell2"><b>${esc(x.name)}</b><small class="muted">${x.pn?'Part no. '+esc(x.pn)+' · ':''}asked ${x.asked}${x.n?' · on the bill '+x.n:''}${x.msg?' · '+esc(x.msg):''}</small></span>${pill(s[0],s[1])}</div>`;}).join('')}</div>
+ <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn pri" data-go="bill" data-param="${r.bill.id}">${ic('receipt')} Open ${esc(r.bill.no)}</button><button class="btn" data-act="close-ov">Stay on the requests</button></div></div></div>`;};
+async function bprToBill(id){if(UI.bwBusy)return;UI.bwBusy=true;render();
+ try{const r=await api('/api/bill/parts-bill',{id});UI.bwBusy=false;delete JG['/api/bill/today'];delete JG[bprUrl()];delete JG['/api/bill/'+r.bill.id];bwCount();
+  if(r.parts.every(x=>x.st==='added'||x.st==='on')){UI.bwc=null;UI.bwt=null;UI.bwRes=null;UI.q.bwq='';go('bill',String(r.bill.id));
+   toast(r.added?`${r.added} part${r.added===1?'':'s'} added to ${r.bill.no}`:`Every part is on ${r.bill.no} already`);return;}
+  OV={t:'bprbill',r};render();}
+ catch(e){UI.bwBusy=false;render();toast(e.message);}}
 XOV.bprhist=()=>`<div class="scrim" data-act="close-ov"><div class="modal" data-stop role="dialog" aria-label="Requests of the job card" style="max-width:520px"><div class="between"><h2 style="font-size:18px">Job card #${OV.jc} · every request</h2><button type="button" class="btn" data-act="close-ov">${ic('x')}</button></div>
  ${OV.err?`<b style="color:var(--redT)">${esc(OV.err)}</b>`:!OV.list?'<div class="empty">Reading…</div>':OV.list.length?`<div class="list" style="gap:10px">${OV.list.map(h=>{const s=PR_ST[h.st]||[h.st||'—','gray'];return `<div class="cell2" style="gap:4px;border-top:1px solid var(--line);padding-top:8px"><div class="between"><b>${esc(bwDT(h.at))}</b><span class="row" style="gap:6px">${h.type==='return'?pill('Return','violet'):''}${pill(s[0],s[1])}</span></div><small>${h.parts.map(esc).join(', ')||'—'}</small>${h.by?`<small class="muted">Attended by ${esc(h.by)}${h.atd?' · '+esc(bwDT(h.atd)):''}</small>`:''}</div>`;}).join('')}</div>`:'<div class="empty">No requests.</div>'}</div></div>`;
 // a job card's bill from another page or panel (the Cashier's Make bill): its bill opens, or is created
@@ -2001,6 +2019,10 @@ document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]
  if(!/^bpr-/.test(a))return;
  if(a==='bpr-att'){if(!await bprPost('attend',{ids:[+t.dataset.id]},'Attended'))return;bwOpenJc(+t.dataset.jc);}
  if(a==='bpr-bill')bwOpenJc(+t.dataset.jc);
+ if(a==='bpr-tobill'){const D=(JG[bprUrl()]||{}).data,r=D&&D.list.find(x=>x.id===+t.dataset.id);if(!r)return;
+  if(r.st==='done'){const ob=r.onBill||{},rest=bprLines(r).filter(l=>!(ob[l.k]>0)).map(l=>'• '+l.t);
+   if(!confirm(`These parts of the request are not on the bill yet:\n${rest.join('\n')}\n\nAdd them to the bill now?`))return;}
+  bprToBill(r.id);}
  if(a==='bpr-ret'){if(confirm('Approve this return?\n\nRemember to remove the item from the invoice manually.'))bprPost('return',{id:+t.dataset.id},'Return approved');}
  if(a==='bpr-done')bprPost('done',{id:+t.dataset.id},'Marked done');
  if(a==='bpr-del'){if(confirm('Delete this request and its parts list?'))bprPost('delete',{id:+t.dataset.id},'Request deleted');}

@@ -532,9 +532,11 @@ case 'incentive_save': {
         if ($in === 'count') $val = round($val);
         if ($in === 'amount' && $val > 100000000) fail('The amount is too big');
     }
-    bs_incentive_save(db(), (int)$u['id'], $month, $kpi, $val, mb_substr(trim((string)arg('note', '')), 0, 250), who($ad));
-    audit(who($ad), 'incentive typed', $u['name'] . ' ' . $month . ' ' . $kpi . ' = ' . ($val === null ? 'cleared' : $val));
-    ok(['message' => $val === null ? 'Cleared' : 'Saved']);
+    // a counter's target is one for the counter (Sam 1 Dec): it is saved for both of its staff
+    $ids = $kpi === 'sales_target' ? bs_counter_mates(db(), (int)$u['id']) : [(int)$u['id']];
+    foreach ($ids as $id) bs_incentive_save(db(), (int)$id, $month, $kpi, $val, mb_substr(trim((string)arg('note', '')), 0, 250), who($ad));
+    audit(who($ad), 'incentive typed', $u['name'] . ' ' . $month . ' ' . $kpi . ' = ' . ($val === null ? 'cleared' : $val) . (count($ids) > 1 ? ' (counter: ' . implode(',', $ids) . ')' : ''));
+    ok(['message' => ($val === null ? 'Cleared' : 'Saved') . (count($ids) > 1 ? ' for the counter' : '')]);
 }
 
 case 'incentive_link': {   // the owner links a staff member to his name in the billing (or to his counter's logins)

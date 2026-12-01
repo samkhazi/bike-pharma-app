@@ -4,6 +4,10 @@
 // picked and pushed as a parts request (server/mech.js parts); a part that is not in the list is typed. On a job card for the
 // parts login (Prasad), the mechanic manager and the owner; the parts login also has its own page, Parts push: the open job
 // cards to push parts to.
+// Find Part (Sam 1 Dec 21:26 IST, his recording of Bike Pharma's Find Part: "मेरे को ये सारी चीज़ें चाहिए ... प्रसाद के अंदर"): the
+// box's Find Part button opens Bike Pharma's own Find Part over the page (the front door's sealed page, its ticket from
+// /__gate/cat-open) on the job card's vehicle number: the bike from its RC, its sections with the diagrams, a diagram's parts.
+// Each part there has "Add to job card #N" (front-door/server/catalogue.js pushMode): it comes into this box's list to push.
 'use strict';
 (() => {
 const B = window.BSF;
@@ -76,10 +80,10 @@ function box(id) {
   if (s.err && !d) top = `<div class="errbox">${esc(s.err)} <button class="btn" data-pp="retry" data-id="${id}">Try again</button></div>`;
   else if (!d) top = '<div class="empty">Reading the parts of this vehicle…</div>';
   else if (d.off) top = `<div class="warnbox">${esc(d.msg)}</div>`;
-  else if (!d.bike || s.change) top = (d.bike ? bikeLine(id, s, d) : '') + pickHtml(id, s, d);
+  else if (!d.bike || s.change) top = (d.bike ? bikeLine(id, s, d) : '') + fpRow(id) + pickHtml(id, s, d);
   else {
     const head = d.q ? `<b>${d.found}</b> found${d.more ? ' · the first 80 shown: type more of the name' : ''}` : `${d.inStock ? `The <b>${d.inStock}</b> parts of this model in our stock` : 'None of this model\'s parts is in our stock'} · type to search all <b>${d.total}</b> parts of the model`;
-    top = bikeLine(id, s, d) + `<div class="mmf pp-q"><span class="pp-ico">${ic('search')}</span><input class="inp" id="pp-q-${id}" data-ppi="q" data-id="${id}" value="${esc(s.q)}" placeholder="Search: part name, garage name or part number" autocomplete="off">${s.q ? `<button class="btn" data-pp="clearq" data-id="${id}" aria-label="Clear">×</button>` : ''}</div>
+    top = bikeLine(id, s, d) + fpRow(id) + `<div class="mmf pp-q"><span class="pp-ico">${ic('search')}</span><input class="inp" id="pp-q-${id}" data-ppi="q" data-id="${id}" value="${esc(s.q)}" placeholder="Search: part name, garage name or part number" autocomplete="off">${s.q ? `<button class="btn" data-pp="clearq" data-id="${id}" aria-label="Clear">×</button>` : ''}</div>
     <span class="note">${head}${s.busy ? ' · searching…' : ''}</span>${s.err ? `<div class="errbox">${esc(s.err)}</div>` : ''}
     <div class="pp-list" data-keep="pp${id}:${esc(d.q)}">${d.parts.length ? d.parts.map(p => rowHtml(id, s, p)).join('') : `<div class="empty">${d.q ? 'No part of this model has that name or number. Type it below.' : 'Type the part you need.'}</div>`}</div>`;
   }
@@ -91,6 +95,69 @@ function box(id) {
   return `<div class="pp">${top}${typed}${cart}${send}</div>`;
 }
 B.ppBox = box;
+
+// ---------------- Find Part (Bike Pharma's sections and diagrams) over the page ----------------------------------------------
+const pk = s => String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, '');
+const FP = { el: null, frame: null, jc: 0, src: '', last: '' };
+const fpRow = id => `<div class="pp-fpr"><button class="btn pri" data-pp="fp" data-id="${id}">${ic('search')}Find Part</button><span class="note">The bike's sections and diagrams, as on Bike Pharma: tap a part, then <b>Add to job card</b>.</span></div>`;
+function fpHead() {
+  if (!FP.el) return;
+  const id = FP.jc, s = st(id), n = s.cart.length, plate = (s.d && s.d.plate) || '';
+  FP.el.querySelector('.pp-fp-h').innerHTML = `<span class="grow"><b>Find Part · job card #${id}${plate ? ` · <span class="mono">${esc(String(plate).toUpperCase())}</span>` : ''}</b>
+    <small>${FP.last ? `${ic('check')} ${esc(FP.last)} added · ` : ''}${n ? `${n} part${n === 1 ? '' : 's'} ready to push` : 'Tap a part, then + Add to job card'}</small></span>
+    <span class="pp-fp-a"><button class="btn" data-pp="fpclose" data-id="${id}">Back to job card</button>
+    <button class="btn pri" data-pp="fppush" data-id="${id}" ${n && !s.sending ? '' : 'disabled'}>${ic('box')}${s.sending ? 'Pushing…' : `Push ${n ? n + ' ' : ''}part${n === 1 ? '' : 's'}`}</button></span>`;
+}
+// the parts already in the list: their buttons in Find Part show "Added"
+function fpHave() {
+  if (!FP.frame || !FP.frame.contentWindow) return;
+  try { FP.frame.contentWindow.postMessage({ bsJcHave: st(FP.jc).cart.filter(c => c.pn).map(c => c.pn) }, '*'); } catch { /* the frame is gone */ }
+}
+const plateOf = s => { const p = pk(s); return p.length >= 6 && p.length <= 12 && /\d/.test(p) && /[A-Z]/.test(p) ? p : ''; };
+async function fpOpen(id) {
+  if (!FP.el) {
+    FP.el = document.createElement('div'); FP.el.className = 'pp-fp'; FP.el.hidden = true;
+    FP.el.setAttribute('role', 'dialog'); FP.el.setAttribute('aria-label', 'Find Part');
+    FP.el.innerHTML = '<div class="pp-fp-h"></div><div class="pp-fp-b"></div>';
+    document.body.appendChild(FP.el);
+  }
+  if (FP.jc !== id || !FP.src) {
+    FP.jc = id; FP.last = ''; FP.src = ''; FP.frame = null;
+    FP.el.querySelector('.pp-fp-b').innerHTML = '<div class="empty">Opening Find Part…</div>';
+  }
+  FP.el.hidden = false; document.documentElement.classList.add('pp-fp-on'); fpHead();
+  if (FP.src) { fpHave(); return; }   // still open for this job card
+  try {
+    const r = await fetch('/__gate/cat-open', { credentials: 'same-origin', cache: 'no-store' });
+    let j = {}; try { j = await r.json(); } catch { /* not JSON */ }
+    if (r.status === 404) throw new Error('Find Part opens only inside the ERP menu.');
+    if (!r.ok || !j.url) throw new Error(j.error || (j.off ? 'Find Part is not switched on yet. Owner: bash /root/bs-erp-update.sh catalogue' : 'Find Part did not open. Try again.'));
+    if (FP.jc !== id) return;
+    const reg = plateOf(st(id).d && st(id).d.plate);
+    FP.src = `${j.url}?bsjc=${id}${reg ? `&bsjp=${reg}#reg=${reg}` : ''}`;
+    const f = document.createElement('iframe');
+    f.title = 'Find Part'; f.src = FP.src; f.addEventListener('load', fpHave);
+    const b = FP.el.querySelector('.pp-fp-b'); b.innerHTML = ''; b.appendChild(f); FP.frame = f;
+  } catch (e) {
+    FP.src = '';
+    FP.el.querySelector('.pp-fp-b').innerHTML = `<div class="errbox">${esc(e.message || 'Find Part did not open. Try again.')}</div>`;
+  }
+}
+function fpClose() { if (FP.el) FP.el.hidden = true; document.documentElement.classList.remove('pp-fp-on'); R(); }
+// a part from Find Part: into this job card's list (once; up to 30)
+window.addEventListener('message', e => {
+  if (!FP.frame || e.source !== FP.frame.contentWindow || !e.data || typeof e.data.bsJcAdd !== 'object' || !e.data.bsJcAdd) return;
+  const x = e.data.bsJcAdd, pn = String(x.pn || '').replace(/\s+/g, ' ').trim().slice(0, 40), k = pk(pn);
+  const n = String(x.n || '').replace(/\s+/g, ' ').trim().slice(0, 200) || pn;
+  if (k.length < 3 || !FP.jc) return;
+  const s = st(FP.jc);
+  if (!s.cart.some(c => c.k === k || (c.pn && pk(c.pn) === k))) {
+    if (s.cart.length >= 30) { toast('Up to 30 parts in one push.'); fpHave(); return; }
+    s.cart.push({ k, n, pn, q: 1 });
+  }
+  FP.last = n; fpHead(); R();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && FP.el && !FP.el.hidden) fpClose(); });
 
 // ---------------- the parts login's page: the open job cards ---------------------------------------------------------------------
 let PQ = '';
@@ -133,14 +200,14 @@ function addTyped(id) {
 async function push(id) {
   const s = st(id);
   if (!s.cart.length || s.sending) return;
-  s.sending = true; R();
+  s.sending = true; R(); if (FP.jc === id) fpHead();
   try {
     const r = await B.api('POST', `/mm/jc/${id}/parts`, { parts: s.cart.map(c => ({ n: c.n, pn: c.pn, q: c.q })) });
     toast(r.msg || 'Parts request pushed.'); s.cart = []; s.q = ''; s.d = s.d && s.d.bike ? s.d : null;
     B.poll(); if (B.loadJc) setTimeout(() => B.loadJc(), 600); if (B.onJc) setTimeout(() => B.onJc(id), 600);
     if (s.d && s.d.bike) load(id);
   } catch (e) { toast(e.message); }
-  finally { s.sending = false; R(); }
+  finally { s.sending = false; R(); if (FP.jc === id) { fpHead(); fpHave(); } }
 }
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-pp]');
@@ -161,6 +228,9 @@ document.addEventListener('click', e => {
     case 'qp': { const c = s.cart[+t.dataset.i]; if (c && c.q < 99) { c.q++; R(); } break; }
     case 'del': s.cart.splice(+t.dataset.i, 1); R(); break;
     case 'send': push(id); break;
+    case 'fp': fpOpen(id); break;
+    case 'fpclose': fpClose(); break;
+    case 'fppush': if (s.cart.length && !s.sending) push(id).then(() => { if (!s.cart.length) fpClose(); }); break;
   }
 });
 let qT = 0;

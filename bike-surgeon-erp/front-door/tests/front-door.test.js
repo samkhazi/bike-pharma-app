@@ -447,3 +447,38 @@ test('1 Dec: Sultan has no Vehicle number and no Catalogue (his login and an old
   R.close();
   for (const x of [f, f + '-wal', f + '-shm']) if (fs.existsSync(x)) fs.unlinkSync(x);
 });
+
+test('1 Dec 21:26 IST: Find Part on for the counters (their own and the shared Counter logins), Ganesh, Prasad and Samiulla, once; a later untick stays', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { spawnSync } = require('node:child_process');
+  const { DatabaseSync } = require('node:sqlite');
+  const f = path.join(os.tmpdir(), `fd-findpart-${process.pid}.db`);
+  for (const x of [f, f + '-wal', f + '-shm']) if (fs.existsSync(x)) fs.unlinkSync(x);
+  const D = new DatabaseSync(f);
+  D.exec(`CREATE TABLE logins (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE, phone TEXT UNIQUE, pass TEXT NOT NULL,
+      owner INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, person TEXT UNIQUE, tools TEXT);
+    CREATE TABLE panels (login_id INTEGER NOT NULL, portal TEXT NOT NULL, phone TEXT NOT NULL, pin TEXT NOT NULL, pos INTEGER NOT NULL, PRIMARY KEY (login_id, portal));
+    CREATE TABLE people (portal TEXT NOT NULL, phone TEXT NOT NULL, name TEXT NOT NULL, sample TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT '', PRIMARY KEY (portal, phone));
+    INSERT INTO logins VALUES (1, 'Nazneen', NULL, '7000000030', 'x', 0, 1, '2026-11-26', 'nazneen', '');
+    INSERT INTO logins VALUES (2, 'Prasad', NULL, '7000000051', 'x', 0, 1, '2026-11-26', 'prasad', 'gaadi');
+    INSERT INTO logins VALUES (3, 'Samiulla', NULL, '7000000099', 'x', 0, 1, '2026-11-29', 'samiulla', '');
+    INSERT INTO logins VALUES (4, 'Counter 1', 'counter1@gmail.com', NULL, 'x', 0, 1, '2026-11-20', NULL, '');
+    INSERT INTO logins VALUES (5, 'Ganesh', NULL, '7000000018', 'x', 0, 1, '2026-11-26', 'ganesh', NULL);
+    INSERT INTO logins VALUES (6, 'Sultan Yattina Halli', NULL, '7000000019', 'x', 0, 1, '2026-11-26', 'sultan', '');
+    INSERT INTO logins VALUES (7, 'Desk', 'desk@gmail.com', NULL, 'x', 0, 1, '2026-11-20', NULL, '');
+    INSERT INTO logins VALUES (8, 'Saddam', 'saddam@gmail.com', NULL, 'x', 1, 1, '2026-11-20', 'saddam', '');
+    INSERT INTO logins VALUES (9, 'Raghu', NULL, '7000000081', 'x', 0, 1, '2026-12-01', 'raghu', 'gaadi');`);
+  D.close();
+  const openIt = () => {
+    const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '-e', `require(${JSON.stringify(path.join(__dirname, '..', 'server', 'index.js'))}).open(${JSON.stringify(f)})`], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  openIt();
+  const R = new DatabaseSync(f);
+  const tools = () => Object.fromEntries(R.prepare('SELECT id, tools FROM logins ORDER BY id').all().map(r => [r.id, r.tools]));
+  assert.deepEqual(tools(), { 1: 'cat', 2: 'gaadi,cat', 3: 'cat', 4: 'cat', 5: null, 6: '', 7: '', 8: '', 9: 'gaadi,cat' });
+  R.prepare("UPDATE logins SET tools = '' WHERE id = 1").run();   // the owner unticks Find Part for her later
+  openIt();
+  assert.deepEqual(tools(), { 1: '', 2: 'gaadi,cat', 3: 'cat', 4: 'cat', 5: null, 6: '', 7: '', 8: '', 9: 'gaadi,cat' });
+  R.close();
+  for (const x of [f, f + '-wal', f + '-shm']) if (fs.existsSync(x)) fs.unlinkSync(x);
+});

@@ -79,7 +79,51 @@ async function probe() {
 const SHIM = `(()=>{const P=location.pathname.replace(/\\/[^\\/]*$/,'');const fx=u=>{if(typeof u==='string'&&u[0]==='/'&&u[1]!=='/'&&!u.startsWith(P+'/'))return P+u;if(u instanceof URL&&u.origin===location.origin&&!u.pathname.startsWith(P+'/'))return P+u.pathname+u.search;return u;};`
   + `const F=window.fetch.bind(window);window.fetch=(u,o)=>F(fx(u),o);`
   + `for(const k of ['localStorage','sessionStorage']){let ok=false;try{window[k].getItem('x');ok=true;}catch(e){}if(ok)continue;const m=new Map(),st={getItem:x=>m.has(String(x))?m.get(String(x)):null,setItem:(x,v)=>{m.set(String(x),String(v));},removeItem:x=>{m.delete(String(x));},clear:()=>m.clear(),key:i=>[...m.keys()][i]??null,get length(){return m.size;}};try{Object.defineProperty(window,k,{value:st,configurable:true});}catch(e){}}`
-  + `addEventListener('message',e=>{if(e.source!==parent||!e.data||typeof e.data.bsCat!=='string')return;const h=e.data.bsCat;if(!/^(reg|vin)=[A-Z0-9]{4,30}$/.test(h))return;if(location.hash==='#'+h)location.hash='';location.hash=h;});})();`;
+  + `addEventListener('message',e=>{if(e.source!==parent||!e.data||typeof e.data.bsCat!=='string')return;const h=e.data.bsCat;if(!/^(reg|vin)=[A-Z0-9]{4,30}$/.test(h))return;if(location.hash==='#'+h)location.hash='';location.hash=h;});})();`
+  + `(${pushMode.toString()})();`;
+// Sam 1 Dec 21:26 IST (his screen recording of Find Part: "मेरे को ये सारी चीज़ें चाहिए ... बाइक सर्जन पोर्टल के अंदर, प्रसाद के
+// अंदर"): Find Part opened from a job card's part push on the Service floor (?bsjc=<job card>) gives every part it shows (the
+// part's page, a diagram's part, the part found by its number, a kit) a button "Add to job card #N". The part goes to the Service floor page
+// that opened it (postMessage), into that job card's list to push; the page tells back which parts are in the list already
+// (bsJcHave). Without ?bsjc= Find Part is as before. Runs inside the sealed page: it only adds a button where Bike Pharma's
+// page shows Bike Surgeon's stock for a part (invFpAdd, and fpAddB on the part found by its number).
+function pushMode() {
+  const m = /[?&]bsjc=(\d{1,9})(?:&|$)/.exec(location.search);
+  if (!m) return;
+  const jc = m[1], added = new Set();
+  const pk = s => String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const h = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const done = () => `<div class="pill g" style="margin-top:8px;justify-content:center">✓ Added to job card #${jc}</div>`;
+  const redraw = () => { try { if (typeof refresh === 'function') refresh(); } catch (e) { /* the page draws again by itself */ } };
+  window.bsJcAdd = el => {
+    const d = el.dataset, k = pk(d.pn);
+    if (!k) return;
+    parent.postMessage({ bsJcAdd: { pn: String(d.pn).slice(0, 40), n: String(d.n || '').slice(0, 200), mrp: Number(d.mrp) || 0, vb: String(d.vb || '').slice(0, 30) } }, '*');
+    added.add(k);
+    el.outerHTML = done();
+  };
+  addEventListener('message', e => {
+    if (e.source !== parent || !e.data || !Array.isArray(e.data.bsJcHave)) return;
+    added.clear(); e.data.bsJcHave.slice(0, 60).forEach(x => added.add(pk(x))); redraw();
+  });
+  const btn = r => {
+    if (!r || !r.part) return '';
+    if (added.has(pk(r.part))) return done();
+    let n = String(r.desc || r.part);
+    try { if (typeof catNice === 'function') n = catNice(n); } catch (e) { /* the catalogue's own words */ }
+    return `<button type="button" class="btn" style="width:100%;margin-top:8px" data-pn="${h(r.part)}" data-n="${h(n)}" data-mrp="${h(Number(r.mrp) || 0)}" data-vb="${h(r.vb || '')}" onclick="bsJcAdd(this)">+ Add to job card #${jc}</button>`;
+  };
+  // invFpAdd: a part's own panel (the part page, a diagram's part, a kit). fpAddB with big set: the part found by its number (the
+  // big card on top of a search). The small result rows are buttons themselves: a tap opens the part, which has the button.
+  const wrap1 = (k, when) => {
+    const o = window[k];
+    if (typeof o !== 'function' || o.bsJc) return false;
+    const f = function (r) { const x = o.apply(this, arguments); try { return when(arguments) ? x + btn(r) : x; } catch (e) { return x; } };
+    f.bsJc = true; window[k] = f; return true;
+  };
+  const wrap = () => { const a = wrap1('invFpAdd', () => true), b = wrap1('fpAddB', x => !!x[1]); if (a || b) redraw(); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wrap); else wrap();
+}
 const APP = { etag: '', html: null, gz: null, at: 0, busy: null };
 function appPage() {
   if (APP.html && Date.now() - APP.at < 60000) return Promise.resolve(APP);
@@ -92,7 +136,7 @@ function appPage() {
       let b = await read(r, 30e6);
       if (/gzip/i.test(String(r.headers['content-encoding'] || ''))) b = zlib.gunzipSync(b);
       const t = b.toString('utf8');
-      if (!/<head>/i.test(t)) throw new Error("Bike Pharma's app page looks different: the Catalogue needs an update");
+      if (!/<head>/i.test(t)) throw new Error("Bike Pharma's app page looks different: Find Part needs an update");
       APP.html = Buffer.from(t.replace(/<head>/i, h => `${h}<script>${SHIM}</script>`));
       APP.gz = zlib.gzipSync(APP.html, { level: 6 });
       APP.etag = String(r.headers.etag || ''); APP.at = Date.now();
@@ -130,9 +174,9 @@ function send(res, status, v) {
 }
 const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function note(res, status, msg) {
-  const b = Buffer.from(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Catalogue</title>
+  const b = Buffer.from(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Find Part</title>
 <body style="margin:0;background:#fff;color:#151515;font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif"><div style="max-width:560px;margin:56px auto;padding:0 20px">
-<h1 style="font-size:22px;margin:0 0 10px">Catalogue</h1><p style="margin:0 0 16px">${esc(msg)}</p></div></body></html>`);
+<h1 style="font-size:22px;margin:0 0 10px">Find Part</h1><p style="margin:0 0 16px">${esc(msg)}</p></div></body></html>`);
   res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-length': b.length, 'x-content-type-options': 'nosniff',
     'referrer-policy': 'no-referrer', 'content-security-policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'" });
   res.end(b);
@@ -204,8 +248,8 @@ async function handle(req, res, u) {
     }
     if (m !== 'GET' && m !== 'HEAD' && m !== 'POST') { req.resume(); return send(res, 405, { error: 'Not allowed.' }); }
     const who = whoOf(mt[1]);
-    if (!who) { req.resume(); return rest === 'app.html' || rest === '' ? note(res, 403, 'This Catalogue page was opened by a sign in that has ended. Open Catalogue again from the menu.') : send(res, 403, { error: 'Open Catalogue again from the menu.' }); }
-    if (!on()) { req.resume(); return rest === 'app.html' ? note(res, 503, 'The Catalogue is not switched on. Owner: on the server run bash /root/bs-erp-update.sh catalogue') : send(res, 503, { error: 'The Catalogue is not switched on.' }); }
+    if (!who) { req.resume(); return rest === 'app.html' || rest === '' ? note(res, 403, 'This Find Part page was opened by a sign in that has ended. Open Find Part again from the menu.') : send(res, 403, { error: 'Open Find Part again from the menu.' }); }
+    if (!on()) { req.resume(); return rest === 'app.html' ? note(res, 503, 'Find Part is not switched on. Owner: on the server run bash /root/bs-erp-update.sh catalogue') : send(res, 503, { error: 'Find Part is not switched on.' }); }
     if (rest === '') { res.writeHead(302, { location: `/__gate/cat/t/${mt[1]}/app.html`, 'cache-control': 'no-store' }); return res.end(); }
     if (rest === 'app.html' && m !== 'POST') {
       const p = await probe();

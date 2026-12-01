@@ -822,6 +822,8 @@ router.post('/bill/parts/:act', bwRun(async (req, b) => {
   await f(req.me, b);
   return bw.requests(req.me, String(b.missed || '').slice(0, 10));
 }));
+// Sam 1 Dec (Saniya): Add to invoice: a request's parts go on its job card's bill (made when it has none), then the bill opens
+router.post('/bill/parts-bill', bwRun((req, b) => bw.toBill(req.me, b)));
 router.get('/bill/:id/tray', bwRun(req => bw.trayHistory(req.me, billId(req.params.id))));
 router.get('/bill/:id', bwRun(req => bw.view(billId(req.params.id), req.me)));
 const BILL_ACTS = {

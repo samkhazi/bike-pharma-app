@@ -316,7 +316,7 @@ PAGES.salary = async (pg, arg) => {
 /* ---------- Incentives (Sam 1 Dec: every role, who gets how much, what is reached, at this pace) ---------- */
 const inr = n => n === null || n === undefined ? '—' : (n < 0 ? '−' : '') + '₹' + Math.round(Math.abs(n)).toLocaleString('en-IN');
 const INC_CHIPS = [['all', 'All'], ['mechanic', 'Mechanics'], ['advisor', 'Service advisors'], ['pharma_manager', 'Bike Pharma manager'], ['pharma_staff', 'Counter staff'], ['motolab', 'Moto Lab']];
-const INC_NOTE = { pharma: 'manager + counter staff · every counter has its own target', motolab: 'sales without GST · the incentive starts at ₹6 lakh' };
+const INC_NOTE = { pharma: 'manager + counter staff · the staff of a counter share its sales and its target', motolab: 'sales without GST · the incentive starts at ₹6 lakh' };
 const initials = n => String(n || '').replace(/\(.*?\)/g, ' ').split(/[^A-Za-z]+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || '?';
 const incBad = st => st === 'lost' || st === 'miss';
 function incMonthEnd(m) { return new Date(+m.slice(0, 4), +m.slice(5, 7), 0).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }); }
@@ -344,7 +344,7 @@ function incTarget(x, k) {
   if (!tk) return '';
   const t = (x.targets || {})[tk], cur = t ? t.value : '';
   const from = t && t.month && t.month !== A.inc.month ? ' (from ' + mL(t.month) + ')' : '';
-  const label = tk === 'margin_target' ? 'Target margin %' : tk === 'sales_target' ? 'Own counter target ₹ (e.g. KTM)' : 'Month target ₹';
+  const label = tk === 'margin_target' ? 'Target margin %' : tk === 'sales_target' ? (x.counter ? 'Counter ' + x.counter.no + ' target ₹ (for ' + esc(x.counter.people.join(' + ')) + ')' : 'Own counter target ₹') : 'Month target ₹';
   if (!x.can_target) return t ? '<div class="ti"><small>' + label + ': ' + (tk === 'margin_target' ? cur + '%' : inr(cur)) + from + '</small></div>' : '';
   return '<div class="ti"><label>' + label + '</label><input data-ik="' + tk + '" data-iu="' + x.user_id + '" inputmode="decimal" value="' + (t && !from ? cur : '') + '" placeholder="' +
     (t ? (tk === 'margin_target' ? cur : Math.round(cur)) + from : tk === 'sales_target' ? '200000' : 'type it') + '">' + '</div>';
@@ -354,10 +354,11 @@ function incPart(x, k) {
   return '<div class="ip ' + esc(k.status) + '"><div class="ipl"><span>' + esc(k.label) + '</span><b class="' + (full ? 'g' : incBad(k.status) ? 'r' : '') + '">' + inr(k.amount) + ' <i>of ' + inr(k.max) + '</i></b></div>' +
     incBar(k) + '<small>' + esc(k.text) + '</small>' + (k.warn ? '<small class="o">' + esc(k.warn) + '</small>' : '') + incTyped(x, k) + incTarget(x, k) + '</div>';
 }
+const incCtr = x => x.counter ? ' · Counter ' + x.counter.no + ' (' + esc(x.counter.brands) + ')' : '';
 function incCard(x, sh) {
   const st = x.state || {};
   return '<div class="icard' + (st.cls === 'o' || st.cls === 'r' ? ' warn' : '') + '">' +
-    '<div class="ih"><span class="av">' + esc(initials(x.name)) + '</span><div class="nm"><b>' + esc(x.name) + '</b><small>' + esc(x.scheme_label) + (x.link ? ' · billing: ' + esc(x.link.name) : '') + '</small></div>' +
+    '<div class="ih"><span class="av">' + esc(initials(x.name)) + '</span><div class="nm"><b>' + esc(x.name) + '</b><small>' + esc(x.scheme_label) + incCtr(x) + (x.link ? ' · billing: ' + esc(x.link.name) : '') + '</small></div>' +
     '<span class="chip ' + esc(st.cls) + '">' + esc(st.text) + '</span></div>' +
     '<div class="itot"><b>' + inr(x.total) + '</b><span>of ' + inr(x.max) + (x.group === 'motolab' ? ' at ₹6 L' : '') + '</span>' +
     (x.pace_total !== null && x.pace_total !== undefined ? '<small>' + inr(x.pace_total) + ' at this pace</small>' : '') + '</div>' +
@@ -401,7 +402,7 @@ PAGES.incentives = async (pg, arg) => {
     if (!rows.length) { $('#ibody').innerHTML = '<p class="mut">' + (sh.rows.length ? 'Nobody matches.' : 'No staff with incentives.') + '</p>'; return; }
     if ((A.incView || 'cards') === 'table') {
       $('#ibody').innerHTML = table(['Staff', 'Role', { t: 'Earned', n: 1 }, { t: 'Max', n: 1 }, { t: 'At this pace', n: 1 }, 'Status', 'Parts'], rows.map(x =>
-        '<tr class="click" data-det="' + x.user_id + '"><td><b>' + esc(x.name) + '</b>' + (x.link ? '<div class="mut">billing: ' + esc(x.link.name) + '</div>' : '') + '</td><td>' + esc(x.scheme_label) + '</td>' +
+        '<tr class="click" data-det="' + x.user_id + '"><td><b>' + esc(x.name) + '</b>' + (x.link ? '<div class="mut">billing: ' + esc(x.link.name) + '</div>' : '') + '</td><td>' + esc(x.scheme_label) + incCtr(x) + '</td>' +
         '<td class="n bold">' + inr(x.total) + '</td><td class="n">' + inr(x.max) + '</td><td class="n">' + (x.pace_total === null || x.pace_total === undefined ? '—' : inr(x.pace_total)) + '</td>' +
         '<td><span class="chip ' + esc(x.state.cls) + '">' + esc(x.state.text) + '</span></td><td class="parts">' +
         x.kpis.map(k => '<span class="' + (k.max > 0 && k.amount >= k.max ? 'g' : incBad(k.status) ? 'r' : '') + '">' + esc(k.label) + ' ' + inr(k.amount) + '</span>').join(' · ') + '</td></tr>'));
@@ -466,7 +467,8 @@ function incDetail(uid) {
   if (r.can_link && r.links && ['mechanic', 'advisor', 'pharma_staff'].includes(x.scheme)) {
     if (x.scheme === 'pharma_staff') {
       const have = new Set(((x.link && x.link.names) || []).map(n => n.toLowerCase()));
-      link = '<h3>Billing link</h3><p class="mut">The billing logins of his counter. Everyone linked to the same logins shares the counter\'s sales.' + (x.link ? ' Now: <b>' + esc(x.link.name) + '</b> (' + (x.link.how === 'set' ? 'set by the owner' : 'matched by name') + ').' : ' Not linked.') + '</p>' +
+      link = '<h3>Billing link</h3><p class="mut">' + (x.counter ? 'His billing logins. Counter ' + x.counter.no + ' (' + esc(x.counter.brands) + ') is ' + esc(x.counter.people.join(' + ')) + ': the bills of all their logins count together for the counter.'
+        : 'The billing logins of his counter. Everyone linked to the same logins shares the counter\'s sales.') + (x.link ? ' Now: <b>' + esc(x.link.name) + '</b> (' + (x.link.how === 'set' ? 'set by the owner' : 'matched by name') + ').' : ' Not linked.') + '</p>' +
         '<div class="lks">' + r.links.counter.map(n => '<label><input type="checkbox" value="' + esc(n.name) + '"' + (have.has(n.name.toLowerCase()) ? ' checked' : '') + '> ' + esc(n.name) + ' <span class="mut">' + n.bills + ' bills</span></label>').join('') + '</div>' +
         '<div class="acts"><button class="btn y s" id="lks">Save logins</button><button class="btn s" data-lk="auto">Match by name</button><button class="btn s" data-lk="none">Not in the billing</button></div>';
     } else {
@@ -476,7 +478,7 @@ function incDetail(uid) {
         '<button class="btn y s" id="lkset">Link</button><button class="btn s" data-lk="auto">Match by phone or name</button><button class="btn s" data-lk="none">Not in the billing</button></div>';
     }
   }
-  modal('<div class="dh"><span class="av">' + esc(initials(x.name)) + '</span><div><h2>' + esc(x.name) + '</h2><small>' + esc(x.scheme_label) + ' · ' + mL(r.month) + (x.link ? ' · billing: ' + esc(x.link.name) : '') + '</small></div>' +
+  modal('<div class="dh"><span class="av">' + esc(initials(x.name)) + '</span><div><h2>' + esc(x.name) + '</h2><small>' + esc(x.scheme_label) + incCtr(x) + ' · ' + mL(r.month) + (x.link ? ' · billing: ' + esc(x.link.name) : '') + '</small></div>' +
     '<div class="dt"><b>' + inr(x.total) + '</b><small>of ' + inr(x.max) + (x.pace_total !== null && x.pace_total !== undefined ? ' · ' + inr(x.pace_total) + ' at this pace' : '') + '</small></div></div>' +
     parts + att + cmp + rep + cb + link +
     '<div class="mbtns"><a class="btn" href="' + exportUrl('incentives', { month: r.month, user_id: x.user_id }) + '">Export his month</a><button class="btn" onclick="closeModal()">Close</button></div>', true);

@@ -888,6 +888,114 @@ async function orderPart(me, b) {
   audit(me, 'part ordered', `${name} ×${qn} ${brand} as ${st.n}`);
   return { msg: `${want.name} ×${qn} added to today's ${brand} order list` };
 }
+/* ---- Add to invoice (Sam 1 Dec 21:26 IST, Saniya: "जैसे ही पुश के नोटिफिकेशन आते हैं वो सारे पार्ट ... इन्वॉइस में ऐड करते जाती है ...
+   वहाँ से ओपन इन्वॉइस करके आएगा क्योंकि सेम पार्ट नंबर है तो सेम ऐड होना है इन्वॉइस में भी, तो वहाँ से ट्रैक होना है पूरा") ---- */
+// The parts of our stock that a requested part is: by its part number (the twins of the number too), a typed part by its one
+// exact name; the one with enough stock first, then the most stock.
+async function prProducts(parts) {
+  const keys = new Set(), names = new Set();
+  for (const p of parts) { const k = prKey(p.pn); if (k.length >= 4) prTwins(k).forEach(x => keys.add(x)); else if (p.name) names.add(p.name.toUpperCase()); }
+  const where = [], kl = [...keys].map(q).join(',');
+  if (keys.size) where.push(`${PR_NORM('serial_no')} IN (${kl})`, `${PR_NORM('bar_code')} IN (${kl})`);
+  if (names.size) where.push(`UPPER(TRIM(name)) IN (${[...names].map(q).join(',')})`);
+  const found = where.length ? await rows(`SELECT JSON_OBJECT('id', id, 'n', CAST(name AS CHAR), 'sn', CAST(serial_no AS CHAR), 'bc', CAST(bar_code AS CHAR), 'st', CAST(stock AS CHAR))
+      FROM \`cms_products\` WHERE ${where.join(' OR ')} LIMIT 3000;`) : [];
+  const out = new Map();
+  for (const p of parts) {
+    const k = prKey(p.pn), hit = [], seen = new Set();
+    for (const x of found) {
+      const ok = k.length >= 4 ? prTwins(k).some(t => t === prKey(x.sn) || t === prKey(x.bc)) : ptrim(String(x.n ?? '')).replace(WS, ' ').toUpperCase() === p.name.toUpperCase();
+      if (ok && !seen.has(iv(x.id))) { seen.add(iv(x.id)); hit.push({ id: iv(x.id), name: String(x.n ?? ''), st: iv(x.st) }); }
+    }
+    hit.sort((a, b) => (b.st >= p.q) - (a.st >= p.q) || b.st - a.st || a.id - b.id);
+    out.set(p.t, { hit, one: k.length >= 4 || hit.length === 1 });
+  }
+  return out;
+}
+// Add to invoice: the request's job card bill opens (made when it has none, as Create Invoice does) and each requested part of
+// our stock goes on it with the quantity asked, as the bill's own search adds it (ajax/add_to_invoice.php: the customer type's
+// discount, GST, stock down). A part already on that bill is not added again; one out of stock or not in our stock list is told
+// back (Order is on the request). The request is attended by this staff; a part added closes the job card's open requests, as
+// in the billing. A paid, dealer-credit or locked bill is never changed.
+const TO_BILL = new Set();
+async function toBill(me, b) {
+  const st = await need(me, 'parts'); await prReady();
+  const rid = iv(b.id);
+  if (!(rid > 0)) throw fail(400, 'Pick the request.');
+  const r = await one(`SELECT JSON_OBJECT('jc', job_card_id, 'products', CAST(products AS CHAR), 'type', CAST(request_type AS CHAR), 'st', CAST(status AS CHAR)) FROM \`service_parts_request\` WHERE id = ${rid} LIMIT 1;`);
+  if (!r) throw fail(404, 'Request not found.');
+  if (String(r.type ?? '') === 'return') throw fail(409, 'A part given back does not go on the bill.');
+  const jid = iv(r.jc);
+  if (!(jid > 0)) throw fail(409, 'This request has no job card.');
+  if (TO_BILL.has(jid)) throw fail(409, 'The parts of this job card are going on its bill just now. Wait a second.');
+  TO_BILL.add(jid);
+  try {
+    const its = (await cols('service_parts_request_items')).length
+      ? (await rows(`SELECT JSON_OBJECT('n', CAST(product_name AS CHAR)) FROM service_parts_request_items WHERE request_id = ${rid} ORDER BY id;`)).map(x => x.n) : [];
+    const parts = [], seen = new Set();
+    for (const x of [...prodList(r.products), ...its]) { const p = prPart(x); if (p.t && !seen.has(p.t)) { seen.add(p.t); parts.push(p); } }
+    if (!parts.length) throw fail(409, 'This request has no parts.');
+    // the job card's bill: its latest, else a new one
+    const c = await createJc(me, jid);
+    const inv = await invRow(c.id), no = String(inv.invoice_no ?? '') || '#' + c.id;
+    if (String(inv.payment_status ?? '') === 'PAID') throw fail(409, `The bill of job card #${jid} (${no}) is paid: a part cannot go on it now.`);
+    if (String(inv.payment_status ?? '') === 'CREDIT') throw fail(409, `The bill of job card #${jid} (${no}) is on dealer credit: it cannot be changed.`);
+    if (iv(inv.is_locked ?? 0) !== 0) throw fail(409, `The bill of job card #${jid} (${no}) is locked: the owner or the manager unlocks it first.`);
+    // attended by this staff (as Attend does), when nobody did yet
+    if (['pending', 'missed'].includes(String(r.st ?? ''))) {
+      await mysql(`UPDATE \`service_parts_request\` SET status='seen', attended_at=${q(now().ymdHis)}, attended_by=${q(st.n)} WHERE id=${rid} AND status IN ('pending','missed');`);
+    }
+    const P = await prProducts(parts);
+    const onBill = new Map((await rows(`SELECT JSON_OBJECT('id', id, 'p', CAST(product_id AS CHAR), 'q', CAST(qty AS CHAR)) FROM invoice_items WHERE invoice_id = ${c.id};`))
+      .filter(x => /^\s*\d+\s*$/.test(String(x.p ?? ''))).map(x => [iv(x.p), { item: iv(x.id), q: iv(x.q) }]));
+    const res = [];
+    for (const p of parts) {
+      const m = P.get(p.t) || { hit: [], one: false }, base = { part: p.t, name: p.name, pn: p.pn, asked: p.q };
+      const there = m.hit.find(x => onBill.has(x.id));
+      if (there) { res.push({ ...base, st: 'on', n: onBill.get(there.id).q }); continue; }
+      if (!m.hit.length) { res.push({ ...base, st: p.pn ? 'none' : 'typed', n: 0 }); continue; }
+      if (!m.one) { res.push({ ...base, st: 'many', n: 0 }); continue; }
+      const x = m.hit[0];
+      if (x.st <= 0) { res.push({ ...base, st: 'out', n: 0 }); continue; }
+      try {
+        await addItem(me, c.id, x.id, false);
+        let n = 1;
+        const want = Math.min(p.q, x.st);
+        if (want > 1) {
+          const item = iv(cells(await mysql(`SELECT id FROM invoice_items WHERE invoice_id=${c.id} AND product_id=${x.id} ORDER BY id LIMIT 1;`))[0]);
+          if (item > 0) { try { await setQty(me, c.id, item, want); n = want; } catch (e) { console.error('bill: quantity of', p.t, e.message); } }
+        }
+        onBill.set(x.id, { item: 0, q: n });
+        res.push({ ...base, st: n < p.q ? 'short' : 'added', n, stock: x.st });
+      } catch (e) { res.push({ ...base, st: 'fail', n: 0, msg: String(e.message).slice(0, 160) }); }
+    }
+    const added = res.filter(x => x.st === 'added' || x.st === 'short');
+    audit(me, 'parts request to bill', `request ${rid} -> ${no}: ${added.map(x => `${x.name} x${x.n}`).join(', ') || 'nothing added'} as ${st.n}`);
+    soon();
+    return { bill: { id: c.id, no, made: !c.existing }, parts: res, added: added.length };
+  } finally { TO_BILL.delete(jid); }
+}
+// Which requested parts are on their job card's bill (the bill's items, by the same part number or the typed name), for the
+// page: { request id: { part text: qty on the bill } }
+async function prOnBill(list) {
+  const want = list.filter(r => r.bill && r.type !== 'return');
+  if (!want.length) return {};
+  const ids = [...new Set(want.map(r => r.bill.id))];
+  const items = await rows(`SELECT JSON_OBJECT('b', CAST(ii.invoice_id AS CHAR), 'q', CAST(ii.qty AS CHAR), 'n', CAST(COALESCE(NULLIF(TRIM(ii.name), ''), p.name) AS CHAR),
+      'sn', CAST(p.serial_no AS CHAR), 'bc', CAST(p.bar_code AS CHAR)) FROM invoice_items ii LEFT JOIN cms_products p ON p.id = ii.product_id WHERE ii.invoice_id IN (${ids.join(',')});`);
+  const out = {};
+  for (const r of want) {
+    const mine = items.filter(x => iv(x.b) === r.bill.id), o = {};
+    for (const t of [...r.pk, ...r.items.map(x => x.k)]) {
+      const p = prPart(t), k = prKey(p.pn);
+      const hit = mine.filter(x => (k.length >= 4 ? prTwins(k).some(y => y === prKey(x.sn) || y === prKey(x.bc))
+        : ptrim(String(x.n ?? '')).replace(WS, ' ').toUpperCase() === p.name.toUpperCase()));
+      if (hit.length) o[p.t] = hit.reduce((s, x) => s + iv(x.q), 0);
+    }
+    out[r.id] = o;
+  }
+  return out;
+}
 const MISSED = `UPDATE \`service_parts_request\`
     SET is_missed=1, missed_at=NOW(), status='missed'
     WHERE status IN ('pending','seen') AND is_missed=0
@@ -938,6 +1046,9 @@ async function requests(me, missedDate) {
     }),
     missedDates: md2.map(x => ({ d: str(x.d), n: iv(x.n) })),
   };
+  // each requested part on its job card's bill, so the page tracks it (a problem there leaves the requests as they are)
+  try { const ob = await prOnBill(out.list); for (const r of out.list) r.onBill = ob[r.id] || {}; }
+  catch (e) { console.error('bill: requested parts on the bill', e.message); }
   if (out.manager) {
     out.staff = (await rows(`SELECT JSON_OBJECT('id', id, 'n', CAST(full_name AS CHAR)) FROM system_users WHERE status='active' AND role='inventory_staff' ORDER BY full_name ASC;`)).map(x => ({ id: iv(x.id), name: str(x.n) }));
     out.upcoming = (await cols('notification_assignments')).length ? (await rows(`SELECT JSON_OBJECT('id', na.id, 'sid', na.staff_id, 'd', CAST(na.assign_date AS CHAR), 'n', CAST(su.full_name AS CHAR))
@@ -1267,6 +1378,6 @@ async function saveSettings(me, b) {
 const state = () => ({ on: isOn(), ready: ready() });
 
 module.exports = { isOn, ready, state, settings, saveSettings, create, view, addItem, scan, search, setQty, removeItem, nameOf, customer, billTo, pay, lock, today,
-  createJc, jcSearch, finalize, ongoing, pending, pendingParts, svcSearch, partsCount, requests, orderPart, attend, markDone, approveReturn, delRequest, prHistory, assign, unassign, weekly, itemAct, trayPush, trayHistory,
+  createJc, jcSearch, finalize, ongoing, pending, pendingParts, svcSearch, partsCount, requests, orderPart, toBill, attend, markDone, approveReturn, delRequest, prHistory, assign, unassign, weekly, itemAct, trayPush, trayHistory,
   // for the tests
-  gstSplit, unitOf, le0, R, ps, prPart, prTwins, dosBrand };
+  gstSplit, unitOf, le0, R, ps, prPart, prTwins, dosBrand, prOnBill };

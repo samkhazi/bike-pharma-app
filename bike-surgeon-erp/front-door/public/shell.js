@@ -34,7 +34,7 @@
   // (the counter staff, the managers and the owners; ticks in Logins)
   const TOOLS = [];
   if (me.gaadi) TOOLS.push({ key: 'gaadi', name: 'Vehicle number', frame: null, svg: '<rect x="2.5" y="6.5" width="19" height="11" rx="2.5"/><path d="M6.5 12h2.5M11 12h2M15 12h2.5"/>' });
-  if (me.cat) TOOLS.push({ key: 'cat', name: 'Catalogue', frame: null, svg: '<path d="M3.5 5.5c2.6-1 5.4-1 8.5.8v13c-3.1-1.8-5.9-1.8-8.5-.8z"/><path d="M20.5 5.5c-2.6-1-5.4-1-8.5.8v13c3.1-1.8 5.9-1.8 8.5-.8z"/>' });
+  if (me.cat) TOOLS.push({ key: 'cat', name: 'Find Part', frame: null, svg: '<path d="M3.5 5.5c2.6-1 5.4-1 8.5.8v13c-3.1-1.8-5.9-1.8-8.5-.8z"/><path d="M20.5 5.5c-2.6-1-5.4-1-8.5.8v13c3.1-1.8 5.9-1.8 8.5-.8z"/>' });
   const toolOf = k => TOOLS.find(t => t.key === k);
   // the panels read this (inshell.js): without the Vehicle number page their buttons to it hide (the details stay as text)
   window.__bsTools = { gaadi: !!toolOf('gaadi') };
@@ -127,8 +127,8 @@
       f.setAttribute('allow', 'clipboard-write'); f.setAttribute('referrerpolicy', 'no-referrer');
       t.frame = f; $('frames').append(f); if (cur === t.key) f.classList.add('show');
       fetch('/__gate/cat-open', { cache: 'no-store' }).then(r => { if (r.status === 401) { toLogin(); return {}; } return r.json(); })
-        .then(d => { if (d.url) f.src = d.url + (go ? '#' + go : ''); else f.srcdoc = '<p style="font:16px system-ui,sans-serif;padding:24px">The Catalogue is not switched on yet.</p>'; })
-        .catch(() => { f.srcdoc = '<p style="font:16px system-ui,sans-serif;padding:24px">Cannot reach the server. Check the internet and open Catalogue again.</p>'; t.bad = true; });
+        .then(d => { if (d.url) f.src = d.url + (go ? '#' + go : ''); else f.srcdoc = '<p style="font:16px system-ui,sans-serif;padding:24px">Find Part is not switched on yet.</p>'; })
+        .catch(() => { f.srcdoc = '<p style="font:16px system-ui,sans-serif;padding:24px">Cannot reach the server. Check the internet and open Find Part again.</p>'; t.bad = true; });
     } else if (go) { try { t.frame.contentWindow.postMessage({ bsCat: go }, '*'); } catch { /* frame gone */ } }
     return t.frame;
   }

@@ -51,7 +51,7 @@
     else src = `<span class="pill">Not asked yet</span><button type="button" class="btn sm pri" data-ask="${esc(v.no)}">Ask VR Garage</button><span class="src">one search for this vehicle, then it is kept</span>`;
     const again = me.owner && s && (s.found === 0 || s.found === 2) ? `<button type="button" class="btn sm" data-again="${esc(v.no)}">Ask VR Garage again</button>` : '';
     // Sam 28 Nov: this bike's parts in the Catalogue (Bike Pharma's Find Part); only with VR Garage's details, so it is no new search
-    const cat = me.cat && found && window.parent !== window ? `<button type="button" class="btn sm pri" data-cat="${esc(v.no)}">Parts of this bike (Catalogue)</button>` : '';
+    const cat = me.cat && found && window.parent !== window ? `<button type="button" class="btn sm pri" data-cat="${esc(v.no)}">Parts of this bike (Find Part)</button>` : '';
     const hint = (a, b, what) => (a && b && a.toUpperCase() !== b.toUpperCase() ? `<span class="hint">${what}: ${esc(b)}</span>` : '');
     const ins = [d.insurer, d.insUpto && 'up to ' + d.insUpto].filter(Boolean).join(', ');
     const grid = [F('Maker', d.maker), F('Chassis no.', d.chassis, true, true), F('Engine no.', d.engine, true, true), F('Year', d.year || d.mfg), F('Registered on', d.regDate),

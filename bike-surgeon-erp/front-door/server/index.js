@@ -39,7 +39,7 @@ function open(file = env('DB_FILE') || path.join(__dirname, '..', 'data', 'front
     CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at TEXT NOT NULL, who TEXT, what TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS people (portal TEXT NOT NULL, phone TEXT NOT NULL, name TEXT NOT NULL, sample TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (portal, phone));`);
-  migrate(); addCols(); sultanToolsOff();
+  migrate(); addCols(); sultanToolsOff(); findPartOn();
   vehicles.init(db); vparts.init(db);
   return db;
 }
@@ -83,6 +83,22 @@ function sultanToolsOff() {
   }
   for (const id of ids) db.prepare("UPDATE logins SET tools = '' WHERE id = ?").run(id);
   db.prepare('INSERT INTO audit (at, who, what) VALUES (?,?,?)').run(new Date().toISOString(), 'update', SULTAN_OFF);
+}
+// Sam 1 Dec 21:26 IST: "जिनका पोर्टल काउंटर में आता है, उनमें फाइंड पार्ट ... इंक्लूडिंग गणेश के अंदर और ओनर के अंदर भी": Find Part
+// (the Catalogue page, Bike Pharma's Find Part) in every counter login (the counter staff of the 4 counters, Saniya, Misba's
+// bill desk and the shared Counter logins), Ganesh, and for the part push (Prasad, Sameer); the owners always have it. Once: a
+// tick the owner takes off later in Logins stays off.
+const FIND_PART_ON = 'Sam 1 Dec: Find Part for the counters, Ganesh, Prasad and Sameer';
+const FIND_PART_PEOPLE = ['ganesh', 'nagaraj', 'saniya', 'shoukat', 'radhika', 'manjula', 'taslim', 'yaseenkhatib', 'nazneen', 'raghu', 'anand', 'misba', 'prasad', 'samiulla'];
+function findPartOn() {
+  if (db.prepare('SELECT 1 FROM audit WHERE what = ?').get(FIND_PART_ON)) return;
+  for (const l of db.prepare('SELECT id, person, name, tools FROM logins WHERE owner = 0').all()) {
+    const counter = l.person ? FIND_PART_PEOPLE.includes(l.person) : /^counter\s*\d/i.test(String(l.name || '').trim());
+    if (!counter || l.tools == null) continue;   // NULL = every page already
+    const has = String(l.tools).split(',').filter(k => TOOL_KEYS.includes(k));
+    if (!has.includes('cat')) db.prepare('UPDATE logins SET tools = ? WHERE id = ?').run(TOOL_KEYS.filter(k => k === 'cat' || has.includes(k)).join(','), l.id);
+  }
+  db.prepare('INSERT INTO audit (at, who, what) VALUES (?,?,?)').run(new Date().toISOString(), 'update', FIND_PART_ON);
 }
 const TOOL_KEYS = ['gaadi', 'cat'];
 const toolsOf = l => (l.owner || l.tools == null ? [...TOOL_KEYS] : String(l.tools).split(',').filter(k => TOOL_KEYS.includes(k)));
@@ -459,7 +475,7 @@ async function gateRoute(req, res, u) {
   if (p === '/__gate/api/vparts' || p.startsWith('/__gate/api/vparts/')) return await vparts.api(req, res, u, s, { json, body, err, floorMe });
   // the Catalogue page (its address carries a ticket of this sign in; catalogue.js): the same logins
   if (m === 'GET' && p === '/__gate/cat-open') {
-    if (!toolOk(s, 'cat')) throw err(403, 'The Catalogue is not on for your login. The owner can switch it on in Logins.');
+    if (!toolOk(s, 'cat')) throw err(403, 'Find Part is not on for your login. The owner can switch it on in Logins.');
     return json(res, 200, catalogue.open(s));
   }
   // owner only: the logins

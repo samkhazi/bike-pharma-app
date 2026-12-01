@@ -40,6 +40,9 @@ const gate = require('../server/index');
 // parts: the parts login of the Service floor (Sam 1 Dec: "पार्ट पुश खाली प्रसाद करेगा"): only the Parts push page and the job
 // cards there (the parts of the job card's own vehicle, pushed to the parts desk); its number goes on the setting parts_push.
 const C1 = 'C1', C2 = 'C2', C3 = 'C3', C4 = 'C4';
+// the front door's own pages of a person: tools true = Vehicle number + Find Part, 'cat' = only Find Part (the part push: Prasad,
+// Sameer, Sam 1 Dec), none = neither; the owners have both
+const toolsFor = p => (p.owner || p.tools === true ? 'gaadi,cat' : typeof p.tools === 'string' ? p.tools : '');
 const counterStaff = (key, name, id, word, sample, ctr, alias = []) => ({ key, name, from: ['staff', id, word], sample, alias,
   tools: true,
   panels: [['counter', 'staff', { counter: ctr }], ['inventory', 'counter', { ctr }], ['maintainer', 'counter', { ctr }],
@@ -67,7 +70,7 @@ const PEOPLE = [
     panels: [['floor', 'service_advisor'], ['cashier', 'advisor'], ['maintainer', 'advisor']] },
   { key: 'yaseenraza', name: 'Yaseen Raza', from: ['staff', 63, 'raza'], sample: '9819033873', alias: [],
     panels: [['floor', 'service_advisor'], ['cashier', 'advisor'], ['maintainer', 'advisor']] },
-  { key: 'prasad', name: 'Prasad', from: ['staff', 51, 'prasad'], sample: '9845012233', alias: [],
+  { key: 'prasad', name: 'Prasad', from: ['staff', 51, 'prasad'], tools: 'cat', sample: '9845012233', alias: [],   // Find Part for the part push (Sam 1 Dec)
     panels: [['maintainer', 'maintainer'], ['floor', 'service_advisor', { parts: true }], ['inventory', 'store']] },
   { key: 'saniya', name: 'Saniya', from: ['staff', 48, 'saniya'], tools: true, sample: '9741100222', alias: [],
     panels: [['desk', 'desk'], ['maintainer', 'desk'], ['cashier', 'desk'], ['counter', 'staff', { counter: 'WS' }], ['supervisor', 'staff', { counter: 'WS' }],
@@ -80,9 +83,12 @@ const PEOPLE = [
   counterStaff('taslim', 'Taslim', 56, 'taslim', '9741100228', C3, ['thaslim']),
   counterStaff('yaseenkhatib', 'Yaseen Khatib', 10, 'khatib', '9741100229', C3),
   counterStaff('nazneen', 'Nazneen', 30, 'nazneen', '9741100221', C4, ['nazeen']),
+  // Sam 1 Dec 21:26 IST, the 4 counters: Counter 1 (Hero / Honda) is Raghu and Anand (found by name in the attendance app)
+  counterStaff('raghu', 'Raghu', 0, 'raghu', '', C1),
+  counterStaff('anand', 'Anand', 0, 'anand', '', C1),
   // the mechanic manager: Samiulla does the mechanic manager's checks (Level 2) in the old mechanic portal; his number in the
   // attendance app is not known here, so he is found by name
-  { key: 'samiulla', name: 'Samiulla', from: ['staff', 0, 'samiulla'], sample: '', alias: [], panels: [['floor', 'service_advisor', { mech: true }]] },
+  { key: 'samiulla', name: 'Samiulla', from: ['staff', 0, 'samiulla'], tools: 'cat', sample: '', alias: [], panels: [['floor', 'service_advisor', { mech: true }]] },
   // the home pickups: Rihan, no. 66 in the attendance app (Sam chose him by that number, not the other Rihan)
   { key: 'rihan', name: 'Rihan', from: ['staff', 66, 'rihan'], sample: '', alias: [], panels: [['floor', 'service_advisor', { pick: true }]] },
   { key: 'mehek', name: 'Mehek Taj', from: ['staff', 24, 'meh'], sample: '9845000333', alias: ['mehek', 'mehak', 'mehak taj'],
@@ -546,7 +552,7 @@ if (!DRY) asOwner(frontFile, () => {
       p.loginId = id;
       // Sam 30 Nov: the Vehicle number and Catalogue pages only for the counter staff, the managers and the owners (tools
       // above). Set once; a later change in Logins stays.
-      if (F.prepare('SELECT tools FROM logins WHERE id = ?').get(id).tools == null) F.prepare('UPDATE logins SET tools = ? WHERE id = ?').run(p.owner || p.tools ? 'gaadi,cat' : '', id);
+      if (F.prepare('SELECT tools FROM logins WHERE id = ?').get(id).tools == null) F.prepare('UPDATE logins SET tools = ? WHERE id = ?').run(toolsFor(p), id);
       F.prepare('INSERT INTO audit (at, who, what) VALUES (?,?,?)').run(new Date().toISOString(), 'name-logins', `Name-wise login ${p.login ? 'checked' : 'made'}: ${p.name}`);
     }
     // an owner login by email that carries an owner's name (ramzan@... "Ramzan"): opens that owner's own accounts from now on
@@ -584,7 +590,7 @@ if (!DRY) asOwner(frontFile, () => {
         oldTrim.push(`OFF      ${l.email || mask(l.phone)} (${l.name}): it opened only the ${dropped}; ${as} now signs in with their own mobile number`);
         F.prepare('INSERT INTO audit (at, who, what) VALUES (?,?,?)').run(new Date().toISOString(), 'name-logins', `Switched off ${l.email || l.name}: it opened only ${drop.map(x => x.r.portal).join(', ')}`);
       }
-      if (l.tools == null && mine.length) F.prepare('UPDATE logins SET tools = ? WHERE id = ?').run(mine.some(x => x.p.tools) ? 'gaadi,cat' : '', l.id);
+      if (l.tools == null && mine.length) F.prepare('UPDATE logins SET tools = ? WHERE id = ?').run(['gaadi', 'cat'].filter(k => mine.some(x => toolsFor(x.p).split(',').includes(k))).join(','), l.id);
     }
     // any other staff login from before (made by hand in Logins): the two pages off, as for a new one (ticks in Logins)
     toolsOff = Number(F.prepare("UPDATE logins SET tools = '' WHERE tools IS NULL AND owner = 0").run().changes);

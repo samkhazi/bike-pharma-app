@@ -14,7 +14,16 @@ const BS_MECH_VEHICLES = 70;                 // Sam 1 Dec 18:29 IST: 70 complete
 const BS_ML_START = 600000;                  // The Moto Lab: the sales incentive starts at 6 lakh (without GST)
 const BS_ML_STEP = 50000;                    // +1,000 for every full 50,000 more
 const BS_ML_MIN = 500000;                    // the minimum target: below it the month shows red
-const BS_COUNTER_TARGET = 200000;            // a Bike Pharma counter's monthly target (the KTM counter: its own)
+const BS_COUNTER_TARGET = 200000;            // a Bike Pharma counter's monthly target (the owner can type its own)
+/* Sam 1 Dec 21:26 IST, the 4 Bike Pharma counters: [counter no. => brands, people]. The people of a counter share its sales (the
+ * bills of all their billing logins together) and its one target (the owner types it on either of them). A person is found
+ * among the counter staff of attendance by the attendance no., else by the name. */
+const BS_COUNTERS = [
+    1 => ['brands' => 'Hero / Honda', 'people' => [[81, 'Raghu'], [80, 'Anand']]],
+    2 => ['brands' => 'Bajaj / TVS', 'people' => [[17, 'Shoukat Ali'], [52, 'Manjula']]],
+    3 => ['brands' => 'Suzuki / Royal Enfield', 'people' => [[56, 'Taslim'], [10, 'Yaseen Khatib']]],
+    4 => ['brands' => 'Yamaha / KTM', 'people' => [[30, 'Nazneen'], [12, 'Nagaraj']]],
+];
 /** Month targets the owner types: key => [scheme, input]. A target stays for the next months until a new one is typed. */
 function bs_target_keys(): array { return ['branch_target_amt' => ['pharma_manager', 'amount'], 'margin_target' => ['pharma_manager', 'pct'], 'sales_target' => ['pharma_staff', 'amount']]; }
 
@@ -65,7 +74,7 @@ function bs_incentive_schemes(): array {
         ]],
         'pharma_staff' => ['label' => 'Bike Pharma counter staff', 'group' => 'pharma', 'chip' => 'pharma_staff', 'kpis' => [$att, $pun,
             ['key' => 'sales', 'label' => 'Monthly target', 'max' => 2000, 'src' => 'feed', 'rule' => 'target', 'target' => BS_COUNTER_TARGET, 'target_key' => 'sales_target',
-             'help' => 'The Bike Pharma bills made at his counter (paid or on dealer credit) reach ₹2,00,000. The KTM counter has its own target (the owner types it).'],
+             'help' => 'The Bike Pharma bills made at his counter (paid or on dealer credit; the bills of both staff of the counter together) reach ₹2,00,000, or the counter\'s own target (the owner types it).'],
             ['key' => 'barcode', 'label' => 'Inventory with barcode', 'max' => 500, 'src' => 'typed', 'by' => 'manager', 'input' => 'yesno', 'rule' => 'yes', 'help' => 'Every part added in inventory with a barcode.'],
             ['key' => 'estimation', 'label' => 'Estimation preparing', 'max' => 500, 'src' => 'typed', 'by' => 'manager', 'input' => 'pct', 'rule' => 'min', 'full' => 95, 'help' => '95% or more of the estimates prepared.'],
             ['key' => 'order_ontime', 'label' => 'On-time orders', 'max' => 2000, 'src' => 'typed', 'by' => 'manager', 'input' => 'pct', 'rule' => 'min', 'full' => 95, 'help' => '95% or more of the orders handled on time.'],
@@ -84,6 +93,25 @@ function bs_user_scheme(array $u): string {
     if ($s !== '') return $s === 'none' ? '' : $s;
     $byDept = ['mechanic' => 'mechanic', 'service_advisor' => 'advisor', 'bs_pharma_warriors' => 'pharma_staff', 'motor_lab' => 'motolab_staff'];
     return $byDept[$u['department'] ?? ''] ?? '';
+}
+
+/** [user_id => counter no.] of the counter staff among $users (active users; only the counter staff scheme takes part). */
+function bs_counter_of(array $users): array {
+    $pool = [];
+    foreach ($users as $u) if (bs_user_scheme($u) === 'pharma_staff') $pool[(int)$u['id']] = (string)$u['name'];
+    $out = [];
+    foreach (BS_COUNTERS as $no => $c) foreach ($c['people'] as $p) {
+        $free = array_diff_key($pool, $out);
+        $hit = isset($free[$p[0]]) && bs_best_match($p[1], [$p[0] => $free[$p[0]]]) !== null ? $p[0] : bs_best_match($p[1], $free);
+        if ($hit !== null) $out[(int)$hit] = $no;
+    }
+    return $out;
+}
+/** The user ids of $uid's counter (his too); [$uid] when he is on no counter. */
+function bs_counter_mates(PDO $db, int $uid): array {
+    $of = bs_counter_of($db->query("SELECT * FROM users WHERE status = 'active'")->fetchAll(PDO::FETCH_ASSOC));
+    if (empty($of[$uid])) return [$uid];
+    return array_keys(array_filter($of, function ($n) use ($of, $uid) { return $n === $of[$uid]; }));
 }
 
 /** The typed part (or month target) $kpi of a scheme: ['by' => manager|owner, 'input' => ...] or null. */
@@ -329,7 +357,7 @@ function bs_kpi_eval(array $k, array $r, array $c): array {
     $f = $c['feed'];
     $proj = function (float $v) use ($usePace, $frac) { return $usePace && $frac > 0 ? $v / $frac : null; };
     $key = $k['key'];
-    if (in_array($key, ['vehicles', 'comebacks', 'rating', 'repeat', 'sales'], true) && !$r['link']) {
+    if (in_array($key, ['vehicles', 'comebacks', 'rating', 'repeat', 'sales'], true) && !$r['link'] && !($key === 'sales' && !empty($r['counter']['names']))) {
         $o['status'] = 'link'; $o['text'] = 'Not linked to the billing yet'; $o['pace_amount'] = 0; return $o;
     }
     $st = $r['stats'];
@@ -428,14 +456,20 @@ function bs_kpi_eval(array $k, array $r, array $c): array {
             $q = $p ?? $pc;
             $o['status'] = $pc >= 100 ? 'done' : ($p === null ? 'ok' : ($q >= 105 ? 'ok' : ($q >= 100 ? 'risk' : 'behind')));
             break;
-        case 'target':                                                  // counter sales of his billing login(s)
-            $sales = 0.0; $bills = 0;
-            $mine = array_map('strtolower', array_map('trim', $r['link']['names'] ?? []));
-            foreach ($f['pharma']['staff'] ?? [] as $x) if (in_array(strtolower(trim((string)$x['name'])), $mine, true)) { $sales += (float)$x['sales']; $bills += (int)$x['bills']; }
+        case 'target':                                                  // counter sales: his billing login(s), or all the logins of his counter
+            $ctr = $r['counter'] ?? null;
+            if ($ctr) { $sales = (float)$ctr['sales']; $bills = (int)$ctr['bills']; }
+            else {
+                $sales = 0.0; $bills = 0;
+                $mine = array_map('strtolower', array_map('trim', $r['link']['names'] ?? []));
+                foreach ($f['pharma']['staff'] ?? [] as $x) if (in_array(strtolower(trim((string)$x['name'])), $mine, true)) { $sales += (float)$x['sales']; $bills += (int)$x['bills']; }
+            }
             $t = $r['target']['sales_target'] ?? null; $tv = $t !== null && (float)$t['value'] > 0 ? (float)$t['value'] : (float)$k['target'];
             $o['target'] = $t; $o['target_value'] = $tv;
             $o['value'] = $sales; $o['amount'] = $sales >= $tv ? $max : 0; $o['reach'] = min(1, $sales / $tv);
-            $o['text'] = bs_inr($sales) . ' of ' . bs_inr($tv) . ' · ' . bs_plural($bills, 'bill');
+            $o['text'] = ($ctr ? 'Counter ' . $ctr['no'] . ': ' : '') . bs_inr($sales) . ' of ' . bs_inr($tv) . ' · ' . bs_plural($bills, 'bill');
+            if ($ctr) $o['hint'] = 'Counter ' . $ctr['no'] . ' (' . $ctr['brands'] . '): ' . implode(' + ', $ctr['people']) . ' share its sales and its target. '
+                . ($ctr['by'] ? 'Logins: ' . implode(', ', array_map(function ($b) { return $b['name'] . ' ' . bs_inr($b['sales']); }, $ctr['by'])) . '.' : 'No billing login linked yet.');
             if ($closed) { $o['status'] = $fin($sales >= $tv); $o['pace_amount'] = $o['amount']; break; }
             $p = $proj($sales); $o['pace'] = $p; $o['pace_amount'] = $p !== null ? ($p >= $tv ? $max : 0) : null;
             if ($p !== null && $sales < $tv) $o['text'] .= ' · on pace for ' . bs_lakh($p);
@@ -486,8 +520,11 @@ function bs_incentive_sheet(PDO $db, string $month, ?string $dept = null, ?strin
 
     $users = array_values(array_filter($db->query("SELECT * FROM users WHERE status = 'active'")->fetchAll(PDO::FETCH_ASSOC),
         function ($u) use ($schemes) { $s = bs_user_scheme($u); return $s !== '' && isset($schemes[$s]); }));
+    $ctrOf = bs_counter_of($users);
     $order = array_flip(array_keys($schemes));
-    usort($users, function ($a, $b) use ($order) { return [$order[bs_user_scheme($a)], strtolower($a['name'])] <=> [$order[bs_user_scheme($b)], strtolower($b['name'])]; });
+    usort($users, function ($a, $b) use ($order, $ctrOf) {
+        return [$order[bs_user_scheme($a)], $ctrOf[(int)$a['id']] ?? 9, strtolower($a['name'])] <=> [$order[bs_user_scheme($b)], $ctrOf[(int)$b['id']] ?? 9, strtolower($b['name'])];
+    });
     $ids = array_map(function ($u) { return (int)$u['id']; }, $users);
     $map = bs_weekoff_map($db, $ids);
     $att = bs_attendance_rows($db, $ids, $from, $to);
@@ -513,6 +550,36 @@ function bs_incentive_sheet(PDO $db, string $month, ?string $dept = null, ?strin
             'group' => $schemes[$scheme]['group'], 'chip' => $schemes[$scheme]['chip'], 'link' => $link, 'summary' => $sum, 'stats' => $stats,
             'typed' => $vals[$uid] ?? [], 'target' => $target];
     }
+    // the counters (Sam 1 Dec): the sales of all the logins of a counter's people together, and one target for the counter
+    $ctr = [];
+    foreach ($rows as $i => $r) if ($r['scheme'] === 'pharma_staff' && !empty($ctrOf[$r['user_id']])) $ctr[$ctrOf[$r['user_id']]][] = $i;
+    $staffSales = [];
+    foreach ($feed['pharma']['staff'] ?? [] as $x) $staffSales[strtolower(trim((string)$x['name']))] = $x;
+    ksort($ctr);
+    foreach ($ctr as $no => $idx) {
+        $names = []; $t = null;
+        foreach ($idx as $i) {
+            foreach ($rows[$i]['link']['names'] ?? [] as $n) { $l = strtolower(trim((string)$n)); if ($l !== '' && !isset($names[$l])) $names[$l] = trim((string)$n); }
+            $uid = $rows[$i]['user_id'];
+            // the counter's target: typed this month (the latest), else the latest one typed in a month before
+            $cand = isset($vals[$uid]['sales_target']) ? ['value' => $vals[$uid]['sales_target']['value'], 'month' => $month, 'by' => $vals[$uid]['sales_target']['by'], 'at' => $vals[$uid]['sales_target']['at']]
+                : (isset($carry[$uid]['sales_target']) ? ['value' => $carry[$uid]['sales_target']['value'], 'month' => $carry[$uid]['sales_target']['month'], 'by' => '', 'at' => ''] : null);
+            if ($cand && (!$t || [$cand['month'], $cand['at']] > [$t['month'], $t['at']])) $t = $cand;
+        }
+        $by = []; $sales = 0.0; $bills = 0;
+        foreach ($names as $l => $n) {
+            $x = $staffSales[$l] ?? null;
+            $by[] = ['name' => $n, 'sales' => $x ? (float)$x['sales'] : 0.0, 'bills' => $x ? (int)$x['bills'] : 0];
+            if ($x) { $sales += (float)$x['sales']; $bills += (int)$x['bills']; }
+        }
+        $cn = ['no' => $no, 'brands' => BS_COUNTERS[$no]['brands'], 'people' => array_map(function ($i) use ($rows) { return $rows[$i]['name']; }, $idx),
+            'names' => array_values($names), 'by' => $by, 'sales' => $sales, 'bills' => $bills];
+        foreach ($idx as $i) {
+            $rows[$i]['counter'] = $cn;
+            if ($t) $rows[$i]['target']['sales_target'] = ['value' => $t['value'], 'month' => $t['month'], 'by' => $t['by']];
+            else unset($rows[$i]['target']['sales_target']);
+        }
+    }
     foreach ($rows as $r) if ($r['scheme'] === 'advisor' && $r['link']) $c['top'] = max($c['top'], (int)($r['stats']['vehicles'] ?? 0));
 
     $avgStaff = []; $out = [];
@@ -527,7 +594,7 @@ function bs_incentive_sheet(PDO $db, string $month, ?string $dept = null, ?strin
         }
         $s = $r['summary'];
         $row = ['user_id' => $r['user_id'], 'name' => $r['name'], 'department' => $r['department'], 'scheme' => $r['scheme'], 'scheme_label' => $r['scheme_label'],
-            'group' => $r['group'], 'chip' => $r['chip'], 'link' => $r['link'], 'targets' => $r['target'], 'kpis' => $kpis, 'max' => $max, 'total' => $total,
+            'group' => $r['group'], 'chip' => $r['chip'], 'link' => $r['link'], 'counter' => $r['counter'] ?? null, 'targets' => $r['target'], 'kpis' => $kpis, 'max' => $max, 'total' => $total,
             'pace_total' => $c['pace'] ? $pace : null, 'to_type' => $type, 'counts' => $n,
             'attendance' => ['working_days' => (int)$s['working_days'], 'attended' => (float)$s['attended'], 'late' => (int)$s['late'], 'absent' => (int)$s['absent'],
                 'leaves' => (int)$s['leaves'], 'half_days' => (int)$s['half_days'], 'upcoming' => (int)$s['upcoming_days']],

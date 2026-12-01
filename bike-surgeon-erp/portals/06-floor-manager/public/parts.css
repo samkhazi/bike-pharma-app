@@ -46,3 +46,26 @@
  .pp-side{flex:1;flex-direction:row;align-items:center;flex-wrap:wrap;gap:6px}
  .pp-list{max-height:60vh}
 }
+/* Find Part over the page (Sam 1 Dec 21:26 IST): Bike Pharma's sections and diagrams of the job card's bike, each part with
+   "Add to job card" into the list above; the bar on top: what was added, Back to job card, Push */
+.pp-fpr{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pp-fpr .btn{flex:none}
+.pp-fpr .note{flex:1;min-width:180px}
+.pp-fp{position:fixed;inset:0;z-index:65;display:flex;flex-direction:column;background:var(--card)}
+.pp-fp[hidden]{display:none}
+.pp-fp-h{display:flex;align-items:center;gap:10px;padding:10px 14px;padding-top:max(10px,env(safe-area-inset-top,0px));border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--yel) 11%,var(--card))}
+.pp-fp-h .grow{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.pp-fp-h .grow b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pp-fp-h small{color:var(--muted);font-size:12px;display:flex;align-items:center;gap:4px;min-width:0}
+.pp-fp-h small svg.i{width:14px;height:14px;flex:none;color:var(--green,#16a34a)}
+.pp-fp-a{display:flex;gap:8px;flex:none}
+.pp-fp-b{flex:1;min-height:0;display:flex;flex-direction:column}
+.pp-fp-b iframe{flex:1;width:100%;min-height:0;border:0;background:#fff}
+.pp-fp-b .empty,.pp-fp-b .errbox{margin:20px}
+html.pp-fp-on,html.pp-fp-on body{overflow:hidden}
+@media (max-width:700px){
+ .pp-fp-h{flex-wrap:wrap;gap:8px;padding:8px 10px}
+ .pp-fp-h .grow{flex-basis:100%}
+ .pp-fp-a{flex:1}
+ .pp-fp-a .btn{flex:1;justify-content:center}
+}

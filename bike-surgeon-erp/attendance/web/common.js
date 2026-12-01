@@ -67,12 +67,16 @@ function placeChip() {
 
 /* ---------- face ---------- */
 // Sam 30 Nov 19:15 IST: the shop tablet sat on "Loading face check" with nothing more. Now no step of the face check waits
-// without an end: each step has a time limit and the screen shows the step and its seconds. If the tablet's graphics
-// (WebGL) do not answer, the face check moves to the processor (slower, but it always answers; this tablet remembers it
-// for 7 days). face-api gets a picture of the camera (a canvas), never the video itself: with the video it waited for
-// ever for a "load" event that a camera video never sends.
+// without an end: each step has a time limit and the screen shows the step and its seconds. face-api gets a picture of the
+// camera (a canvas), never the video itself: with the video it waited for ever for a "load" event that a camera video never
+// sends.
+// Sam 1 Dec: still slow on the tablet (a mark took minutes) and no green box round the face. The face check now runs on
+// the processor's fast way first (WebAssembly: its two files are in the app and on the server; the same exact numbers on
+// every tablet, and quick), then the graphics (WebGL), and the old slow processor way (cpu) only last. The camera screen
+// draws a green box round the face as soon as it sees one.
 const FACE = { step: '', since: 0, how: '' };
-const FACE_CPU = 'bs_face_cpu';
+const FACE_CPU = 'bs_face_cpu';   // this tablet's graphics got stuck before: they are skipped for 7 days
+const FACE_WAY = { wasm: 'fast', webgl: 'graphics', cpu: 'slow' };
 function within(p, ms, msg) {
   return new Promise((res, rej) => {
     const t = setTimeout(() => { const e = new Error(msg); e.slow = true; rej(e); }, ms);
@@ -89,16 +93,10 @@ function loadModels() {
     if (typeof faceapi === 'undefined') throw new Error('Face tool did not load. Check internet once and open again.');
     const tf = faceapi.tf, nets = [faceapi.nets.tinyFaceDetector, faceapi.nets.faceLandmark68Net, faceapi.nets.faceRecognitionNet];
     const NOSTART = 'The face check could not start on this tablet. Tap Try again.';
-    // graphics first (fast), else the processor; never the "wasm" way (its files are not in the app)
     const use = async name => { try { return await within(tf.setBackend(name), 20000, 'slow') && tf.getBackend() === name; } catch (e) { return false; } };
-    FACE.step = 'Starting the face check';
-    const cpuOnly = Date.now() - store.get(FACE_CPU, 0) < 7 * 864e5;   // this tablet's graphics got stuck before
-    if (!((!cpuOnly && await use('webgl')) || await use('cpu'))) throw new Error(NOSTART);
-    FACE.how = tf.getBackend();
+    // the files again for each way (made for it; nothing read back from a way that stopped answering)
     const load = () => within(Promise.all(nets.map(n => n.loadFromUri('models'))), 90000, 'The face files did not load. Check the internet and tap Try again.');
-    FACE.step = 'Loading the face files';
-    await load();
-    // a tablet's first face check is slow (its graphics get ready): done here once, before anyone taps
+    // a tablet's first face check is slow (each way gets ready): done here once, before anyone taps
     const warm = async () => {
       const c = document.createElement('canvas'); c.width = 640; c.height = 480; c.getContext('2d').fillRect(0, 0, 640, 480);
       await faceapi.detectSingleFace(c, new faceapi.TinyFaceDetectorOptions({ inputSize: 224 }));
@@ -106,24 +104,33 @@ function loadModels() {
       await faceapi.detectFaceLandmarks(c);
       await faceapi.computeFaceDescriptor(c);
     };
-    FACE.step = 'Getting the face check ready';
-    try {
-      await within(warm(), FACE.how === 'cpu' ? 120000 : 30000, 'no answer in time');
-    } catch (e) {
-      if (FACE.how === 'cpu') throw new Error(NOSTART);
-      // the graphics did not answer: the processor from now on (the files again, made for it; nothing read back from
-      // the graphics, which may never answer)
-      console.warn('face check: the graphics did not answer (' + e.message + '), the processor is used now');
-      store.set(FACE_CPU, Date.now());
-      if (!(await use('cpu'))) throw new Error(NOSTART);
-      FACE.how = 'cpu';
-      FACE.step = 'Loading the face files (slower way)';
-      await load();
-      FACE.step = 'Getting the face check ready (slower way)';
-      await within(warm(), 120000, NOSTART);
+    // the fast way's files (wasm/, next to this page), one thread (a tablet page cannot share memory between threads)
+    try { tf.setWasmPaths('wasm/'); } catch (e) { /* set before, or this face tool has no fast way */ }
+    try { tf.env().set('WASM_HAS_MULTITHREAD_SUPPORT', false); } catch (e) { /* no such setting */ }
+    const graphicsStuck = Date.now() - store.get(FACE_CPU, 0) < 7 * 864e5;
+    const ways = graphicsStuck ? ['wasm', 'cpu'] : ['wasm', 'webgl', 'cpu'];
+    let failed = null;
+    for (const way of ways) {
+      const tail = way === 'wasm' ? '' : ' (' + FACE_WAY[way] + ' way)';
+      FACE.step = 'Starting the face check' + tail;
+      if (!(await use(way))) { console.warn('face check: the ' + FACE_WAY[way] + ' way could not start here'); continue; }
+      FACE.how = way;
+      try {
+        FACE.step = 'Loading the face files' + tail;
+        await load();
+        FACE.step = 'Getting the face check ready' + tail;
+        await within(warm(), way === 'cpu' ? 120000 : 30000, 'no answer in time');
+        FACE.step = 'Ready';
+        console.log('face check ready (' + way + ') in ' + Math.round((Date.now() - FACE.since) / 1000) + ' s');
+        return;
+      } catch (e) {
+        failed = e;
+        if (way === 'webgl') { store.set(FACE_CPU, Date.now()); console.warn('face check: the graphics did not answer (' + e.message + '), the processor is used now'); }
+        else console.warn('face check: the ' + FACE_WAY[way] + ' way did not answer (' + e.message + ')');
+      }
     }
-    FACE.step = 'Ready';
-    console.log('face check ready (' + FACE.how + ') in ' + Math.round((Date.now() - FACE.since) / 1000) + ' s');
+    FACE.how = '';
+    throw new Error(failed && /face files did not load/.test(failed.message) ? failed.message : NOSTART);
   })();
   modelsReady.catch(e => { console.warn('face check: ' + e.message); modelsReady = null; });
   return modelsReady;
@@ -140,10 +147,10 @@ function faceCapture(mode, title) {
     wrap.className = 'cam';
     const poses = ['Look straight', 'Turn a little to one side', 'Now a little to the other side'];
     let side = 0;
-    wrap.innerHTML = '<video playsinline muted autoplay></video><div class="ring"></div><div class="top"><b>' + esc(title) + '</b><button type="button">Cancel</button></div>' +
+    wrap.innerHTML = '<video playsinline muted autoplay></video><canvas class="ov"></canvas><div class="ring"></div><div class="top"><b>' + esc(title) + ' <small class="way"></small></b><button type="button">Cancel</button></div>' +
       '<div class="bottom"><div class="msg">Starting camera…</div><div class="hint muted"></div><div class="steps"></div></div>';
     document.body.appendChild(wrap);
-    const video = $('video', wrap), msg = $('.msg', wrap), hint = $('.hint', wrap), ring = $('.ring', wrap), steps = $('.steps', wrap);
+    const video = $('video', wrap), msg = $('.msg', wrap), hint = $('.hint', wrap), ring = $('.ring', wrap), steps = $('.steps', wrap), ov = $('canvas.ov', wrap);
     let stream = null, stop = false, tick = 0;
     const halt = () => { stop = true; clearInterval(tick); if (stream) stream.getTracks().forEach(t => t.stop()); };
     const end = (err, val) => { halt(); wrap.remove(); err ? reject(err) : resolve(val); };
@@ -156,9 +163,9 @@ function faceCapture(mode, title) {
       steps.innerHTML = '<button type="button" class="btn small">Try again</button>';
       $('button', steps).onclick = () => location.reload();
     };
-    // a face check that gives no answer in time: the graphics are stuck; after "Try again" the processor is used
+    // a face check that gives no answer in time: on the graphics way, after "Try again" they are skipped (7 days)
     const stuck = () => {
-      if (FACE.how !== 'cpu') store.set(FACE_CPU, Date.now());
+      if (FACE.how === 'webgl') store.set(FACE_CPU, Date.now());
       fail(new Error('The face check got stuck. Tap Try again.'));
     };
     // the picture face-api gets: this canvas with the camera's latest frame (never the video, see above)
@@ -171,6 +178,24 @@ function faceCapture(mode, title) {
       if (!fctx) fctx = frame.getContext('2d', { willReadFrequently: true });
       fctx.drawImage(video, 0, 0, w, h);
       return frame;
+    };
+    // the box round the face on the camera picture (Sam 1 Dec): green as soon as a face is seen, yellow while it is too far
+    // away, none without a face. The canvas has the camera picture's size and is shown like the video (same crop, mirrored).
+    const GREEN = '#3ddc84', YELLOW = '#F9C21A';
+    let octx = null;
+    const faceBox = (box, color) => {
+      const w = frame.width, h = frame.height;
+      if (!w || !h) return;
+      if (ov.width !== w || ov.height !== h) { ov.width = w; ov.height = h; }
+      if (!octx) octx = ov.getContext('2d');
+      octx.clearRect(0, 0, w, h);
+      ring.style.opacity = box ? '0' : '';   // the circle is the guide until the box is there
+      if (!box) return;
+      octx.lineWidth = Math.max(3, Math.round(w / 140)); octx.strokeStyle = color;
+      octx.beginPath();
+      if (octx.roundRect) octx.roundRect(box.x, box.y, box.width, box.height, Math.min(box.width, box.height) * 0.12);
+      else octx.rect(box.x, box.y, box.width, box.height);
+      octx.stroke();
     };
     const snap = () => { const c = document.createElement('canvas'); const w = 480, h = Math.round(w * frame.height / frame.width) || 640; c.width = w; c.height = h; c.getContext('2d').drawImage(frame, 0, 0, w, h); return c.toDataURL('image/jpeg', 0.72); };
     const setSteps = (done, list) => { steps.innerHTML = list.map((p, i) => '<span class="' + (i < done ? 'done' : '') + '">' + esc(p) + '</span>').join(''); };
@@ -189,6 +214,7 @@ function faceCapture(mode, title) {
       show(); tick = setInterval(show, 1000);
       try { await loadModels(); } catch (e) { return fail(e); }
       clearInterval(tick); hint.textContent = '';
+      $('.way', wrap).textContent = FACE_WAY[FACE.how] || '';
       if (stop) return;
       msg.textContent = 'Starting camera…';
       for (let i = 0; i < 160 && !stop && !grab(); i++) await wait(50);
@@ -208,9 +234,10 @@ function faceCapture(mode, title) {
           const det = await check(faceapi.detectSingleFace(pic, quick).withFaceLandmarks(), slow ? 30000 : 15000);
           if (stop) break;
           if (det === 'stuck') return stuck();
-          if (!det) { ring.className = 'ring'; msg.textContent = 'Bring your face inside the circle'; hint.textContent = 'Good light, no helmet or mask'; await wait(80); continue; }
+          if (!det) { faceBox(null); ring.className = 'ring'; msg.textContent = 'Bring your face inside the circle'; hint.textContent = 'Good light, no helmet or mask'; await wait(80); continue; }
           const box = det.detection.box;
-          if (box.width < pic.width * 0.22) { ring.className = 'ring ok'; msg.textContent = 'Come a little closer'; hint.textContent = ''; continue; }
+          if (box.width < pic.width * 0.22) { faceBox(box, YELLOW); ring.className = 'ring ok'; msg.textContent = 'Come a little closer'; hint.textContent = ''; continue; }
+          faceBox(box, GREEN);
           const e = (ear(det.landmarks.getLeftEye()) + ear(det.landmarks.getRightEye())) / 2;
           if (!closed && e > openEar * 0.9) openEar = openEar ? openEar * 0.8 + e * 0.2 : e;
           if (openEar && e < openEar * 0.75) closed = true;
@@ -243,9 +270,10 @@ function faceCapture(mode, title) {
         const det = await check(faceapi.detectSingleFace(pic, opts).withFaceLandmarks().withFaceDescriptor(), slow ? 60000 : 20000);
         if (stop) break;
         if (det === 'stuck') return stuck();
-        if (!det) { ring.className = 'ring'; msg.textContent = 'Bring your face inside the circle'; hint.textContent = 'Good light, no helmet or mask'; await wait(120); continue; }
+        if (!det) { faceBox(null); ring.className = 'ring'; msg.textContent = 'Bring your face inside the circle'; hint.textContent = 'Good light, no helmet or mask'; await wait(120); continue; }
         const box = det.detection.box, vw = pic.width;
-        if (box.width < vw * 0.22) { ring.className = 'ring ok'; msg.textContent = 'Come a little closer'; continue; }
+        if (box.width < vw * 0.22) { faceBox(box, YELLOW); ring.className = 'ring ok'; msg.textContent = 'Come a little closer'; continue; }
+        faceBox(box, GREEN);
         {
           const i = got.length;
           ring.className = 'ring ok';

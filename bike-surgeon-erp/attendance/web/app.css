@@ -43,8 +43,9 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--y);border-color:
 #modal h2{margin:0 0 8px;font-size:20px}
 .cam{position:fixed;inset:0;background:#000;z-index:10;display:flex;flex-direction:column}
 .cam video,.cam canvas.ov{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
-.cam .ring{position:absolute;left:50%;top:42%;width:68vw;max-width:300px;aspect-ratio:3/4;transform:translate(-50%,-50%);border:4px solid rgba(255,255,255,.7);border-radius:50%}
+.cam .ring{transition:opacity .2s;position:absolute;left:50%;top:42%;width:68vw;max-width:300px;aspect-ratio:3/4;transform:translate(-50%,-50%);border:4px solid rgba(255,255,255,.7);border-radius:50%}
 .cam .ring.ok{border-color:var(--y)}.cam .ring.good{border-color:#3ddc84}
+.cam .top .way{margin-left:6px;font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;opacity:.6}
 .cam .top{position:relative;z-index:2;padding:max(16px,env(safe-area-inset-top)) 16px;color:#fff;display:flex;justify-content:space-between;align-items:center}
 .cam .top button{background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:99px;padding:8px 14px;font-weight:600}
 .cam .bottom{position:absolute;left:0;right:0;bottom:0;z-index:2;padding:16px 16px calc(24px + env(safe-area-inset-bottom));color:#fff;text-align:center;background:linear-gradient(transparent,rgba(0,0,0,.8))}

@@ -119,7 +119,7 @@ public class MainActivity extends Activity {
         if (!path.startsWith("/attendance/")) return null;
         String rest = path.substring("/attendance/".length());
         if (rest.contains("..")) return null;
-        if (rest.matches("[A-Za-z0-9_.-]+") || rest.matches("models/[A-Za-z0-9_.-]+")) return rest;
+        if (rest.matches("[A-Za-z0-9_.-]+") || rest.matches("(models|wasm)/[A-Za-z0-9_.-]+")) return rest;   // wasm/: the face check's fast way
         return null;   // api/, admin/, me/: from the server
     }
 
@@ -130,6 +130,7 @@ public class MainActivity extends Activity {
         if (f.endsWith(".svg")) return "image/svg+xml";
         if (f.endsWith(".png")) return "image/png";
         if (f.endsWith(".json")) return "application/json";
+        if (f.endsWith(".wasm")) return "application/wasm";
         return "application/octet-stream";
     }
 

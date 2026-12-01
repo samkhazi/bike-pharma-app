@@ -35,6 +35,21 @@ rm -rf "$T"
 grep -q 'TinyFaceDetectorOptions' "$OUT/face-api.min.js" || { echo "face-api $FACEAPI: the bundle has no face detector"; exit 1; }
 echo "face-api $FACEAPI: $(wc -c < "$OUT/face-api.min.js") bytes"
 
+# the face check's fast way (WebAssembly, common.js): the two files of the tfjs version this face-api carries, from npm
+# (npm checks the package against the registry's checksum); one thread only, so not the threaded file
+TFJS=4.7.0
+grep -qF "\"$TFJS\"" "$OUT/face-api.min.js" || { echo "face-api $FACEAPI does not carry tfjs $TFJS: change TFJS in make-web.sh"; exit 1; }
+grep -q 'setWasmPaths' "$OUT/face-api.min.js" || { echo "face-api $FACEAPI: the bundle has no WebAssembly way"; exit 1; }
+T=$(mktemp -d)
+(cd "$T" && npm pack --silent "@tensorflow/tfjs-backend-wasm@$TFJS" >/dev/null && tar -xzf "tensorflow-tfjs-backend-wasm-$TFJS.tgz")
+mkdir -p "$OUT/wasm"
+for W in tfjs-backend-wasm.wasm tfjs-backend-wasm-simd.wasm; do
+  [ -s "$T/package/dist/$W" ] || { echo "tfjs-backend-wasm $TFJS: no dist/$W in the npm package"; exit 1; }
+  cp "$T/package/dist/$W" "$OUT/wasm/$W"
+  echo "wasm $W: $(wc -c < "$OUT/wasm/$W") bytes, sha256 $(sha256sum "$OUT/wasm/$W" | cut -d' ' -f1)"
+done
+rm -rf "$T"
+
 while read -r SUM NAME; do
   for SRC in "https://raw.githubusercontent.com/justadudewhohacks/face-api.js/master/weights/$NAME" \
              "https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js@master/weights/$NAME" \

@@ -62,7 +62,8 @@ jobs:
           unzip -l out/BikeSurgeon-Attendance.apk 'assets/web/*'
           for f in index.html app-mode.js face-api.min.js common.js kiosk.js app.css logo.svg \
                    models/tiny_face_detector_model-shard1 models/face_landmark_68_model-shard1 \
-                   models/face_recognition_model-shard1 models/face_recognition_model-shard2; do
+                   models/face_recognition_model-shard1 models/face_recognition_model-shard2 \
+                   wasm/tfjs-backend-wasm.wasm wasm/tfjs-backend-wasm-simd.wasm; do
             unzip -l out/BikeSurgeon-Attendance.apk "assets/web/$f" >/dev/null || { echo "MISSING in the APK: assets/web/$f"; exit 1; }
           done
           mkdir -p "$RUNNER_TEMP/apk" && cd "$RUNNER_TEMP/apk" && unzip -q -o "$GITHUB_WORKSPACE/out/BikeSurgeon-Attendance.apk" 'classes*.dex'
@@ -95,10 +96,12 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          F=bike-surgeon-erp/attendance/BikeSurgeon-Attendance.apk
+          F=bike-surgeon-erp/attendance/BikeSurgeon-Attendance.apk; W=bike-surgeon-erp/attendance/web/wasm
           for i in 1 2 3; do
             git fetch -q origin "$GITHUB_REF_NAME" && git checkout -q -B apk-put FETCH_HEAD
             cp out/BikeSurgeon-Attendance.apk "$F" && git add -f "$F"
+            # the face check's fast way for the server's copy of the page too (update.sh copies attendance/web there)
+            mkdir -p "$W" && cp bike-surgeon-erp/attendance/app/app/src/main/assets/web/wasm/*.wasm "$W/" && git add -f "$W"
             git diff --cached --quiet && { echo "The same APK is already on the branch."; exit 0; }
             if git commit -q -m "Attendance app: the APK built from ${GITHUB_SHA::7}" && git push -q origin "HEAD:$GITHUB_REF_NAME"; then
               echo "APK: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/raw/$GITHUB_REF_NAME/$F"; exit 0

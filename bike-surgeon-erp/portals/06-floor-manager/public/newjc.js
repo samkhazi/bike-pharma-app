@@ -62,6 +62,7 @@ function ensureBoot() {
 // '#new' = a new job card (a half-typed one is kept), '#new-<number>' = go on with that job card, '#new-bk<number>' = a new job
 // card for that online booking (its name and mobile number filled in; the booking is converted when the job card is made)
 B.onNew = param => {
+  if (!B.canMake()) return;   // only the service advisors and the owners (Sam, 1 Dec): the page says so
   const bk = /^bk(\d{1,9})$/.exec(String(param || ''));
   if (bk) {
     const n = +bk[1];
@@ -431,6 +432,7 @@ function pDone() {
 function page() {
   const head = (sub) => B.top(S.id ? `New job card <span class="mono">#${S.id}</span>` : 'New job card', sub, ['today', 'Today']);
   if (!B.jcOn()) return head('') + `<div class="warnbox">New job card is not switched on on this server yet.</div>`;
+  if (!B.canMake()) return head('') + `<div class="warnbox">New job cards are made by the service advisors.</div>`;
   if (!BOOT || S.loading) return head('') + (S.err && !BOOT ? errBox() : '<div class="card"><div class="empty">Opening…</div></div>');
   if (S.done) return head('Done') + pDone();
   if (S.id && !S.editable) return head('') + `<div class="warnbox">Job card #${S.id} is already with the mechanic (or closed), so it is not changed here.</div><div><button class="btn pri" data-go="jc" data-param="${S.id}">Open job card #${S.id}</button></div>`;

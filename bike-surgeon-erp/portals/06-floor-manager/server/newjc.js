@@ -566,16 +566,20 @@ function routes(app, requireUser) {
     res.status(status).json({ error: status === 500 ? 'Something went wrong on the server.' : e.message });
   });
   const body = req => (req.body && typeof req.body === 'object' ? req.body : {});
-  app.get('/api/newjc/boot', requireUser, wrap(req => boot(req.user)));
-  app.get('/api/newjc/find', requireUser, wrap(req => find(req.query || {})));
-  app.post('/api/newjc/start', requireUser, wrap(req => startCard(req.user, body(req))));
-  app.get('/api/newjc/:id', requireUser, wrap(req => stateOf(req.params.id)));
-  app.post('/api/newjc/:id/vehicle', requireUser, wrap(req => setVehicle(req.user, req.params.id, body(req))));
-  app.post('/api/newjc/:id/services', requireUser, wrap(req => services(req.user, req.params.id, body(req))));
-  app.post('/api/newjc/:id/photo/:slot', requireUser, wrap(req => photo(req.params.id, req.params.slot, body(req))));
-  app.post('/api/newjc/:id/inspect', requireUser, wrap(req => inspect(req.user, req.params.id, body(req))));
-  app.post('/api/newjc/:id/resend', requireUser, wrap(req => resend(req.user, req.params.id)));
+  // only the service advisors and the owners make job cards (Sam, 1 Dec: "Sultan will not make job card")
+  const maker = (req, res, next) => canMake(req.user) ? next() : res.status(403).json({ error: 'New job cards are made by the service advisors.' });
+  app.get('/api/newjc/boot', requireUser, maker, wrap(req => boot(req.user)));
+  app.get('/api/newjc/find', requireUser, maker, wrap(req => find(req.query || {})));
+  app.post('/api/newjc/start', requireUser, maker, wrap(req => startCard(req.user, body(req))));
+  app.get('/api/newjc/:id', requireUser, maker, wrap(req => stateOf(req.params.id)));
+  app.post('/api/newjc/:id/vehicle', requireUser, maker, wrap(req => setVehicle(req.user, req.params.id, body(req))));
+  app.post('/api/newjc/:id/services', requireUser, maker, wrap(req => services(req.user, req.params.id, body(req))));
+  app.post('/api/newjc/:id/photo/:slot', requireUser, maker, wrap(req => photo(req.params.id, req.params.slot, body(req))));
+  app.post('/api/newjc/:id/inspect', requireUser, maker, wrap(req => inspect(req.user, req.params.id, body(req))));
+  app.post('/api/newjc/:id/resend', requireUser, maker, wrap(req => resend(req.user, req.params.id)));
 }
+// who makes job cards: a service advisor or an owner; not the service manager (Sultan), the mechanic manager or the pickup login
+const canMake = u => !!u && !u.mech && !u.pick && ['service_advisor', 'owner'].includes(u.role);
 
 // db: the job card login's helpers, also for the mechanic manager's buttons (server/mech.js, update 19)
 module.exports = { on, routes, db: { mysql, rows, insertId, ready, q, J, sub }, POINTS, POINT_ST, _: { params, smsText, freeStatus, slotOf, fuelLabel, q, dmyA, dMYA, cut } };

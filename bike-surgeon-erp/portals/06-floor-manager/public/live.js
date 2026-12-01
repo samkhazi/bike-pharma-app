@@ -225,7 +225,7 @@ function nav() {
     ['bookings', 'Online bookings', 'cal', k ? String(bk) : '', bk > 0],
     ['mechanics', 'Mechanics', 'wrench', D ? `${busy}/${D.mstats.length}` : ''],
   ];
-  if (NJON && !mech) items.splice(1, 0, ['new', 'New job card', 'plus', '']);
+  if (canMake()) items.splice(1, 0, ['new', 'New job card', 'plus', '']);
   // the pickups (pickup.js): the advisors and the owner see them after the online bookings; the pickup login has only them
   const pkB = PKON && window.BSF.pkBadge ? BSF.pkBadge() : ['', false];
   if (PKON && !mech) items.splice(items.findIndex(x => x[0] === 'bookings') + 1, 0, ['pickups', 'Pickups', 'bike', pkB[0], pkB[1]]);
@@ -256,7 +256,7 @@ function chip() { const el = document.getElementById('chip'); if (el) el.outerHT
 function top(title, sub, crumb, extra = '') {
   return `<div class="top"><div>${crumb ? `<button class="crumb" data-go="${crumb[0]}">‹ ${esc(crumb[1])}</button>` : ''}<h1>${title}</h1>${sub ? `<p>${sub}</p>` : ''}</div>
  <div class="tools">${isPick() ? '' : `<label class="sbox">${ic('search')}<input id="q" autocomplete="off" enterkeyhint="search" aria-label="Search job cards" placeholder="Vehicle no., name, phone or job card no." value="${esc(UI.q)}">${UI.q ? '<button type="button" data-act="clearq" aria-label="Clear the search">×</button>' : ''}</label>`}
- ${chipHtml()}${extra}${NJON && !isMech() && !isPick() ? (UI.route === 'new' ? '' : `<button class="btn pri" data-go="new">${ic('plus')}New job card</button>`)
+ ${chipHtml()}${extra}${canMake() ? (UI.route === 'new' ? '' : `<button class="btn pri" data-go="new">${ic('plus')}New job card</button>`)
     : ''}</div></div>`;
 }
 const card = (h, body, sub = '', right = '') => `<section class="card"><div class="card-h"><h2>${h}${sub ? `<span class="sub">${sub}</span>` : ''}</h2>${right}</div>${body}</section>`;
@@ -417,7 +417,7 @@ function pJc() {
   const qc = ext.qc ? (ext.qcHtml || '') : JC.qc && JC.qc.length ? card('Quality check', `<div>${JC.qc.map(q => `<div class="chk ${q.st === 'passed' || q.st === 'pass' || q.st === 'ok' ? 'done' : q.st === 'rework' || q.st === 'fail' || q.st === 'failed' ? 'nd' : ''}"><span class="c">${q.lv}</span><span class="grow"><b>Level ${q.lv} · ${esc(pretty(q.st) || '—')}</b><br><small class="muted">${esc([q.by, when(q.at)].filter(Boolean).join(' · '))}${q.notes ? ' · ' + esc(q.notes) : ''}</small></span></div>`).join('')}</div>`) : '';
   const quo = JC.quotes.length ? card('Quotations of this vehicle', `<div>${JC.quotes.map(q => `<div class="chk"><span class="c">${ic('doc')}</span><span class="grow"><b>Quotation #${q.id}</b><br><small class="muted">${esc(when(q.at) || '—')}</small></span>${q.st ? pill(pretty(q.st.toLowerCase()), 'gray') : ''}</div>`).join('')}</div>`) : '';
   // a job card that stopped before its photos (made here or in the service app) goes on in New job card
-  const cont = NJON && j.ap === 'PENDING' && ['', 'PENDING'].includes(j.st) && !j.km;
+  const cont = canMake() && j.ap === 'PENDING' && ['', 'PENDING'].includes(j.st) && !j.km;
   const extra = (cont ? `<button class="btn pri" data-go="new" data-param="${j.id}">${ic('doc')}Continue job card</button>` : '')
     + '';
   return top(`Job card #${j.id} ${pill(sl, sc)}`, `<span class="mono">${esc(j.p || '—')}</span>${model ? ' · ' + esc(model) : ''} · made ${esc(when(j.at) || '—')}${j.by ? ' by ' + esc(j.by) : ''}`, ['jobs', 'Job cards'], extra)
@@ -475,6 +475,9 @@ const ROUTES = { today: pToday, jobs: pJobs, jc: pJc, bookings: pBookings, mecha
 function isMech() { return !!(ME && ME.mech); }
 // the pickup login (the server marks it): only the pickups page (pickup.js)
 function isPick() { return !!(ME && ME.pick); }
+// New job cards are made only by the service advisors and the owners (Sam, 1 Dec: "Sultan will not make job card"): not the
+// service manager, the mechanic manager or the pickup login (server/newjc.js says the same)
+function canMake() { return NJON && !!ME && !ME.mech && !ME.pick && ['service_advisor', 'owner'].includes(ME.role); }
 const MECH_ROUTES = ['mm', 'trays', 'bays', 'jobs', 'jc', 'bookings', 'mechanics'];
 const hold = () => !!(window.BSF && BSF.hold && BSF.hold());
 const root = document.getElementById('root');
@@ -532,11 +535,11 @@ window.addEventListener('hashchange', () => { if (fromHash()) { UI.menu = false;
 window.addEventListener('message', e => { if (e.origin === location.origin && e.data && typeof e.data.bsGo === 'string' && ROUTES[e.data.bsGo]) go(e.data.bsGo); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 // for newjc.js (New job card): the frame and the helpers of this page
-window.BSF = { api, esc, ic, pill, inr, toast, go, render: () => render(), top, card, routes: ROUTES, ui: UI, me: () => ME, jcOn: () => NJON, inShell,
+window.BSF = { api, esc, ic, pill, inr, toast, go, render: () => render(), top, card, routes: ROUTES, ui: UI, me: () => ME, jcOn: () => NJON, canMake, inShell,
   // for mech.js (the mechanic manager's pages)
   data: () => D, jc: () => JC, mmOn: () => MMON, isMech,
   // for pickup.js (the pickups)
-  pkOn: () => PKON, isPick, njOn: () => NJON, poll: () => poll(true), loadJc, when, dur, since, left, stat, plural, initials, waiting, warnings,
+  pkOn: () => PKON, isPick, njOn: () => canMake(), poll: () => poll(true), loadJc, when, dur, since, left, stat, plural, initials, waiting, warnings,
   ms, nowMs, ymdOf, todayYmd, DAYS, MONTHS };
 fromHash();
 load();

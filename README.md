@@ -11,7 +11,9 @@ This repository contains the two agreed deliverables:
 
 ## Documentation
 
-Start with the guide that matches your job.
+**Reviewing the code?** Start with the [code review pack](docs/review/README.md): the whole system (customer app, API, ERP, attendance, cameras), every database, the main flows, security and roles, and how code is deployed.
+
+For the customer app and its API, start with the guide that matches your job.
 
 | Guide | For |
 |---|---|
@@ -59,4 +61,4 @@ cd app-backend && npm test           # end-to-end test of every flow (needs the 
 
 ## Current state
 
-The app and the API are each complete and tested. **The app still runs on built-in sample data and is not yet wired to the API.** Wiring it, choosing a payment gateway, an SMS gateway and an RC lookup provider, and connecting the workshop's existing panels are the next steps. See [Open items](docs/08-open-items.md).
+The app is live on the API (`api.bikesurgeon.online`): OTP sign-in by SMS, bookings with time slots, booking SMS and WhatsApp, live job card status from the workshop database, bay cameras and bills. The ERP and attendance in [`bike-surgeon-erp/`](bike-surgeon-erp/README.md) run on the same server; see the [code review pack](docs/review/README.md) for how it all fits together, and [Open items](docs/08-open-items.md) for older notes.

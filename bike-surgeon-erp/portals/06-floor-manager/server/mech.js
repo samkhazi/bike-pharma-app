@@ -16,7 +16,10 @@
 //   trays      ajax/tray-action.php: PENDING -> ACCEPTED -> DONE
 //   mechanic   add_mechanic: a new mechanic (name + phone; a phone only once)
 // Who: the mechanic manager's login (its number on this panel's setting mech_mgr, which tools/name-logins.js writes) and the
-// owner; Level 3: the service advisors, the service manager and the owner. The database login is the job card login of
+// owner; Level 3: the service advisors, the service manager and the owner. The part push (Sam, 1 Dec 2026: "पार्ट पुश खाली
+// प्रसाद करेगा"): the parts login (Prasad, its number on the setting parts_push), the mechanic manager and the owner push the
+// parts of a job card's vehicle, picked in the front door's part list (front-door/server/vparts.js) or typed; the parts login
+// changes nothing else. The database login is the job card login of
 // server/newjc.js; bash /root/bs-erp-update.sh mechanic gives it these tables and switches the buttons on (MECH_WRITE=1).
 'use strict';
 const C = require('./clock');
@@ -39,9 +42,16 @@ const falsy = v => v === undefined || v === null || v === false || v === 0 || v 
 // ---------------- who --------------------------------------------------------------------------------------------------------
 // the mechanic manager logins: their numbers on this panel's setting mech_mgr
 function mmPhones() { try { const l = JSON.parse(db.setting('mech_mgr', '[]') || '[]'); return new Set(Array.isArray(l) ? l.map(String) : []); } catch { return new Set(); } }
-function flag(user) { if (user && user.role !== 'owner' && mmPhones().has(String(user.phone))) { user.mech = true; user.roleLabel = 'Mechanic manager'; } return user; }
+// the parts login: its number on the setting parts_push
+function ppPhones() { try { const l = JSON.parse(db.setting('parts_push', '[]') || '[]'); return new Set(Array.isArray(l) ? l.map(String) : []); } catch { return new Set(); } }
+function flag(user) {
+  if (user && user.role !== 'owner' && mmPhones().has(String(user.phone))) { user.mech = true; user.roleLabel = 'Mechanic manager'; }
+  else if (user && user.role !== 'owner' && ppPhones().has(String(user.phone))) { user.pp = true; user.roleLabel = 'Parts'; }
+  return user;
+}
 const isMM = u => !!u && (u.role === 'owner' || u.mech === true);
-const isAdv = u => !!u && !u.mech && ['owner', 'service_manager', 'service_advisor'].includes(u.role);
+const canPush = u => isMM(u) || (!!u && u.pp === true);
+const isAdv = u => !!u && !u.mech && !u.pp && ['owner', 'service_manager', 'service_advisor'].includes(u.role);
 const levelsOf = u => (!u ? [] : u.role === 'owner' ? [1, 2, 3] : u.mech ? [1, 2] : isAdv(u) ? [3] : []);
 function mmOnly(u) { if (!isMM(u)) throw fail(403, 'Only the mechanic manager or the owner can do this.'); }
 
@@ -136,11 +146,26 @@ async function returnsOf(n) {
     return { id: num(x.id), st: String(x.st ?? ''), at: String(x.at ?? ''), names };
   });
 }
+// one part of a push: from the part list {n, pn, q} it is written "NAME · PART NO" (× qty when more than one), so the parts desk
+// sees the exact part and its number; a typed part as typed. The same part twice is written once.
+function partLine(x) {
+  if (x && typeof x === 'object') {
+    const n = String(x.n ?? '').replace(/\s+/g, ' ').trim(), pn = String(x.pn ?? '').replace(/\s+/g, ' ').trim().slice(0, 40), qn = Math.floor(num(x.q));
+    const t = mb(pn ? `${mb(n || 'Part', 140)} · ${pn}` : n, 190);
+    return t && qn > 1 ? `${t} × ${Math.min(qn, 99)}` : t;
+  }
+  return mb(String(x ?? '').replace(/\s+/g, ' ').trim(), 200);
+}
 async function parts(user, id, b) {
-  mmOnly(user);
+  if (!canPush(user)) throw fail(403, 'Only the parts login, the mechanic manager or the owner can push parts.');
   return one(id, async () => {
-    const j = await jcOf(id);
-    const list = (Array.isArray(b.parts) ? b.parts : []).map(x => String(x ?? '').trim()).filter(Boolean).slice(0, 30).map(x => mb(x, 200));
+    const j = await jcOf(id), seen = new Set(), list = [];
+    for (const x of (Array.isArray(b.parts) ? b.parts : []).slice(0, 60)) {
+      const t = partLine(x), k = t.toLowerCase();
+      if (!t || seen.has(k)) continue;
+      seen.add(k); list.push(t);
+      if (list.length >= 30) break;
+    }
     if (!list.length) throw fail(422, 'Add at least one part');
     // products = the page's own JSON.stringify of the parts typed
     await mysql('INSERT INTO `service_parts_request` (`job_card_id`,`bike_number`,`products`,`status`,`pushed_at`,`request_type`) ' +
@@ -299,6 +324,8 @@ async function detail(user, id) {
   }
   const out = { on: on(), mm, levels,
     qc: { req: adv.length > 0, adv, recs, next, form, meta: Object.fromEntries([1, 2, 3].map(L => [L, { title: QC[L].title, who: QC[L].who, when: QC[L].when }])) } };
+  // the parts login: only its part push
+  if (!mm && user && user.pp) return { ...out, pp: true, j: { id: n, ms: j.ms, st: String(j.st ?? ''), ap: String(j.ap ?? '') } };
   if (!mm) return out;
   // the mechanic manager's buttons: the job card, the customer's issues, the 23 points, the parts of the latest bill and their returns
   const cur = pointsOf(j);
@@ -336,4 +363,4 @@ function routes(app, requireUser) {
   app.post('/api/mm/mechanic', requireUser, wrap(req => addMechanic(req.user, body(req))));
 }
 
-module.exports = { on, flag, routes, _: { phpJson, advisorPoints, qcPoints, QC, falsy } };
+module.exports = { on, flag, routes, _: { phpJson, advisorPoints, qcPoints, QC, falsy, partLine } };

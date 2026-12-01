@@ -240,4 +240,4 @@ async function handle(req, res, u) {
   }
 }
 
-module.exports = { init, on, open, handle, _: { whoOf, stockOf, probe, STK, APP, PROBE, SHIM } };
+module.exports = { init, on, open, handle, _: { whoOf, stockOf, probe, STK, APP, PROBE, SHIM, up, read, pk } };   // up, read, pk: the part push (vparts.js)

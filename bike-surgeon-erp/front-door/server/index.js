@@ -14,6 +14,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { PORTALS, OWNER_AS, KEYS } = require('./portals');
 const vehicles = require('./vehicles');   // Vehicle number page (VR Garage, the billing's job cards): vehicles.js
 const catalogue = require('./catalogue');   // Catalogue page: Bike Pharma's Find Part with Bike Surgeon's stock (catalogue.js)
+const vparts = require('./vparts');   // the Service floor's part push: the parts of a job card's vehicle (vparts.js)
 const attendance = require('./attendance');   // the attendance app on /attendance (no ERP sign-in; it has its own): attendance.js
 
 const COOKIE = 'bs_gate';
@@ -39,7 +40,7 @@ function open(file = env('DB_FILE') || path.join(__dirname, '..', 'data', 'front
     CREATE TABLE IF NOT EXISTS people (portal TEXT NOT NULL, phone TEXT NOT NULL, name TEXT NOT NULL, sample TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (portal, phone));`);
   migrate(); addCols(); sultanToolsOff();
-  vehicles.init(db);
+  vehicles.init(db); vparts.init(db);
   return db;
 }
 // people: the real staff inside each panel (name, their own number), written by tools/name-logins.js; sample = the demo
@@ -142,6 +143,13 @@ function appOrigin(req) {
   let o = ''; try { o = c ? decodeURIComponent(c.slice(7)) : ''; } catch { o = ''; }
   return APP_ORIGINS.has(o) ? o : '';
 }
+// 1 Dec (Sam's phone: the app opened this sign-in page instead of the customer app): the app opens this front door from its own
+// page, so the address it came from is the app's even when the phone lost this front door's cookies (bs_app with them)
+function appRef(req) {
+  let o = ''; try { o = new URL(String(req.headers.referer || '')).origin; } catch { o = ''; }
+  return APP_ORIGINS.has(o) ? o : '';
+}
+const appCookie = o => `bs_app=${encodeURIComponent(o)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${400 * 86400}${env('COOKIE_SECURE') === '1' ? '; Secure' : ''}`;
 async function appLogin(req, res, m) {
   const origin = String(req.headers.origin || '');
   if (!APP_ORIGINS.has(origin)) throw err(403, 'Cross-site request blocked.');
@@ -161,8 +169,7 @@ function appIn(req, res, u) {
   const k = sha(u.searchParams.get('t') || ''), v = tickets.get(k); tickets.delete(k);
   if (!v || v.until < Date.now()) return redirect(res, session(req) ? '/' : '/__gate/login');
   const sec = env('COOKIE_SECURE') === '1' ? '; Secure' : '';
-  res.setHeader('Set-Cookie', [`${COOKIE}=${v.raw}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${DAYS * 86400}${sec}`,
-    `bs_app=${encodeURIComponent(v.origin)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${400 * 86400}${sec}`]);
+  res.setHeader('Set-Cookie', [`${COOKIE}=${v.raw}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${DAYS * 86400}${sec}`, appCookie(v.origin)]);
   return redirect(res, '/');
 }
 function session(req) {
@@ -310,6 +317,32 @@ function forward(req, res, s, portal, retry, url = req.url, pre = '') {
   if (req.method === 'GET' || req.method === 'HEAD') up.end(); else req.pipe(up);
 }
 
+// what the Service floor says about this login (owner, mechanic manager, parts login): asked with its own cookie, kept a minute
+const FLOOR_ME = new Map();
+function floorAsk(s) {
+  return new Promise(resolve => {
+    const r = http.request({ host: '127.0.0.1', port: PORTALS.floor.port, path: '/api/state', method: 'GET', timeout: 8000, agent: false,
+      headers: { cookie: s.cookies.floor || '', 'x-forwarded-for': 'front-door' } }, res => {
+      let t = ''; res.setEncoding('utf8'); res.on('data', d => { t += d; });
+      res.on('end', () => { let j = null; try { j = JSON.parse(t); } catch { /* not JSON */ } resolve({ status: res.statusCode, j }); });
+    });
+    r.on('timeout', () => r.destroy()); r.on('error', () => resolve({ status: 0, j: null })); r.end();
+  });
+}
+async function floorMe(s) {
+  const hit = FLOOR_ME.get(s.token);
+  if (hit && Date.now() - hit.at < 60000) return hit.me;
+  if (!PORTALS.floor || !panelsOf(s.login_id).some(x => x.portal === 'floor')) return null;
+  if (!s.cookies.floor) await panelLogin(s, 'floor');
+  let r = await floorAsk(s);
+  if (r.status === 401) { await panelLogin(s, 'floor'); r = await floorAsk(s); }
+  if (r.status !== 200) throw err(503, 'The Service floor is not answering just now. Try again in a minute.');
+  const me = r.j && r.j.me ? r.j.me : null;
+  if (FLOOR_ME.size > 500) FLOOR_ME.clear();
+  FLOOR_ME.set(s.token, { me, at: Date.now() });
+  return me;
+}
+
 // a panel that is down or refuses the PIN answers 503 (not 502: Cloudflare hides a 502 behind its own page, so the message was lost)
 function fail(req, res, e) {
   if (res.headersSent) return res.destroy();
@@ -389,7 +422,7 @@ async function gateRoute(req, res, u) {
   if (m !== 'GET' && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) throw err(403, 'Cross-site request blocked.');
   if (m === 'GET' && p === '/__gate/login') {
     if (session(req)) return redirect(res, '/');
-    const app = appOrigin(req);   // inside the customer app: its own start screen (the staff sign-in is there)
+    const app = appOrigin(req) || appRef(req);   // inside the customer app: its own start screen (the staff sign-in is there)
     return app ? redirect(res, app + '/?staff=out') : page(res, 'login.html');
   }
   if (m === 'GET' && /^\/__gate\/(login\.js|login\.css|building\.jpg|logo-white\.svg|bar\.js|logins\.js|gate\.css|logo\.svg|shell\.js|shell\.css|inshell\.js|inshell\.css|out\.js|gaadi\.js|gaadi\.css)$/.test(p)) return page(res, p.slice(8), 200, {}, undefined, /^v=[0-9a-f]{10}$/.test(u.search.slice(1)) && u.search.slice(3) === gv(p.slice(8)));
@@ -401,7 +434,7 @@ async function gateRoute(req, res, u) {
   if (!s && m === 'GET' && p === '/__gate/gaadi') return req.headers['sec-fetch-dest'] === 'iframe' ? page(res, 'out.html', 200, {}, OUT_CSP) : redirect(res, '/__gate/login');
   if (!s) return m === 'GET' && p === '/__gate/logins' ? redirect(res, '/__gate/login') : json(res, 401, { error: 'Please sign in again.' });
   if (m === 'POST' && p === '/__gate/logout') { run('DELETE FROM sessions WHERE token = ?', s.token); setCookie(res, '', 0); return json(res, 200, { ok: true }); }
-  if (m === 'GET' && p === '/__gate/me') return json(res, 200, meOf(s));
+  if (m === 'GET' && p === '/__gate/me') return json(res, 200, { ...meOf(s), app: appOrigin(req) });   // app: shell.js remembers it (signed out: back to the app)
   if (m === 'POST' && p === '/__gate/switch') {
     const b = await body(req);
     if (!panelsOf(s.login_id).some(x => x.portal === b.portal)) throw err(403, 'This login cannot open that panel.');
@@ -422,6 +455,8 @@ async function gateRoute(req, res, u) {
     return page(res, 'gaadi.html', 200, {}, GAADI_CSP);
   }
   if (p.startsWith('/__gate/api/vehicle')) return await vehicles.api(req, res, u, s, { json, body, err });
+  // the part push of the Service floor (its parts login, the mechanic manager, the owners): the parts of a job card's vehicle
+  if (p === '/__gate/api/vparts' || p.startsWith('/__gate/api/vparts/')) return await vparts.api(req, res, u, s, { json, body, err, floorMe });
   // the Catalogue page (its address carries a ticket of this sign in; catalogue.js): the same logins
   if (m === 'GET' && p === '/__gate/cat-open') {
     if (!toolOk(s, 'cat')) throw err(403, 'The Catalogue is not on for your login. The owner can switch it on in Logins.');
@@ -513,7 +548,9 @@ async function handle(req, res) {
     const r = route(req, u);
     if (!s) {
       if (req.method !== 'GET' || r.path.startsWith('/api/')) return json(res, 401, { error: 'Please sign in again.' });
-      return r.frame ? page(res, 'out.html', 200, {}, OUT_CSP) : redirect(res, '/__gate/login');   // inside the menu: the whole screen goes to sign in
+      if (r.frame) return page(res, 'out.html', 200, {}, OUT_CSP);   // inside the menu: the whole screen goes to sign in
+      const app = appOrigin(req) || appRef(req);   // the app opened without a sign in here: its own start screen
+      return redirect(res, app ? app + '/?staff=out' : '/__gate/login');
     }
     // a panel's own "sign out" signs out of the front door
     if (req.method === 'POST' && (r.path === '/api/logout' || r.path === '/api/auth/logout')) {
@@ -521,7 +558,10 @@ async function handle(req, res) {
     }
     // the one screen (Sam, 5 Nov): every panel of this login in one menu. A frame asking for '/' gets its panel's /p/ page.
     if (req.method === 'GET' && !r.key && (r.path === '/' || r.path === '/index.html')) {
-      if (!r.frame) return page(res, 'shell.html', 200, {}, SHELL_CSP);
+      if (!r.frame) {
+        const ra = appRef(req); if (ra && appOrigin(req) !== ra) res.setHeader('Set-Cookie', appCookie(ra));   // the app's cookie again
+        return page(res, 'shell.html', 200, {}, SHELL_CSP);
+      }
       return redirect(res, `/p/${refKey(req) || s.portal}/`);
     }
     const portal = r.key || s.portal;

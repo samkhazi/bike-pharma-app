@@ -37,6 +37,8 @@ const gate = require('../server/index');
 // Trays, Bays and the mechanic manager's buttons of a job card; its number goes on the Service floor's setting mech_mgr).
 // pick: the pickup login of the Service floor (Sam 29 Nov: "Rihan ka portal", attendance no. 66): only the Pickups page there
 // (Accept, Start with Google Maps, the customer's code), its number goes on the Service floor's setting pickup.
+// parts: the parts login of the Service floor (Sam 1 Dec: "पार्ट पुश खाली प्रसाद करेगा"): only the Parts push page and the job
+// cards there (the parts of the job card's own vehicle, pushed to the parts desk); its number goes on the setting parts_push.
 const C1 = 'C1', C2 = 'C2', C3 = 'C3', C4 = 'C4';
 const counterStaff = (key, name, id, word, sample, ctr, alias = []) => ({ key, name, from: ['staff', id, word], sample, alias,
   tools: true,
@@ -66,7 +68,7 @@ const PEOPLE = [
   { key: 'yaseenraza', name: 'Yaseen Raza', from: ['staff', 63, 'raza'], sample: '9819033873', alias: [],
     panels: [['floor', 'service_advisor'], ['cashier', 'advisor'], ['maintainer', 'advisor']] },
   { key: 'prasad', name: 'Prasad', from: ['staff', 51, 'prasad'], sample: '9845012233', alias: [],
-    panels: [['maintainer', 'maintainer'], ['inventory', 'store']] },
+    panels: [['maintainer', 'maintainer'], ['floor', 'service_advisor', { parts: true }], ['inventory', 'store']] },
   { key: 'saniya', name: 'Saniya', from: ['staff', 48, 'saniya'], tools: true, sample: '9741100222', alias: [],
     panels: [['desk', 'desk'], ['maintainer', 'desk'], ['cashier', 'desk'], ['counter', 'staff', { counter: 'WS' }], ['supervisor', 'staff', { counter: 'WS' }],
       ['accounts', 'cashier', { business: 'bs' }], ['admin', 'reception', { business: 'bs', desk: true }]] },
@@ -179,7 +181,7 @@ function backup(dir, files) {
   fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ at: new Date().toISOString(), files: list }, null, 1), { mode: 0o600 });
 }
 // undo: the account tables of every panel and the logins of the front door get the rows of the backup again
-const SETTING_KEYS = { admin: ['bill_desk', 'report_view'], floor: ['mech_mgr', 'pickup'] };
+const SETTING_KEYS = { admin: ['bill_desk', 'report_view'], floor: ['mech_mgr', 'pickup', 'parts_push'] };
 function undo(dir) {
   const man = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
   const keys = Object.keys(man.files).sort((a, b) => (a === 'front') - (b === 'front'));   // the front door last
@@ -417,7 +419,7 @@ for (const portal of Object.keys(ALL)) {
             peopleRows.push([portal, p.phone, name, p.sample && (how === 'demo' || demo || link) ? p.sample : a && a.phone !== p.phone ? a.phone : '',
               extra.desk ? 'Bills' : extra.reports ? 'Reports' : '']);
             const what = !a ? 'added' : how === 'demo' ? 'demo account made theirs' : 'their account updated';
-            note(p, portal, true, `${ALL[portal].name}${ALL[portal].hidden ? ' (in the menu later)' : ''}: ${what} as ${name}, ${role}${extra.counter || extra.ctr ? ' ' + (extra.counter || extra.ctr) : ''}${extra.desk ? ' (only the bills, the parts requests and the invoice lists)' : ''}${extra.reports ? ' (only the sales report and the invoice lists)' : ''}${extra.mech ? ' (with the mechanic manager pages)' : ''}${extra.pick ? ' (only the pickup page)' : ''}${demo ? ' (demo account switched off)' : ''}${linkNote}`);
+            note(p, portal, true, `${ALL[portal].name}${ALL[portal].hidden ? ' (in the menu later)' : ''}: ${what} as ${name}, ${role}${extra.counter || extra.ctr ? ' ' + (extra.counter || extra.ctr) : ''}${extra.desk ? ' (only the bills, the parts requests and the invoice lists)' : ''}${extra.reports ? ' (only the sales report and the invoice lists)' : ''}${extra.mech ? ' (with the mechanic manager pages)' : ''}${extra.pick ? ' (only the pickup page)' : ''}${extra.parts ? ' (only the part push and the job cards)' : ''}${demo ? ' (demo account switched off)' : ''}${linkNote}`);
           }
           // the Admin panel's bill desk logins (desk above): their numbers, in the same change as their accounts. A number stays
           // on the list until its person is in the Admin panel with another role here, so a desk person who is missing from the
@@ -454,6 +456,12 @@ for (const portal of Object.keys(ALL)) {
             const isPick = p => !!((p.panels.find(x => x[0] === 'floor') || [])[2] || {}).pick;
             const made = who.filter(p => isPick(p) && (results[p.key] || []).some(x => x.portal === portal && x.ok)).map(p => p.phone).sort();
             if (made.length && !DRY) D.prepare("INSERT INTO settings (key, value) VALUES ('pickup', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(made));
+          }
+          // the Service floor's parts logins (parts above, Prasad): the same way, on the setting parts_push
+          if (portal === 'floor' && hasTable(D, 'settings')) {
+            const isPP = p => !!((p.panels.find(x => x[0] === 'floor') || [])[2] || {}).parts;
+            const made = who.filter(p => isPP(p) && (results[p.key] || []).some(x => x.portal === portal && x.ok)).map(p => p.phone).sort();
+            if (made.length && !DRY) D.prepare("INSERT INTO settings (key, value) VALUES ('parts_push', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(made));
           }
           if (!DRY) D.exec('COMMIT');
         } catch (e) { if (!DRY) D.exec('ROLLBACK'); throw e; }

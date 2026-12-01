@@ -220,7 +220,8 @@ function partsHtml(d, f) {
   const j = d.j;
   const est = `<div class="mm-sec"><b>Mechanic's estimate</b><div class="mmf row"><input class="inp" data-mmi="est" data-id="${j.id}" inputmode="decimal" maxlength="10" value="${esc(f.est)}" placeholder="Parts estimate ₹" style="max-width:180px">
   <button class="btn" data-mm="est" data-id="${j.id}" ${busy('est')}>${ic('check')}Save</button></div>${j.pe ? `<small class="muted">Saved ${inr(j.pe)}</small>` : ''}</div>`;
-  const req = `<div class="mm-sec"><b>Parts request</b><div class="mmf row"><input class="inp" data-mmi="part" data-id="${j.id}" maxlength="200" value="${esc(f.partIn)}" placeholder="Part name, then Enter">
+  // the part push of parts.js (Sam 1 Dec): the parts of this vehicle with our stock; the typed request when it is not there
+  const req = B.ppBox ? `<div class="mm-sec"><b>Parts request</b>${B.ppBox(j.id)}</div>` : `<div class="mm-sec"><b>Parts request</b><div class="mmf row"><input class="inp" data-mmi="part" data-id="${j.id}" maxlength="200" value="${esc(f.partIn)}" placeholder="Part name, then Enter">
   <button class="btn" data-mm="padd" data-id="${j.id}">${ic('plus')}Add</button></div>
   ${f.parts.length ? `<div class="tags">${f.parts.map((p, i) => `<span class="chip">${esc(p)} <button class="x" data-mm="pdel" data-id="${j.id}" data-k="${i}" aria-label="Remove">×</button></span>`).join('')}</div>` : ''}
   <div><button class="btn pri" data-mm="psend" data-id="${j.id}" ${f.parts.length ? busy('psend') : 'disabled'}>${ic('box')}Send parts request${f.parts.length ? ` (${f.parts.length})` : ''}</button></div></div>`;
@@ -287,6 +288,8 @@ B.jcTop = () => {
   const JC = B.jc(), id = JC.jc.id, d = MD[id];
   if (!d || (d.j && d.j.id !== id)) return { html: isMM() ? `<section class="card"><div class="empty">Reading the mechanic manager's buttons…</div></section>` : '', qc: true, chk: isMM(), qcHtml: '' };
   if (d.err) return { html: `<div class="errbox">${esc(d.err)}</div>`, qc: false, chk: false };
+  // the parts login (Prasad): only the part push of this job card (parts.js)
+  if (d.pp) return { html: card('Part push', B.ppBox ? B.ppBox(id) : '<div class="empty">Reload the page.</div>', 'the parts of this vehicle'), qc: true, qcHtml: '', chk: false };
   const f = form(id), qc = qcHtml(d, f, id), mine = !!d.qc.form;
   if (!d.mm) return { html: mine ? qc : '', qcHtml: mine ? '' : qc, qc: true, chk: false };
   const nIss = d.issues.filter(x => x.st === 'done').length;

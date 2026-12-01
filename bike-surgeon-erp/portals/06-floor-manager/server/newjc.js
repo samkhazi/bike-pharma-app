@@ -579,7 +579,7 @@ function routes(app, requireUser) {
   app.post('/api/newjc/:id/resend', requireUser, maker, wrap(req => resend(req.user, req.params.id)));
 }
 // who makes job cards: a service advisor or an owner; not the service manager (Sultan), the mechanic manager or the pickup login
-const canMake = u => !!u && !u.mech && !u.pick && ['service_advisor', 'owner'].includes(u.role);
+const canMake = u => !!u && !u.mech && !u.pick && !u.pp && ['service_advisor', 'owner'].includes(u.role);
 
 // db: the job card login's helpers, also for the mechanic manager's buttons (server/mech.js, update 19)
 module.exports = { on, routes, db: { mysql, rows, insertId, ready, q, J, sub }, POINTS, POINT_ST, _: { params, smsText, freeStatus, slotOf, fuelLabel, q, dmyA, dMYA, cut } };

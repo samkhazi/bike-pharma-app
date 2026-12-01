@@ -140,6 +140,7 @@ async function load() {
   // the mechanic manager's login opens on his own floor (it has no Today, bookings or New job card), the pickup login on its pickups
   if (UI.authed && isMech() && !MECH_ROUTES.includes(UI.route)) { UI.route = 'mm'; UI.param = ''; }
   if (UI.authed && isPick() && UI.route !== 'pickups') { UI.route = 'pickups'; UI.param = ''; }
+  if (UI.authed && isPP() && !PP_ROUTES.includes(UI.route)) { UI.route = 'parts'; UI.param = ''; }
   UI.ready = true; render();
   if (UI.authed) { await poll(); routeLoad(); }
 }
@@ -208,7 +209,7 @@ function fromHash() {
   let m = h.match(/^jc-(\d{1,9})$/); if (m) { UI.route = 'jc'; UI.param = m[1]; return true; }
   m = h.match(/^new(?:-(\d{1,9}|bk\d{1,9}))?$/); if (m) { UI.route = 'new'; UI.param = m[1] || ''; return true; }
   m = h.match(/^jobs(?:-([poncx]|all))?$/); if (m) { UI.route = 'jobs'; UI.param = ''; if (m[1]) UI.tab = m[1]; return true; }
-  if (['today', 'bookings', 'mechanics', 'mm', 'trays', 'bays', 'pickups'].includes(h)) { UI.route = h; UI.param = ''; return true; }
+  if (['today', 'bookings', 'mechanics', 'mm', 'trays', 'bays', 'pickups', 'parts'].includes(h)) { UI.route = h; UI.param = ''; return true; }
   return false;
 }
 function toast(t) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = t; document.body.appendChild(el); setTimeout(() => el.remove(), 2600); }
@@ -241,8 +242,12 @@ function nav() {
     ['trays', 'Trays', 'box', m && m.has ? String(m.counts.tp) : '', !!(m && m.counts.tp)],
     ['bays', 'Bays', 'dash', m ? `${m.bays.filter(b => b.now.length).length}/${m.bays.length}` : ''],
   ] : [];
-  const a = UI.route === 'jc' ? 'jobs' : UI.route;
+  const a = UI.route === 'jc' ? (isPP() ? 'parts' : 'jobs') : UI.route;
   const grp = (h, list) => `<nav class="navg" aria-label="${esc(h)}"><h4>${h}</h4>${list.map(([r, l, i, b, hot]) => `<button class="nav ${a === r ? 'on' : ''}" data-go="${r}">${ic(i)}<span>${l}</span>${b !== '' ? `<span class="badge${hot ? ' blink' : ''}">${b}</span>` : ''}</button>`).join('')}</nav>`;
+  // the parts login (parts.js, Sam 1 Dec: "पार्ट पुश खाली प्रसाद करेगा"): its Parts push page and the job cards
+  if (isPP()) return `<aside class="side ${UI.menu ? 'open' : ''}" id="side"><button class="brand" data-go="parts">${logo('#FFFFFF')}<small>Service floor · Parts</small></button>
+ ${grp('PARTS', [['parts', 'Parts push', 'box', k ? String(open) : ''], ['jobs', 'Job cards', 'doc', '']])}
+ <button class="me" data-act="logout" title="Sign out"><span class="avatar">${esc(initials(ME ? ME.name : ''))}</span><span><b>${esc(ME ? ME.name : '')}</b><span>Sign out</span></span></button></aside>`;
   return `<aside class="side ${UI.menu ? 'open' : ''}" id="side"><button class="brand" data-go="${mech ? 'mm' : 'today'}">${logo('#FFFFFF')}<small>Service floor · ${mech ? 'Mechanic manager' : 'Job cards'}</small></button>
  ${mech ? grp('MECHANIC MANAGER', mmItems) + grp('JOB CARDS', items) : grp('JOB CARDS', items) + (mmItems.length ? grp('MECHANIC MANAGER', mmItems) : '')}
  <button class="me" data-act="logout" title="Sign out"><span class="avatar">${esc(initials(ME ? ME.name : ''))}</span><span><b>${esc(ME ? ME.name : '')}</b><span>Sign out</span></span></button></aside>`;
@@ -480,16 +485,22 @@ function isMech() { return !!(ME && ME.mech); }
 function isPick() { return !!(ME && ME.pick); }
 // New job cards are made only by the service advisors and the owners (Sam, 1 Dec: "Sultan will not make job card"): not the
 // service manager, the mechanic manager or the pickup login (server/newjc.js says the same)
-function canMake() { return NJON && !!ME && !ME.mech && !ME.pick && ['service_advisor', 'owner'].includes(ME.role); }
+function canMake() { return NJON && !!ME && !ME.mech && !ME.pick && !ME.pp && ['service_advisor', 'owner'].includes(ME.role); }
 const MECH_ROUTES = ['mm', 'trays', 'bays', 'jobs', 'jc', 'bookings', 'mechanics'];
+// the parts login (the server marks it): the Parts push page and the job cards, nothing else (parts.js)
+function isPP() { return !!(ME && ME.pp); }
+const PP_ROUTES = ['parts', 'jobs', 'jc'];
 const hold = () => !!(window.BSF && BSF.hold && BSF.hold());
 const root = document.getElementById('root');
 function render() {
   const a = document.activeElement, fid = a && a.id, pos = fid && a.selectionStart;
   if (!UI.ready) { root.innerHTML = ''; return; }
   if (!UI.authed) { root.innerHTML = pLogin(); const p = document.getElementById('lp'); if (p) p.focus(); return; }
+  if (isPP() && !PP_ROUTES.includes(UI.route)) { UI.route = 'parts'; UI.param = ''; }
   const page = ((isPick() ? ROUTES.pickups : ROUTES[UI.route]) || (isMech() ? ROUTES.mm : null) || pToday)();
+  const keep = [...root.querySelectorAll('[data-keep]')].map(el => [el.dataset.keep, el.scrollTop]);
   root.innerHTML = `<div class="mobilebar">${logo('#FFFFFF', 'logo')}<div class="row"><button data-act="menu" aria-label="Menu">${ic('menu')}</button></div></div><div class="app">${nav()}<main class="main">${page}</main></div>`;
+  for (const [k, y] of keep) { const el = root.querySelector(`[data-keep="${CSS.escape(k)}"]`); if (el) el.scrollTop = y; }
   if (fid) { const el = document.getElementById(fid); if (el) { el.focus(); try { if (pos != null) el.setSelectionRange(pos, pos); } catch { /* not a text box */ } } }
 }
 let qT = 0;
@@ -542,7 +553,7 @@ window.BSF = { api, esc, ic, pill, inr, toast, go, render: () => render(), top, 
   // for mech.js (the mechanic manager's pages)
   data: () => D, jc: () => JC, mmOn: () => MMON, isMech,
   // for pickup.js (the pickups)
-  pkOn: () => PKON, isPick, njOn: () => canMake(), poll: () => poll(true), loadJc, when, dur, since, left, stat, plural, initials, waiting, warnings,
+  pkOn: () => PKON, isPick, isPP, njOn: () => canMake(), poll: () => poll(true), loadJc, when, dur, since, left, stat, plural, initials, waiting, warnings,
   ms, nowMs, ymdOf, todayYmd, DAYS, MONTHS };
 fromHash();
 load();

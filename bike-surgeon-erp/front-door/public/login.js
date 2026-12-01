@@ -5,7 +5,11 @@
 //   waiting:  it keeps moving a little (slow drift, and with the mouse on a computer), so the shop reads as 3D;
 //   signed in: a tick with the person's name, then the camera flies in through the gate and the panels open.
 // Reduced motion (phone setting): no camera moves at all.
-(() => {
+// Inside the customer app (shell.js keeps its address on the phone) this page is never shown: the app's own start screen has
+// the staff sign-in (Sam, 1 Dec: the app opened this page instead of the customer app).
+const BS_APP = (() => { try { const a = localStorage.getItem('bs-app') || ''; return /^(https?|capacitor):\/\/localhost(:\d+)?$/.test(a) ? a : ''; } catch { return ''; } })();
+if (BS_APP) location.replace(BS_APP + '/?staff=out');
+if (!BS_APP) (() => {
   const W = 1440, H = 1080, F = { x: 702, y: 716 };   // photo size; the middle of the gate (the camera looks at it)
   const D = 950;                                       // camera distance in photo pixels: how strong the 3D is
   const $ = id => document.getElementById(id);

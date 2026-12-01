@@ -43,11 +43,13 @@ function createApp() {
   if (live.on()) {
     // the pages read the billing (server/billing.js); the design's sample floor (its own tables) is never shown or sent
     const wrapA = fn => (req, res, next) => Promise.resolve().then(() => fn(req, res)).then(v => { if (!res.headersSent) res.json(v); }, next);
-    // the signed-in user, marked when the login is the mechanic manager's (its number on the setting mech_mgr) or the pickup's
-    // (the setting pickup); the pickup login changes nothing but its pickups
+    // the signed-in user, marked when the login is the mechanic manager's (its number on the setting mech_mgr), the parts
+    // login (parts_push) or the pickup's (the setting pickup); the pickup login changes nothing but its pickups, the parts login
+    // nothing but its part push
     const requireUser = (req, res, next) => auth.requireUser(req, res, () => {
       mech.flag(req.user); pickup.flag(req.user);
       if (req.user.pick && req.method !== 'GET' && !req.path.startsWith('/api/pk/')) return res.status(403).json({ error: 'The pickup login can only do the pickups.' });
+      if (req.user.pp && req.method !== 'GET' && !/^\/api\/mm\/jc\/\d+\/parts$/.test(req.path)) return res.status(403).json({ error: 'The parts login can only push parts.' });
       next();
     });
     app.get('/api/live', requireUser, wrapA(req => live.live(req.user, (req.query || {}).rev)));

@@ -1,0 +1,48 @@
+/* The part push of the Service floor (parts.js, Sam 1 Dec): the parts of the job card's own bike with our stock, picked and
+   pushed to the parts desk; the parts login's page of the open job cards. The same white cards as the rest of the floor. */
+.pp{display:flex;flex-direction:column;gap:10px;min-width:0}
+.pp-bike{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--yel) 11%,var(--card));border:1px solid color-mix(in srgb,var(--yel) 45%,var(--line))}
+.pp-bike>svg.i{width:20px;height:20px;flex:none}
+.pp-bike .grow{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.pp-bike small{color:var(--muted);font-size:12px}
+.pp-pick{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px dashed color-mix(in srgb,var(--yel) 60%,var(--line));border-radius:12px}
+.pp-pick .inp{width:100%}
+.pp-pick .tags .btn{white-space:normal;text-align:left}
+.pp-q{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:12px;padding:3px 4px 3px 12px;background:var(--card)}
+.pp-q:focus-within{border-color:var(--yel);box-shadow:0 0 0 3px color-mix(in srgb,var(--yel) 25%,transparent)}
+.pp-q .pp-ico{display:flex;color:var(--muted)}
+.pp-q .inp{border:0;flex:1;min-width:0;padding:9px 4px;outline:0;background:none;font-size:14px}
+.pp-q .btn{border:0;padding:6px 10px;font-size:17px;line-height:1}
+.pp-list{display:flex;flex-direction:column;max-height:430px;overflow-y:auto;border:1px solid var(--line);border-radius:12px;overscroll-behavior:contain}
+.pp-list .empty{padding:18px}
+.pp-row{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line)}
+.pp-row:last-child{border-bottom:0}
+.pp-row.off{background:color-mix(in srgb,var(--orange) 5%,var(--card))}
+.pp-row .grow{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.pp-row .grow b{font-size:13.5px;overflow-wrap:anywhere}
+.pp-row small{font-size:11.5px}
+.pp-side{display:flex;flex-direction:column;align-items:flex-end;gap:3px;flex:none}
+.pp-row .btn{flex:none}
+.pp-cart{display:flex;flex-wrap:wrap;gap:6px}
+.pp-cart .chip{gap:8px;padding:5px 8px 5px 12px;max-width:100%}
+.pp-cart .chip>span:first-child{min-width:0;overflow-wrap:anywhere}
+.pp-qty{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:99px;overflow:hidden;flex:none}
+.pp-qty button{border:0;background:var(--soft);width:26px;height:26px;font-weight:800;font-size:15px;line-height:1;color:var(--fg)}
+.pp-qty b{min-width:22px;text-align:center;font-size:12.5px}
+.pp-jcs{display:flex;flex-direction:column}
+.pp-jc{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto auto;gap:12px;align-items:center;padding:11px 4px;border-bottom:1px solid var(--line);color:var(--fg);text-decoration:none}
+.pp-jc:last-child{border-bottom:0}
+.pp-jc:hover{background:color-mix(in srgb,var(--yel) 8%,transparent)}
+.pp-jc>span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.pp-jc>span>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pp-jc small{color:var(--muted);font-size:12px}
+.pp-jc>.pp-tags{flex-direction:row;flex-wrap:wrap;gap:4px;justify-content:flex-end}
+.pp-jc .go{color:var(--link);font-weight:800;font-size:12.5px;white-space:nowrap}
+@media (max-width:700px){
+ .pp-jc{grid-template-columns:minmax(0,1fr) auto;gap:8px}
+ .pp-jc>span:nth-child(2),.pp-jc .go{display:none}
+ .pp-row{flex-wrap:wrap;gap:6px 10px}
+ .pp-row .grow{flex-basis:100%}
+ .pp-side{flex:1;flex-direction:row;align-items:center;flex-wrap:wrap;gap:6px}
+ .pp-list{max-height:60vh}
+}

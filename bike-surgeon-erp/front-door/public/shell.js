@@ -10,6 +10,13 @@
   let me;
   try { const r = await fetch('/__gate/me', { cache: 'no-store' }); if (r.status === 401) return toLogin(); me = await r.json(); }
   catch { $('groups').innerHTML = '<p class="wait">Cannot reach the server. Check the internet and reload.</p>'; return; }
+  // inside the customer app (Sam, 1 Dec: the app showed this front door's sign-in page): kept on this phone, so a sign-out or a
+  // lost sign-in goes back to the app's own start screen (login.js), even when the phone loses this front door's cookies
+  try {
+    let app = me.app || '';
+    if (!app && document.referrer) { const o = new URL(document.referrer).origin; if (/^(https?|capacitor):\/\/localhost(:\d+)?$/.test(o)) app = o; }
+    if (app) localStorage.setItem('bs-app', app);
+  } catch { /* private window */ }
 
   // short names for the menu headings
   const NAMES = { admin: 'Admin', cashier: 'Cashier', floor: 'Service floor', maintainer: 'Service spares', desk: 'Workshop desk', accounts: 'Accounts',

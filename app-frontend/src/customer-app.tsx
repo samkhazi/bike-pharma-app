@@ -1397,7 +1397,7 @@ function Auth({ open }: { open: (screen: string) => void }) {
             <span>Password</span>
             <div className="cx-input-group">
               <input
-                className="cx-pass"
+                className="cx-staff-pass"
                 aria-label="Password"
                 type={showPassword ? "text" : "password"}
                 autoComplete="current-password"

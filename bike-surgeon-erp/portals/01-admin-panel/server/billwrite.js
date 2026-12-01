@@ -112,7 +112,7 @@ const cells = out => { const l = out.split('\n').filter(x => x !== '').pop() || 
 let COLS = { at: 0, map: null };
 const TABLES = ['invoice', 'invoice_items', 'cms_products', 'user', 'mechanic_profiles', 'system_users', 'customers', 'job_card', 'service_invoice',
   'job_labour_items', 'labour_charges', 'service_parts_request', 'service_parts_request_items', 'service_payments', 'bay', 'mechanic', 'tray_requests',
-  'notification_assignments', 'notification_weekly'];
+  'notification_assignments', 'notification_weekly', 'daily_order_sheet'];
 async function cols(t) {
   if (!COLS.map || Date.now() - COLS.at > 600000) {
     const out = await mysql(`SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${TABLES.map(x => `'${x}'`).join(',')}) ORDER BY TABLE_NAME, ORDINAL_POSITION;`);
@@ -785,6 +785,109 @@ async function partsCount(me) {
 }
 const prodList = raw => { let l; try { l = JSON.parse(String(raw ?? '')); } catch { l = null; } if (!Array.isArray(l)) l = [raw];
   return l.map(p => (p == null ? '' : typeof p === 'object' ? JSON.stringify(p) : ptrim(String(p)))).filter(p => p !== ''); };
+
+/* ---- the stock of a requested part, and Order: the billing's Daily Order Sheet, brand-wise (Sam 1 Dec, Saniya) ---- */
+// A part of a push as the Service floor writes it (06-floor-manager/server/mech.js partLine): "NAME · PART NO", "× qty" at
+// the end when more than one; a typed part as typed.
+function prPart(raw) {
+  let s = ptrim(String(raw ?? '')).replace(WS, ' '), qn = 1;
+  const m = /\s×\s*(\d{1,3})$/.exec(s);
+  if (m) { qn = Math.max(1, iv(m[1])); s = s.slice(0, m.index).trim(); }
+  const i = s.lastIndexOf(' · ');
+  return { t: s, name: i > 0 ? s.slice(0, i).trim() : s, pn: i > 0 ? s.slice(i + 3).trim() : '', q: qn };
+}
+// a part number as the part push matches our stock (front-door/server/catalogue.js pk + stockOf): capitals and digits only;
+// Yamaha numbers with or without the last 00, Hero's with or without its S
+const prKey = s => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const prTwins = k => [k, ...(k.length === 10 ? [k + '00'] : []), ...(k.length === 12 && k.endsWith('00') ? [k.slice(0, 10)] : []),
+  ...(/^[0-9A-Z]{6,}S$/.test(k) ? [k.slice(0, -1)] : [])];
+const PR_NORM = c => `UPPER(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(${c}, ''), '-', ''), ' ', ''), '.', ''), '/', ''))`;
+// The parts of the page's pushes: our stock (cms_products by part number or barcode with its twins; a part without a number
+// by its exact name, only when one part has that name) and what is still to come on the Daily Order Sheet (pending rows; a
+// part received in part has its rest in a carried-forward pending row).
+async function prStock(texts) {
+  const byT = new Map();   // one entry per part (its text without the quantity); q = the most asked on the page
+  for (const x of texts) { const p = prPart(x); if (p.t && (!byT.has(p.t) || byT.get(p.t).q < p.q)) byT.set(p.t, p); }
+  const parts = [...byT.values()], keys = new Set(), names = new Set();
+  for (const p of parts) { const k = prKey(p.pn); if (k.length >= 4) prTwins(k).forEach(x => keys.add(x)); else if (p.name) names.add(p.name.toUpperCase()); }
+  const where = [], kl = [...keys].map(q).join(',');
+  if (keys.size) where.push(`${PR_NORM('serial_no')} IN (${kl})`, `${PR_NORM('bar_code')} IN (${kl})`);
+  if (names.size) where.push(`UPPER(TRIM(name)) IN (${[...names].map(q).join(',')})`);
+  const found = where.length ? await rows(`SELECT JSON_OBJECT('id', id, 'n', CAST(name AS CHAR), 'sn', CAST(serial_no AS CHAR), 'bc', CAST(bar_code AS CHAR),
+      'b', CAST(brand AS CHAR), 'st', CAST(stock AS CHAR), 'rk', CAST(rack AS CHAR)) FROM \`cms_products\` WHERE ${where.join(' OR ')} LIMIT 3000;`) : [];
+  const byKey = new Map(), byName = new Map(), add = (m, k, x) => { if (!m.has(k)) m.set(k, []); m.get(k).push(x); };
+  for (const x of found) {
+    for (const k of new Set([prKey(x.sn), prKey(x.bc)])) if (k.length >= 4) add(byKey, k, x);
+    add(byName, ptrim(String(x.n ?? '')).replace(WS, ' ').toUpperCase(), x);
+  }
+  let open = [];
+  if ((await cols('daily_order_sheet')).length && parts.length) {
+    open = await rows(`SELECT JSON_OBJECT('p', CAST(part_name AS CHAR), 'q', CAST(quantity_ordered AS CHAR), 'r', CAST(COALESCE(quantity_received, 0) AS CHAR),
+        'd', CAST(order_date AS CHAR), 'b', CAST(brand AS CHAR)) FROM \`daily_order_sheet\` WHERE status = 'pending' AND part_name IN (${parts.map(p => q(p.t)).join(',')}) ORDER BY id ASC;`);
+  }
+  const out = {};
+  for (const p of parts) {
+    const k = prKey(p.pn), seen = new Set(), hit = [];
+    const cand = k.length >= 4 ? prTwins(k).flatMap(x => byKey.get(x) || []) : (byName.get(p.name.toUpperCase()) || []);
+    for (const x of cand) if (!seen.has(iv(x.id))) { seen.add(iv(x.id)); hit.push(x); }
+    const one1 = k.length >= 4 || hit.length === 1, racks = [...new Set(hit.map(x => ptrim(String(x.rk ?? ''))).filter(Boolean))];
+    const ord = open.filter(o => String(o.p ?? '') === p.t), left = ord.reduce((s, o) => s + Math.max(0, fl(o.q) - fl(o.r)), 0);
+    out[p.t] = { name: p.name, pn: p.pn, q: p.q, typed: !p.pn,
+      st: hit.length && one1 ? { n: hit.reduce((s, x) => s + iv(x.st), 0), rack: racks.slice(0, 2).join(', '), brand: ptrim(String(hit[0].b ?? '')) } : null,
+      many: !one1 && hit.length > 1 ? hit.length : 0,
+      ord: ord.length ? { q: left, d: String(ord[ord.length - 1].d ?? ''), b: String(ord[ord.length - 1].b ?? '') } : null };
+  }
+  return out;
+}
+// daily-order-sheet.php: the 8 brands of the order list; daily-order-sheet-access.php: these billing logins add only their own
+// brands (Nagaraja, Radhika, Manjula, Showkhath, Thaslim, Yaseen, Nazeen), everyone else every brand
+const DOS_BRANDS = ['Hero', 'Honda', 'Bajaj', 'TVS', 'Suzuki', 'Royal Enfield', 'Yamaha', 'KTM'];
+const DOS_ONLY = { 9: ['Hero', 'Honda', 'Suzuki', 'Royal Enfield'], 29: ['Hero', 'Honda'], 23: ['Bajaj', 'TVS'], 7: ['Bajaj', 'TVS'], 26: ['Suzuki', 'Royal Enfield'],
+  11: ['Suzuki', 'Royal Enfield'], 25: ['Yamaha', 'KTM'] };
+const dosBrands = st => (st && Object.hasOwn(DOS_ONLY, String(st.id)) ? DOS_BRANDS.filter(b => DOS_ONLY[st.id].includes(b)) : DOS_BRANDS);
+// the order list's brand of the vehicle ("HONDA", "Hero Honda", "ROYAL ENFIELD", "Bajaj Auto", "TVS Motor"), else of the part
+function dosBrand(...txt) {
+  for (const t of txt) {
+    const s = String(t ?? '').toLowerCase().replace(/[^a-z]/g, '');
+    if (!s) continue;
+    const b = DOS_BRANDS.find(x => s.startsWith(x.toLowerCase().replace(/[^a-z]/g, '')));
+    if (b) return b;
+    if (s === 're' || s.startsWith('enfield')) return 'Royal Enfield';
+    if (s.startsWith('husqvarna')) return 'KTM';
+  }
+  return '';
+}
+// Order: the part goes on today's Daily Order Sheet of the billing under its brand (next serial no. of that brand and day, by
+// the staff's billing name), as the billing's own + Add does (ajax/add-order-item.php); a part still to come is not added twice
+async function orderPart(me, b) {
+  const st = await seeing(me);
+  if (!(await cols('daily_order_sheet')).length) throw fail(409, 'The billing has no Daily Order Sheet yet: open Daily Order Sheet in the billing once, then try again.');
+  const rid = iv(b.id), want = prPart(b.part), qn = Number(b.qty), brand = String(b.brand ?? '');
+  if (!(rid > 0) || !want.t) throw fail(400, 'Pick the part.');
+  if (!(Number.isInteger(qn) && qn >= 1 && qn <= 999)) throw fail(400, 'Quantity: 1 to 999.');
+  if (!DOS_BRANDS.includes(brand)) throw fail(400, 'Pick the brand.');
+  if (!dosBrands(st).includes(brand)) throw fail(403, 'You do not have access to this brand');
+  const r = await one(`SELECT JSON_OBJECT('products', CAST(products AS CHAR), 'type', CAST(request_type AS CHAR)) FROM \`service_parts_request\` WHERE id = ${rid} LIMIT 1;`);
+  if (!r) throw fail(404, 'Request not found.');
+  if (String(r.type ?? '') === 'return') throw fail(409, 'A part given back is not ordered.');
+  const its = (await cols('service_parts_request_items')).length
+    ? (await rows(`SELECT JSON_OBJECT('n', CAST(product_name AS CHAR)) FROM service_parts_request_items WHERE request_id = ${rid};`)).map(x => x.n) : [];
+  if (![...prodList(r.products), ...its].some(x => prPart(x).t === want.t)) throw fail(404, 'This part is not in the request.');
+  const name = mbCut(want.t, 255), t = now();
+  const open = await one(`SELECT JSON_OBJECT('d', CAST(order_date AS CHAR), 'b', CAST(brand AS CHAR)) FROM \`daily_order_sheet\`
+      WHERE part_name = ${q(name)} AND status IN ('pending','partial') ORDER BY id DESC LIMIT 1;`);
+  if (open) { const d = String(open.d ?? ''); throw fail(409, `${want.name} is already on the ${open.b} order list of ${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}.`); }
+  try {
+    await mysql(`INSERT INTO \`daily_order_sheet\` (order_date, brand, serial_no, order_placed_by, part_name, quantity_ordered, vendor_name, promise_date, status, created_by)
+      SELECT ${q(t.ymd)}, ${q(brand)}, COALESCE(MAX(serial_no), 0) + 1, ${q(st.n)}, ${q(name)}, ${qn}, '', '', 'pending', ${q(st.n)}
+      FROM \`daily_order_sheet\` WHERE order_date = ${q(t.ymd)} AND brand = ${q(brand)};`);
+  } catch (e) {
+    if (/denied/i.test(e.message)) throw fail(409, 'Order is not switched on for the ERP yet: the owner types  bash /root/bs-erp-update.sh order  on the server once.');
+    throw e;
+  }
+  audit(me, 'part ordered', `${name} ×${qn} ${brand} as ${st.n}`);
+  return { msg: `${want.name} ×${qn} added to today's ${brand} order list` };
+}
 const MISSED = `UPDATE \`service_parts_request\`
     SET is_missed=1, missed_at=NOW(), status='missed'
     WHERE status IN ('pending','seen') AND is_missed=0
@@ -816,15 +919,21 @@ async function requests(me, missedDate) {
   // grouped DATE() in the same select: ONLY_FULL_GROUP_BY, ERROR 1055, 29 Nov)
   const md2 = await rows(`SELECT JSON_OBJECT('d', CAST(md.missed_date AS CHAR), 'n', md.cnt) FROM (SELECT DATE(missed_at) as missed_date, COUNT(*) as cnt FROM service_parts_request WHERE status='missed' AND missed_at IS NOT NULL GROUP BY DATE(missed_at)) AS md ORDER BY md.missed_date DESC LIMIT 30;`);
   const str = v => String(v ?? '');
+  // each requested part's stock and what is on order (a problem there leaves the requests as they are)
+  const asks = list.filter(r => str(r.type) !== 'return'), askIds = new Set(asks.map(r => iv(r.id)));
+  let ps = {}, psErr = '';
+  try { ps = await prStock([...asks.flatMap(r => prodList(r.products)), ...items.filter(x => askIds.has(iv(x.request_id))).map(x => str(x.product_name))]); }
+  catch (e) { psErr = e.message; console.error('bill: stock of the requested parts', e.message); }
   const out = {
     now: t.ymdHis, today: t.ymd, dow: t.dow, md, me: { name: st.n, role: st.r }, act: can(st, 'parts'), manager: can(st, 'assign'), owner: st.r === 'owner',
-    assigned: await assignedToday(st, t),
+    assigned: await assignedToday(st, t), ps, psErr, order: { on: (await cols('daily_order_sheet')).length > 0, brands: dosBrands(st) },
     list: list.map(r => {
       const its = items.filter(x => iv(x.request_id) === iv(r.id)), done = its.filter(x => ['in_stock', 'arranged'].includes(String(x.item_status ?? ''))).length;
       const b = billOf.get(iv(r.jc));
-      return { id: iv(r.id), jc: iv(r.jc), bike: str(r.bike), plate: str(r.plate) || str(r.bike), make: str(r.make), model: str(r.model), cust: str(r.cust), ph: str(r.ph),
+      return { id: iv(r.id), jc: iv(r.jc), bike: str(r.bike), plate: str(r.plate) || str(r.bike), make: str(r.make), model: str(r.model), cust: str(r.cust), ph: str(r.ph), brand: dosBrand(r.make),
         bay: str(r.bayName) || str(r.bay), st: str(r.st), type: str(r.type) || 'request', at: str(r.at), missed: iv(r.missed) === 1, missedAt: str(r.missedAt), by: str(r.by), atd: str(r.atd),
-        parts: prodList(r.products), items: its.map(x => ({ id: iv(x.id), name: str(x.product_name), st: str(x.item_status), label: str(x.arranging_label), until: str(x.arranging_until) })),
+        parts: prodList(r.products), pk: prodList(r.products).map(x => prPart(x).t),
+        items: its.map(x => ({ id: iv(x.id), name: str(x.product_name), k: prPart(x.product_name).t, st: str(x.item_status), label: str(x.arranging_label), until: str(x.arranging_until) })),
         total: its.length, resolved: done, allDone: its.length > 0 && done === its.length, bill: b ? { id: iv(b.id), no: str(b.no) || '#' + iv(b.id), st: str(b.st) } : null };
     }),
     missedDates: md2.map(x => ({ d: str(x.d), n: iv(x.n) })),
@@ -1158,6 +1267,6 @@ async function saveSettings(me, b) {
 const state = () => ({ on: isOn(), ready: ready() });
 
 module.exports = { isOn, ready, state, settings, saveSettings, create, view, addItem, scan, search, setQty, removeItem, nameOf, customer, billTo, pay, lock, today,
-  createJc, jcSearch, finalize, ongoing, pending, pendingParts, svcSearch, partsCount, requests, attend, markDone, approveReturn, delRequest, prHistory, assign, unassign, weekly, itemAct, trayPush, trayHistory,
+  createJc, jcSearch, finalize, ongoing, pending, pendingParts, svcSearch, partsCount, requests, orderPart, attend, markDone, approveReturn, delRequest, prHistory, assign, unassign, weekly, itemAct, trayPush, trayHistory,
   // for the tests
-  gstSplit, unitOf, le0, R, ps };
+  gstSplit, unitOf, le0, R, ps, prPart, prTwins, dosBrand };

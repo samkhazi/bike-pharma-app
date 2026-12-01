@@ -250,7 +250,7 @@ if [ "${BS_ERP_FRESH:-}" != 1 ]; then
   fi
 fi
 # the word is checked after the download: a word this copy does not know yet may be one the newest copy (which took over above) knows
-case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|attpull) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete or attpull). Nothing changed."; exit 1;; esac
+case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|order|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|attpull) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, order, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete or attpull). Nothing changed."; exit 1;; esac
 CODE=$SRC/bike-surgeon-erp
 case "$MODE" in ""|names) echo "Code from GitHub: $(TZ=Asia/Kolkata git -C "$SRC" log -1 --format='%h, %cd' --date=format-local:'%d %b %H:%M IST' 2>/dev/null)";; esac
 
@@ -1182,6 +1182,42 @@ if [ "$MODE" = partinfo ]; then
     echo "All done."; exit 0; fi
   echo "FAILED  the admin panel did not come back after its restart. Send me a screenshot of this."; exit 1
 fi
+if [ "$MODE" = order ]; then
+  # Order on the Parts requests page (Sam 1 Dec, Saniya): the bill login (bs_billing, made by  bash $ME billing) may also add
+  # rows to the billing's Daily Order Sheet (daily_order_sheet: adding only, never changing or deleting a row), the way the
+  # billing's own + Add does. Nothing secret is printed.
+  echo "== Order: a requested part onto the billing's Daily Order Sheet"
+  ADM=$(dirof 3040 "$PANEL")
+  [ -n "$ADM" ] && [ -f "$ADM/server/billwrite.js" ] && [ -f "$ADM/.env" ] && grep -q orderPart "$ADM/server/billwrite.js" \
+    || { echo "Run the update first:  bash $ME   then this line again. Nothing changed."; exit 1; }
+  DBN=$(getenv "$ADM/.env" OLD_DB_BS); WU=$(getenv "$ADM/.env" BILL_DB_USER); WP=$(getenv "$ADM/.env" BILL_DB_PASS)
+  DH=$(getenv "$ADM/.env" OLD_DB_HOST); DP=$(getenv "$ADM/.env" OLD_DB_PORT)
+  MYSQL=$(getenv "$ADM/.env" MYSQL_BIN); [ -n "$MYSQL" ] || MYSQL=mysql; [ -n "$DH" ] || DH=127.0.0.1; [ -n "$DP" ] || DP=3306
+  PKA=(); [ "$(getenv "$ADM/.env" OLD_DB_PUBKEY)" = 0 ] || PKA=(--get-server-public-key)
+  [ -n "$DBN" ] && [ -n "$WU" ] && [ -n "$WP" ] || { echo "The bill login is not made yet: type  bash $ME billing  first. Nothing changed."; exit 1; }
+  [[ "$DBN" =~ ^[A-Za-z0-9_$-]+$ && "$WU" =~ ^[A-Za-z0-9_.@-]+$ && "$WP" =~ ^[A-Za-z0-9_-]+$ ]] \
+    || { echo "Unusual database name or bill login in the admin panel's .env. Nothing changed. Send me a screenshot of this."; exit 1; }
+  rootdb
+  HOSTS=$(rsql -e "SELECT Host FROM mysql.user WHERE User = '$WU';" </dev/null 2>/dev/null)
+  DOS=$(rsql -e "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$DBN' AND TABLE_NAME = 'daily_order_sheet';" </dev/null 2>/dev/null)
+  [ -n "$HOSTS" ] || { echo "FAILED  the bill login ($WU) is not in the database: type  bash $ME billing  first. Nothing changed."; exit 1; }
+  [ "$DOS" = daily_order_sheet ] || { echo "FAILED  the billing has no Daily Order Sheet yet: open Daily Order Sheet in the billing once, then this line again. Nothing changed."; exit 1; }
+  ( umask 077; : > "$T/sql" )
+  while read -r h; do [[ "$h" =~ ^[A-Za-z0-9_.%:-]+$ ]] || continue; echo "GRANT INSERT ON \`$DBN\`.\`daily_order_sheet\` TO '$WU'@'$h';"; done <<<"$HOSTS" >> "$T/sql"
+  if [ ! -s "$T/sql" ] || ! rsql < "$T/sql" >/dev/null 2>"$T/err"; then : > "$T/sql"
+    echo "FAILED  the bill login could not be allowed the Daily Order Sheet: $(head -c 200 "$T/err")"; echo "        Nothing changed. Send me a screenshot of this."; exit 1; fi
+  : > "$T/sql"
+  wsql() { MYSQL_PWD="$WP" "$MYSQL" -h "$DH" -P "$DP" -u "$WU" "${PKA[@]}" --batch --raw --skip-column-names "$DBN" -e "$1" </dev/null 2>"$T/err"; }
+  # the login as the panel uses it: an insert of no rows, then ROLLBACK (nothing is added)
+  if ! wsql 'START TRANSACTION; INSERT INTO daily_order_sheet SELECT * FROM daily_order_sheet WHERE 1 = 0; ROLLBACK;' >/dev/null; then
+    echo "FAILED  the bill login still cannot add to the Daily Order Sheet: $(head -c 200 "$T/err" | sed "s/$WP/***/g")"; unset WP
+    echo "        Send me a screenshot of this."; exit 1; fi
+  for x in 'UPDATE daily_order_sheet SET status = status WHERE 1 = 0' 'DELETE FROM daily_order_sheet WHERE 1 = 0'; do
+    if wsql "START TRANSACTION; $x; ROLLBACK;" >/dev/null; then echo "WARN    the bill login may also change the Daily Order Sheet ($x). Send me a screenshot of this."; fi; done
+  unset WP
+  echo "OK      Order works: Parts requests > Order puts the part on today's Daily Order Sheet of the billing, under its brand"
+  exit 0
+fi
 if [ "$MODE" = billing ]; then
   # Bills in the ERP (update 16, 17), once (again any time: what works is kept). Nothing secret is printed. The switches stay
   # OFF: only the owner turns them on, in Settings > Bills in the ERP and in the Moto Lab panel's New bill > Bill settings.
@@ -1271,7 +1307,8 @@ if [ "$MODE" = billing ]; then
         ucol service_parts_request_items item_status checking_started_at arranging_until arranging_label resolved_at; fi
       if has notification_assignments; then echo "GRANT INSERT, UPDATE, DELETE ON \`$DBN\`.\`notification_assignments\` TO $A;"; fi
       if has notification_weekly; then echo "GRANT INSERT, UPDATE, DELETE ON \`$DBN\`.\`notification_weekly\` TO $A;"; fi
-      if has tray_requests; then echo "GRANT INSERT ON \`$DBN\`.\`tray_requests\` TO $A;"; fi; } >> "$T/sql"
+      if has tray_requests; then echo "GRANT INSERT ON \`$DBN\`.\`tray_requests\` TO $A;"; fi
+      if has daily_order_sheet; then echo "GRANT INSERT ON \`$DBN\`.\`daily_order_sheet\` TO $A;"; fi; } >> "$T/sql"
   done <<<"$HOSTS"
   NOPE=""; for t in service_invoice service_payments service_parts_request service_parts_request_items notification_assignments notification_weekly tray_requests; do
     has "$t" || NOPE="$NOPE $t"; done

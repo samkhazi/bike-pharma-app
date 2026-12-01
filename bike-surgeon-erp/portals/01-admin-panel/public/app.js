@@ -1927,8 +1927,9 @@ function pPartsLive(){const head=topbar('Parts requests','Parts asked for by the
  const one=r=>{const s=PR_ST[r.st]||[r.st||'—','gray'],ret=r.type==='return',open=r.st==='pending'||r.st==='missed';
   const when=r.st==='pending'?`Pushed ${esc(r.at.slice(11,16))} · ${cd(tIST(r.at)+900000)} to attend`:r.st==='missed'?`Pushed ${esc(bwDT(r.at))} · overdue since ${esc(bwDT(r.missedAt))}`
    :`Pushed ${esc(r.at.slice(11,16))}${r.by?` · attended by ${esc(r.by)}${r.atd?' at '+esc(r.atd.slice(11,16)):''}`:''}`;
-  const parts=r.items.length?r.items.map(x=>{const t=IT_ST[x.st];return `<div class="between" style="gap:8px"><span class="row" style="gap:6px">${ic('box')}<b>${esc(x.name)}</b></span>${t?pill(x.st==='arranging'&&x.label?'Arranging, '+x.label:t[0],t[1]):'<small class="muted">Not checked yet</small>'}</div>`;}).join('')
-   :r.parts.map(p=>`<div class="row" style="gap:6px">${ic('box')}<b>${esc(p)}</b></div>`).join('');
+  const lines=r.items.length?r.items.map(x=>({t:x.name,k:x.k||x.name,s:x})):r.parts.map((p,i)=>({t:p,k:(r.pk||[])[i]||p,s:null}));
+  const parts=lines.map((l,i)=>{const t=l.s?IT_ST[l.s.st]:null,sp=!l.s?'':t?pill(l.s.st==='arranging'&&l.s.label?'Arranging, '+l.s.label:t[0],t[1]):'<small class="muted">Not checked yet</small>';
+   return `<div class="cell2" style="gap:4px"><div class="between" style="gap:8px"><span class="row" style="gap:6px">${ic('box')}<b>${esc(l.t)}</b></span>${sp}</div>${ret?'':bprStock(D,r,l.k,i,busy,bprNeed(l.t))}</div>`;}).join('');
   const a=[];
   if(D.act&&open)a.push(ret?`<button class="btn pri" data-act="bpr-ret" data-id="${r.id}" ${busy}>${ic('check')} Approve return</button>`:`<button class="btn pri" data-act="bpr-att" data-id="${r.id}" data-jc="${r.jc}" ${busy}>${ic('check')} Attend</button>`);
   if(r.bill)a.push(`<button class="btn" data-go="bill" data-param="${r.bill.id}">${ic('receipt')} Open ${esc(r.bill.no)}</button>`);
@@ -1950,6 +1951,20 @@ function bprWho(D,busy){const opt=sel=>`<option value="">No one</option>${D.staf
   <form class="card" data-form="bpr-assign" style="gap:12px"><h2 style="font-size:17px">One date</h2><small class="muted">Today: ${ta.length?ta.map(x=>esc(x.name)).join(', '):tw?esc(tw.name)+' (weekly)':'no one given'}</small>
   <div class="row" style="flex-wrap:wrap;gap:8px"><select class="sel" id="bprS" style="width:auto">${D.staff.map(s=>`<option value="${s.id}" ${+UI.bprS===s.id?'selected':''}>${esc(s.name)}</option>`).join('')}</select><input class="inp" type="date" id="bprD" min="${esc(D.today)}" value="${esc(UI.bprD||D.today)}" style="width:auto"><button class="btn" type="submit" ${busy}>${ic('plus')} Give the date</button></div>
   <div class="list" style="gap:6px">${(D.upcoming||[]).map(x=>`<div class="between"><span><b class="mono">${esc(d3(x.date))}</b> · ${esc(x.name)}</span><button type="button" class="btn" data-act="bpr-unassign" data-id="${x.id}" ${busy}>${ic('x')} Remove</button></div>`).join('')||'<small class="muted">No dates given.</small>'}</div></form></div>`;}
+// Sam 1 Dec (Saniya): each requested part with our stock (part number, or a typed part by its name) and what is on order;
+// Order puts it on today's Daily Order Sheet of the billing, under the brand
+const bprNeed=t=>{const m=/\s×\s*(\d{1,3})$/.exec(String(t||'').trim());return m?Math.max(1,+m[1]):1;};   // "× 3" at the end of the line: 3 asked
+function bprStock(D,r,k,i,busy,need){const p=D.ps&&D.ps[k];if(!p)return D.psErr&&i===0?`<small class="muted">The stock could not be read: ${esc(D.psErr)}</small>`:'';
+ const s=p.st,sp=s?pill(s.n>0?`In stock ${s.n}${s.rack?' · rack '+s.rack:''}`:'Out of stock',s.n>=need?'green':s.n>0?'orange':'red')
+  :pill(p.many?`${p.many} parts have this name: check`:p.typed?'Typed part: check the stock':'Not in our stock list','gray');
+ const op=p.ord?pill(`On order ${p.ord.q} · ${p.ord.b}`,'violet'):'',can=D.order&&D.order.on&&r.st!=='done'&&!p.ord&&!(s&&s.n>=need);
+ return `<div class="row" style="gap:6px;flex-wrap:wrap;padding-left:22px">${sp}${op}${can?`<button class="btn" style="padding:4px 10px;font-size:12.5px" data-act="bpr-order" data-id="${r.id}" data-i="${i}" ${busy}>${ic('cart')} Order</button>`:''}</div>`;}
+XOV.bprord=()=>`<div class="scrim" data-act="close-ov"><form class="modal" data-stop data-form="bpr-order" role="dialog" aria-label="Order the part" style="max-width:460px;gap:12px"><div class="between"><h2 style="font-size:18px">Order the part</h2><button type="button" class="btn" data-act="close-ov">${ic('x')}</button></div>
+ <div class="cell2"><b>${esc(OV.name)}</b><small class="muted">${OV.pn?'Part no. '+esc(OV.pn)+' · ':''}${esc(OV.plate)}${OV.model?' · '+esc(OV.model):''}${OV.stock!=null?' · in stock '+OV.stock:''}</small></div>
+ <label class="field">The order list of<select class="sel" id="bprOb"><option value="">Pick the brand</option>${OV.brands.map(b=>`<option ${b===OV.brand?'selected':''}>${esc(b)}</option>`).join('')}</select></label>
+ <label class="field">Quantity<input class="inp" id="bprOq" type="number" min="1" max="999" step="1" inputmode="numeric" value="${esc(OV.q)}"></label>
+ <small class="muted">It goes on today's Daily Order Sheet of the billing, under this brand.</small>
+ <button class="btn pri" type="submit" ${UI.bwBusy?'disabled':''}>${ic('cart')} Add to the order list</button></form></div>`;
 XOV.bprhist=()=>`<div class="scrim" data-act="close-ov"><div class="modal" data-stop role="dialog" aria-label="Requests of the job card" style="max-width:520px"><div class="between"><h2 style="font-size:18px">Job card #${OV.jc} · every request</h2><button type="button" class="btn" data-act="close-ov">${ic('x')}</button></div>
  ${OV.err?`<b style="color:var(--redT)">${esc(OV.err)}</b>`:!OV.list?'<div class="empty">Reading…</div>':OV.list.length?`<div class="list" style="gap:10px">${OV.list.map(h=>{const s=PR_ST[h.st]||[h.st||'—','gray'];return `<div class="cell2" style="gap:4px;border-top:1px solid var(--line);padding-top:8px"><div class="between"><b>${esc(bwDT(h.at))}</b><span class="row" style="gap:6px">${h.type==='return'?pill('Return','violet'):''}${pill(s[0],s[1])}</span></div><small>${h.parts.map(esc).join(', ')||'—'}</small>${h.by?`<small class="muted">Attended by ${esc(h.by)}${h.atd?' · '+esc(bwDT(h.atd)):''}</small>`:''}</div>`;}).join('')}</div>`:'<div class="empty">No requests.</div>'}</div></div>`;
 // a job card's bill from another page or panel (the Cashier's Make bill): its bill opens, or is created
@@ -1991,6 +2006,10 @@ document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]
  if(a==='bpr-del'){if(confirm('Delete this request and its parts list?'))bprPost('delete',{id:+t.dataset.id},'Request deleted');}
  if(a==='bpr-unassign')bprPost('unassign',{id:+t.dataset.id},'Removed');
  if(a==='bpr-mdset'){UI.tab.prm=t.dataset.d;render();}
+ if(a==='bpr-order'){const D=(JG[bprUrl()]||{}).data,r=D&&D.list.find(x=>x.id===+t.dataset.id);if(!r||!D.order)return;const i=+t.dataset.i;
+  const k=r.items.length?(r.items[i]||{}).k:(r.pk||[])[i],p=k&&D.ps?D.ps[k]:null;if(!p)return;const have=p.st?Math.max(0,p.st.n):0;
+  const need=bprNeed(r.items.length?(r.items[i]||{}).name:r.parts[i]);
+  OV={t:'bprord',id:r.id,k,name:p.name,pn:p.pn,q:Math.max(1,need-have),stock:p.st?p.st.n:null,brand:D.order.brands.includes(r.brand)?r.brand:'',brands:D.order.brands,plate:r.plate,model:[r.make,r.model].filter(Boolean).join(' ')};render();}
  if(a==='bpr-hist'){const jc=+t.dataset.jc;OV={t:'bprhist',jc,list:null};render();
   try{const r=await fetch('/api/bill/parts/history?jc='+jc),d=await r.json();if(OV&&OV.t==='bprhist'&&OV.jc===jc){OV.list=d.list||[];OV.err=r.ok?'':d.error||'This could not be read.';render();}}catch(err){if(OV&&OV.t==='bprhist'){OV.err='No connection.';render();}}}});
 document.addEventListener('change',e=>{const t=e.target,a=t.dataset.act;
@@ -1998,17 +2017,22 @@ document.addEventListener('change',e=>{const t=e.target,a=t.dataset.act;
  if(a==='bpr-md'&&t.value){UI.tab.prm=t.value;render();}
  if(/^bprW/.test(t.id))UI.bprW={...(UI.bprW||{}),[t.id.slice(4)]:t.value};
  if(t.id==='bprS')UI.bprS=t.value;
- if(t.id==='bprD')UI.bprD=t.value;});
+ if(t.id==='bprD')UI.bprD=t.value;
+ if(t.id==='bprOb'&&OV&&OV.t==='bprord')OV.brand=t.value;});
 let BWJT=0;
 const bwJcs=s=>fetch('/api/bill/jc-search?q='+encodeURIComponent(s)).then(async r=>{const d=await r.json();if(!r.ok)throw new Error(d.error||'This could not be read.');if((UI.q.bwJq||'').trim().toUpperCase()!==s)return;UI.bwJ={q:s,list:d.list||[]};render();});
 document.addEventListener('input',e=>{const t=e.target;
  if(t.id==='bwJq'){UI.q.bwJq=t.value;clearTimeout(BWJT);const s=t.value.trim().toUpperCase();if(s.replace(/[^A-Z0-9]/g,'').length<3){if(UI.bwJ){UI.bwJ=null;render();}return;}BWJT=setTimeout(()=>bwJcs(s).catch(()=>{}),300);}
- if(t.id==='bwTn')UI.q.bwTn=t.value;});
+ if(t.id==='bwTn')UI.q.bwTn=t.value;
+ if(t.id==='bprOq'&&OV&&OV.t==='bprord')OV.q=t.value;});
 document.addEventListener('submit',async e=>{const f=e.target.dataset.form||'';if(!/^(bw-jcs|bw-tray|bpr-)/.test(f))return;e.preventDefault();
  if(f==='bw-jcs'){const s=val('bwJq').toUpperCase();if(s.replace(/[^A-Z0-9]/g,'').length<3){toast('Type at least 3 letters or digits of the vehicle number');return;}UI.q.bwJq=s;bwJcs(s).catch(x=>toast(x.message));}
  if(f==='bw-tray'){const id=+UI.param;const r=await bwAct(id,'tray',{notes:val('bwTn')},r=>r.msg||'Tray pushed');if(r){UI.q.bwTn='';delete JG[`/api/bill/${id}/tray`];render();}}
  if(f==='bpr-assign'){const sid=+val('bprS'),d=val('bprD');if(!sid||!d){toast('Pick the staff and the date');return;}if(await bprPost('assign',{staff_id:sid,date:d},'Date given')){UI.bprS='';UI.bprD='';render();}}
- if(f==='bpr-week'){const b={};BW_WEEK.forEach(d=>{b['week_'+d.toLowerCase()]=val('bprW'+d);});if(await bprPost('weekly',b,'Week saved')){UI.bprW=null;render();}}});
+ if(f==='bpr-week'){const b={};BW_WEEK.forEach(d=>{b['week_'+d.toLowerCase()]=val('bprW'+d);});if(await bprPost('weekly',b,'Week saved')){UI.bprW=null;render();}}
+ if(f==='bpr-order'){const o=OV;if(!o||o.t!=='bprord')return;const brand=val('bprOb'),qty=Number(val('bprOq'));o.brand=brand;o.q=val('bprOq');
+  if(!brand){toast('Pick the brand');return;}if(!(Number.isInteger(qty)&&qty>=1&&qty<=999)){toast('Quantity: 1 to 999');return;}
+  if(await bprPost('order',{id:o.id,part:o.k,brand,qty},`${o.name} ×${qty} added to today's ${brand} order list`)){if(OV===o)OV=null;render();}}});
 
 function fromHash(){const h=(location.hash||'').slice(1);if(!h)return false;if(ROUTES[h]){UI.route=h;UI.param='';return true;}const m=h.match(/^(bill|invoice|customer|quotations|returns|vendor|dealer|jc)-(.+)$/);if(m&&ROUTES[m[1]]){UI.route=m[1];UI.param=m[2];if(m[1]==='jc'){UI.jcOpen=0;UI.jcErr=null;}return true;}if(ROUTES[h]){UI.route=h;UI.param='';return true;}return false;}
 fromHash();

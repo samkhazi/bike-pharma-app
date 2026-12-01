@@ -791,6 +791,7 @@ router.get('/bill/parts/history', bwRun(req => bw.prHistory(req.me, req.query.jc
 const PARTS_ACTS = {
   attend: (me, b) => bw.attend(me, b.ids), done: (me, b) => bw.markDone(me, b.id), 'return': (me, b) => bw.approveReturn(me, b.id), 'delete': (me, b) => bw.delRequest(me, b.id),
   assign: (me, b) => bw.assign(me, b), unassign: (me, b) => bw.unassign(me, b.id), weekly: (me, b) => bw.weekly(me, b),
+  order: (me, b) => bw.orderPart(me, b),   // Sam 1 Dec: a requested part onto the billing's Daily Order Sheet, brand-wise
 };
 router.post('/bill/parts/:act', bwRun(async (req, b) => {
   const f = Object.hasOwn(PARTS_ACTS, req.params.act) ? PARTS_ACTS[req.params.act] : null;

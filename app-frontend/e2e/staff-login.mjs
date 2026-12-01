@@ -100,11 +100,16 @@ try {
     const tel = page.locator('input[type="tel"]');
     await tel.click();
     await page.getByRole("button", { name: "5", exact: true }).waitFor();
+    // the empty key left of 0 shows nothing, and a short tap on it (or on the box) does nothing
+    const blank = page.locator(".cx-key-blank");
+    if ((await blank.textContent()) !== "" || (await blank.getAttribute("role")) !== null) throw new Error("the empty key shows something");
+    await blank.click();
+    await tel.click();
     if ((await page.locator('input[type="email"]').count()) !== 0) throw new Error("a tap opened the email box");
     await page.screenshot({ path: `${SHOTS}/staff-1-login.png` });
   });
-  await step("held down, the box takes an email (the phone's keyboard, no keypad)", async () => {
-    await holdDown(page.locator('input[type="tel"]'), 900);
+  await step("held down, the empty key left of 0 opens the email box with the phone's keyboard", async () => {
+    await holdDown(page.locator(".cx-key-blank"), 900);
     const mail = page.locator('input[type="email"]');
     await mail.waitFor();
     await page.getByText("Mobile number or email", { exact: true }).waitFor();
@@ -158,18 +163,29 @@ try {
     await page.waitForTimeout(1500);
     if (!page.url().startsWith(APP)) throw new Error(`the app went to ${page.url()} after signing out`);
   });
-  await step("a computer keyboard: a letter switches to the email box, a number there still gets the code", async () => {
+  await step("held down, the number box itself opens the email box too; a number there still gets the code", async () => {
     await page.getByLabel("Skip intro").click().catch(() => {});
+    const tel = page.locator('input[type="tel"]');
+    await tel.click();
+    await holdDown(tel, 900);
+    const mail = page.locator('input[type="email"]');
+    await mail.waitFor();
+    if (!(await mail.evaluate((el) => el === document.activeElement))) throw new Error("the email box is not ready to type");
+    await page.keyboard.type("98765 43210");
+    if (await page.getByRole("button", { name: "Continue" }).isDisabled()) throw new Error("a mobile number in the email box is refused");
+    await mail.fill("someone@");
+    if (!(await page.getByRole("button", { name: "Continue" }).isDisabled())) throw new Error("a half email is taken");
+  });
+  await step("a computer keyboard: a letter in the number box switches to the email box and keeps typing", async () => {
+    await page.goto(APP);
+    await page.getByLabel("Skip intro").click();
     const tel = page.locator('input[type="tel"]');
     await tel.click();
     await tel.press("s");
     const mail = page.locator('input[type="email"]');
     await mail.waitFor();
-    if ((await mail.inputValue()) !== "s") throw new Error(`the email box shows "${await mail.inputValue()}"`);
-    await mail.fill("98765 43210");
-    if (await page.getByRole("button", { name: "Continue" }).isDisabled()) throw new Error("a mobile number in the email box is refused");
-    await mail.fill("someone@");
-    if (!(await page.getByRole("button", { name: "Continue" }).isDisabled())) throw new Error("a half email is taken");
+    await page.keyboard.type("am@shop.test");
+    if ((await mail.inputValue()) !== "sam@shop.test") throw new Error(`the email box shows "${await mail.inputValue()}"`);
   });
   if (problems.length) throw new Error(problems.join("\n"));
   console.log("Staff sign-in: all steps passed");

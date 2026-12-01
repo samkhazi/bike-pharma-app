@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import {
   ArrowUpRight,
   Banknote,
@@ -1277,8 +1277,9 @@ function Auth({ open }: { open: (screen: string) => void }) {
   const [phone, setPhone] = useState("");
   const [typing, setTyping] = useState(false);
   const [sending, setSending] = useState(false);
-  // Staff sign-in (Sam, 1 Dec; staff.ts), shown to nobody: holding the number box down (or typing a letter on a computer)
-  // lets it take an email; an email asks for the password and opens the ERP inside the app. A number still gets the code.
+  // Staff sign-in (Sam, 1 Dec; staff.ts), shown to nobody: holding the empty key left of 0 (or the number box) down for a
+  // moment, or typing a letter on a computer, lets the box take an email with the phone's own keyboard; an email asks for the
+  // password and opens the ERP inside the app. A number still gets the code.
   const [mail, setMail] = useState(false);
   const [text, setText] = useState("");
   const [asking, setAsking] = useState(false);
@@ -1286,7 +1287,7 @@ function Auth({ open }: { open: (screen: string) => void }) {
   const [showPassword, setShowPassword] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const mailBox = useRef<HTMLInputElement>(null);
-  const hold = useRef<{ timer: number; held: boolean; box: HTMLElement | null; pointer: number }>({ timer: 0, held: false, box: null, pointer: 0 });
+  const hold = useRef({ timer: 0, held: false });
   const send = (channel: "sms" | "whatsapp", number = phone.replace(/\D/g, "")) => {
     setSending(true);
     sendLoginCode(number, channel)
@@ -1316,20 +1317,48 @@ function Auth({ open }: { open: (screen: string) => void }) {
       if (key === "del") return format(typed.slice(0, -1));
       return typed.length < 10 ? format(typed + key) : value;
     });
-  const toMail = (start: string) => {
+  // the email box at once; focused while the finger lifts (or a key is pressed), so the phone's own keyboard opens with it
+  const toMail = (start: string, focus = false) => {
     window.clearTimeout(hold.current.timer);
+    hold.current.held = false;
     if (mail) return;
-    // the number box is swapped for the email box under the finger: its lifting still comes here (onPointerUp)
-    try {
-      hold.current.box?.setPointerCapture(hold.current.pointer);
-    } catch {
-      // the finger is already up (a computer keyboard typed the letter)
-    }
+    flushSync(() => {
+      setMail(true);
+      setTyping(true);
+      setText("");
+    });
+    if (focus) mailBox.current?.focus();
     setText(start);
-    setMail(true);
-    setTyping(true);
-    haptic.edge();
   };
+  // held down for a moment: a tick, then lifting the finger opens the email box (a long press on Android is the same)
+  const holdFor = (): Pick<React.HTMLAttributes<HTMLElement>, "onPointerDown" | "onPointerUp" | "onPointerCancel" | "onContextMenu"> => ({
+    onPointerDown: () => {
+      if (mail) return;
+      window.clearTimeout(hold.current.timer);
+      hold.current.held = false;
+      hold.current.timer = window.setTimeout(() => {
+        hold.current.held = true;
+        haptic.edge();
+      }, 550);
+    },
+    onPointerUp: () => {
+      window.clearTimeout(hold.current.timer);
+      if (hold.current.held) toMail(digits, true);
+    },
+    onPointerCancel: () => {
+      // the phone took the touch over after the tick: the box still switches (a tap on it opens the keyboard)
+      window.clearTimeout(hold.current.timer);
+      if (hold.current.held) toMail(digits);
+    },
+    onContextMenu: (event) => {
+      if (mail) return;
+      event.preventDefault();
+      window.clearTimeout(hold.current.timer);
+      if (hold.current.held) return;
+      hold.current.held = true;
+      haptic.edge();
+    },
+  });
   const next = () => {
     if (isEmail) {
       setAsking(true);
@@ -1431,39 +1460,8 @@ function Auth({ open }: { open: (screen: string) => void }) {
       <section className="cx-auth-sheet">
         <label className="cx-field">
           <span>{mail ? "Mobile number or email" : "Mobile number"}</span>
-          {/* Held down (contextmenu on Android, the timer elsewhere) the box takes an email; when the finger lifts the
-              phone's own keyboard opens for it. */}
-          <div
-            className="cx-input-group"
-            onPointerDown={(event) => {
-              if (mail) return;
-              window.clearTimeout(hold.current.timer);
-              hold.current.held = false;
-              hold.current.box = event.currentTarget;
-              hold.current.pointer = event.pointerId;
-              hold.current.timer = window.setTimeout(() => {
-                hold.current.held = true;
-                toMail(digits);
-              }, 650);
-            }}
-            onPointerUp={() => {
-              window.clearTimeout(hold.current.timer);
-              if (!hold.current.held) return;
-              hold.current.held = false;
-              const box = mailBox.current;
-              if (box) {
-                box.blur();
-                box.focus();
-              }
-            }}
-            onPointerCancel={() => window.clearTimeout(hold.current.timer)}
-            onContextMenu={(event) => {
-              if (mail) return;
-              event.preventDefault();
-              hold.current.held = true;
-              toMail(digits);
-            }}
-          >
+          {/* held down, the box takes an email (holdFor); a short tap is the number box as always */}
+          <div className="cx-input-group" {...(mail ? {} : holdFor())}>
             {mail ? (
               <input
                 key="mail"
@@ -1503,7 +1501,7 @@ function Auth({ open }: { open: (screen: string) => void }) {
                     if (/^\d$/.test(event.key)) press(event.key);
                     else if (event.key === "Backspace" || event.key === "Delete") press("del");
                     else if (event.key === "Enter" && valid && !sending) send("sms");
-                    else if (/^[a-z@]$/i.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) toMail(digits + event.key);
+                    else if (/^[a-z@]$/i.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) toMail(digits + event.key, true);
                     else return;
                     event.preventDefault();
                   }}
@@ -1544,7 +1542,7 @@ function Auth({ open }: { open: (screen: string) => void }) {
                   <button key={index} aria-label={key === "del" ? "Delete" : key} onClick={() => press(key)}>
                     {key === "del" ? <Delete /> : key}
                   </button>
-                ) : <span key={index} />,
+                ) : <span key={index} className="cx-key-blank" {...holdFor()} />,
               )}
             </div>
           </div>

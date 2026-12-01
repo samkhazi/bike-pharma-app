@@ -14,6 +14,7 @@ import { openStore, HAS_SQLITE } from './lib/store.mjs';
 import { roleClass, viewOf, scopeValue, canWrite, merge3, mergeCounts, mergeLots, mergeSups, applyOwn, applyMine, mechLogins, moveCodes, deepEqual, cleanStrings, safeText, STAFF_ROLES, MECH_OWN, CUST_OWN } from './lib/merge.mjs';
 import { guardScoped } from './lib/custguard.mjs';
 import { vinLook, vinSetup } from './lib/vinlook.mjs';
+import { extApi } from './lib/extapi.mjs';
 import { rcLook, rcClean, rcIsReg } from './lib/rclook.mjs';
 import { partNames } from './lib/partnames.mjs';
 import { otpConfig, makeOtp, deliverOtp } from './lib/sms.mjs';
@@ -184,6 +185,7 @@ const heroFile = (slug = 'hero') => { for (const d of slug === 'hero' ? [HERO_OU
 const SPLIT_B = new Set(['hero', 'honda', 'bajaj', 'yamaha', 'royal-enfield', 'tvs']);   // the brands sent as a head + lines (11v, Honda 11z)
 const SPLIT = catSplit({ file: slug => SPLIT_B.has(slug) && String(env.CAT_SPLIT || '').toLowerCase() !== 'off' ? heroFile(slug) : null, pct: +env.CAT_ROWS_DAY_PCT || 60 });
 const PNLOOK = pnLookup(PUBLIC_DIR, [HERO_OUT], { load: f => { if (!SPLIT || String(env.CAT_SPLIT || '').toLowerCase() === 'off') return null; for (const b of SPLIT_B) if (f === heroFile(b)) return SPLIT.data(f); return null; } }); setTimeout(() => { PNLOOK('').catch(() => {}); }, 4000).unref();   // index the brand files soon after start
+const EXT_API = extApi({ keys: env.FINDPART_API_KEYS, look: PNLOOK, vinLook, limited: (k, n, w) => limited(k, n, w), json: (r, c, o) => json(r, c, o), log: (...a) => console.log(new Date().toISOString(), ...a) });   // 24zq
 const PARTNAMES = partNames(path.join(ROOT, 'lib', 'names', 'part-names.json'));   // Sam's part-names list, server only
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
 
@@ -1098,6 +1100,7 @@ const server = http.createServer(async (req, res) => {
     MON.probe(ipOf(req), url.pathname + url.search, req.method);   // 11w: requests only hacking tools send
     const user = userOf(req);
     if (user && user.role === 'catalogue' && catDenied(url, req.method)) { req.resume(); return json(res, 403, { error: 'Bike Surgeon catalogue: Find Part only' }); }   // 24z
+    if (url.pathname.startsWith('/api/v1/')) return await EXT_API(req, res, url);   // 24zq: Find Part API for Bike Surgeon (API key)
     if (url.pathname.startsWith('/api/')) return await api(req, res, url, user);
     const sp = SYNC_PAGE.exec(url.pathname); if (sp) return syncPage(req, res, sp);
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed' });

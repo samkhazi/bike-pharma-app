@@ -69,11 +69,16 @@ function dur(m) {
 }
 
 // ---------------- a job card's state, as the service app's tabs say it -------------------------------------------------------
-const paused = c => c.tab === 'c' && c.st === 'STREAM_STOPPED';
-const completed = c => c.tab === 'c' && !paused(c);
+// STREAM_STOPPED is Paused (a job of more than one day), or the mechanic manager's Work done (wd) and Service complete (sc)
+// of mech.js (Sam 1 Dec): Work done = the issues are being checked, Service complete = done, waits for the test ride and bill
+const checking = c => c.st === 'STREAM_STOPPED' && !!c.wd && !c.sc;
+const paused = c => c.tab === 'c' && c.st === 'STREAM_STOPPED' && !c.wd;
+const completed = c => c.tab === 'c' && !paused(c) && !checking(c);
 function stat(c) {
   if (c.tab === 'p') return ['Waiting for mechanic', 'violet'];   // no customer approval at Bike Surgeon (Sam, 1 Dec): a new job card waits for its mechanic
   if (c.tab === 'o') return ['Ongoing', 'blue'];
+  if (checking(c)) return ['Work done · checking', 'teal'];
+  if (c.sc && c.st === 'STREAM_STOPPED') return ['Service complete', 'green'];
   if (paused(c)) return ['Paused', 'orange'];
   if (c.tab === 'c') return ['Completed', 'green'];
   if (c.tab === 'n') return ['Not approved', 'red'];
@@ -86,6 +91,8 @@ function left(c) {
     if (c.due) { const m = (ms(c.due) - nowMs()) / 60000; if (Number.isFinite(m)) return m >= 0 ? [`${dur(m)} left`, m < 30 ? 'orange' : 'green'] : [`Late by ${dur(-m)}`, 'red']; }
     const w = since(c.go || c.at); return [w === null ? 'In work · no delivery time' : `In work ${dur(w)} · no delivery time`, 'gray'];
   }
+  if (checking(c)) return [`Work done ${when(c.wd) || ''} · issues being checked`, 'blue'];
+  if (c.sc && c.st === 'STREAM_STOPPED') return [`Service complete ${when(c.sc) || ''} · test ride and bill next`, 'green'];
   if (paused(c)) return ['Paused · a job of more than one day', 'orange'];
   if (c.tab === 'c') { const t = c.go && c.done ? mins(c.done, c.go) : null; return [`Out ${when(c.done) || '—'}${t > 0 ? ` · service time ${dur(t)}` : ''}`, 'green']; }
   if (c.tab === 'n') return ['Zero bill · customer said no', 'red'];
@@ -373,15 +380,18 @@ function pJc() {
   const id = +UI.param;
   if (JCERR) return top(`Job card #${id}`, '', ['jobs', 'Job cards']) + `<div class="errbox">${esc(JCERR)}</div>`;
   if (!JC || JC.jc.id !== id) return top(`Job card #${id}`, '', ['jobs', 'Job cards']) + '<div class="card"><div class="empty">Reading the job card…</div></div>';
-  const j = JC.jc, [sl, sc] = stat(j), [lt, tone] = left(j), bill = JC.bills[0];
+  const j = JC.jc, [sl, sc] = j.tab === 'o' ? ['Servicing', 'blue'] : stat(j), [lt, tone] = left(j), bill = JC.bills[0];
+  const iss = { n: (JC.checklist || []).length, m: (JC.checklist || []).filter(x => x.st === 'done' || x.st === 'not_done').length };
   const model = [j.mk, j.mo].filter(Boolean).join(' ');
   // no customer approval step (Sam, 1 Dec): only an old "Not approved" job card still shows it
   const st = [
     ['Made', 'ok', when(j.at) + (j.by ? ` · ${j.by}` : '')],
     j.tab === 'n' ? ['Not approved', 'no', j.done ? when(j.done) : 'Customer said no'] : null,
     ['Mechanic', j.mech ? 'ok' : '', j.mech ? `${j.mech}${j.go ? ' · ' + when(j.go) : ''}` : 'Not assigned'],
-    ['Work', completed(j) ? 'ok' : paused(j) ? 'pa' : '', completed(j) ? 'Done' : paused(j) ? 'Paused (more than one day)' : j.tab === 'o' ? `In work${j.go ? ' ' + dur(since(j.go)) : ''}` : '—'],
-    ['Completed', completed(j) ? 'ok' : '', completed(j) ? when(j.done) || 'Yes' : 'Not yet'],
+    // Work done -> Issues checked -> Service complete (the mechanic manager, Sam 1 Dec); a job card closed without them shows Done
+    ['Work done', j.wd || completed(j) ? 'ok' : paused(j) ? 'pa' : '', j.wd ? `${when(j.wd)}${j.wdBy ? ' · ' + j.wdBy : ''}` : completed(j) ? when(j.done) || 'Done' : paused(j) ? 'Paused (more than one day)' : j.tab === 'o' ? `In work${j.go ? ' ' + dur(since(j.go)) : ''}` : '—'],
+    ['Issues checked', iss.n && iss.m === iss.n && (j.wd || completed(j)) ? 'ok' : '', !JC.checklist ? '—' : iss.n ? `${iss.m} of ${iss.n} marked` : 'No issue written'],
+    ['Service complete', j.sc || completed(j) ? 'ok' : '', j.sc ? `${when(j.sc)}${j.scBy ? ' · ' + j.scBy : ''}` : completed(j) ? when(j.done) || 'Yes' : 'Not yet'],
     ['Billed', bill ? 'ok' : '', bill ? `${bill.no}${bill.st ? ' · ' + pretty(bill.st.toLowerCase()) : ''}` : 'No bill yet'],
 
   ].filter(Boolean);

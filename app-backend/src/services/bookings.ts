@@ -440,10 +440,14 @@ export async function applyStatus(
   if (to === "rider_assigned" && booking.rider) body = `${booking.rider.name} is coming to collect your ${bike}.`;
   if (to === "rider_assigned" && booking.pickupCode) body += ` Your pickup code is ${booking.pickupCode}. Tell it only when you hand over the bike.`;
   if (to === "in_service" && booking.mechanic) body = `${booking.mechanic.name} is working on your ${bike}${booking.bay ? ` in ${booking.bay.name}` : ""}.${booking.cameraAvailable ? " The camera is live." : ""}`;
+  // Service complete from the workshop before its bill (the Service floor's mechanic manager, Sam 1 Dec 2026): the bill comes
+  // later from the counter, so no "invoice" and nothing to pay yet
+  const billed = Boolean(booking.invoiceId);
+  if (to === "job_closed" && !billed) body = `Your ${bike} is ready. The final check and the bill come next.`;
   await notify(client, {
     customerId: booking.customer.id,
     jobCardId,
-    kind: to === "cancelled" ? "cancelled" : to === "job_closed" ? "payment" : "update",
+    kind: to === "cancelled" ? "cancelled" : to === "job_closed" && billed ? "payment" : "update",
     title: message.title,
     body,
     targetScreen: message.screen || null,

@@ -23,6 +23,7 @@
 const { execFile } = require('node:child_process');
 const C = require('./clock');
 const db = require('./db');
+const flow = require('./flow');
 
 const env = k => String(process.env[k] || '').trim();
 const on = () => env('FLOOR_LIVE') !== '0' && !!(env('OLD_DB_BS') && env('OLD_DB_USER'));
@@ -137,7 +138,11 @@ const L = { on: false, ok: false, err: '', warn: {}, at: 0, check: 0, fast: fals
 let V = null;   // what the pages get, made again after each read that changed something
 // the version of V the pages have: a new one after each change (and after a restart, so a page never keeps old data)
 const BOOT = Date.now().toString(36);
-const revOf = () => `${BOOT}.${L.rev}`;
+// (and after a Work done / Service complete noted by the mechanic manager, server/flow.js)
+const revOf = () => `${BOOT}.${L.rev}.${flow.rev()}`;
+// Work done and Service complete of the mechanic manager (server/flow.js) on a job card of the lists: wd, sc
+const flowOf = c => flow.stateOf(c.id, c.ms, c.done);
+const withFlow = c => { const f = flowOf(c); return f ? { ...c, wd: f.wd, sc: f.sc } : c; };
 
 async function round() {
   const x = context(), src = sources(x), t0 = Date.now();
@@ -295,8 +300,9 @@ function live(user, rev) {
   if (!V) return { rev: revOf(), link: status(), ready: false };
   if (String(rev || '') === revOf()) return { rev: revOf(), same: true, link: status(), now: C.stamp(C.now()) };
   const since = C.ymd(C.addDays(C.now(), -3)), me = advisorOf(user), month = V.today.slice(0, 7);
-  const paused = c => c.tab === 'c' && c.st === 'STREAM_STOPPED';
-  const cards = V.cards.filter(c => c.tab === 'p' || c.tab === 'o' || c.tab === 'x' || paused(c) || c.td || c.at.slice(0, 10) >= since || c.done.slice(0, 10) >= since);
+  // paused = a job of more than one day; a Work done one (also STREAM_STOPPED) is not paused, it waits for its checks and bill
+  const stopped = c => c.tab === 'c' && c.st === 'STREAM_STOPPED', paused = c => stopped(c) && !flowOf(c);
+  const cards = V.cards.filter(c => c.tab === 'p' || c.tab === 'o' || c.tab === 'x' || stopped(c) || c.td || c.at.slice(0, 10) >= since || c.done.slice(0, 10) >= since).map(withFlow);
   const today = V.cards.filter(c => c.td);
   const doneToday = V.cards.filter(c => c.done.slice(0, 10) === V.today);
   const byAdv = {};
@@ -327,7 +333,10 @@ function mmView() {
   const bays = V.bayList.map(b => { const here = ong.filter(c => c.bi === b.id); return { id: b.id, n: b.n, cam: b.cam, old: here.filter(c => !recent(c)).length,
     now: here.filter(recent).map(c => ({ id: c.id, p: c.p, mo: c.mo, mech: c.mech, go: c.go, due: c.due })) }; });
   const t = V.trays;
-  return { counts: { n: V.tabs.p, o: ong.length, s: V.cards.filter(c => c.ms === 's').length, c: V.cards.filter(c => c.ms === 'c' && (c.done || c.at).slice(0, 10) === today).length,
+  // s = paused, w = Work done and waiting for Service complete, c = completed today (status COMPLETED, or Service complete today)
+  const ws = V.cards.filter(c => c.ms === 's').map(c => [c, flowOf(c)]);
+  return { counts: { n: V.tabs.p, o: ong.length, s: ws.filter(([, f]) => !f).length, w: ws.filter(([, f]) => f && !f.sc).length,
+    c: V.cards.filter(c => c.ms === 'c' && (c.done || c.at).slice(0, 10) === today).length + ws.filter(([, f]) => f && f.sc.slice(0, 10) === today).length,
     tp: t.filter(x => x.st === 'PENDING').length, ta: t.filter(x => x.st === 'ACCEPTED').length, td: t.filter(x => x.st === 'DONE' && x.done.slice(0, 10) === today).length },
     trays: t.slice(0, 100), bays, has: !!V.has.tr };
 }
@@ -354,16 +363,21 @@ function list({ tab = 'all', q = '', mine = false, age = '', before = 0, n = 100
   const page = from < 0 ? [] : all.slice(from, from + Math.min(200, Math.max(1, n)));
   const counts = { p: 0, o: 0, c: 0, n: 0, x: 0 };
   for (const c of V.cards) if ((!mine || (me && c.bid === me.id)) && hit(c)) counts[c.tab]++;
-  return { rev: revOf(), ready: true, total: all.length, counts, ages, cards: page, more: from >= 0 && from + page.length < all.length, mine: !!me };
+  return { rev: revOf(), ready: true, total: all.length, counts, ages, cards: page.map(withFlow), more: from >= 0 && from + page.length < all.length, mine: !!me };
 }
 
 // GET /api/live/jc/:id: one job card, every part of it (asked when it is opened; kept 3 seconds)
 const cache = new Map();
+// the mechanic manager's Work done and Service complete of one job card (wd, wdBy, sc, scBy), by its status
+function cardFlow(id, st, done) {
+  const f = flow.stateOf(id, st === 'ONGOING' ? 'o' : st === 'STREAM_STOPPED' ? 's' : st === 'COMPLETED' ? 'c' : '', done);
+  return f ? { wd: f.wd, wdBy: f.wdBy, sc: f.sc, scBy: f.scBy } : {};
+}
 async function card(id) {
   id = Math.floor(Number(id));
   if (!(id > 0)) throw Object.assign(new Error('Job card number is not right.'), { status: 400 });
   const hit = cache.get(id);
-  if (hit && Date.now() - hit.at < 3000 && hit.rev === L.rev) return hit.v;
+  if (hit && Date.now() - hit.at < 3000 && hit.rev === revOf()) return hit.v;
   const soft = (sql, what) => rows(sql, what).catch(e => ({ err: e.message.slice(0, 160) }));
   const [jr] = await rows(`SELECT ${J({ id: 'id', p: sub('vehicle_number', 24), mk: sub('make', 40), mo: sub('model', 60), n: sub('name', 80),
     ph: sub('phone', 20), svc: sub('service_type', 600), pkg: sub('service_package', 12), est: sub('estimated_cost', 14), pe: sub('parts_estimate', 14),
@@ -410,7 +424,7 @@ async function card(id) {
       issue: String(jr.issue ?? '').trim().slice(0, 2000), st: up(jr.st), ap: up(jr.ap), tab: STAGE[jr.tab] ? jr.tab : 'x',
       at: when(jr.at), done: when(jr.done), go: when(jr.go), ini: when(jr.ini), due: when(jr.due), slot: s(jr.slot, 12),
       mech: m ? s(m.n, 60) : (num(jr.mech) ? `Mechanic ${num(jr.mech)}` : ''), bay: b ? s(b.n, 30) : (num(jr.bay) ? `Bay ${num(jr.bay)}` : ''),
-      by: s(jr.byn, 40) || (a ? s(a.n, 40) : ''), free: num(jr.free) === 1 },
+      by: s(jr.byn, 40) || (a ? s(a.n, 40) : ''), free: num(jr.free) === 1, ...cardFlow(id, up(jr.st), when(jr.done)) },
     points, gs: gsl,
     labour, labourTotal: r2(labour.reduce((t, x) => t + x.a, 0)),
     checklist: Array.isArray(chk) ? chk.map(x => ({ item: s(x.item, 300), st: s(x.st, 16).toLowerCase() || 'pending', why: s(x.why, 300), at: when(x.at) })) : null,
@@ -425,7 +439,7 @@ async function card(id) {
     qc: Array.isArray(qcs) ? qcs.map(x => ({ lv: num(x.lv), st: s(x.st, 16).toLowerCase(), by: s(x.by, 40), at: when(x.at), notes: s(x.notes, 300) })) : null,
     quotes: list(quotes).map(x => ({ id: num(x.id), at: when(x.at), st: up(x.st) })),
   };
-  cache.set(id, { at: Date.now(), rev: L.rev, v });
+  cache.set(id, { at: Date.now(), rev: revOf(), v });
   if (cache.size > 200) cache.delete(cache.keys().next().value);
   return v;
 }

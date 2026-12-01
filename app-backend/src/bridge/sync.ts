@@ -45,6 +45,7 @@ export type BridgeSummary = {
   jobCards: number;
   bookingsSent: number;
   bookingsFollowed: number;
+  serviceComplete: number;
   errors: string[];
 };
 
@@ -806,11 +807,58 @@ async function followBookings(deps: BridgeDeps) {
 }
 
 // ---------------------------------------------------------------------------
+// 7. Service complete on the Service floor (Sam, 1 Dec 2026): the mechanic manager's Service complete writes
+//    "✅ Service Complete — KA01AB1234" to a_notification, with "(job card #123)" in its text. The app's job card moves on
+//    to job_closed ("Service complete"), forward only; no invoice is made here: the bill comes from the counter later.
+// ---------------------------------------------------------------------------
+
+export function serviceCompleteOf(title: string, description: string) {
+  if (!/service\s+complete/i.test(title)) return null;
+  return int(description.match(/job\s*card\s*#\s*(\d+)/i)?.[1]) || null;
+}
+
+async function followServiceComplete(deps: BridgeDeps) {
+  const { db, old } = deps;
+  const key = "old_service_complete_last_id";
+  const known = await getState(db, key);
+  let cursor = Number(known);
+  if (!known) {
+    // first run: a short look back is enough
+    const top = await old!.select("a_notification", { m: "MAX(id)" });
+    cursor = Math.max(0, int(top[0]?.m) - 200);
+    await setState(db, key, String(cursor));
+  }
+  const events = await old!.select("a_notification", { id: "id", title: "title", description: "description" },
+    `id > ${int(cursor)} AND title LIKE '%Service Complete%' ORDER BY id LIMIT 500`);
+  let top = cursor;
+  let changed = 0;
+  for (const row of events) {
+    top = Math.max(top, int(row.id));
+    const oldId = serviceCompleteOf(str(row.title, 300), str(row.description, 1000));
+    if (!oldId) continue;
+    const jobCardId = await refOf(db, "job_card", oldId);
+    if (!jobCardId) continue; // not a job card of an app customer
+    try {
+      await tx(db, async (client) => {
+        const current = await lockJobCard(client, jobCardId);
+        if (current.status === "cancelled" || stageOf("job_closed") <= stageOf(current.status)) return;
+        await applyStatus(client, jobCardId, current.status, "job_closed", { source: "integration", note: "Service complete (the workshop)" });
+        changed += 1;
+      });
+    } catch (error) {
+      deps.log?.(`[bridge] service complete of job card ${oldId}: ${(error as Error).message}`);
+    }
+  }
+  if (top > cursor) await setState(db, key, String(top));
+  return changed;
+}
+
+// ---------------------------------------------------------------------------
 // The loop
 // ---------------------------------------------------------------------------
 
 export async function runBridgeOnce(deps: BridgeDeps): Promise<BridgeSummary> {
-  const summary: BridgeSummary = { at: new Date().toISOString(), bays: 0, staff: 0, parts: 0, salesSent: 0, customersImported: 0, jobCards: 0, bookingsSent: 0, bookingsFollowed: 0, errors: [] };
+  const summary: BridgeSummary = { at: new Date().toISOString(), bays: 0, staff: 0, parts: 0, salesSent: 0, customersImported: 0, jobCards: 0, bookingsSent: 0, bookingsFollowed: 0, serviceComplete: 0, errors: [] };
   const step = async (name: string, work: () => Promise<void>) => {
     try {
       await work();
@@ -830,6 +878,7 @@ export async function runBridgeOnce(deps: BridgeDeps): Promise<BridgeSummary> {
   if (deps.old) {
     await step("customers", async () => { summary.customersImported = await importCustomers(deps); });
     await step("job cards", async () => { summary.jobCards = await syncLiveJobs(deps); });
+    await step("service complete", async () => { summary.serviceComplete = await followServiceComplete(deps); });
     if (deps.config.OLD_DB_WRITE === "on") {
       await step("bookings to the old site", async () => { summary.bookingsSent = await sendBookings(deps); });
       await step("bookings followed", async () => { summary.bookingsFollowed = await followBookings(deps); });

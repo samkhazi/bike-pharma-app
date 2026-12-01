@@ -6745,7 +6745,8 @@ async function loadLiveState(): Promise<Omit<DemoState, "selectedBookingId" | "o
           extras: approved,
           tax: Math.round((job.estimateAmount + approved) * GST_RATE),
           total: job.estimateAmount + approved + Math.round((job.estimateAmount + approved) * GST_RATE),
-          kind: job.stage >= 5 ? "due" : "estimate",
+          // no invoice yet: still the estimate (Service complete from the workshop comes before its bill, Sam 1 Dec)
+          kind: "estimate",
         };
     return {
       id: job.number,

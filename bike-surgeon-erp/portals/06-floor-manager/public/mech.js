@@ -7,6 +7,9 @@
 //   a job card       the mechanic, bay and delivery time (the service starts), pause, the parts estimate, a parts request, a
 //                    part given back, the customer's issues, the 23 bike check points; and the 3-level check, whose Level 3
 //                    (the test ride) the service advisors do on the same page
+//                    Sam 1 Dec (Figma "Sameer job card flow"): Work done (the live view stops, the mechanic is free) -> the
+//                    customer's issues open for Done / Not done -> Level 2 -> Service complete (the customer's app shows it);
+//                    Start work again only when the bike needs more work
 'use strict';
 (() => {
 const B = window.BSF;
@@ -66,7 +69,9 @@ function mrow(c, kind) {
     mid = `<b class="${c.mech ? '' : 'tone-orange'}">${esc(c.mech || 'No mechanic')}</b><small>${esc(c.bay || 'No bay')}</small>`;
     if (kind === 'o') { const [t, tone] = B.left({ ...c, tab: 'o' }); right = `<small>Started ${esc(B.when(c.go) || '—')}</small><small class="tone-${tone}">${esc(t)}</small>`; }
     if (kind === 's') { right = `<small class="tone-orange">Paused ${esc(B.when(c.done) || '')}</small>`; go = 'Reassign ›'; }
-    if (kind === 'c') { const t = c.go && c.done ? (B.ms(c.done) - B.ms(c.go)) / 60000 : null; right = `<small class="tone-green">Out ${esc(B.when(c.done) || '—')}</small>${t > 0 ? `<small>Service time ${esc(B.dur(t))}</small>` : ''}`; go = 'View ›'; }
+    if (kind === 'w') { right = `<small class="tone-blue">Work done ${esc(B.when(c.wd) || '')}</small><small>Mark the issues, then Service complete</small>`; go = 'Check ›'; }
+    if (kind === 'c' && c.sc && c.ms === 's') { right = `<small class="tone-green">Service complete ${esc(B.when(c.sc) || '')}</small><small>Test ride and bill next</small>`; go = 'View ›'; }
+    else if (kind === 'c') { const t = c.go && c.done ? (B.ms(c.done) - B.ms(c.go)) / 60000 : null; right = `<small class="tone-green">Out ${esc(B.when(c.done) || '—')}</small>${t > 0 ? `<small>Service time ${esc(B.dur(t))}</small>` : ''}`; go = 'View ›'; }
   }
   return `<a class="mrow" href="#jc-${c.id}"><span class="jno">#${c.id}</span><span><b class="mono">${esc(c.p || '—')}</b><small>${esc([model, c.n].filter(Boolean).join(' · ') || '—')}</small></span>
   <span>${mid}</span><span>${right}</span><span class="go">${go}</span></a>`;
@@ -105,15 +110,19 @@ function pFloor() {
   const m = D.mm, k = m.counts, today = D.today, d = new Date(B.ms(today));
   const me = B.me(), first = me && me.name ? me.name.split(' ')[0] : '';
   const byId = (a, b) => b.id - a.id;
-  const nw = D.cards.filter(c => c.tab === 'p').sort(byId), ong = D.cards.filter(c => c.ms === 'o').sort(byId), pau = D.cards.filter(c => c.ms === 's').sort(byId);
-  const done = D.cards.filter(c => c.ms === 'c' && (c.done || c.at).slice(0, 10) === today).sort((a, b) => (b.done || '').localeCompare(a.done || '') || b.id - a.id);
+  // ms 's' = paused (a job of more than one day), or Work done (wd) / Service complete (sc) of the flow below
+  const nw = D.cards.filter(c => c.tab === 'p').sort(byId), ong = D.cards.filter(c => c.ms === 'o').sort(byId), pau = D.cards.filter(c => c.ms === 's' && !c.wd).sort(byId);
+  const wdl = D.cards.filter(c => c.ms === 's' && c.wd && !c.sc).sort((a, b) => (a.wd || '').localeCompare(b.wd || '') || a.id - b.id);
+  const fin = c => (c.ms === 's' && c.sc ? c.sc : c.done) || '';
+  const done = D.cards.filter(c => (c.ms === 'c' && (c.done || c.at).slice(0, 10) === today) || (c.ms === 's' && c.sc && c.sc.slice(0, 10) === today))
+    .sort((a, b) => fin(b).localeCompare(fin(a)) || b.id - a.id);
   const now = ong.filter(recent).length, busyBays = m.bays.filter(b => b.now.length).length;
   const kpi = (go, l, v, n, hot) => `<button class="kpi ${hot ? 'hot' : ''}" ${go ? `data-go="${go}"` : 'data-mm="jump" data-k="' + l + '"'}><span class="l">${l}</span><span class="v">${v}</span><span class="n">${n}</span></button>`;
   const kpis = `<div class="kpis k6">
   ${kpi('', 'New job cards', k.n, 'Waiting for a mechanic', k.n > 0)}
   ${kpi('', 'Ongoing', k.o, `<b>${now}</b> of today and yesterday`)}
   ${kpi('', 'Paused', k.s, 'Jobs of more than one day')}
-  ${kpi('', 'Completed today', k.c, 'Status completed')}
+  ${kpi('', 'Completed today', k.c, `<b>${k.w || 0}</b> work done · being checked`)}
   ${kpi('trays', 'Trays waiting', m.has ? k.tp : '—', m.has ? `<b>${k.ta}</b> accepted · <b>${k.td}</b> received today` : 'Trays cannot be read', m.has && k.tp > 0)}
   ${kpi('bays', 'Bays busy now', `${busyBays}/${m.bays.length}`, 'Ongoing job cards of today and yesterday')}
  </div>`;
@@ -126,6 +135,7 @@ function pFloor() {
     + `<div class="grid g2"><div class="grid" style="align-content:start">
     <div id="mm-new">${card('New job cards · give a mechanic', list(nw, 'p', 'p', 'No new job card is waiting.'), String(nw.length))}</div>
     <div id="mm-ong">${card('Ongoing', list(ong, 'o', 'o', 'No job card is ongoing.'), String(ong.length))}</div>
+    <div id="mm-wd">${card('Work done · mark the issues', list(wdl, 'w', '', 'No job card is waiting for its checks.'), String(wdl.length))}</div>
     <div id="mm-pau">${card('Paused', list(pau, 's', '', 'No job card is paused.'), String(pau.length))}</div>
     <div id="mm-done">${card('Completed today', list(done, 'c', '', 'No job card is completed today yet.'), String(done.length))}</div>
   </div><div class="grid" style="align-content:start">${side}</div></div>`;
@@ -197,12 +207,19 @@ function assignHtml(d, f) {
   if (j.ms === 'c' || j.ms === 'n') return `${mech ? `<div class="mm-who"><span class="avatar p-yel">${esc(B.initials(mech.n))}</span><span class="grow"><b>${esc(mech.n)}</b><small>${esc(bay ? bay.n : '')}</small></span></div>` : ''}
   <div class="note">This job card is ${j.ms === 'c' ? 'completed' : 'not approved'}: its mechanic is not changed here.</div>`;
   let head = '';
-  const assigned = j.mid > 0 && !!mech;
+  const assigned = j.mid > 0 && !!mech, fl = d.flow, who = mech ? esc(mech.n.split(' ')[0]) : 'The mechanic';
   if (assigned) {
-    head = `<div class="mm-who"><span class="avatar p-yel">${esc(B.initials(mech.n))}</span><span class="grow"><b>${esc(mech.n)}</b><small>${j.ms === 's' ? 'Assigned · service paused' : 'Assigned · service started'}${bay ? ' · ' + esc(bay.n) : ''}${j.due ? ' · delivery ' + esc(B.when(j.due.replace('T', ' '))) : ''}</small></span></div>`;
-    if (j.ms === 'o') head += j.stopped ? '<div class="mm-ok">Stream stopped · the mechanic is free</div>'
-      : `<div><button class="btn" data-mm="pause" data-id="${j.id}" ${busy('pause')}>⏸ Pause · free the mechanic</button> <span class="note">For a job of more than one day</span></div>`;
-    else if (j.ms === 's') head += '<div class="warnbox">Service paused: give the mechanic again to go on.</div>';
+    const state = j.ms === 's' ? (fl ? (fl.sc ? 'Service complete' : 'Work done') : 'Assigned · service paused') : 'Assigned · service started';
+    head = `<div class="mm-who"><span class="avatar p-yel">${esc(B.initials(mech.n))}</span><span class="grow"><b>${esc(mech.n)}</b><small>${state}${bay ? ' · ' + esc(bay.n) : ''}${j.due ? ' · delivery ' + esc(B.when(j.due.replace('T', ' '))) : ''}</small></span></div>`;
+    // Work done (Sam 1 Dec): the bike is finished; Pause stays only for a job of more than one day
+    if (j.ms === 'o') head += `<div class="row mm-acts"><button class="btn pri" data-mm="wd" data-id="${j.id}" ${busy('wd')}>✓ Work done</button>`
+      + (j.stopped ? '<span class="note">Stream stopped · the mechanic is free</span>' : `<button class="btn" data-mm="pause" data-id="${j.id}" ${busy('pause')}>⏸ Pause · free the mechanic</button>`) + '</div>'
+      + `<p class="note">Work done = ${who} has finished this bike. The live view stops, ${who} is free, and the customer's issues open for marking. Pause stays only for a job of more than one day.</p>`;
+    else if (j.ms === 's' && fl) return head + `<div class="mm-ok">✓ Work done ${esc(B.when(fl.wd) || '')} · live view stopped · ${who} is free</div>
+      <div class="row mm-acts"><button class="btn" data-mm="again" data-id="${j.id}" ${busy('again')}>↺ Start work again</button></div>
+      <p class="note">Only if the bike needs more work: it goes back to ${who} and the marks stay.</p>`;
+    else if (j.ms === 's') head += '<div class="warnbox">Service paused: give the mechanic again to go on, or mark Work done when the work is finished.</div>'
+      + `<div class="row mm-acts"><button class="btn pri" data-mm="wd" data-id="${j.id}" ${busy('wd')}>✓ Work done</button></div>`;
   }
   const open = !assigned || j.ms === 's' || f.re;
   if (!open) return head + `<div><button class="btn" data-mm="re" data-id="${j.id}">Reassign mechanic</button></div>`;
@@ -230,15 +247,20 @@ function partsHtml(d, f) {
   const rets = d.returns.length ? `<div class="mm-sec"><b>Returns asked</b>${d.returns.map(r => `<div class="chk"><span class="c">↩</span><span class="grow"><b>${esc(r.names.join(', ') || '—')}</b><br><small class="muted">${esc(B.when(r.at) || '')}</small></span>${r.st === 'done' ? pill('Done', 'green') : pill(r.st ? r.st.replace(/_/g, ' ') : 'Waiting', 'orange')}</div>`).join('')}</div>` : '';
   return est + req + back + rets;
 }
+// the customer's issues open for Done / Not done only after Work done (a completed job card stays open for them)
+const issuesOpen = d => d.j.mid > 0 && (!!d.flow || d.j.ms === 'c');
 function issuesHtml(d, f) {
-  const j = d.j;
+  const j = d.j, open = issuesOpen(d);
   if (!d.issues.length) return '<div class="empty">The advisor wrote no customer issue on this job card.</div>';
-  return d.issues.map(x => {
-    const done = x.st === 'done', nd = x.st === 'not_done', why = f.open === x.id;
+  const top = !(j.mid > 0) ? '<div class="note">Give a mechanic first.</div>'
+    : !open ? '<div class="note">No Done / Not done while the bike is still being worked on. They open after Work done.</div>'
+    : '<div class="note">Each issue Done, or Not done with the reason. The advisor sees it on the job card.</div>';
+  return top + d.issues.map(x => {
+    const done = x.st === 'done', nd = x.st === 'not_done', why = open && f.open === x.id;
     return `<div class="chk ${done ? 'done' : nd ? 'nd' : ''}"><span class="c">${done ? '✓' : nd ? '✕' : ''}</span><span class="grow"><b>${esc(x.t)}</b>${x.why ? `<br><small class="muted">${esc(x.why)}</small>` : ''}
     ${why ? `<div class="mmf row" style="margin-top:8px"><input class="inp" data-mmi="why" data-id="${j.id}" data-k="${x.id}" maxlength="500" value="${esc(f.why[x.id] || '')}" placeholder="Reason why not done (required)">
     <button class="btn dark" data-mm="inot" data-id="${j.id}" data-k="${x.id}" ${busy('i' + x.id)}>Save</button><button class="btn" data-mm="iclose" data-id="${j.id}">Cancel</button></div>` : ''}</span>
-    ${done || nd ? `<small class="muted">${done ? 'Done' : 'Not done'}</small>` : why ? '' : `<span class="row"><button class="btn" data-mm="idone" data-id="${j.id}" data-k="${x.id}" ${busy('i' + x.id)}>✓ Done</button><button class="btn" data-mm="iopen" data-id="${j.id}" data-k="${x.id}">✕ Not done</button></span>`}</div>`;
+    ${done || nd ? `<small class="muted">${done ? 'Done' : 'Not done'}</small>` : why ? '' : !open ? '<small class="muted">Not marked</small>' : `<span class="row"><button class="btn" data-mm="idone" data-id="${j.id}" data-k="${x.id}" ${busy('i' + x.id)}>✓ Done</button><button class="btn" data-mm="iopen" data-id="${j.id}" data-k="${x.id}">✕ Not done</button></span>`}</div>`;
   }).join('');
 }
 function pointsHtml(d, f) {
@@ -283,6 +305,21 @@ function qcHtml(d, f, id) {
   const notes = [1, 2, 3].filter(L => q.recs[L] && q.recs[L].notes).map(L => `<p class="note">Level ${L}: ${esc(q.recs[L].notes)}</p>`).join('');
   return card('3-level check', steps + table + body + notes, 'General Service Checklist', q.next === 0 ? pill('✓ All 3 levels passed', 'green') : pill(`Pending: Level ${q.next}`, 'yel'));
 }
+// Service complete (Sam 1 Dec): Work done, every customer issue marked and, when the 3-level check is required, Level 2 passed;
+// the button turns yellow when every line is ✓
+function scHtml(d) {
+  const j = d.j, fl = d.flow, n = d.need;
+  if (fl && fl.sc) return card('Service complete', `<div class="mm-ok">✓ Service complete · ${esc(B.when(fl.sc) || '')}${fl.scBy ? ' · ' + esc(fl.scBy) : ''}</div>
+    <p class="note">The customer's app now shows Service complete. Next: the advisor's Level 3 check (test ride) and the bill.</p>`, '', pill('Done', 'green'));
+  if (!n || (j.ms !== 'o' && j.ms !== 's')) return '';
+  const conds = [[n.wd, 'Work done'], [n.marked === n.issues, n.issues ? `Every issue marked (${n.marked} of ${n.issues})` : 'Every issue marked (no issue written)'],
+    ...(n.l2 === null ? [] : [[n.l2, 'Level 2 check passed']])];
+  const ready = conds.every(c => c[0]);
+  return card('Service complete', `<div class="scbar"><div class="scc">${conds.map(([ok, t]) => `<span class="${ok ? 'ok' : ''}">${ok ? '✓' : '○'} ${esc(t)}</span>`).join('')}</div>
+    <button class="btn ${ready ? 'pri' : ''}" data-mm="sc" data-id="${j.id}" ${ready ? busy('sc') : 'disabled'}>✓ Service complete</button></div>
+    <p class="note">${n.l2 === null ? 'No General Service points on this job card, so no 3-level check: Work done and every issue marked are enough.' : 'It works when every line is ✓.'} The customer's app then shows Service complete.</p>`,
+    '', ready ? pill('Ready', 'yel') : pill('Not yet', 'gray'));
+}
 B.jcTop = () => {
   if (!B.mmOn()) return null;
   const JC = B.jc(), id = JC.jc.id, d = MD[id];
@@ -292,12 +329,13 @@ B.jcTop = () => {
   if (d.pp) return { html: card('Part push', B.ppBox ? B.ppBox(id) : '<div class="empty">Reload the page.</div>', 'the parts of this vehicle'), qc: true, qcHtml: '', chk: false };
   const f = form(id), qc = qcHtml(d, f, id), mine = !!d.qc.form;
   if (!d.mm) return { html: mine ? qc : '', qcHtml: mine ? '' : qc, qc: true, chk: false };
-  const nIss = d.issues.filter(x => x.st === 'done').length;
+  const nIss = d.issues.filter(x => x.st === 'done' || x.st === 'not_done').length, nAll = d.issues.length;
+  const issPill = !nAll ? '' : !issuesOpen(d) ? pill('Opens after Work done', 'gray') : pill(`${nIss} of ${nAll} marked`, nIss === nAll ? 'green' : 'yel');
   return { qc: true, chk: true, qcHtml: '', html: `<div class="grid g2e mm-top">
     ${card('Mechanic and bay', assignHtml(d, f))}
     ${card('Parts', partsHtml(d, f))}
-    ${card("Customer's issues", issuesHtml(d, f), d.issues.length ? `${nIss} of ${d.issues.length} done` : '')}
-    ${card('Bike check · 23 points', pointsHtml(d, f))}</div>${qc}` };
+    ${card("Customer's issues", issuesHtml(d, f), '', issPill)}
+    ${card('Bike check · 23 points', pointsHtml(d, f))}</div>${qc}${scHtml(d)}` };
 };
 
 // ---------------- events -----------------------------------------------------------------------------------------------------------
@@ -328,6 +366,9 @@ document.addEventListener('click', e => {
       if (!f.due) { toast('Set delivery time.'); break; }
       send('assign', `/mm/jc/${id}/assign`, { mechanic: +f.mech, bay: +f.bay, due: f.due }, id).then(r => { if (r) f.re = false; });
       break;
+    case 'wd': if (confirm(`Work done for job card #${id}? The live view stops and the mechanic is free. Then mark the customer's issues.`)) send('wd', `/mm/jc/${id}/done`, {}, id); break;
+    case 'again': if (confirm(`Start work again on job card #${id}? It goes back to the mechanic. The marks stay.`)) send('again', `/mm/jc/${id}/again`, {}, id); break;
+    case 'sc': if (confirm(`Service complete for job card #${id}? The customer's app will show Service complete.`)) send('sc', `/mm/jc/${id}/complete`, {}, id); break;
     case 'pause': if (confirm(`Pause job card #${id}? The live stream stops and the mechanic is free when he has no other job card.`)) send('pause', `/mm/jc/${id}/pause`, {}, id); break;
     case 'est':
       if (!/^\d{1,7}(\.\d{1,2})?$/.test(f.est.trim())) { toast('Enter valid amount'); break; }

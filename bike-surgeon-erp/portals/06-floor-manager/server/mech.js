@@ -5,7 +5,14 @@
 //              ONGOING, mechanic_assigned_at + initiated_at = now; then the customer's app message "Service Started"
 //              (a_notification; the customer found by the job card's phone)
 //   pause      stop_stream: stream STOPPED, status STREAM_STOPPED, completed_at = now; the mechanic ACTIVE again when he has
-//              no other ongoing or paused job card
+//              no other ongoing or paused job card (Pause stays, only for a job of more than one day)
+//   done       Work done (Sam 1 Dec 2026, Figma "Sameer job card flow"): the mechanic finished the bike. Written in the billing
+//              database like pause (the live view stops, the mechanic is free); this panel notes it apart (server/flow.js),
+//              so the job card is "Work done" and not "Paused". Only then the customer's issues are marked.
+//   again      Start work again, only when the bike needs more work: ONGOING, the stream ACTIVE, the mechanic BUSY; the marks stay
+//   complete   Service complete: Work done, every customer issue marked (Done, or Not done with the reason) and, when the
+//              advisor ticked General Service points, the Level 2 check passed. Noted here, and the customer's app message
+//              "Service Complete" (a_notification, with the job card number; the customer app's bridge reads it)
 //   estimate   update_estimate (parts_estimate)
 //   parts      push_products (a parts request of the parts typed) and push_return (one part of the job card's latest bill)
 //   checklist  checklist_mark: a customer issue Done or Not done (Not done needs the reason)
@@ -26,6 +33,7 @@ const C = require('./clock');
 const db = require('./db');
 const live = require('./billing');
 const NJ = require('./newjc');
+const flow = require('./flow');
 const { mysql, rows, ready, q, J, sub } = NJ.db;
 
 const env = k => String(process.env[k] || '').trim();
@@ -61,7 +69,8 @@ async function jcOf(id) {
   const n = Math.floor(Number(id));
   if (!(n > 0) || n > 2e9) throw fail(404, 'No such job card.');
   const r = (await rows(`SELECT ${J({ id: 'id', p: 'vehicle_number', ph: 'phone', mech: 'mechanic_id', bay: 'bay_id', st: sub('status', 24), ap: sub('approval', 16),
-    ss: sub('stream_status', 16), ms: MS, cp: 'checkpoint_status', gs: 'general_service_checklist', pe: 'parts_estimate', due: sub('delivery_time', 30) })} FROM \`job_card\` WHERE id = ${n};`))[0];
+    ss: sub('stream_status', 16), ms: MS, cp: 'checkpoint_status', gs: 'general_service_checklist', pe: 'parts_estimate', due: sub('delivery_time', 30),
+    ca: sub('completed_at', 30) })} FROM \`job_card\` WHERE id = ${n};`))[0];
   if (!r) throw fail(404, `Job card #${n} was not found.`);
   r.id = n;
   return r;
@@ -94,6 +103,7 @@ async function assign(user, id, b) {
     await mysql(`START TRANSACTION;\nUPDATE \`mechanic\` SET \`status\`='BUSY' WHERE id=${mid};\n` +
       `UPDATE \`job_card\` SET mechanic_id=${q(mid)}, bay_id=${q(bid)}, delivery_time=${q(due)}, approval='APPROVED', status='ONGOING', ` +
       `mechanic_assigned_at=${q(ts)}, initiated_at=${q(ts)} WHERE id=${j.id};\nCOMMIT;`);
+    flow.clear(j.id);   // in work again: an old Work done no longer counts
     // the customer's app (sendAppNotification): the job card's phone, its customer (else 0)
     let warn = '';
     try {
@@ -120,6 +130,68 @@ async function pause(user, id) {
       (mid > 0 ? `UPDATE \`mechanic\` SET \`status\`='ACTIVE' WHERE id=${mid} AND (SELECT COUNT(*) FROM \`job_card\` WHERE mechanic_id=${mid} AND status IN ('ONGOING','STREAM_STOPPED') AND id!=${j.id}) = 0;\n` : '') +
       'COMMIT;');
     return { ok: true, msg: 'Paused. The mechanic is free when he has no other job card.' };
+  });
+}
+
+// ---------------- Work done, Start work again, Service complete (Figma "Sameer job card flow", 1 Dec 2026) ------------------
+const flowOf = j => flow.stateOf(j.id, j.ms, j.ca);
+const isMarked = st => ['done', 'not_done'].includes(String(st ?? '').trim().toLowerCase());
+async function issuesOf(n) {
+  return rows(`SELECT ${J({ id: 'id', t: 'item', st: sub('status', 16), why: 'reason', at: sub('updated_at', 30) })} FROM \`job_card_checklist\` WHERE job_card_id=${n} ORDER BY id ASC;`);
+}
+async function workDone(user, id) {
+  mmOnly(user);
+  return one(id, async () => {
+    const j = await jcOf(id), mid = Math.floor(num(j.mech));
+    if (j.ms === 'c' || j.ms === 'n') throw fail(409, `Job card #${j.id} is already closed.`);
+    if (!(mid > 0)) throw fail(409, 'Give a mechanic first.');
+    if (flowOf(j)) throw fail(409, 'Work done is already saved for this job card.');
+    if (j.ms !== 'o' && j.ms !== 's') throw fail(409, `Job card #${j.id} is not in work.`);
+    // what Pause writes (a paused job card gets its completed_at again: the work finished now)
+    const ts = ymdHis(C.now());
+    await mysql(`START TRANSACTION;\nUPDATE \`job_card\` SET \`stream_status\`='STOPPED', \`status\`='STREAM_STOPPED', \`completed_at\`=${q(ts)} WHERE id=${j.id};\n` +
+      `UPDATE \`mechanic\` SET \`status\`='ACTIVE' WHERE id=${mid} AND (SELECT COUNT(*) FROM \`job_card\` WHERE mechanic_id=${mid} AND status IN ('ONGOING','STREAM_STOPPED') AND id!=${j.id}) = 0;\n` +
+      'COMMIT;');
+    flow.workDone(j.id, mb(String(user.name || ''), 80), C.stamp(C.now()), ts);
+    return { ok: true, msg: 'Work done. The live view stopped and the mechanic is free. Now mark the customer\'s issues.' };
+  });
+}
+async function again(user, id) {
+  mmOnly(user);
+  return one(id, async () => {
+    const j = await jcOf(id), mid = Math.floor(num(j.mech));
+    if (j.ms !== 's' || !flowOf(j)) throw fail(409, 'This job card is not marked Work done.');
+    if (!(mid > 0)) throw fail(409, 'Give a mechanic first.');
+    await mysql(`START TRANSACTION;\nUPDATE \`mechanic\` SET \`status\`='BUSY' WHERE id=${mid};\n` +
+      `UPDATE \`job_card\` SET \`status\`='ONGOING', \`stream_status\`='ACTIVE' WHERE id=${j.id};\nCOMMIT;`);
+    flow.clear(j.id);
+    return { ok: true, msg: 'Work started again. The marks stay.' };
+  });
+}
+async function complete(user, id) {
+  mmOnly(user);
+  return one(id, async () => {
+    const j = await jcOf(id), st = flowOf(j);
+    if (j.ms !== 's' || !st) throw fail(409, 'Mark Work done first.');
+    if (st.sc) throw fail(409, 'Service complete is already saved for this job card.');
+    const iss = await issuesOf(j.id), marked = iss.filter(x => isMarked(x.st)).length;
+    if (marked < iss.length) throw fail(409, `Mark every customer issue first: ${marked} of ${iss.length} marked.`);
+    if (advisorPoints(j).length && !passed((await qcGet(j.id))[2])) throw fail(409, 'The Level 2 check must be passed first.');
+    const now = C.now();
+    flow.complete(j.id, mb(String(user.name || ''), 80), C.stamp(now));
+    // the customer's app (as the Service Started message): the job card's phone, its customer (else 0); the job card number in
+    // the text is how the customer app's bridge finds its booking
+    let warn = '';
+    try {
+      const phone = j.ph === null || j.ph === undefined ? '' : String(j.ph);
+      let uid = 0;
+      if (!falsy(phone)) { const [u] = await rows(`SELECT JSON_OBJECT('id', id) FROM \`user\` WHERE userphone=${q(phone)} ORDER BY id LIMIT 1;`); if (u) uid = Math.floor(num(u.id)); }
+      const veh = plateOf(j);
+      await mysql('INSERT INTO a_notification (title, description, status, datetime, user_id, user_phone) VALUES (' +
+        `${q('✅ Service Complete — ' + veh)}, ${q(`Your bike ${veh} service is complete at Bike Surgeon (job card #${j.id}). Our advisor does the final check, then the bill comes.`)}, ` +
+        `'new', ${q(ymdHis(now))}, ${q(uid)}, ${q(phone)});`);
+    } catch (e) { warn = 'Service complete is saved, but the customer\'s app message could not be saved.'; console.error('Mechanic manager, app message:', e.message); }
+    return { ok: true, msg: 'Service complete. The customer\'s app shows it.', warn };
   });
 }
 
@@ -194,6 +266,9 @@ async function mark(user, id, b) {
     const j = await jcOf(id), item = Math.floor(num(b.item)), st = b.status === 'done' ? 'done' : 'not_done', why = String(b.reason ?? '').trim();
     if (!(item > 0)) throw fail(422, 'Pick the issue.');
     if (st === 'not_done' && !why) throw fail(422, 'Enter reason for not done');
+    // no Done / Not done while the bike is still being worked on (a completed job card can still be marked)
+    if (!(Math.floor(num(j.mech)) > 0)) throw fail(409, 'Give a mechanic first.');
+    if (j.ms !== 'c' && !flowOf(j)) throw fail(409, 'Mark the issues after Work done: the bike is still being worked on.');
     const [x] = await rows(`SELECT JSON_OBJECT('id', id) FROM \`job_card_checklist\` WHERE id=${item} AND job_card_id=${j.id};`);
     if (!x) throw fail(404, 'This issue is not on this job card.');
     await mysql(`UPDATE job_card_checklist SET status='${st}', reason=${q(mb(why, 500))}, updated_at=${q(ymdHis(C.now()))} WHERE id=${item} AND job_card_id=${j.id};`);
@@ -307,9 +382,8 @@ async function addMechanic(user, b) {
 async function detail(user, id) {
   await ready();
   const j = await jcOf(id), n = j.id, mm = isMM(user), adv = advisorPoints(j);
-  const [g, chk, bill, back] = await Promise.all([qcGet(n),
-    mm ? rows(`SELECT ${J({ id: 'id', t: 'item', st: sub('status', 16), why: 'reason', at: sub('updated_at', 30) })} FROM \`job_card_checklist\` WHERE job_card_id=${n} ORDER BY id ASC;`) : [],
-    mm ? billParts(n) : [], mm ? returnsOf(n) : []]);
+  const [g, chk, bill, back] = await Promise.all([qcGet(n), mm ? issuesOf(n) : [], mm ? billParts(n) : [], mm ? returnsOf(n) : []]);
+  const fl = flowOf(j);
   const levels = levelsOf(user);
   let next = 0; for (const L of [1, 2, 3]) if (!passed(g[L])) { next = L; break; }
   const recs = {};
@@ -322,7 +396,7 @@ async function detail(user, id) {
     form = { level: next, ...QC[next], points: qcPoints(j, next, adv).map(p => ({ ...p, last: last.has(p.label) ? last.get(p.label) : null })),
       by: next === 1 ? (m ? m.n : '') : String(user.name || '') };
   }
-  const out = { on: on(), mm, levels,
+  const out = { on: on(), mm, levels, flow: fl,
     qc: { req: adv.length > 0, adv, recs, next, form, meta: Object.fromEntries([1, 2, 3].map(L => [L, { title: QC[L].title, who: QC[L].who, when: QC[L].when }])) } };
   // the parts login: only its part push
   if (!mm && user && user.pp) return { ...out, pp: true, j: { id: n, ms: j.ms, st: String(j.st ?? ''), ap: String(j.ap ?? '') } };
@@ -333,7 +407,9 @@ async function detail(user, id) {
   return { ...out,
     j: { id: n, ms: j.ms, st: String(j.st ?? ''), ap: String(j.ap ?? ''), mid: Math.floor(num(j.mech)), bid: Math.floor(num(j.bay)), due: String(j.due ?? ''), pe: num(j.pe),
       stopped: String(j.ss ?? '').trim().toUpperCase() === 'STOPPED' },
-    issues: chk.map(x => ({ id: num(x.id), t: String(x.t ?? ''), st: String(x.st ?? '').toLowerCase(), why: String(x.why ?? ''), at: String(x.at ?? '') })),
+    issues: chk.map(x => ({ id: num(x.id), t: String(x.t ?? ''), st: String(x.st ?? '').trim().toLowerCase(), why: String(x.why ?? ''), at: String(x.at ?? '') })),
+    // Service complete needs: Work done, every issue marked, and the Level 2 check when the 3-level check is required (null: not)
+    need: { wd: !!fl, marked: chk.filter(x => isMarked(x.st)).length, issues: chk.length, l2: adv.length ? passed(g[2]) : null },
     points: NJ.POINTS.map(label => { const v = cur[label]; return { label, st: v && typeof v === 'object' && NJ.POINT_ST.includes(v.status) ? v.status : 'not_checked', date: v && typeof v === 'object' && v.date ? String(v.date) : '' }; }),
     parts: bill.map(p => ({ ...p, back: waiting.has(p.n.trim().toLowerCase()) })),
     returns: back,
@@ -352,6 +428,9 @@ function routes(app, requireUser) {
   app.get('/api/mm/jc/:id', requireUser, wrap(req => detail(req.user, req.params.id)));
   P('/jc/:id/assign', assign);
   P('/jc/:id/pause', pause);
+  P('/jc/:id/done', workDone);
+  P('/jc/:id/again', again);
+  P('/jc/:id/complete', complete);
   P('/jc/:id/estimate', estimate);
   P('/jc/:id/parts', parts);
   P('/jc/:id/return', giveBack);
@@ -363,4 +442,4 @@ function routes(app, requireUser) {
   app.post('/api/mm/mechanic', requireUser, wrap(req => addMechanic(req.user, body(req))));
 }
 
-module.exports = { on, flag, routes, _: { phpJson, advisorPoints, qcPoints, QC, falsy, partLine } };
+module.exports = { on, flag, routes, _: { phpJson, advisorPoints, qcPoints, QC, falsy, partLine, isMarked } };

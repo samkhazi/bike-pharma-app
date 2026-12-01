@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { createApp } from "../src/app.js";
 import { createOldDb, istTime } from "../src/bridge/old-db.js";
-import { pickupEventOf, runBridgeOnce, shopLinkOf, type BridgeDeps } from "../src/bridge/sync.js";
+import { pickupEventOf, runBridgeOnce, serviceCompleteOf, shopLinkOf, type BridgeDeps } from "../src/bridge/sync.js";
 import { loadConfig } from "../src/config.js";
 import { createPool } from "../src/db.js";
 import { BACKEND_ROOT, migrate, seed } from "../src/migrations.js";
@@ -333,6 +333,57 @@ test("the Service floor's pickup messages are read", () => {
   assert.deepEqual(nobody, { id: 7, kind: "confirmed", code: "5531", person: null });
   assert.equal(pickupEventOf("✅ Bike Picked Up — Booking #12", "Your bike is picked up.")?.kind, "picked");
   assert.equal(pickupEventOf("🔧 Service Started — KA17EX2231", "Your bike service has started"), null);
+});
+
+test("the Service floor's Service complete messages are read", () => {
+  assert.equal(serviceCompleteOf("✅ Service Complete — KA 17 HQ 9799",
+    "Your bike KA 17 HQ 9799 service is complete at Bike Surgeon (job card #4567). Our advisor does the final check, then the bill comes."), 4567);
+  assert.equal(serviceCompleteOf("✅ Service Complete — KA17HQ9799", "Your bike is ready."), null, "no job card number: not ours");
+  assert.equal(serviceCompleteOf("🔧 Service Started — KA17EX2231", "Your bike service has started (job card #12)"), null);
+  assert.equal(serviceCompleteOf("✅ Bike Picked Up — Booking #12", "Your bike is picked up."), null);
+});
+
+test("Service complete on the Service floor: the app shows Service complete before the bill, then Delivered with it", { skip: !enabled }, async () => {
+  await mysql(`
+    INSERT INTO job_card (id, user_id, phone, name, vehicle_number, make, model, last_service_date, service_type, service_package, estimated_cost, odo_reading,
+      fuel_level, image1, image2, identifier, approval, created_at, slot_start, slot_end, delivery_time, status, stream_status, dd, mm, yy, mechanic_id, bay_id)
+      VALUES (3008, '501', '${PHONE}', 'Ravi', 'KA17SC0008', 'Bajaj', 'Pulsar 150', '', 'GENERAL SERVICING', '150cc', '500', '30100', '30', '', '', '', 'APPROVED',
+      '2026-12-01 10:00:00', '10:00:00', '11:00:00', '2026-12-01T17:00', 'ONGOING', 'ACTIVE', '01', '12', '2026', '3', '1');`, OLD_DB);
+  await run();
+  const mine = ((d) => d.bookings ?? d.items ?? d)((await call("GET", "/v1/bookings", { token: state.token })).data) as Json[];
+  const jc = mine.find((b) => b.vehicle?.registrationNumber === "KA17SC0008");
+  assert.ok(jc, "the job card reached the app");
+  assert.equal(jc.status, "in_service");
+
+  // Work done (like Pause in the billing database), then Service complete: its message with the job card number
+  await mysql(`UPDATE job_card SET status = 'STREAM_STOPPED', stream_status = 'STOPPED', completed_at = '2026-12-01 16:10:00' WHERE id = 3008;
+    INSERT INTO a_notification (title, description, status, datetime, user_id, user_phone) VALUES ('✅ Service Complete — KA17SC0008',
+      'Your bike KA17SC0008 service is complete at Bike Surgeon (job card #3008). Our advisor does the final check, then the bill comes.', 'new', '2026-12-01 16:30:00', '501', '${PHONE}');`, OLD_DB);
+  assert.equal((await run()).serviceComplete, 1);
+  let job = (await call("GET", `/v1/bookings/${jc.id}`, { token: state.token })).data;
+  assert.equal(job.status, "job_closed");
+  assert.equal(job.invoiceId ?? null, null, "no invoice is made by Service complete");
+  const inbox: Json[] = ((d) => d.notifications ?? d.items ?? d)((await call("GET", "/v1/notifications", { token: state.token })).data);
+  const told = inbox.find((n) => n.title === "Service complete" && /final check and the bill come next/.test(n.body));
+  assert.ok(told, "the customer is told: Service complete, the bill comes next");
+  assert.notEqual(told.kind, "payment");
+  assert.equal((await call("GET", `/v1/bookings/${jc.id}/bill`, { token: state.token })).data.kind, "estimate");
+
+  // the same message again, or a later run: nothing changes; the floor's STREAM_STOPPED never moves the app back
+  assert.equal((await run()).serviceComplete, 0);
+  job = (await call("GET", `/v1/bookings/${jc.id}`, { token: state.token })).data;
+  assert.equal(job.status, "job_closed");
+
+  // the bill from the counter: Delivered
+  await mysql(`UPDATE job_card SET status = 'COMPLETED' WHERE id = 3008;
+    INSERT INTO invoice (id, invoice_no, customer_name, customer_phone, type, total_amount, discount, amount_before_discount, total_tax, payment_status, created_by_email,
+      created_by_name, job_card_id, date, time, dd, mm, yy, wallet_used, payment_method, paid_date, net_payable, round_off)
+      VALUES (9008, 'BS2627/9008', 'Ravi', '${PHONE}', 'U', '590', '0', '500', '90', 'PENDING', 'x@test', 'Saniya', 3008, '01-12-2026', '05:10:00pm', '01', '12', '2026', '0', NULL, '', 590, 0);
+    INSERT INTO service_invoice (invoice_id, job_card_id, date) VALUES ('9008', '3008', '01-12-2026');`, OLD_DB);
+  await run();
+  job = (await call("GET", `/v1/bookings/${jc.id}`, { token: state.token })).data;
+  assert.equal(job.status, "delivered");
+  assert.equal((await call("GET", `/v1/bookings/${jc.id}/bill`, { token: state.token })).data.kind, "due");
 });
 
 test("a home pickup: the pickup person's code, the pick up and the job card reach the app", { skip: !enabled }, async () => {

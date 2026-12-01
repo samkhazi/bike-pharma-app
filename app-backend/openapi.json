@@ -6509,7 +6509,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "Returns a short-lived playbackUrl that proxies the assigned bay's stream. Only available while the job card is at_workshop or in_service and its bay has a camera.",
+        "description": "Returns a short-lived playbackUrl that proxies the assigned bay's stream. Only available while the job card is in_service with a mechanic and its bay has a camera.",
         "parameters": [
           {
             "schema": {

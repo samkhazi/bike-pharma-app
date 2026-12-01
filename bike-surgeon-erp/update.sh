@@ -37,6 +37,13 @@
 #               bash /root/bs-erp-update.sh appdelete  (a test booking or job card out of the customer app for good: asks the
 #                                                       mobile number, shows that customer's bookings in the app, deletes the one
 #                                                       you choose after you type YES; never one with a bill; any time)
+#               bash /root/bs-erp-update.sh attpull    (the old attendance app's newest records into the new attendance: upload the
+#                                                       old app's export (.sql from Hostinger phpMyAdmin) with CloudPanel's File
+#                                                       Manager first; a backup, then only what the new one does not have yet
+#                                                       from 30 Nov on; again with a newer export adds only what is still missing)
+# 1 Dec update 29 (Sam 4 PM: "yesterday evening's attendance, this morning's and the lunch are in the old database: pull them
+# into the new attendance; in the evening the new app goes on the shop phone"): the word attpull takes the old app's export
+# and adds to the new attendance only what it does not have yet (attendance/tools/pull-old-app.php), after a backup.
 # 1 Dec update 28 (Sam: "the app's OTP SMS now says Thank you for using BIGDOP; before it said verification code for Bike
 # Surgeon"): on 30 Nov the word app took the SMS key of an old page of the old app (proxy.php, its first login), another
 # Renflair account. The word sms gives the app the key of the old app's own login page (otp-send.php: login + sign-up).
@@ -243,7 +250,7 @@ if [ "${BS_ERP_FRESH:-}" != 1 ]; then
   fi
 fi
 # the word is checked after the download: a word this copy does not know yet may be one the newest copy (which took over above) knows
-case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, mechanic, pickup, partinfo, app, whatsapp, resend, sms or appdelete). Nothing changed."; exit 1;; esac
+case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|attpull) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete or attpull). Nothing changed."; exit 1;; esac
 CODE=$SRC/bike-surgeon-erp
 case "$MODE" in ""|names) echo "Code from GitHub: $(TZ=Asia/Kolkata git -C "$SRC" log -1 --format='%h, %cd' --date=format-local:'%d %b %H:%M IST' 2>/dev/null)";; esac
 
@@ -973,6 +980,57 @@ if [ "$MODE" = appdelete ]; then
   read -r -p "Type YES to delete it from the app (it cannot be brought back): " YES </dev/tty
   [ "$YES" = YES ] || { echo "Nothing deleted."; exit 0; }
   bdel "$CPH" delete "$BNO" "$KEY" || { echo "Send me a screenshot of this."; exit 1; }
+  echo "All done."; exit 0
+fi
+if [ "$MODE" = attpull ]; then
+  # The old attendance app's newest records into the new attendance (Sam 1 Dec 16:00 IST: "yesterday evening's attendance,
+  # this morning's and the lunch times are in the old database: pull them into the new attendance; in the evening the new app
+  # goes on the shop phone"). Takes the old app's export (.sql from Hostinger phpMyAdmin: Export > Quick > SQL) that was
+  # uploaded to this server with CloudPanel's File Manager (into any site's folder), or the file named after the word. The
+  # file goes to /root/attendance-old-exports at once, where only root can read it. Then a backup of the attendance database,
+  # then only what the new attendance does not have yet, from 30 Nov on (attendance/tools/pull-old-app.php): the missing days,
+  # the empty marks of a day, staff the old app added, faces registered there, leave requests, staff set inactive there. A
+  # mark the new attendance already has stays as it is. Again with a newer export: adds only what is still missing.
+  APHP="$(command -v php || ls /usr/bin/php8* /usr/bin/php7* 2>/dev/null | sort -V | tail -1)"; ATTP=$(dirname "$ATTCFG")
+  [ -f "$ATTCFG" ] && [ -n "$APHP" ] || { echo "The new attendance is not on this server ($ATTCFG). Nothing changed."; exit 1; }
+  PULL=$CODE/attendance/tools/pull-old-app.php
+  [ -f "$PULL" ] || { echo "The pull is not in the code from GitHub yet. Nothing changed. Send me a screenshot of this."; exit 1; }
+  XD=/root/attendance-old-exports; ( umask 077; mkdir -p "$XD" ) && chmod 700 "$XD"
+  DUMP=${2:-}
+  [ -n "$DUMP" ] || DUMP=$(find /root /home -maxdepth 5 -type f -name 'u119448433*.sql' -mmin -2880 -printf '%T@\t%p\n' 2>/dev/null | sort -rn | head -1 | cut -f2-)
+  if [ -z "$DUMP" ] || [ ! -f "$DUMP" ]; then
+    echo "The old app's export was not found on this server. Nothing changed."
+    echo "        1. Hostinger > phpMyAdmin > database u119448433_bikesurgeon > Export > Quick > SQL > Export (a .sql file downloads)"
+    echo "        2. CloudPanel > Sites > billing.bikesurgeon.online > File Manager > Upload: that .sql file"
+    echo "        3. this line again:  bash $ME attpull"
+    exit 1
+  fi
+  SZ=$(stat -c %s "$DUMP" 2>/dev/null || echo 0)
+  [ "$SZ" -gt 10000 ] && [ "$SZ" -lt 300000000 ] || { echo "The file $DUMP is not the old app's export (size $SZ). Nothing changed."; exit 1; }
+  case "$DUMP" in "$XD"/*) XF=$DUMP ;;
+    *) XF=$XD/$(TZ=Asia/Kolkata date +%Y%m%d-%H%M%S)-old-attendance.sql
+       mv -f "$DUMP" "$XF" && chown root:root "$XF" && chmod 600 "$XF" || { echo "FAILED  the export could not be moved out of the site folder ($DUMP). Nothing changed."; exit 1; }
+       echo "OK      the export is now $XF (only root can read it; taken out of the site folder)" ;;
+  esac
+  echo "== 1. A backup of the attendance database"
+  ADB=$("$APHP" -r '$c=(include $argv[1])["db"]; echo preg_match("/dbname=([^;]+)/", $c["dsn"], $m) ? $m[1] : "";' "$ATTCFG" 2>/dev/null)
+  AHO=$("$APHP" -r '$c=(include $argv[1])["db"]; echo preg_match("/host=([^;]+)/", $c["dsn"], $m) ? $m[1] : "127.0.0.1";' "$ATTCFG" 2>/dev/null)
+  APO=$("$APHP" -r '$c=(include $argv[1])["db"]; echo preg_match("/port=(\d+)/", $c["dsn"], $m) ? $m[1] : "3306";' "$ATTCFG" 2>/dev/null)
+  AUS=$("$APHP" -r '$c=(include $argv[1])["db"]; echo $c["user"] ?? "";' "$ATTCFG" 2>/dev/null)
+  [[ "$ADB" =~ ^[A-Za-z0-9_$-]+$ && "$AUS" =~ ^[A-Za-z0-9_.@-]+$ ]] || { echo "FAILED  the attendance database settings could not be read. Nothing changed. Send me a screenshot of this."; exit 1; }
+  MD=""; for x in "$(command -v mysqldump || true)" "$(command -v mariadb-dump || true)"; do [ -n "$x" ] && [ -x "$x" ] && { MD=$x; break; }; done
+  [ -n "$MD" ] || { echo "FAILED  mysqldump is not on this server. Nothing changed."; exit 1; }
+  mkdir -p "$ATTP/backups"; BKF=$ATTP/backups/before-pull-$(TZ=Asia/Kolkata date +%Y%m%d-%H%M%S).sql.gz
+  if ( umask 077; set -o pipefail; MYSQL_PWD="$("$APHP" -r '$c=(include $argv[1])["db"]; echo $c["pass"] ?? "";' "$ATTCFG" 2>/dev/null)" \
+      "$MD" -h "$AHO" -P "$APO" -u "$AUS" --single-transaction --quick --no-tablespaces --default-character-set=utf8mb4 "$ADB" </dev/null 2>"$T/err" | gzip -6 > "$BKF" ) \
+    && gzip -t "$BKF" 2>/dev/null && zcat "$BKF" | tail -c 400 | grep -q 'Dump completed'; then
+    chmod 600 "$BKF"; echo "OK      backup: $BKF ($(du -h "$BKF" | cut -f1))"
+  else echo "FAILED  the backup did not work: $(grep -iv warning "$T/err" | grep -m1 . | head -c 200)"; [ ! -f "$BKF" ] || unlink "$BKF"; echo "        Nothing changed. Send me a screenshot of this."; exit 1; fi
+  echo "== 2. The old app's records into the new attendance"
+  "$APHP" "$PULL" "$ATTCFG" "$XF"; R=$?
+  [ $R = 0 ] || { echo "        Send me a screenshot of this."; exit 1; }
+  echo "NEXT    Just before the staff start marking on the new app: export the old app again (phpMyAdmin > Export), upload"
+  echo "        it the same way and run this line again. It adds only what is still missing (late lunch, exits)."
   echo "All done."; exit 0
 fi
 if [ "$MODE" = sms ]; then

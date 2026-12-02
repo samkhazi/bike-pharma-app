@@ -584,16 +584,20 @@ PAGES.reports = async pg => {
 };
 
 /* ---------- GPS & security ---------- */
+const SEC_RES = { blocked: ['r', 'Blocked'], check: ['o', 'Check'], ok: ['g', 'OK'] };
+// Register face again on the shop screen (Sam 2 Dec): the new photo and the saved one side by side, to see who did it
+const secPhotos = x => '<div class="ph2">' + (x.has_photo ? '<a target="_blank" href="' + API + '?a=photo&sec=' + x.id + '"><img loading="lazy" alt="" src="' + API + '?a=photo&sec=' + x.id + '"><span>New</span></a>' : '') +
+  (x.has_saved ? '<a target="_blank" href="' + API + '?a=photo&sec=' + x.id + '&which=saved"><img loading="lazy" alt="" src="' + API + '?a=photo&sec=' + x.id + '&which=saved"><span>Saved</span></a>' : '') + '</div>';
 PAGES.security = async (pg, arg) => {
   const m = arg.month || thisMonth();
   const r = await api('security', { month: m });
   const c = r.counts;
-  pg.innerHTML = pageTop('GPS & security', 'Blocked tries and entries that need a look: far from shop, weak GPS, face not matching, no blink', monthPicker('sm', m)) +
+  pg.innerHTML = pageTop('GPS & security', 'Blocked tries and entries that need a look: far from shop, weak GPS, face not matching, no blink, face registered again', monthPicker('sm', m)) +
     '<div class="tiles"><div class="tile"><b class="r">' + (c.blocked || 0) + '</b><span>Blocked</span></div><div class="tile"><b class="o">' + (c.check || 0) + '</b><span>Allowed, check</span></div><div class="tile"><b>' + (c.face || 0) + '</b><span>Face not matching</span></div><div class="tile"><b>' + (c.blink || 0) + '</b><span>No blink</span></div><div class="tile"><b>' + (c.far || 0) + '</b><span>Away from shop</span></div></div>' +
     table(['When', 'Staff', 'What', 'Result', 'Distance', 'Photo', ''], r.rows.map(x =>
       '<tr><td>' + esc(x.at.slice(5, 16)) + '</td><td class="bold">' + esc(x.name) + '</td><td>' + esc(x.what) + ' <span class="mut">(' + esc(x.action) + ')</span></td>' +
-      '<td><span class="chip ' + (x.result === 'blocked' ? 'r' : 'o') + '">' + esc(x.result) + '</span></td><td>' + (x.distance !== null ? Math.round(x.distance) + ' m' : '—') + (x.map ? ' <a target="_blank" rel="noopener" href="' + x.map + '">map</a>' : '') + '</td>' +
-      '<td>' + (x.has_photo ? '<a target="_blank" href="' + API + '?a=photo&sec=' + x.id + '">photo</a>' : '—') + '</td><td>' + (+x.reviewed ? '<span class="mut">seen</span>' : '<button class="btn s" data-rv="' + x.id + '">Seen</button>') + '</td></tr>'), { empty: 'Nothing this month' });
+      '<td><span class="chip ' + (SEC_RES[x.result] || SEC_RES.check)[0] + '">' + (SEC_RES[x.result] || [0, esc(x.result)])[1] + '</span></td><td>' + (x.distance !== null ? Math.round(x.distance) + ' m' : '—') + (x.map ? ' <a target="_blank" rel="noopener" href="' + x.map + '">map</a>' : '') + '</td>' +
+      '<td>' + (x.again ? secPhotos(x) : x.has_photo ? '<a target="_blank" href="' + API + '?a=photo&sec=' + x.id + '">photo</a>' : '—') + '</td><td>' + (+x.reviewed ? '<span class="mut">seen</span>' : '<button class="btn s" data-rv="' + x.id + '">Seen</button>') + '</td></tr>'), { empty: 'Nothing this month' });
   $('#sm').onchange = e => go('security', { month: e.target.value });
   $$('[data-rv]').forEach(b => b.onclick = () => act(b, async () => { await api('security_review', { id: +b.dataset.rv }); b.outerHTML = '<span class="mut">seen</span>'; }));
 };

@@ -31,8 +31,11 @@ function today_view(array $u): array {
 }
 
 
-/** Mark entry / lunch / exit for $u. $in = input getter. $via = 'phone' or 'kiosk'. Ends with ok() or fail(). */
-function do_mark(array $u, callable $in, string $via = 'phone') {
+const MARK_NAMES = ['entry' => 'Entry', 'lunch_out' => 'Lunch out', 'lunch_in' => 'Back from lunch', 'exit' => 'Exit'];
+
+/** Mark entry / lunch / exit for $u. $in = input getter. $via = 'phone' or 'kiosk'. $again = the mark right after Register
+ *  face again (see FACE_AGAIN). Ends with ok() or fail(). */
+function do_mark(array $u, callable $in, string $via = 'phone', bool $again = false) {
 
     $uid = (int)$u['id'];
     $action = (string)$in('action', '');
@@ -41,6 +44,7 @@ function do_mark(array $u, callable $in, string $via = 'phone') {
     // time: now, or the time the phone saved it while offline (max offline_hours back)
     $ts = now_ts();
     $flags = $via === 'kiosk' ? ['kiosk'] : [];
+    if ($again) $flags[] = 'face_again';
     if ($in('offline')) {
         $ct = strtotime((string)$in('client_time', ''));
         if (!$ct || $ct > now_ts() + 120 || $ct < now_ts() - (int)setting('offline_hours') * 3600) fail('Saved offline too long ago. Mark again now.');
@@ -63,8 +67,11 @@ function do_mark(array $u, callable $in, string $via = 'phone') {
     $photo = save_photo((string)$in('photo', ''), $action . '_' . $uid);
     if (!$fm['ok'] && !$fm['soft']) {
         insert('security_events', ['user_id' => $uid, 'at' => now_dt(), 'action' => $action, 'what' => 'Face did not match', 'result' => 'blocked', 'ip' => $ip, 'photo' => $photo, 'face_distance' => $fm['distance']]);
-        // the shop screen tries again at once with a new picture (3 tries), the camera still on
-        fail('Face did not match. Look straight at the camera and try again.', 400, ['retry' => true]);
+        // the shop screen tries again at once with a new picture (3 tries), the camera still on; after the 3rd it offers
+        // Register face again when the server allows it (again: 'ok', or 'used' when done today already)
+        $ag = '';
+        if ($via === 'kiosk') { try { $ag = face_again_state($uid); } catch (Throwable $e) { error_log('face again: ' . $e->getMessage()); } }
+        fail('Face did not match. Look straight at the camera and try again.', 400, ['retry' => true, 'again' => $ag]);
     }
 
     // a face a little over the line is marked, with a flag and its photo for the manager (Sam 1 Dec 23:24 IST)
@@ -139,7 +146,12 @@ function do_mark(array $u, callable $in, string $via = 'phone') {
             $msg = 'Exit marked at ' . time12($time) . '. Worked ' . floor($hours) . ' h ' . round(($hours - floor($hours)) * 60) . ' min.';
         }
     }
-    // the mark is saved: a sure face is kept to match this person at once next time (a failure here never stops the mark)
-    if ($fm['learn']) { try { face_learn($uid, $live); } catch (Throwable $e) { error_log('face learn: ' . $e->getMessage()); } }
+    // the mark is saved: a sure face is kept to match this person at once next time (a failure here never stops the mark);
+    // after Register face again the new face is all there is, and GPS security shows the mark made with it
+    if ($fm['learn'] && !$again) { try { face_learn($uid, $live); } catch (Throwable $e) { error_log('face learn: ' . $e->getMessage()); } }
+    if ($again) {
+        try { insert('security_events', ['user_id' => $uid, 'at' => now_dt(), 'action' => $action, 'what' => MARK_NAMES[$action] . ' marked with the new face', 'result' => 'ok', 'ip' => $ip, 'face_distance' => $fm['distance'], 'reviewed' => 1]); }
+        catch (Throwable $e) { error_log('face again row: ' . $e->getMessage()); }
+    }
     ok(['message' => $msg, 'popup' => $popup, 'place' => $loc['text'], 'today' => today_view(user_row($uid))]);
 }

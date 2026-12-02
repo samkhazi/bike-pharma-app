@@ -168,11 +168,54 @@ async function markK(s, action) {
     if (e.message === 'cancel') { /* closed */ }
     else if (e.offline && data) { const q = kq.all(); q.push({ ...data, name: s.name, offline: 1, client_time: localStamp() }); kq.save(q); toast('No internet. Saved, will send automatically.'); draw(); }
     else if (e.data && e.data.early) modal('<h2>Shift not over</h2><p>' + esc(e.message) + '</p><p class="muted">Ask your manager on the staff link (me/) for early exit.</p><button class="btn" onclick="closeModal()">OK</button>');
+    else if (e.data && e.data.retry) noMatch(s, action, e.data.again || '');   // 3 tries did not match
     else toast((e.data ? s.name + ': ' : '') + e.message, true);
   }
   finally { S.busy = false; }
 }
 const wait5 = () => new Promise(r => setTimeout(() => r(null), 5000));
+
+/* Sam 2 Dec 1:45 pm: the face did not match 3 times (an old photo, a new beard, bad light): Register face again here, the same
+   3 photos as a registration, the new face saved and the mark made at once; next time it matches by itself. Once a day for
+   each staff (the server says again: 'ok', or 'used' when done today already); each one is in Admin > GPS security with the
+   new photo and the saved one. */
+const ACT_NAMES = { entry: 'Entry', lunch_out: 'Lunch out', lunch_in: 'Back from lunch', exit: 'Exit' };
+function noMatch(s, action, again) {
+  const top = '<div class="center">' + avatar(s, 1) + '</div><h2 class="center">' + esc(s.name) + ': face did not match</h2>';
+  const body = again === 'used'
+    ? '<div class="banner r">The face was registered again today already. Manager: Admin panel > Staff > ' + esc(s.name) + ' > Open face registration.</div>'
+    : '<p class="center muted">3 tries did not match the saved face. An old photo, a new beard or bad light can do this.</p>' +
+      (again === 'ok' ? '<button class="btn" data-x="again">Register face again</button><p class="center"><small class="muted">3 photos, about 10 seconds. The new face is saved and ' + ACT_NAMES[action] + ' is marked at once.</small></p>' : '');
+  modal(top + body + '<button class="btn out" data-x="try">Try again</button><button class="btn out" data-x="close">Close</button>' +
+    (again === 'ok' ? '<p class="center"><small class="muted">Once a day for each staff. Every new face goes to Admin > GPS security with its photo.</small></p>' : ''));
+  document.querySelectorAll('#modal [data-x]').forEach(b => b.onclick = () => {
+    closeModal();
+    if (b.dataset.x === 'again') faceAgain(s, action); else if (b.dataset.x === 'try') markK(s, action);
+  });
+}
+async function faceAgain(s, action) {
+  if (S.busy) return; S.busy = true;
+  try {
+    const posP = getPos(10 * 60000);
+    const got = await faceCapture('register', 'Face again · ' + s.name);
+    modal('<div class="center">' + avatar(s, 1) + '<h2>' + esc(s.name) + '</h2><p class="muted">Saving the new face…</p></div>');
+    const p = await Promise.race([posP, wait5()]) || S.pos;
+    const r = await kapi('face_again', { user_id: s.id, action, descriptors: got.map(g => g.descriptor), photos: got.map(g => g.photo), lat: p ? p.lat : null, lon: p ? p.lon : null, acc: p ? p.acc : null });
+    const next = '<p class="muted">Next time the new face matches by itself, no button needed.</p>';
+    if (r.popup) modal('<h2>' + esc(s.name) + ': ' + esc(r.popup.title) + '</h2><p>' + esc(r.popup.text) + '</p><p>New face saved. ' + esc(r.message) + '</p>' + next + '<button class="btn" onclick="closeModal()">OK</button>');
+    else { modal('<div class="center"><div style="font-size:56px">✓</div><h2>' + esc(s.name) + '</h2><p>New face saved. ' + esc(r.message) + '</p>' + next + '</div>'); setTimeout(closeModal, 3500); }
+    K.q = ''; load();
+  } catch (e) {
+    if (e.message === 'cancel') return;
+    closeModal();
+    const d = e.data || {}, saved = d.face_saved ? 'New face saved. ' : '';
+    if (d.again === 'used') noMatch(s, action, 'used');
+    else if (d.early) modal('<h2>Shift not over</h2><p>' + esc(saved + e.message) + '</p><p class="muted">Ask your manager on the staff link (me/) for early exit.</p><button class="btn" onclick="closeModal()">OK</button>');
+    else toast(s.name + ': ' + saved + (e.offline ? 'No internet. Try again when it is back.' : e.message), true);
+    if (saved) load();
+  }
+  finally { S.busy = false; }
+}
 
 async function register(s) {
   try {

@@ -1933,6 +1933,14 @@ if [ -f "$ATTW/lib/boot.php" ] && [ -f "$ATTCFG" ] && [ -f "$CODE/attendance/web
       echo "blink check switched off: the mark goes at once, like the old app (Admin > Settings can turn it on)";' "$ATTCFG" 2>&1); then
     echo "OK      attendance: $BO"
   else AT=1; echo "FAILED  attendance: the blink check could not be switched off (${BO:0:160})"; fi
+  # Register face again on the shop screen (Sam 2 Dec): Admin > GPS security shows the saved face's photo next to the new one
+  # (security_events.photo_saved, added once; without it the row has the new photo only)
+  if [ -n "$APHP" ] && SV=$("$APHP" -r '$c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+      $s=$d->prepare("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?"); $s->execute(["security_events","photo_saved"]);
+      if ((int)$s->fetchColumn() > 0) { echo "there"; exit; }
+      $d->exec("ALTER TABLE security_events ADD COLUMN photo_saved varchar(255) DEFAULT NULL AFTER photo"); echo "added";' "$ATTCFG" 2>&1); then
+    [ "$SV" != added ] || echo "OK      attendance: GPS security keeps the saved face's photo next to a Register face again"
+  else AT=1; echo "FAILED  attendance: the column for the saved face's photo could not be added (${SV:0:160}): Register face again shows the new photo only"; fi
   # the staff photos on the shop screen (only counted): the old app's photos are files that came with the 17 Nov zip
   PHC=$([ -n "$APHP" ] && "$APHP" -r '$c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
       $s=$d->prepare("SELECT f.photo FROM face_samples f JOIN users u ON u.id=f.user_id AND u.status=? WHERE f.id IN (SELECT MIN(id) FROM face_samples WHERE photo IS NOT NULL AND photo<>? GROUP BY user_id)");

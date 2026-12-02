@@ -155,6 +155,26 @@ function face_match(int $uid, array $live): array {
     return ['ok' => $ok, 'soft' => !$ok && $best !== null && $best <= $s, 'learn' => $ok && $reg !== null && $reg <= $s,
         'distance' => $best === null ? null : round($best, 3), 'registered' => $best !== null];
 }
+/* Register face again (Sam 2 Dec 13:45 IST: "face match nahi ho raha: option of register face again in a few seconds, saved,
+ * next time it takes the attendance automatically"): on the shop screen, after 3 tries did not match, the person takes the 3
+ * photos of a registration there; the new face replaces the saved one and the mark is made at once. Once a day for each staff
+ * (more: the manager's Open face registration, as before); each one is a row in Admin > GPS security with the new photo and
+ * the saved one, for the manager to check. */
+const FACE_AGAIN = 'Face registered again at the shop screen (did not match 3 times)';
+/** 'ok' = may register again now (3 tries did not match in the last 15 minutes), 'used' = done today already, '' = not now. */
+function face_again_state(int $uid): string {
+    if (qv('SELECT id FROM security_events WHERE user_id = ? AND what = ? AND at >= ? LIMIT 1', [$uid, FACE_AGAIN, today() . ' 00:00:00'])) return 'used';
+    $n = (int)qv("SELECT COUNT(*) FROM security_events WHERE user_id = ? AND what = 'Face did not match' AND at >= ?", [$uid, date('Y-m-d H:i:s', now_ts() - 900)]);
+    return $n >= 3 ? 'ok' : '';
+}
+/** security_events.photo_saved (the saved face's photo of a Register face again) is made by the server update; until then the
+ *  row has the new photo only. */
+function sec_has_saved_photo(): bool {
+    static $has = null;
+    if ($has === null) { try { db()->query('SELECT photo_saved FROM security_events WHERE 1 = 0'); $has = true; } catch (Throwable $e) { $has = false; } }
+    return $has;
+}
+
 /** A sure mark's face kept as an extra sample of that person (the 6 newest learned ones stay). */
 function face_learn(int $uid, array $live): void {
     insert('face_samples', ['user_id' => $uid, 'descriptor' => json_encode($live), 'photo' => null, 'label' => FACE_LEARNED, 'created_at' => now_dt()]);

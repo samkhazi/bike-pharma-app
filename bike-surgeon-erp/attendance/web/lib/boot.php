@@ -124,7 +124,9 @@ function json_out($data, int $code = 200): never {
     exit;
 }
 function ok(array $data = []): never { json_out(['ok' => true] + $data); }
-function fail(string $msg, int $code = 400, array $extra = []): never { json_out(['ok' => false, 'message' => $msg] + $extra, $code); }
+function fail(string $msg, int $code = 400, array $extra = []): never { json_out(['ok' => false, 'message' => $msg] + $extra + ($GLOBALS['FAIL_ALSO'] ?? []), $code); }
+/** Fields every later fail() answer of this request carries too (the shop screen: the new face was saved before the mark failed). */
+function fail_also(array $extra): void { $GLOBALS['FAIL_ALSO'] = $extra + ($GLOBALS['FAIL_ALSO'] ?? []); }
 
 function input(): array {
     static $in = null;

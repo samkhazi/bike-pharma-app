@@ -399,9 +399,9 @@ case 'mark_checked': {
 case 'photo': { // entry/exit photo of a day, a security photo, or a profile photo
     $ad = admin();
     if (arg('user')) { staff_or_fail($ad, (int)arg('user')); send_profile_photo((int)arg('user')); }
-    if (arg('sec')) {
-        $r = q1('SELECT user_id, photo FROM security_events WHERE id = ?', [(int)arg('sec')]);
-        $path = $r['photo'] ?? null;
+    if (arg('sec')) {   // which=saved: the saved face's photo of a Register face again
+        $r = q1('SELECT * FROM security_events WHERE id = ?', [(int)arg('sec')]);
+        $path = $r ? (arg('which') === 'saved' ? ($r['photo_saved'] ?? null) : $r['photo']) : null;
     } else {
         $r = q1('SELECT user_id, entry_photo, exit_photo FROM attendance WHERE id = ?', [(int)arg('id')]);
         $path = $r ? (arg('which') === 'exit' ? $r['exit_photo'] : $r['entry_photo']) : null;
@@ -657,8 +657,11 @@ case 'security': {
     $rows = qall('SELECT e.*, u.name FROM security_events e JOIN users u ON u.id = e.user_id WHERE e.at BETWEEN ? AND ? AND e.user_id IN (' . in_list($ids) . ') ORDER BY e.id DESC LIMIT 500', array_merge([$from, $to], $ids));
     $c = ['blocked' => 0, 'check' => 0, 'face' => 0, 'far' => 0, 'blink' => 0];
     foreach ($rows as &$r) {
-        $c[$r['result'] === 'blocked' ? 'blocked' : 'check']++;
-        if (str_contains($r['what'], 'Face')) $c['face']++;
+        // a Register face again (check, with the new and the saved photo) and the mark made with the new face (ok)
+        $r['again'] = $r['what'] === FACE_AGAIN;
+        $r['has_saved'] = !empty($r['photo_saved'] ?? null); unset($r['photo_saved']);
+        if ($r['result'] !== 'ok') $c[$r['result'] === 'blocked' ? 'blocked' : 'check']++;
+        if (str_contains($r['what'], 'Face') && !$r['again'] && $r['result'] !== 'ok') $c['face']++;
         if (str_contains($r['what'], 'blink')) $c['blink']++;
         if ($r['distance'] !== null && $r['distance'] > (float)setting('office_radius')) $c['far']++;
         $r['has_photo'] = !empty($r['photo']); unset($r['photo']);

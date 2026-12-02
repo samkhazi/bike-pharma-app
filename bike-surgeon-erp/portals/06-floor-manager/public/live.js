@@ -358,6 +358,19 @@ function pJobs() {
 }
 
 // ---------------- one job card ---------------------------------------------------------------------------------------------------
+// a pushed part ("Name · part number × 2") on the latest bill: the same part number (Yamaha's with or without its last 00, Hero's
+// with or without its S), else the same name
+const pkx = v => String(v == null ? '' : v).toUpperCase().replace(/[^A-Z0-9]/g, '');
+const pnSame = (a, b) => a === b || a === b + 'S' || b === a + 'S' || a === b + '00' || b === a + '00';
+function onBill(names, parts) {
+  if (!Array.isArray(parts) || !names.length) return null;
+  const bill = parts.map(x => [pkx(x.pn), String(x.n || '').trim().toLowerCase()]);
+  const n = names.filter(t => {
+    const s = String(t).replace(/\s*×\s*\d+\s*$/, ''), i = s.lastIndexOf(' · '), nm = (i > 0 ? s.slice(0, i) : s).trim().toLowerCase(), k = i > 0 ? pkx(s.slice(i + 3)) : '';
+    return bill.some(([bk, bn]) => (k.length >= 4 && bk.length >= 4 ? pnSame(k, bk) : false) || (!!nm && bn === nm));
+  }).length;
+  return [n, names.length];
+}
 const PR_ST = { pending: ['Nobody attended yet', 'red'], seen: ['Seen', 'orange'], done: ['Done', 'green'], missed: ['Missed', 'gray'] };
 const IT_ST = { in_stock: ['In stock', 'green'], pending: ['Pending', 'orange'], arranging: ['Arranging', 'orange'], checking: ['Checking', 'blue'], arranged: ['Arranged', 'green'] };
 const pretty = s => String(s || '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
@@ -424,7 +437,9 @@ function pJc() {
     const [t, c] = PR_ST[r.st] || [pretty(r.st) || 'No status', 'gray'];
     const its = r.items.length ? `<div>${r.items.map(i => { const [a, b] = IT_ST[i.st] || [pretty(i.st), 'gray']; return `<div class="chk"><span class="c">${ic('box')}</span><span class="grow"><b>${esc(i.n)}</b>${i.lbl || i.until ? `<br><small class="muted">${esc([i.lbl, i.until ? 'until ' + when(i.until) : ''].filter(Boolean).join(' · '))}</small>` : ''}</span>${pill(a, b)}</div>`; }).join('')}</div>`
       : r.names.length ? `<div class="tags">${r.names.map(n => pill(n, 'gray')).join('')}</div>` : '';
-    return `<div class="vr"><div class="between"><b>Asked ${esc(when(r.at) || '—')}</b>${pill(t, c)}</div>${r.att || r.by ? `<span class="note">Attended ${esc(when(r.att) || '')}${r.by ? ' by ' + esc(r.by) : ''}</span>` : ''}${its}</div>`;
+    // Sam 2 Dec (the parts request flow): how many of its parts are on the bill now, while it is open
+    const ob = r.st !== 'done' ? onBill(r.names, JC.parts) : null;
+    return `<div class="vr"><div class="between"><b>Asked ${esc(when(r.at) || '—')}</b>${pill(t, c)}</div>${r.att || r.by ? `<span class="note">Attended ${esc(when(r.att) || '')}${r.by ? ' by ' + esc(r.by) : ''}</span>` : ''}${ob ? `<span class="note">${ob[0]} of ${ob[1]} part${ob[1] === 1 ? '' : 's'} on the bill</span>` : ''}${its}</div>`;
   }).join(''), String(JC.requests.length)) : '';
   const bills = card('Bills', JC.bills.length ? `<div>${JC.bills.map(b => `<div class="chk"><span class="c">${ic('receipt')}</span><span class="grow"><b class="mono">${esc(b.no || '—')}</b><br><small class="muted">${esc([b.d, b.t].filter(Boolean).join(' '))}${b.by ? ' · ' + esc(b.by) : ''}</small></span>${b.st === 'PAID' ? pill('Paid', 'green') : b.st === 'CREDIT' ? pill('Credit', 'orange') : pill(b.st ? pretty(b.st.toLowerCase()) : 'Not paid', 'orange')}</div>`).join('')}</div>`
     : `<div class="empty">${j.tab === 'n' ? 'Zero bill: the customer did not approve.' : 'No bill yet.'}</div>`);

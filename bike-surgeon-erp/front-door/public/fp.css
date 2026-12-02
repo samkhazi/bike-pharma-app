@@ -173,3 +173,16 @@ div.dgbox[data-a]{cursor:zoom-in}
   .look{flex-direction:column}
 }
 @media (prefers-reduced-motion:reduce){.spin,.sk,.hs.on{animation:none}.th img{transition:none}}
+/* a job card's tabs (Sam 2 Dec, Figma 514:7): This bike's diagrams, Our stock; Our stock's list and its typed part */
+.tabs{display:flex;gap:8px;flex-wrap:wrap}
+.tab{border:1px solid var(--line);background:var(--soft);border-radius:999px;padding:8px 14px;font-weight:700;font-size:13px}
+.tab.on{background:var(--fg);border-color:var(--fg);color:#fff}
+.ours{display:grid;gap:12px;min-width:0}
+.pr.o{grid-template-columns:minmax(0,1fr) auto auto}
+.otyped{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 14px;border-radius:12px;background:var(--yelS);font-size:13px}
+.otyped span{min-width:0;overflow-wrap:anywhere}
+@media (max-width:640px){
+  .pr.o{grid-template-columns:minmax(0,1fr) auto}
+  .pr.o .ps{grid-column:1}
+  .pr.o .add{grid-column:2;grid-row:1 / span 2}
+}

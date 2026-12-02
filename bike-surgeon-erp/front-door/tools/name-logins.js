@@ -60,7 +60,9 @@ const PEOPLE = [
     panels: [['spares', 'manager'], ['inventory', 'manager'], ['admin', 'manager', { business: 'bs', reports: true }], ['cashier', 'manager'], ['desk', 'manager'],
       ['accounts', 'manager', { business: 'bs' }], ['counter', 'manager'], ['supervisor', 'manager']] },
   { key: 'nagaraj', name: 'Nagaraj', from: ['staff', 12, 'nagaraj'], tools: true, sample: '9876543211', alias: ['nagaraja'],
-    panels: [['supervisor', 'supervisor'], ['inventory', 'supervisor'], ['counter', 'supervisor'], ['spares', 'supervisor'], ['maintainer', 'supervisor']] },
+    // the admin's bill desk too (Sam 2 Dec, the parts request flow): To arrange, the parts the counters send (30 minutes each)
+    panels: [['supervisor', 'supervisor'], ['inventory', 'supervisor'], ['counter', 'supervisor'], ['spares', 'supervisor'], ['maintainer', 'supervisor'],
+      ['admin', 'reception', { business: 'bs', desk: true }]] },
   { key: 'sultan', name: 'Sultan Yattina Halli', from: ['staff', 19, 'sultan'], sample: '9876543212', alias: ['sultan'],   // no Vehicle number / Catalogue (Sam 1 Dec)
     panels: [['floor', 'service_manager'], ['maintainer', 'manager'], ['desk', 'viewer'], ['cashier', 'smgr'], ['admin', 'service', { business: 'bs', reports: true }]] },
   { key: 'misba', name: 'Misba', from: ['staff', 47, 'misba'], sample: '9811120456', alias: [],

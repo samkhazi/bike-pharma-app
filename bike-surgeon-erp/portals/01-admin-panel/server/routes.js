@@ -811,16 +811,23 @@ router.get('/bill/svc-search', bwRun(req => bw.svcSearch(req.me, String(req.quer
 router.get('/bill/parts-count', bwRun(req => bw.partsCount(req.me)));
 router.get('/bill/parts', bwRun(req => bw.requests(req.me, String(req.query.missed || '').slice(0, 10))));
 router.get('/bill/parts/history', bwRun(req => bw.prHistory(req.me, req.query.jc)));
+// Sam 2 Dec: the parts request flow's overview for the owner (today / this month)
+router.get('/bill/parts/overview', bwRun(req => bw.prfOverview(req.me, String(req.query.p || ''))));
 const PARTS_ACTS = {
   attend: (me, b) => bw.attend(me, b.ids), done: (me, b) => bw.markDone(me, b.id), 'return': (me, b) => bw.approveReturn(me, b.id), 'delete': (me, b) => bw.delRequest(me, b.id),
   assign: (me, b) => bw.assign(me, b), unassign: (me, b) => bw.unassign(me, b.id), weekly: (me, b) => bw.weekly(me, b),
   order: (me, b) => bw.orderPart(me, b),   // Sam 1 Dec: a requested part onto the billing's Daily Order Sheet, brand-wise
+  // Sam 2 Dec, the parts request flow: the brand's counter attends, adds each part, sends the rest to Nagaraj; Nagaraj arranges
+  fattend: (me, b) => bw.prfAttend(me, b), fadd: (me, b) => bw.prfAdd(me, b), fsend: (me, b) => bw.prfSend(me, b), fmark: (me, b) => bw.prfMark(me, b),
+  farr: (me, b) => bw.prfArranged(me, b), fnf: (me, b) => bw.prfNotFound(me, b),
 };
 router.post('/bill/parts/:act', bwRun(async (req, b) => {
   const f = Object.hasOwn(PARTS_ACTS, req.params.act) ? PARTS_ACTS[req.params.act] : null;
   if (!f) throw Object.assign(new Error('Unknown action.'), { status: 404 });
-  await f(req.me, b);
-  return bw.requests(req.me, String(b.missed || '').slice(0, 10));
+  const r = await f(req.me, b);
+  const out = await bw.requests(req.me, String(b.missed || '').slice(0, 10));
+  if (r && typeof r.msg === 'string') out.msg = r.msg;
+  return out;
 }));
 // Sam 1 Dec (Saniya): Add to invoice: a request's parts go on its job card's bill (made when it has none), then the bill opens
 router.post('/bill/parts-bill', bwRun((req, b) => bw.toBill(req.me, b)));

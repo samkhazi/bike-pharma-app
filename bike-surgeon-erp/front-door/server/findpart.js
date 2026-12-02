@@ -16,6 +16,7 @@
 // opens, so it opens fast on a weak network.
 //   GET  /__gate/fp[?jc=<job card>]                 the page (index.js)
 //   GET  /__gate/api/fp/jc?jc=<id>                  the job card's bike and its book (or the models to pick from)
+//   GET  /__gate/api/fp/ours?jc=<id>&q=             Our stock: the job card's parts with no diagram (oil, consumables, Suzuki)
 //   GET  /__gate/api/fp/book?vb=&vm=&v=             a book: its sections and their parts with our stock
 //   GET  /__gate/api/fp/models?vb=                  the models of a brand
 //   GET  /__gate/api/fp/reg?no=<vehicle number>     the bike of a vehicle number (RC: vehicles.js) and its book
@@ -541,9 +542,32 @@ async function pnAnswer(q) {
   }
   return { q: String(q).slice(0, 40), twin: r && r.twin ? String(r.twin) : '', n: out.length, stk: o ? 1 : 0, lines: out };
 }
+// Our stock (Sam 2 Dec, the parts request flow, Figma 514:7): a job card's parts with no diagram (oil, consumables) and Suzuki's (no
+// catalogue yet): every item of Bike Surgeon's stock list by its name, part number or bar code; the bike's brand and the ones in
+// stock first. Add there puts the item in the job card's list as it is in our stock (its part number, else its name).
+async function oursAnswer(id, q) {
+  const j = await V.jcOf(id), o = await V.ours();
+  const query = String(q || '').replace(/\s+/g, ' ').trim().slice(0, 60), vb = V.brandOf(`${j.mk} ${j.mo}`);
+  if (query.length < 2) return { jc: j.id, q: query, n: 0, more: false, lines: [] };
+  const qk = C.pk(query), num = qk.length >= 3 && /\d/.test(qk), words = query.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const sing = w => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w);
+  const found = [];
+  for (const p of o.list) {
+    const n = p.n.toLowerCase(), nw = n.split(/[^a-z0-9]+/).filter(Boolean), ks = [C.pk(p.sn), C.pk(p.bc)].filter(Boolean);
+    let sc = 0;
+    if (num && ks.some(k => k.includes(qk))) sc = ks.includes(qk) ? 4 : 3;
+    else if (words.length && words.every(w => nw.some(x => x.startsWith(sing(w))))) sc = 2;
+    else if (words.length && words.every(w => n.includes(sing(w)))) sc = 1;
+    if (sc) found.push([sc + (vb && p.vb === vb ? 0.5 : 0) + (p.st > 0 ? 0.25 : 0), p]);
+  }
+  found.sort((a, b) => b[0] - a[0] || a[1].n.localeCompare(b[1].n));
+  return { jc: j.id, q: query, n: found.length, more: found.length > 60,
+    lines: found.slice(0, 60).map(([, p]) => ({ id: p.id, n: p.n || '(no name)', pn: p.sn || p.bc, st: p.st, rack: p.rack, mrp: p.mrp })) };
+}
 async function api(req, res, u, s, h) {
   const p = u.pathname, m = req.method, q = k => String(u.searchParams.get(k) || '');
   if (m === 'GET' && p === '/__gate/api/fp/jc') { await need(s, h, 'jc'); return send(req, res, 200, await jcAnswer(q('jc'))); }
+  if (m === 'GET' && p === '/__gate/api/fp/ours') { await need(s, h, 'jc'); return send(req, res, 200, await oursAnswer(q('jc'), q('q'))); }
   if (m === 'GET' && p === '/__gate/api/fp/book') {
     await need(s, h, 'any');
     if (!catalogue.on()) return send(req, res, 200, { off: true, msg: OFF_MSG });
@@ -629,4 +653,4 @@ async function img(req, res, u, s, h) {
   } finally { await fh.close().catch(() => {}); }
 }
 
-module.exports = { init, api, img, access, _: { txt, nice, secFix, figName, edName, editions, edPick, modelData, book, dgOf, figOf, picture, pdfFile, pageSize, a85, kind, tools, prune, SZ, MD, BOOK, DG, ACC, mrpOf, refCmp, pdfWordNums, pdfNums, numsOf, HOT } };
+module.exports = { init, api, img, access, _: { oursAnswer, txt, nice, secFix, figName, edName, editions, edPick, modelData, book, dgOf, figOf, picture, pdfFile, pageSize, a85, kind, tools, prune, SZ, MD, BOOK, DG, ACC, mrpOf, refCmp, pdfWordNums, pdfNums, numsOf, HOT } };

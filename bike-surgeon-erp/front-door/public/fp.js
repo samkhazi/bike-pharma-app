@@ -5,6 +5,9 @@
 // Sam 2 Dec 8:09 IST (Bike Pharma's preview): a yellow box on each number of the diagram; tap a number and its part is picked (a
 // card under the diagram, its row lit in the list), pick a part and its number lights up; the same in the big diagram. The parts
 // in the order of their Ref; the stock in 3 states: in stock, out of stock, not in our parts list.
+// Sam 2 Dec (the parts request flow, Figma 514:7 OK 13:36 IST): a job card's Find Part has 2 tabs, This bike's diagrams and Our
+// stock (the parts with no diagram: oil, consumables, Suzuki): our stock list by name or number, Add, and a part typed when it is in
+// no list. Find Part is now the only way the floor picks a part.
 'use strict';
 (() => {
 const $ = s => document.querySelector(s);
@@ -32,6 +35,8 @@ const S = {
   sel: null,         // the picked part of the section on screen (its row's index)
   hs: null,          // the numbers on its diagram: { L: [{t, b: [x0, y0, x1, y1]}], by: Ref -> row indexes, found: rows with a number }
   secKey: '', tok: 0, hlPending: false,
+  tab: 'dg',         // a job card's tab: dg (this bike's diagrams) | ours (our stock)
+  oq: '', ours: null, oerr: null, oseq: 0,   // Our stock: the search, its answer
 };
 const inFrame = window.parent !== window;
 const calm = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -83,13 +88,15 @@ async function show(st) {
 }
 function render() {
   const st = S.st || { v: 'home' };
+  if (S.jc && S.tab === 'ours') { S.secKey = ''; app.innerHTML = tabsHtml() + oursHtml(); return; }
   if (st.v === 'sec' && S.book) {
     const s = S.book.secs.find(x => x.id === st.id);
     if (s) return renderSec(S.book, s, st);
   }
   S.secKey = '';
-  if ((st.v === 'bike' || st.v === 'sec') && S.book) { app.innerHTML = bikeHtml(S.book); if (st.y != null) window.scrollTo(0, st.y); return; }
-  if (st.v === 'pick') { app.innerHTML = pickHtml(); return; }
+  if ((st.v === 'bike' || st.v === 'sec') && S.book) { app.innerHTML = tabsHtml() + bikeHtml(S.book); if (st.y != null) window.scrollTo(0, st.y); return; }
+  if (st.v === 'pick') { app.innerHTML = tabsHtml() + pickHtml(); return; }
+  if (st.v === 'off') { app.innerHTML = tabsHtml() + `<p class="note">${esc(S.d && S.d.msg ? S.d.msg : 'Find Part is not switched on here yet.')}</p>`; return; }
   if (st.v === 'pn') { app.innerHTML = pnHtml(); return; }
   app.innerHTML = homeHtml();
 }
@@ -98,7 +105,7 @@ function renderSec(b, s, st) {
   if (key !== S.secKey) { S.secKey = key; S.sel = null; S.hs = null; }
   if (st.hl) { const i = s.p.findIndex(r => pk(r[1]) === st.hl); if (i >= 0) S.sel = i; }
   S.tok++;
-  app.innerHTML = secHtml(b, s);
+  app.innerHTML = tabsHtml() + secHtml(b, s);
   fullPic(b, s);
   hsWire(b, s);
   const im = $('#dgimg'); if (im && im.complete && im.naturalWidth) fitPic(im);
@@ -168,11 +175,12 @@ function stockHtml(st, rack, stk) {
   if (typeof st === 'number') return st > 0 ? `<span class="pill g">In stock ${st}${rk}</span>` : `<span class="pill o">Out of stock${rk}</span>`;
   return stk === 0 ? '<span class="pill">Stock not readable now</span>' : '<span class="pill">Not in inventory</span>';
 }
-function addHtml(r) {
+function addHtml(r, sec) {
   if (!S.jc) return '';
   const k = pk(r[1]);
   if (k.length < 3) return '';
-  const d = `data-k="${esc(k)}" data-pn="${esc(r[1])}" data-n="${esc(r[2])}" data-mrp="${Number(r[4]) || 0}"`;
+  const d = `data-k="${esc(k)}" data-pn="${esc(r[1])}" data-n="${esc(r[2])}" data-mrp="${Number(r[4]) || 0}" data-ref="${esc(r[0] || '')}" data-sec="${esc(sec || '')}"`
+    + ` data-st="${typeof r[5] === 'number' ? r[5] : ''}" data-rack="${esc(r[6] || '')}"`;
   return S.have.has(k) ? `<button class="btn sm add done" ${d} disabled>${ic('check')}Added</button>`
     : `<button class="btn sm pri add" data-a="add" ${d}>${ic('plus')}Add</button>`;
 }
@@ -184,7 +192,7 @@ function rowHtml(b, s, r, o) {
   const info = `<small><span class="mono">${esc(pn || '—')}</span>${q ? ' · Qty ' + esc(q) : ''}${rem ? ' · ' + esc(rem) : ''}${o.link ? ` · <u>${esc(s.n)}</u>` : ''}</small>`;
   const mid = o.link ? `<button class="go" data-a="sec" data-id="${esc(s.id)}" data-hl="${esc(k)}"><b>${esc(n)}</b>${info}</button>` : `<span class="pm"><b>${esc(n)}</b>${info}</span>`;
   const cls = 'pr' + (o.card ? ' pc' : '') + (list && S.sel === o.i ? ' on' : '') + (list && o.hl && o.hl === k ? ' hit' : '');
-  return `<div class="${cls}"${list ? ` data-a="pick" data-i="${o.i}" tabindex="0"` : ''}><span class="ref">${esc(ref || '–')}</span>${mid}<span class="ps">${stockHtml(st, rack, b.stk)}${mrp ? `<small>MRP ${inr(mrp)}</small>` : ''}</span>${addHtml(r)}</div>`;
+  return `<div class="${cls}"${list ? ` data-a="pick" data-i="${o.i}" tabindex="0"` : ''}><span class="ref">${esc(ref || '–')}</span>${mid}<span class="ps">${stockHtml(st, rack, b.stk)}${mrp ? `<small>MRP ${inr(mrp)}</small>` : ''}</span>${addHtml(r, s.n)}</div>`;
 }
 // the picked part, under the diagram (and under the big one)
 function cardHtml(b, s) {
@@ -232,7 +240,8 @@ function paintAdds() {
   document.querySelectorAll('.add[data-k]').forEach(btn => {
     const k = btn.dataset.k, on = S.have.has(k);
     if (on === btn.classList.contains('done')) return;
-    const t = document.createElement('template'); t.innerHTML = addHtml([null, btn.dataset.pn || k, btn.dataset.n || '', '', Number(btn.dataset.mrp) || 0]);
+    const x = btn.dataset, t = document.createElement('template');
+    t.innerHTML = addHtml([x.ref || '', x.pn || k, x.n || '', '', Number(x.mrp) || 0, x.st === '' || x.st == null ? null : Number(x.st), x.rack || ''], x.sec || '');
     if (t.content.firstElementChild) btn.replaceWith(t.content.firstElementChild);
   });
 }
@@ -240,8 +249,63 @@ function add(btn) {
   if (!S.jc || !inFrame) return;
   const pn = String(btn.dataset.pn || ''), k = pk(pn);
   if (k.length < 3) return;
-  parent.postMessage({ bsJcAdd: { pn: pn.slice(0, 40), n: String(btn.dataset.n || '').slice(0, 200), mrp: Number(btn.dataset.mrp) || 0, vb: S.book ? S.book.vb : '' } }, location.origin);
+  const x = btn.dataset;
+  parent.postMessage({ bsJcAdd: { pn: pn.slice(0, 40), n: String(x.n || '').slice(0, 200), mrp: Number(x.mrp) || 0, vb: S.book ? S.book.vb : '', src: 'dg',
+    ref: String(x.ref || '').slice(0, 12), sec: String(x.sec || '').slice(0, 60), st: x.st === '' || x.st == null ? null : Number(x.st), rack: String(x.rack || '').slice(0, 20) } }, location.origin);
   S.have.add(k); paintAdds();
+}
+
+// ---------------- a job card's tabs: This bike's diagrams, Our stock ---------------------------------------------------------------
+const tabsHtml = () => (S.jc ? `<div class="tabs" role="tablist"><button class="tab${S.tab === 'ours' ? '' : ' on'}" role="tab" aria-selected="${S.tab !== 'ours'}" data-a="tab" data-t="dg">This bike's diagrams</button>`
+  + `<button class="tab${S.tab === 'ours' ? ' on' : ''}" role="tab" aria-selected="${S.tab === 'ours'}" data-a="tab" data-t="ours">Our stock</button></div>` : '');
+// Our stock: the key of an item in the job card's list (its part number, else N + its name: the floor's box keeps the same)
+const oKey = x => (pk(x.pn).length >= 3 ? pk(x.pn) : 'N' + pk(x.n));
+function oRow(x, i) {
+  const k = oKey(x), on = S.have.has(k);
+  return `<div class="pr o"><span class="pm"><b>${esc(x.n)}</b><small>${x.pn ? `<span class="mono">${esc(x.pn)}</span> · ` : ''}ID ${esc(x.id)}${x.rack ? ' · rack ' + esc(x.rack) : ''}</small></span>
+    <span class="ps">${stockHtml(x.st, '', 1)}${x.mrp ? `<small>MRP ${inr(x.mrp)}</small>` : ''}</span>
+    ${on ? `<button class="btn sm add done" disabled>${ic('check')}Added</button>` : `<button class="btn sm pri add" data-a="oadd" data-i="${i}">${ic('plus')}Add</button>`}</div>`;
+}
+function oursRes() {
+  const q = S.oq.trim(), r = S.ours;
+  if (q.length < 2) return '<p class="muted" style="margin:0">Type 2 or more letters: the name, the part number or the bar code.</p>';
+  let list;
+  if (S.oerr) list = errHtml(S.oerr, 'ours');
+  else if (!r || r.q !== q) list = wait('Searching our stock…');
+  else if (!r.lines.length) list = `<div class="empty">Nothing in our stock has "${esc(q)}" in its name or number.</div>`;
+  else list = `<div class="plist">${r.lines.map(oRow).join('')}</div>${r.more ? `<small class="muted">The first ${r.lines.length} of ${r.n} shown: type more of the name.</small>` : ''}`;
+  const tk = 'N' + pk(q), done = S.have.has(tk);
+  return list + `<div class="otyped"><span>Not in our stock either? Add it as typed: <b>"${esc(q)}"</b></span>`
+    + (done ? `<button class="btn sm add done" disabled>${ic('check')}Added</button>` : `<button class="btn sm" data-a="otyped">${ic('plus')}Add typed</button>`) + '</div>';
+}
+function oursHtml() {
+  return `<section class="ours"><p class="muted" style="margin:0">For parts with no diagram: oil, consumables, and Suzuki (no Suzuki catalogue yet).</p>
+    <div class="srch">${ic('search')}<input id="oq" data-i="oq" value="${esc(S.oq)}" placeholder="Search our stock: name, part number or bar code" autocomplete="off" enterkeyhint="search" spellcheck="false" maxlength="60">
+      <button class="x" data-a="clearoq" aria-label="Clear the search"${S.oq ? '' : ' hidden'}>×</button></div>
+    <div id="ores">${oursRes()}</div></section>`;
+}
+function paintOurs() {
+  if (!(S.jc && S.tab === 'ours')) return;
+  const el = $('#ores'), x = app.querySelector('.ours .x');
+  if (el) el.innerHTML = oursRes(); else render();
+  if (x) x.hidden = !S.oq;
+}
+async function oursLoad() {
+  const q = S.oq.trim(), seq = ++S.oseq;
+  S.oerr = null;
+  if (q.length < 2) return paintOurs();
+  paintOurs();
+  try { const r = await ask(`/__gate/api/fp/ours?jc=${S.jc}&q=${encodeURIComponent(q)}`); if (seq === S.oseq) S.ours = r; }
+  catch (e) { if (seq === S.oseq) S.oerr = e; }
+  if (seq === S.oseq) paintOurs();
+}
+function oAdd(x, typed) {
+  if (!S.jc || !inFrame) return;
+  const k = typed ? 'N' + pk(x.n) : oKey(x);
+  if (k.length < 3 || S.have.has(k)) return;
+  parent.postMessage({ bsJcAdd: typed ? { pn: '', n: String(x.n).slice(0, 200), src: 'typed' }
+    : { pn: String(x.pn || '').slice(0, 40), n: String(x.n || '').slice(0, 200), mrp: Number(x.mrp) || 0, src: 'ours', sec: 'Our stock', st: typeof x.st === 'number' ? x.st : null, rack: String(x.rack || '').slice(0, 20) } }, location.origin);
+  S.have.add(k); paintOurs();
 }
 
 // ---------------- the numbers on the diagram (as Bike Pharma's page shows them) --------------------------------------------------
@@ -433,7 +497,9 @@ function pnHtml() {
 // ---------------- the job card's bike ---------------------------------------------------------------------------------------
 function jcShow() {
   const d = S.d;
-  if (d.off) { app.innerHTML = `<p class="note">${esc(d.msg)}</p>`; return; }
+  // Our stock first when the bike has no diagrams here: Find Part off, a maker not in the catalogue, a book with no sections
+  if (d.off || (d.pick && d.pick.other) || (d.book && !(d.book.secs && d.book.secs.length))) S.tab = 'ours';
+  if (d.off) return go({ v: 'off' }, true);
   if (d.bike && d.book) { S.book = d.book; S.q = ''; return go({ v: 'bike', b: bkOf(d.book) }, true); }
   go({ v: 'pick' }, true);
   brands().then(render, () => {});
@@ -524,6 +590,11 @@ document.addEventListener('click', e => {
   }
   if (a === 'tobike') return S.fromBike ? history.back() : go({ v: 'bike', b: bkOf(S.book) });
   if (a === 'add') return add(t);
+  if (a === 'tab') { const v = t.dataset.t === 'ours' ? 'ours' : 'dg'; if (v === S.tab) return; S.tab = v; render(); window.scrollTo(0, 0); if (v === 'ours') { const i = $('#oq'); if (i && !matchMedia('(pointer: coarse)').matches) i.focus(); } return; }
+  if (a === 'oadd') { const x = S.ours && S.ours.lines[Number(t.dataset.i)]; if (x) oAdd(x, false); return; }
+  if (a === 'otyped') { const q = S.oq.replace(/\s+/g, ' ').trim(); if (q.length >= 2) oAdd({ n: q }, true); return; }
+  if (a === 'clearoq') { S.oq = ''; S.ours = null; const i = $('#oq'); if (i) { i.value = ''; i.focus(); } return oursLoad(); }
+  if (a === 'ours') return oursLoad();
   if (a === 'pick') return pick(Number(t.dataset.i), 'list');
   if (a === 'hs') { if (Z.open && Z.mv > 8) return; return hsTap(t); }       // a drag of the big diagram is not a tap
   if (a === 'hsagain') { const s = curSec(); if (s && S.book) hsWire(S.book, s); return; }
@@ -558,6 +629,7 @@ function paintSearch() {
 document.addEventListener('input', e => {
   const t = e.target, k = t.dataset && t.dataset.i;
   if (k === 'q') { S.q = t.value.slice(0, 60); clearTimeout(qT); qT = setTimeout(paintSearch, 140); }
+  else if (k === 'oq') { S.oq = t.value.slice(0, 60); clearTimeout(qT); const x = app.querySelector('.ours .x'); if (x) x.hidden = !S.oq; qT = setTimeout(oursLoad, 300); }
   else if (k === 'mf') { S.mf = t.value.slice(0, 40); const l = $('#mlist'); if (l) { const at = t.selectionStart; const tmp = document.createElement('div'); tmp.innerHTML = modelsHtml(); const nl = tmp.querySelector('#mlist'); if (nl) l.replaceWith(nl); t.setSelectionRange(at, at); } }
   else if (k === 'look') S.look = t.value;
 });
@@ -589,7 +661,7 @@ document.addEventListener('error', e => {
 // the floor page (the job card's list) and the menu (a vehicle from the Vehicle number page)
 window.addEventListener('message', e => {
   if (e.source !== window.parent || e.origin !== location.origin || !e.data) return;
-  if (Array.isArray(e.data.bsJcHave)) { S.have = new Set(e.data.bsJcHave.slice(0, 100).map(pk)); paintAdds(); }
+  if (Array.isArray(e.data.bsJcHave)) { S.have = new Set(e.data.bsJcHave.slice(0, 100).map(pk)); paintAdds(); paintOurs(); }
   if (typeof e.data.bsCat === 'string' && !S.jc) fromHash(e.data.bsCat);
 });
 function fromHash(h) {

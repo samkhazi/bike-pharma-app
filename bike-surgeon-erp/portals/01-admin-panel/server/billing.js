@@ -2848,6 +2848,7 @@ function incJcDay(j) {                                               // the job 
   t = /^(\d{1,2})-(\d{1,2})-(\d{4})/.exec(s); return t ? incYmd(+t[3], +t[2], +t[1]) : '';
 }
 const incAddDays = (ymd, n) => { const t = pymd(ymd); t.setUTCDate(t.getUTCDate() + n); return ymdOf(t); };
+const incBrand = v => upA(String(v ?? '')).replace(/[^A-Z0-9]+/g, ' ').trim();          // "Royal  Enfield" -> "ROYAL ENFIELD"
 function incentiveFeed(S, month) {
   return memo(S, 'inc:' + month, () => {
     const [Y, Mo] = month.split('-').map(Number), from = `${month}-01`, dim = new Date(Date.UTC(Y, Mo, 0)).getUTCDate(), to = `${month}-${pad2(dim)}`;
@@ -2934,23 +2935,114 @@ function incentiveFeed(S, month) {
       let p = 0; for (const [nd, amt] of paidBy.get(b.id) || []) if (nd && nd <= dd) p += amt;
       dueBills++; due += net; onTime += Math.min(net, p);
     }
+    // Bike Pharma by brand (Sam 2 Dec: the counters are brand-wise, as the billing's own Daily Order Sheet and its brand
+    // limits): the parts of the month's bills, paid or on dealer credit, by the brand of the part in the parts list, on the
+    // counter bills and apart on the job card bills (the workshop's parts come from the counters). A typed part has no brand.
+    const byBrand = new Map();
+    for (const id of inRange(S.bsDay, from, upto)) {
+      const c = S.bs.get(id); if (!c || (!c.paid && !c.credit)) continue;
+      const w = c.kind === 'service' ? 'w' : 'c';
+      for (const l of c.parts) {
+        const b = l.product_id > 0 ? incBrand((cost.get(l.product_id) || NOCOST)[3]) : '';
+        const x = byBrand.get(b) || { c: 0, w: 0 }; x[w] += brP(l.total); byBrand.set(b, x);
+      }
+    }
+    // the month's answered feedback calls of all completed job cards (the Bike Pharma manager's customer satisfaction)
+    let rated = 0, five = 0;
+    for (const j of jcs) {
+      if (!j.done || !j.cday || j.cday < from || j.cday > to) continue;
+      const r = iv((fb.get(j.id) || {}).overall_rating); if (r > 0) { rated++; if (r >= 5) five++; }
+    }
     const M = mlSummary(S, from, upto);
     const per = kind => { const o = {}; for (const [pid, x] of out[kind]) o[pid] = x; return o; };
     const people = m => [...m.values()].sort((a, b) => a.id - b.id);
     return {
       ok: true, month, from, to, upto, today: S.today, days: dim, day, built: S.builtAt || '',
       missing: (S.missing || []).filter(t => ['bs.service_adviser', 'bs.feedback_calls', 'bs.job_card', 'bs.mechanic'].includes(t)),
-      people: { mechanic: people(mech), adviser: people(adv) }, mechanic: per('mechanic'), adviser: per('adviser'),
+      people: { mechanic: people(mech), adviser: people(adv) }, mechanic: per('mechanic'), adviser: per('adviser'), rating: { rated, five },
       pharma: { sales: rup(sales), cost: rup(costP), margin: sales > 0 ? rp((sales - costP) / sales * 100, 2) : null, bills, no_cost: rup(noCost),
         staff: [...by.values()].map(x => ({ name: x.name, sales: rup(x.sales), bills: x.bills })).sort((a, b) => b.sales - a.sales),
         names: [...names.values()].sort((a, b) => b.bills - a.bills),
+        brands: [...byBrand].filter(([, x]) => x.c + x.w > 0).map(([b, x]) => ({ b, c: rup(x.c), w: rup(x.w) })).sort((a, b) => b.c + b.w - a.c - a.w),
         collection: { bills: dueBills, due: rup(due), on_time: rup(onTime), pct: due > 0 ? rp(onTime / due * 100, 2) : null } },
       motolab: M.success ? { ok: true, sales: M.summary.total_sales, gst: M.summary.gst_total, net: rp(M.summary.total_sales - M.summary.gst_total, 2), bills: M.reconcile.paid_count }
         : { ok: false, error: String(M.error || 'not read') },
     };
   });
 }
-async function incentives(month) { return incentiveFeed(await snapshot(), month); }
+// The Bike Pharma counter work of the month (Sam 2 Dec: "हम कोई चीज़ नहीं देंगे ... उसमें ऑलरेडी दिया हुआ है ना सारी चीज़ें ...
+// नोटिफिकेशन अटेंड कौन कर रहा है सब है ना आपके पास"), read straight from the billing per billing login name, apart from the copy
+// of the bills (these tables change all day and the reports do not need them):
+//   parts requests     the workshop's requests he attended (service-notifications.php): within 15 minutes (not marked
+//                      missed), and each part of them marked In stock / Arranging / Arranged (the part's estimate is ready)
+//   parts added        the parts he added to the parts list in the month, with a barcode or not
+//   Daily Order Sheet  each line by brand and by who ordered it, received in full or not (a line received in part goes on
+//                      as a carried row: it counts as received when the last of them is); lines of the last 3 days wait
+// Names and counts only. A table this login cannot read gives that part an error; the rest still comes.
+async function incWork(f) {
+  const { from, to, today } = f, next = incAddDays(to, 1), cut = [to, incAddDays(today, -3)].sort()[0];
+  const out = { people: {}, req: { ok: false, error: '' }, added: { ok: false, error: '' }, orders: { ok: false, error: '', cut, brands: [] } };
+  if (!ob().on()) { const e = 'the billing link is off'; out.req.error = out.added.error = out.orders.error = e; return out; }
+  const P = n => { const nm = ptrim(n ?? ''), k = lowA(nm); if (!k) return null;
+    return out.people[k] || (out.people[k] = { name: nm, req: 0, on_time: 0, parts: 0, marked: 0, added: 0, barcode: 0, orders: 0, received: 0 }); };
+  const inMonth = v => { const d = String(v ?? '').slice(0, 10); return d >= from && d <= to; };
+  const why = e => String(e && e.message || e).replace(/\s+/g, ' ').slice(0, 160);
+  const W = `pushed_at >= '${from} 00:00:00' AND pushed_at < '${next} 00:00:00'`;
+  await Promise.all([
+    (async () => {
+      const [rq, it] = await Promise.all([
+        ob().q('bs', 'service_parts_request', { id: 'id', st: 'status', at: 'pushed_at', by: 'attended_by', miss: 'is_missed', type: 'request_type' }, W),
+        ob().q('bs', 'service_parts_request_items', { rid: 'request_id', st: 'item_status' }, `request_id IN (SELECT id FROM service_parts_request WHERE ${W})`)]);
+      const who = new Map();
+      let n = 0, open = 0;
+      for (const r of rq) {
+        if (!inMonth(r.at) || lowA(ptrim(r.type ?? '')) === 'return') continue;
+        n++;
+        const p = P(r.by);
+        if (!p) { if (iv(r.miss) === 1 || String(r.st) === 'missed') open++; continue; }
+        p.req++; if (iv(r.miss) !== 1) p.on_time++;
+        who.set(iv(r.id), p);
+      }
+      for (const x of it) {
+        const p = who.get(iv(x.rid)); if (!p) continue;
+        p.parts++; if (['in_stock', 'arranging', 'arranged'].includes(String(x.st ?? ''))) p.marked++;
+      }
+      out.req = { ok: true, error: '', n, open_missed: open };
+    })().catch(e => { out.req.error = why(e); }),
+    (async () => {
+      const ad = await ob().q('bs', 'cms_products', { by: 'added_by_name', at: 'added_at', bc: 'bar_code' }, `added_at >= '${from} 00:00:00' AND added_at < '${next} 00:00:00'`);
+      let n = 0;
+      for (const r of ad) {
+        if (!inMonth(r.at)) continue;
+        const p = P(r.by); if (!p) continue;
+        n++; p.added++; if (ptrim(r.bc ?? '') !== '') p.barcode++;
+      }
+      out.added = { ok: true, error: '', n };
+    })().catch(e => { out.added.error = why(e); }),
+    (async () => {
+      const rows = (await ob().q('bs', 'daily_order_sheet', { id: 'id', d: 'order_date', b: 'brand', by: 'order_placed_by', st: 'status', cf: 'carried_forward_from' },
+        `order_date >= '${from}'`)).filter(r => String(r.d ?? '').slice(0, 10) >= from);
+      const kid = new Map(); for (const r of rows) { const p = iv(r.cf); if (p > 0) kid.set(p, r); }
+      const br = new Map();
+      let n = 0;
+      for (const r of rows) {
+        const d = String(r.d ?? '').slice(0, 10);
+        if (iv(r.cf) > 0 || d > to || d > cut) continue;                 // a carried row is the rest of an earlier line
+        let x = r; for (let i = 0; i < 60 && kid.has(iv(x.id)); i++) x = kid.get(iv(x.id));
+        const got = String(x.st ?? '') === 'done', b = incBrand(r.b), o = br.get(b) || { b, lines: 0, received: 0 };
+        o.lines++; if (got) o.received++; br.set(b, o); n++;
+        const p = P(r.by); if (p) { p.orders++; if (got) p.received++; }
+      }
+      out.orders = { ok: true, error: '', cut, n, brands: [...br.values()] };
+    })().catch(e => { out.orders.error = why(e); }),
+  ]);
+  out.people = Object.values(out.people);
+  return out;
+}
+async function incentives(month) {
+  const f = incentiveFeed(await snapshot(), month);
+  return { ...f, work: await incWork(f) };
+}
 
 const API = { sales: salesApi, invoices: invoicesApi, vendors: vendorsApi, vendor: vendorApi, dealers: dealersApi, dealer: dealerApi, pnl: pnlApi, chart: chartApi, bays: liveBaysApi };
 const on = () => ob().on();
@@ -2968,4 +3060,4 @@ async function api(what, q = {}, me = {}) {
 }
 
 module.exports = { api, on, zoho, liveCam, liveCheck, liveBaysApi, camTarget, camRewrite, vendorFile, creditNote, dealerStatement, pnlFile, printThermal, printInvoice, printService, printBill, billPrintHtml, pnlApi, chartApi, pnlExcel, pnlSheets, bizReport, brCollect, brSales, brXlsx, rpm, hEven, dealerStatementHtml, vendorsApi, vendorApi, vendorZoho, dealersApi, dealerApi, creditNoteHtml, amountWords, dateRange, salesApi, invoicesApi, zohoFile, xlsxSheet, csvOf, zohoItemName, PInt, pstr, empty, billRows, billMatches, listFilters, invView, strtotime, fmtDt, timeTaken, fl, iv, rp, nf, ptrim, strToDate, natcasesort, decUnits, bsEngine, mlEngine, bsPayBucket, mlPayBucket, staffOf, useSource, snapshot, freshen,
-  build, sales, mlSummary, dlCreditBills, dlStatus, dlNotesInRange, dlReport, dlPaidMap, dlDealers, pharmaBreakdown, incentiveFeed, incentives };
+  build, sales, mlSummary, dlCreditBills, dlStatus, dlNotesInRange, dlReport, dlPaidMap, dlDealers, pharmaBreakdown, incentiveFeed, incWork, incentives };

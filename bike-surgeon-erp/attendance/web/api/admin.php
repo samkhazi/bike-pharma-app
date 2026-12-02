@@ -494,7 +494,7 @@ case 'incentives': {
         $mine = $u && is_self($ad, $u);
         $canMgr = !$locked && $u && ($all ? !($mine && $ad['role'] !== 'owner') : !$mine);
         $r['can_edit'] = $canMgr;
-        foreach ($r['kpis'] as &$k) $k['can_type'] = ($k['src'] === 'typed' || $k['key'] === 'comebacks') && ($k['by'] === 'owner' ? !$locked && boss($ad) : $canMgr);
+        foreach ($r['kpis'] as &$k) $k['can_type'] = ($k['src'] === 'typed' || !empty($k['fixable'])) && ($k['by'] === 'owner' ? !$locked && boss($ad) : $canMgr);
         unset($k);
         $r['can_target'] = !$locked && boss($ad);
     }
@@ -504,7 +504,10 @@ case 'incentives': {
         $f = bs_feed($month);
         $nm = function ($l) { return array_map(function ($p) { return ['id' => (int)$p['id'], 'name' => $p['name'], 'status' => $p['status'] ?? '']; }, $l ?: []); };
         $links = ['mechanic' => $nm($f['people']['mechanic'] ?? []), 'adviser' => $nm($f['people']['adviser'] ?? []),
-            'counter' => array_map(function ($n) { return ['name' => $n['name'], 'bills' => (int)$n['bills']]; }, $f['pharma']['names'] ?? [])];
+            'counter' => []];
+        foreach ($f['pharma']['names'] ?? [] as $n) $links['counter'][strtolower(trim((string)$n['name']))] = ['name' => $n['name'], 'bills' => (int)$n['bills']];
+        foreach ($f['work']['people'] ?? [] as $n) { $l = strtolower(trim((string)$n['name'])); if (!isset($links['counter'][$l])) $links['counter'][$l] = ['name' => $n['name'], 'bills' => 0]; }
+        $links['counter'] = array_values($links['counter']);
     }
     ok(['sheet' => $sheet, 'groups' => BS_GROUPS, 'can_approve' => $ad['role'] === 'owner', 'can_link' => boss($ad) && !$locked, 'links' => $links, 'month' => $month,
         'me' => ['name' => $ad['name'], 'role' => $ad['role']]]);

@@ -2,6 +2,9 @@
 // diagrams, a section's parts with our stock and MRP. In the menu: a vehicle number, a part number, or the brand and the model.
 // Inside a job card's part push (?jc=<id>, the Service floor's parts.js shows it over the job card): the job card's own bike,
 // and Add puts a part straight into the job card's list (a message to the floor page; it answers with the parts in the list).
+// Sam 2 Dec 8:09 IST (Bike Pharma's preview): a yellow box on each number of the diagram; tap a number and its part is picked (a
+// card under the diagram, its row lit in the list), pick a part and its number lights up; the same in the big diagram. The parts
+// in the order of their Ref; the stock in 3 states: in stock, out of stock, not in our parts list.
 'use strict';
 (() => {
 const $ = s => document.querySelector(s);
@@ -14,6 +17,7 @@ const IC = {
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>', back: '<path d="M15 18l-6-6 6-6"/>', next: '<path d="M9 18l6-6-6-6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>', check: '<path d="M20 6 9 17l-5-5"/>', img: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>',
   bike: '<circle cx="5.5" cy="17" r="3.5"/><circle cx="18.5" cy="17" r="3.5"/><path d="M15 6h3l2 5M5.5 17l4-7h6l3 7M9.5 10 8 6H5"/>',
+  zoom: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M11 8v6M8 11h6"/>',
 };
 const ic = k => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${IC[k] || ''}</svg>`;
 const Q = new URLSearchParams(location.search), jcRaw = Q.get('jc') || Q.get('bsjc') || '';
@@ -25,12 +29,17 @@ const S = {
   have: new Set(),   // the part numbers in the job card's list
   st: null,          // the view: { v: home | pick | bike | sec | pn, b: {vb, vm, v}, id, hl }
   brands: null, vb: '', mf: '', models: {}, look: '', pn: null, msg: '', busy: '', err: '',
+  sel: null,         // the picked part of the section on screen (its row's index)
+  hs: null,          // the numbers on its diagram: { L: [{t, b: [x0, y0, x1, y1]}], by: Ref -> row indexes, found: rows with a number }
+  secKey: '', tok: 0, hlPending: false,
 };
 const inFrame = window.parent !== window;
+const calm = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
 
 // ---------------- the server ----------------------------------------------------------------------------------------------
-async function ask(url, body) {
-  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 30000);
+async function ask(url, body, ms) {
+  ms = ms || 30000;
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
   try {
     const r = await fetch(url, { method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store', signal: ctl.signal,
       headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
@@ -39,7 +48,7 @@ async function ask(url, body) {
     if (!r.ok) throw new Error(j.error || `The server answered ${r.status}. Try again.`);
     return j;
   } catch (e) {
-    if (e.name === 'AbortError') throw new Error('The network is slow: no answer in 30 seconds. Try again.');
+    if (e.name === 'AbortError') throw new Error(`The network is slow: no answer in ${Math.round(ms / 1000)} seconds. Try again.`);
     if (e instanceof TypeError) throw new Error('No internet just now. Check the network and try again.');
     throw e;
   } finally { clearTimeout(t); }
@@ -55,7 +64,10 @@ const imgUrl = (b, fi, small) => `/__gate/fp/img/${encodeURIComponent(b.vb)}/${f
 function go(st, replace) { if (replace || !S.st) history.replaceState(st, ''); else history.pushState(st, ''); show(st); }
 window.addEventListener('popstate', e => show(e.state || { v: S.jc ? 'bike' : 'home' }));
 async function show(st) {
+  const wasZoom = Z.open;
   if (!st.zoom) zClose(true);
+  // Back from the big diagram: the section stays as it was (its picked part, where the list was)
+  if (wasZoom && !st.zoom && st.v === 'sec' && S.st && S.st.v === 'sec' && S.st.id === st.id && same(st.b, S.st.b) && $('#dgimg')) { S.st = st; return; }
   if (st.v === 'sec' && S.st && S.st.v === 'bike') S.fromBike = true;
   else if (st.v !== 'sec') S.fromBike = false;
   S.st = st;
@@ -73,13 +85,26 @@ function render() {
   const st = S.st || { v: 'home' };
   if (st.v === 'sec' && S.book) {
     const s = S.book.secs.find(x => x.id === st.id);
-    if (s) { app.innerHTML = secHtml(S.book, s, st.hl || ''); fullPic(S.book, s); if (st.hl) { const el = app.querySelector('.pr.hit'); if (el) el.scrollIntoView({ block: 'center' }); } else window.scrollTo(0, 0); return; }
+    if (s) return renderSec(S.book, s, st);
   }
+  S.secKey = '';
   if ((st.v === 'bike' || st.v === 'sec') && S.book) { app.innerHTML = bikeHtml(S.book); if (st.y != null) window.scrollTo(0, st.y); return; }
   if (st.v === 'pick') { app.innerHTML = pickHtml(); return; }
   if (st.v === 'pn') { app.innerHTML = pnHtml(); return; }
   app.innerHTML = homeHtml();
 }
+function renderSec(b, s, st) {
+  const key = `${b.vb}|${b.vm}|${b.v}|${s.id}`;
+  if (key !== S.secKey) { S.secKey = key; S.sel = null; S.hs = null; }
+  if (st.hl) { const i = s.p.findIndex(r => pk(r[1]) === st.hl); if (i >= 0) S.sel = i; }
+  S.tok++;
+  app.innerHTML = secHtml(b, s);
+  fullPic(b, s);
+  hsWire(b, s);
+  const im = $('#dgimg'); if (im && im.complete && im.naturalWidth) fitPic(im);
+  if (st.hl && S.sel != null) { S.hlPending = true; scrollRow(S.sel, true); } else window.scrollTo(0, 0);
+}
+const curSec = () => (S.book && S.st && S.st.v === 'sec' ? S.book.secs.find(x => x.id === S.st.id) || null : null);
 
 // ---------------- the bike: its book and its sections ----------------------------------------------------------------------
 function srcLine() {
@@ -133,37 +158,54 @@ function resHtml(b, q) {
   const list = find(b, q), MAX = 150;
   if (!list.length) return `<div class="empty">No part of this bike has "${esc(q)}" in its name or number. Try another word.</div>`;
   return `<div class="sres-h"><b>${plural(list.length, 'part')} found</b>${list.length > MAX ? `<small class="muted">the first ${MAX} shown: type more</small>` : ''}</div>
-    <div class="plist">${list.slice(0, MAX).map(([, s, r]) => rowHtml(b, s, r, '', true)).join('')}</div>`;
+    <div class="plist">${list.slice(0, MAX).map(([, s, r]) => rowHtml(b, s, r, { link: true })).join('')}</div>`;
 }
 
 // ---------------- a section: its diagram and its parts -----------------------------------------------------------------------
-function stockHtml(st, rack) {
-  return st > 0 ? `<span class="pill g">In stock ${st}${rack ? ' · ' + esc(rack) : ''}</span>` : '<span class="pill">Not in stock</span>';
+// st: a number = in our parts list (0 or less: none left), null = not in our parts list; stk 0 = our parts list was not readable
+function stockHtml(st, rack, stk) {
+  const rk = rack ? ' · ' + esc(rack) : '';
+  if (typeof st === 'number') return st > 0 ? `<span class="pill g">In stock ${st}${rk}</span>` : `<span class="pill o">Out of stock${rk}</span>`;
+  return stk === 0 ? '<span class="pill">Stock not readable now</span>' : '<span class="pill">Not in inventory</span>';
 }
 function addHtml(r) {
   if (!S.jc) return '';
   const k = pk(r[1]);
   if (k.length < 3) return '';
-  return S.have.has(k) ? `<button class="btn add done" data-k="${esc(k)}" disabled>${ic('check')}Added</button>`
-    : `<button class="btn pri add" data-a="add" data-k="${esc(k)}" data-pn="${esc(r[1])}" data-n="${esc(r[2])}" data-mrp="${Number(r[4]) || 0}">${ic('plus')}Add</button>`;
+  const d = `data-k="${esc(k)}" data-pn="${esc(r[1])}" data-n="${esc(r[2])}" data-mrp="${Number(r[4]) || 0}"`;
+  return S.have.has(k) ? `<button class="btn sm add done" ${d} disabled>${ic('check')}Added</button>`
+    : `<button class="btn sm pri add" data-a="add" ${d}>${ic('plus')}Add</button>`;
 }
-function rowHtml(b, s, r, hl, link) {
-  const [ref, pn, n, q, mrp, st, rack, rem] = r, k = pk(pn);
-  const info = `<small><span class="mono">${esc(pn || '—')}</span>${q ? ' · Qty ' + esc(q) : ''}${rem ? ' · ' + esc(rem) : ''}${link ? ` · <u>${esc(s.n)}</u>` : ''}</small>`;
-  const mid = link ? `<button class="go" data-a="sec" data-id="${esc(s.id)}" data-hl="${esc(k)}"><b>${esc(n)}</b>${info}</button>` : `<span class="pm"><b>${esc(n)}</b>${info}</span>`;
-  return `<div class="pr${hl && hl === k ? ' hit' : ''}"><span class="ref">${esc(ref || '–')}</span>${mid}<span class="ps">${stockHtml(st, rack)}${mrp ? `<small>MRP ${inr(mrp)}</small>` : ''}</span>${addHtml(r)}</div>`;
+// a part's line: o.i = its row in the section (a tap picks it), o.card = the picked part's card, o.link = a search result, o.hl = the part
+// to mark (opened from a search)
+function rowHtml(b, s, r, o) {
+  o = o || {};
+  const [ref, pn, n, q, mrp, st, rack, rem] = r, k = pk(pn), list = o.i != null && !o.card;
+  const info = `<small><span class="mono">${esc(pn || '—')}</span>${q ? ' · Qty ' + esc(q) : ''}${rem ? ' · ' + esc(rem) : ''}${o.link ? ` · <u>${esc(s.n)}</u>` : ''}</small>`;
+  const mid = o.link ? `<button class="go" data-a="sec" data-id="${esc(s.id)}" data-hl="${esc(k)}"><b>${esc(n)}</b>${info}</button>` : `<span class="pm"><b>${esc(n)}</b>${info}</span>`;
+  const cls = 'pr' + (o.card ? ' pc' : '') + (list && S.sel === o.i ? ' on' : '') + (list && o.hl && o.hl === k ? ' hit' : '');
+  return `<div class="${cls}"${list ? ` data-a="pick" data-i="${o.i}" tabindex="0"` : ''}><span class="ref">${esc(ref || '–')}</span>${mid}<span class="ps">${stockHtml(st, rack, b.stk)}${mrp ? `<small>MRP ${inr(mrp)}</small>` : ''}</span>${addHtml(r)}</div>`;
 }
-function secHtml(b, s, hl) {
-  const i = b.secs.indexOf(s), prev = b.secs[i - 1], next = b.secs[i + 1];
+// the picked part, under the diagram (and under the big one)
+function cardHtml(b, s) {
+  const r = S.sel != null ? s.p[S.sel] : null;
+  if (!r) return '';
+  const miss = S.hs && S.hs.L.length && hsNorm(r[0]) && !S.hs.found.has(S.sel);
+  return rowHtml(b, s, r, { card: true }) + (miss ? '<small class="pmiss">This Ref is not marked on the diagram: look for it there.</small>' : '');
+}
+function secHtml(b, s) {
+  const i = b.secs.indexOf(s), prev = b.secs[i - 1], next = b.secs[i + 1], hl = (S.st && S.st.hl) || '';
   const dg = s.fi >= 0 && b.dgv
-    ? `<div class="dg"><button class="dgbox" data-a="zoom" aria-label="Open the diagram bigger"><img id="dgimg" alt="Diagram: ${esc(s.n)}" src="${imgUrl(b, s.fi, true)}"><span class="ld" id="dgld"><span class="spin"></span>Full quality…</span></button>
-      <small>Tap the diagram to zoom. Its numbers are the Ref of each part below.</small></div>`
+    ? `<div class="dg pic" id="dg"><div class="dgbox" data-a="zoom" role="button" tabindex="0" aria-label="Open the diagram bigger">
+        <span class="dgi" id="dgi"><img id="dgimg" alt="Diagram: ${esc(s.n)}" src="${imgUrl(b, s.fi, true)}"><span class="hsl" id="hsl"></span></span>
+        <span class="ld" id="dgld"><span class="spin"></span>Full quality…</span><span class="zb" title="Open the diagram bigger">${ic('zoom')}</span></div>
+      <div class="hsbar" id="hsbar"></div><div class="pcard" id="pcard"${S.sel != null ? '' : ' hidden'}>${cardHtml(b, s)}</div></div>`
     : `<div class="dg"><div class="dgbox"><div class="ph">${ic('img')}<br>${esc(s.note || 'No diagram in the catalogue for this section.')}</div></div></div>`;
   return `<section class="sec">
     <nav class="crumb"><button data-a="tobike">${ic('back')}${esc(b.brand)} ${esc(b.vm)}</button><span>›</span><span>${esc(s.n)}</span></nav>
     <div class="sec-h"><span class="tag">${esc(s.tag)}</span><h2 class="grow">${esc(s.n)}</h2><span class="muted">${plural(s.np, 'part')}</span></div>
     ${s.other ? `<p class="note"><b>Picture from another book:</b> ${esc(s.other)}. This book has no picture of this section: check the part number in the list.</p>` : ''}
-    <div class="lay">${dg}<div class="plist">${s.p.map(r => rowHtml(b, s, r, hl, false)).join('')}</div></div>
+    <div class="lay">${dg}<div class="plist" id="plist">${s.p.map((r, j) => rowHtml(b, s, r, { i: j, hl })).join('')}</div></div>
     <div class="pn-nav">${prev ? `<button class="btn" data-a="sec" data-id="${esc(prev.id)}" data-swap="1">${ic('back')}${esc(prev.n)}</button>` : '<span></span>'}
       ${next ? `<button class="btn" data-a="sec" data-id="${esc(next.id)}" data-swap="1">${esc(next.n)}${ic('next')}</button>` : ''}</div>
   </section>`;
@@ -176,13 +218,21 @@ function fullPic(b, s) {
   im.onerror = () => { const ld = $('#dgld'); if (ld && $('#dgimg') === el) ld.innerHTML = 'The full picture did not load: tap to try again'; el.dataset.retry = '1'; };
   im.src = u;
 }
+// the diagram's box takes the picture's shape, so the numbers' boxes sit on the numbers
+function fitPic(im) {
+  const w = im.naturalWidth, h = im.naturalHeight, box = $('#dgi');
+  if (!w || !h || !box || !box.contains(im)) return;
+  box.style.aspectRatio = `${w} / ${h}`;
+  box.style.width = `min(100%, calc(var(--dgh) * ${(w / h).toFixed(4)}))`;
+  box.classList.add('fit');
+  if (S.hlPending) { S.hlPending = false; if (S.sel != null) scrollRow(S.sel, true); }
+}
 // a part's buttons after a change of the job card's list
 function paintAdds() {
-  app.querySelectorAll('.add[data-k]').forEach(btn => {
+  document.querySelectorAll('.add[data-k]').forEach(btn => {
     const k = btn.dataset.k, on = S.have.has(k);
     if (on === btn.classList.contains('done')) return;
-    const r = [null, btn.dataset.pn || k, btn.dataset.n || '', '', Number(btn.dataset.mrp) || 0];
-    const t = document.createElement('template'); t.innerHTML = on ? `<button class="btn add done" data-k="${esc(k)}" data-pn="${esc(r[1])}" data-n="${esc(r[2])}" data-mrp="${r[4]}" disabled>${ic('check')}Added</button>` : addHtml(r);
+    const t = document.createElement('template'); t.innerHTML = addHtml([null, btn.dataset.pn || k, btn.dataset.n || '', '', Number(btn.dataset.mrp) || 0]);
     if (t.content.firstElementChild) btn.replaceWith(t.content.firstElementChild);
   });
 }
@@ -192,6 +242,100 @@ function add(btn) {
   if (k.length < 3) return;
   parent.postMessage({ bsJcAdd: { pn: pn.slice(0, 40), n: String(btn.dataset.n || '').slice(0, 200), mrp: Number(btn.dataset.mrp) || 0, vb: S.book ? S.book.vb : '' } }, location.origin);
   S.have.add(k); paintAdds();
+}
+
+// ---------------- the numbers on the diagram (as Bike Pharma's page shows them) --------------------------------------------------
+// the server answers { tx: the numbers in a PDF page's own text, toks: Bike Pharma's places, lo: its unsure ones, ed: its Admin's
+// fixes, off }; each place is [number, x0, y0, x1, y1], fractions of the picture
+const NUMS = new Map();
+function numsGet(b, fi) {
+  const k = `${b.vb}|${fi}|${b.dgv}`;
+  if (NUMS.has(k)) return NUMS.get(k);
+  const p = ask(`/__gate/api/fp/nums?vb=${encodeURIComponent(b.vb)}&fi=${fi}&v=${encodeURIComponent(b.dgv)}`, null, 90000);
+  NUMS.set(k, p);
+  const drop = () => { if (NUMS.get(k) === p) NUMS.delete(k); };
+  p.then(d => { if (d && d.off === 'busy') setTimeout(drop, 15000); }, drop);
+  return p;
+}
+const hsNorm = r => String(r == null ? '' : r).toUpperCase().replace(/\s+/g, '');
+const SUBREF = /^(\d+)(?:[A-Z]|-\d+)$/;    // 12A, 1-1: the diagram may print only 12, 1
+function hsBuild(s, d) {
+  const refs = [...new Set(s.p.map(r => hsNorm(r[0])).filter(Boolean))], tx = Array.isArray(d.tx) ? d.tx : [];
+  const need = refs.filter(r => /^\d/.test(r)), have = new Set(tx.map(t => hsNorm(t[0])));
+  let toks;
+  // the page's own text when it has at least half of the list's numbers; else Bike Pharma's places with it, and an unsure place
+  // only for a number of this list not found yet
+  if (tx.length && need.filter(r => have.has(r)).length >= Math.max(1, need.length * 0.5)) toks = tx;
+  else {
+    toks = (Array.isArray(d.toks) ? d.toks : []).concat(tx);
+    const R = new Set(refs); refs.forEach(r => { const m = SUBREF.exec(r); if (m) R.add(m[1]); });
+    const got = new Set(toks.map(t => hsNorm(t[0])));
+    for (const t of Array.isArray(d.lo) ? d.lo : []) { const r = hsNorm(t[0]); if (R.has(r) && !got.has(r)) { got.add(r); toks = toks.concat([t]); } }
+  }
+  let L = toks.map(t => ({ t: hsNorm(t[0]), b: t.slice(1, 5).map(Number) }));
+  for (const e of Array.isArray(d.ed) ? d.ed : []) {
+    if (e.a === 'add') L.push({ t: hsNorm(e.t), b: e.b.map(Number) });
+    else if (e.a === 'del') { const [x, y] = e.p; L = L.filter(o => !(x >= o.b[0] - 0.004 && x <= o.b[2] + 0.004 && y >= o.b[1] - 0.004 && y <= o.b[3] + 0.004)); }
+  }
+  // which rows a number means: its Ref; a Ref the diagram prints without its letter or sub-number goes with that number
+  const by = new Map(), put = (k, i) => { if (!by.has(k)) by.set(k, []); if (!by.get(k).includes(i)) by.get(k).push(i); };
+  s.p.forEach((r, i) => { const k = hsNorm(r[0]); if (k) put(k, i); });
+  const on = new Set(L.map(o => o.t));
+  s.p.forEach((r, i) => { const k = hsNorm(r[0]), m = SUBREF.exec(k); if (m && !on.has(k)) put(m[1], i); });
+  L = L.filter(o => by.has(o.t) && o.b.every(v => Number.isFinite(v)) && o.b[2] > o.b[0] && o.b[3] > o.b[1] && o.b[2] > 0 && o.b[3] > 0 && o.b[0] < 1 && o.b[1] < 1);
+  const found = new Set(); L.forEach(o => by.get(o.t).forEach(i => found.add(i)));
+  return { L, by, found };
+}
+function hsBoxes(H, s) {
+  return H.L.map(o => {
+    const rows = H.by.get(o.t) || [], on = S.sel != null && rows.includes(S.sel), c = v => Math.min(1, Math.max(0, v));
+    const x0 = c(o.b[0]), y0 = c(o.b[1]), x1 = c(o.b[2]), y1 = c(o.b[3]), r = s && s.p[rows[0]];
+    return `<button type="button" class="hs${on ? ' on' : ''}" data-a="hs" data-t="${esc(o.t)}" style="left:${(x0 * 100).toFixed(2)}%;top:${(y0 * 100).toFixed(2)}%;width:${((x1 - x0) * 100).toFixed(2)}%;height:${((y1 - y0) * 100).toFixed(2)}%" aria-label="Ref ${esc(o.t)}${r ? ': ' + esc(r[2]) : ''}"></button>`;
+  }).join('');
+}
+function hsPaint() {
+  const s = curSec(), h = S.hs && s ? hsBoxes(S.hs, s) : '';
+  const a = $('#hsl'); if (a) a.innerHTML = h;
+  const z = $('#zoom-hs'); if (z) z.innerHTML = Z.open ? h : '';
+}
+function hsWire(b, s) {
+  const bar = $('#hsbar'); if (!bar) return;
+  const tok = S.tok, withRef = s.p.filter(r => hsNorm(r[0])).length;
+  if (!withRef) { bar.hidden = true; return; }      // no Ref in the list: nothing to mark
+  bar.innerHTML = '<span class="spin"></span>Reading the numbers on the diagram…';
+  numsGet(b, s.fi).then(d => {
+    if (tok !== S.tok) return;
+    if (!d || d.off === true) { bar.hidden = true; return; }
+    S.hs = hsBuild(s, d); hsPaint();
+    const c = $('#pcard'); if (c && S.sel != null) c.innerHTML = cardHtml(b, s);
+    const n = s.p.filter((r, i) => hsNorm(r[0]) && S.hs.found.has(i)).length;
+    if (S.hs.L.length) bar.innerHTML = `<span><b>${n} of ${withRef}</b> parts marked. Tap a number to see its part.</span>`;
+    else if (d.off === 'busy') { bar.innerHTML = '<span class="spin"></span>Reading the numbers on the diagram, a moment…'; setTimeout(() => { if (tok === S.tok) hsWire(b, s); }, 16000); }
+    else bar.textContent = 'The numbers of this diagram are not marked yet: match the Ref in the list.';
+  }, () => { if (tok === S.tok) bar.innerHTML = 'Could not read the numbers just now. <button class="lnk" data-a="hsagain">Try again</button>'; });
+}
+// pick a part: its row lights up, its number on the diagram too, and its card comes under the diagram
+function pick(i, from) {
+  const s = curSec(); if (!s || !s.p[i]) return;
+  S.sel = i;
+  app.querySelectorAll('#plist .pr.on').forEach(x => x.classList.remove('on'));
+  const row = app.querySelector(`#plist .pr[data-i="${i}"]`); if (row) row.classList.add('on');
+  document.querySelectorAll('.hs').forEach(x => { const rows = S.hs && S.hs.by.get(x.dataset.t); x.classList.toggle('on', !!rows && rows.includes(i)); });
+  const c = $('#pcard'); if (c) { c.innerHTML = cardHtml(S.book, s); c.hidden = false; }
+  zCard();
+  if (from === 'dg') scrollRow(i, false);
+}
+// a number tapped: its part; the same number again: the next part with that number
+function hsTap(t) {
+  const rows = S.hs && S.hs.by.get(t.dataset.t); if (!rows || !rows.length) return;
+  pick(rows[(rows.indexOf(S.sel) + 1) % rows.length], 'dg');
+}
+// the picked row in sight in the list beside the diagram (a computer); on a phone the diagram stays on top with the picked part's
+// card under it, so the list stays where it is
+function scrollRow(i, now) {
+  const row = app.querySelector(`#plist .pr[data-i="${i}"]`); if (!row) return;
+  if ($('#dg') && window.innerWidth < 1000) return;
+  row.scrollIntoView({ block: 'center', behavior: now || calm() ? 'auto' : 'smooth' });
 }
 
 // ---------------- a vehicle whose model is not sure: pick it ----------------------------------------------------------------
@@ -278,7 +422,7 @@ function pnHtml() {
     return `<div class="pr"><span class="ref">${esc((x.brand || x.vb).slice(0, 3).toUpperCase())}</span><span class="pm"><b>${esc(x.n || x.pn)}</b>
       <small><span class="mono">${esc(x.pn)}</span> · ${esc(x.brand || x.vb)}${x.sec ? ' · ' + esc(x.sec) : ''}${x.q ? ' · Qty ' + esc(x.q) : ''}</small>
       ${ms.length ? `<span class="row" style="margin-top:4px">${ms.map(m => `<button class="btn sm" data-a="model" data-vb="${esc(x.vb)}" data-vm="${esc(m)}" data-pq="${esc(x.pn)}">${esc(m)}</button>`).join('')}${x.models.length > ms.length ? `<small class="muted">+${x.models.length - ms.length} more</small>` : ''}</span>` : ''}</span>
-      <span class="ps">${stockHtml(x.st, x.rack)}${x.mrp ? `<small>MRP ${inr(x.mrp)}</small>` : ''}</span></div>`;
+      <span class="ps">${stockHtml(x.st, x.rack, r.stk)}${x.mrp ? `<small>MRP ${inr(x.mrp)}</small>` : ''}</span></div>`;
   });
   return `<section class="home"><nav class="crumb"><button data-a="home">${ic('back')}Find Part</button><span>›</span><span class="mono">${esc(r.q)}</span></nav>
     <h2>${r.lines.length ? plural(r.lines.length, 'line') + ' found' : 'Not found'}</h2>
@@ -299,42 +443,64 @@ async function jcLoad() {
   catch (e) { app.innerHTML = errHtml(e, 'reload'); }
 }
 
-// ---------------- the diagram, big: drag, pinch, wheel, double tap ------------------------------------------------------------
-const Z = { s: 1, x: 0, y: 0, w: 0, h: 0, pts: new Map(), d0: 0, s0: 1, open: false };
-const zin = () => $('#zoom-in'), zimg = () => $('#zoom-img');
-function zApply() { zimg().style.transform = `translate(${Z.x}px,${Z.y}px) scale(${Z.s})`; }
+// ---------------- the diagram, big: drag, pinch, wheel, double tap; its numbers too ------------------------------------------
+// the picture and its numbers move together (#zoom-pic, the picture's own size); --zs keeps the boxes' lines thin when it is big
+const Z = { s: 1, x: 0, y: 0, w: 0, h: 0, pts: new Map(), d0: 0, s0: 1, open: false, mv: 0, first: false };
+const zin = () => $('#zoom-in'), zimg = () => $('#zoom-img'), zpic = () => $('#zoom-pic');
+function zApply() { const p = zpic(); p.style.transform = `translate(${Z.x}px,${Z.y}px) scale(${Z.s})`; p.style.setProperty('--zs', Z.s.toFixed(4)); }
 function zFit() {
   const box = zin().getBoundingClientRect(); if (!Z.w || !box.width) return;
   Z.s = Math.min(box.width / Z.w, box.height / Z.h, 4); Z.x = (box.width - Z.w * Z.s) / 2; Z.y = (box.height - Z.h * Z.s) / 2; zApply();
 }
 function zBy(f, cx, cy) {
+  if (!Z.w) return;
   const box = zin().getBoundingClientRect(), fit = Math.min(box.width / Z.w, box.height / Z.h);
   const s = Math.min(Math.max(Z.s * f, Math.min(fit, 1) * 0.5), 8);
   if (cx == null) { cx = box.width / 2; cy = box.height / 2; }
   Z.x = cx - (cx - Z.x) * (s / Z.s); Z.y = cy - (cy - Z.y) * (s / Z.s); Z.s = s; zApply();
 }
+function zCard() {
+  const c = $('#zoom-card'); if (!c) return;
+  const s = curSec(), h = Z.open && s && S.book ? cardHtml(S.book, s) : '';
+  c.innerHTML = h; c.hidden = !h;
+}
 function zOpen() {
-  const el = $('#dgimg'), b = S.book, s = b && S.st && b.secs.find(x => x.id === S.st.id);
+  const el = $('#dgimg'), b = S.book, s = curSec();
   if (!el || !s) return;
   if (el.dataset.retry) { delete el.dataset.retry; const ld = $('#dgld'); if (ld) ld.innerHTML = '<span class="spin"></span>Full quality…'; fullPic(b, s); return; }
-  const im = zimg(); Z.open = true; $('#zoom-t').textContent = `${s.tag} · ${s.n}`; $('#zoom').hidden = false;
-  im.onload = () => { Z.w = im.naturalWidth; Z.h = im.naturalHeight; zFit(); };
+  const im = zimg(), pic = zpic(); Z.open = true; Z.first = true; Z.w = 0; Z.h = 0;
+  $('#zoom-t').textContent = `${s.tag} · ${s.n}`; $('#zoom').hidden = false;
+  im.onload = () => {
+    const w = im.naturalWidth, h = im.naturalHeight; if (!Z.open || !w || !h) return;
+    if (Z.w && w !== Z.w) Z.s *= Z.w / w;          // the full picture took the small one's place: the same size on the screen
+    Z.w = w; Z.h = h; pic.style.width = w + 'px'; pic.style.height = h + 'px';
+    if (Z.first) { Z.first = false; zFit(); } else zApply();
+  };
   im.src = el.dataset.full ? imgUrl(b, s.fi, false) : el.src;
   if (im.complete && im.naturalWidth) im.onload();
-  if (!el.dataset.full) { const u = imgUrl(b, s.fi, false), f = new Image(); f.onload = () => { if (Z.open) { im.src = u; } }; f.src = u; }
+  if (!el.dataset.full) { const u = imgUrl(b, s.fi, false), f = new Image(); f.onload = () => { if (Z.open) im.src = u; }; f.src = u; }
+  hsPaint(); zCard();
   history.pushState({ ...S.st, zoom: 1 }, '');
 }
 function zClose(fromHistory) {
   if (!Z.open) return;
   Z.open = false; $('#zoom').hidden = true; zimg().removeAttribute('src');
+  const zh = $('#zoom-hs'); if (zh) zh.innerHTML = '';
+  const zc = $('#zoom-card'); if (zc) { zc.hidden = true; zc.innerHTML = ''; }
   if (!fromHistory && history.state && history.state.zoom) history.back();
 }
 (() => {
   const el = zin();
-  el.addEventListener('pointerdown', e => { el.setPointerCapture(e.pointerId); Z.pts.set(e.pointerId, [e.clientX, e.clientY]); if (Z.pts.size === 2) { const [a, b] = [...Z.pts.values()]; Z.d0 = Math.hypot(a[0] - b[0], a[1] - b[1]); Z.s0 = Z.s; } });
+  el.addEventListener('pointerdown', e => {
+    if (!e.target.closest('.hs')) el.setPointerCapture(e.pointerId);      // a number keeps its tap
+    if (!Z.pts.size) Z.mv = 0;
+    Z.pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (Z.pts.size === 2) { const [a, b] = [...Z.pts.values()]; Z.d0 = Math.hypot(a[0] - b[0], a[1] - b[1]); Z.s0 = Z.s; }
+  });
   el.addEventListener('pointermove', e => {
     if (!Z.pts.has(e.pointerId)) return;
     const was = Z.pts.get(e.pointerId); Z.pts.set(e.pointerId, [e.clientX, e.clientY]);
+    Z.mv += Math.abs(e.clientX - was[0]) + Math.abs(e.clientY - was[1]);
     if (Z.pts.size === 1) { Z.x += e.clientX - was[0]; Z.y += e.clientY - was[1]; zApply(); return; }
     const [a, b] = [...Z.pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), box = el.getBoundingClientRect();
     if (Z.d0 > 0) zBy((Z.s0 * d / Z.d0) / Z.s, (a[0] + b[0]) / 2 - box.left, (a[1] + b[1]) / 2 - box.top);
@@ -342,7 +508,7 @@ function zClose(fromHistory) {
   const up = e => { Z.pts.delete(e.pointerId); if (Z.pts.size < 2) Z.d0 = 0; };
   el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
   el.addEventListener('wheel', e => { e.preventDefault(); const box = el.getBoundingClientRect(); zBy(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - box.left, e.clientY - box.top); }, { passive: false });
-  el.addEventListener('dblclick', e => { const box = el.getBoundingClientRect(); zBy(2, e.clientX - box.left, e.clientY - box.top); });
+  el.addEventListener('dblclick', e => { if (e.target.closest('.hs')) return; const box = el.getBoundingClientRect(); zBy(2, e.clientX - box.left, e.clientY - box.top); });
   window.addEventListener('resize', () => { if (Z.open) zFit(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && Z.open) zClose(false); });
 })();
@@ -358,6 +524,9 @@ document.addEventListener('click', e => {
   }
   if (a === 'tobike') return S.fromBike ? history.back() : go({ v: 'bike', b: bkOf(S.book) });
   if (a === 'add') return add(t);
+  if (a === 'pick') return pick(Number(t.dataset.i), 'list');
+  if (a === 'hs') { if (Z.open && Z.mv > 8) return; return hsTap(t); }       // a drag of the big diagram is not a tap
+  if (a === 'hsagain') { const s = curSec(); if (s && S.book) hsWire(S.book, s); return; }
   if (a === 'zoom') return zOpen();
   if (a === 'zclose') return zClose(false);
   if (a === 'zin') return zBy(1.4);
@@ -372,6 +541,10 @@ document.addEventListener('click', e => {
   if (a === 'change') { S.vb = (S.d && S.d.bike && S.d.bike.vb) || ''; S.mf = ''; go({ v: 'pick' }); brands().then(render, () => {}); if (S.vb) models(S.vb).then(render, () => {}); return; }
   if (a === 'unchange') return history.back();
   if (a === 'auto') { app.innerHTML = wait('Finding the bike from the job card…'); return ask('/__gate/api/fp/pick', { jc: S.jc, vb: '', vm: '' }).then(d => { S.d = d; jcShow(); }, e2 => { app.innerHTML = errHtml(e2, 'reload'); }); }
+});
+// Enter or Space on the diagram or a part's row (they are not buttons: they hold buttons)
+document.addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('[data-a][tabindex]:not(button)')) { e.preventDefault(); e.target.click(); }
 });
 document.addEventListener('submit', e => { if (e.target.id === 'look') { e.preventDefault(); const i = $('#lk'); if (i) i.blur(); look(i ? i.value : S.look); } });
 let qT = 0;
@@ -400,8 +573,13 @@ document.addEventListener('change', async e => {
     else if (!S.jc && S.d && S.d.reg && S.d.bike && S.d.bike.vb === b.vb && S.d.bike.vm === b.vm) ask('/__gate/api/fp/ed', { reg: S.d.reg, vb: b.vb, vm: b.vm, v }).catch(() => {});
   }
 });
-// a picture of the grid: shown when it came; asked again when it did not (the first time a book's pictures are made)
-document.addEventListener('load', e => { const t = e.target; if (t.tagName === 'IMG' && t.hasAttribute('data-pic')) t.classList.add('on'); }, true);
+// a picture of the grid: shown when it came; asked again when it did not (the first time a book's pictures are made). The section's
+// diagram: its box takes its shape.
+document.addEventListener('load', e => {
+  const t = e.target; if (t.tagName !== 'IMG') return;
+  if (t.hasAttribute('data-pic')) t.classList.add('on');
+  else if (t.id === 'dgimg') fitPic(t);
+}, true);
 document.addEventListener('error', e => {
   const t = e.target; if (t.tagName !== 'IMG' || !t.hasAttribute('data-pic')) return;
   const n = Number(t.dataset.tries || 0) + 1; t.dataset.tries = n;

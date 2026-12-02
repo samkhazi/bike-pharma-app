@@ -4,7 +4,8 @@
 // Bike Surgeon's key (catalogue.js up, vparts.js head), keeps it, and the page (public/fp.*) is drawn here:
 //   a bike     its book (the edition of its year: the RC's year when there is one), the book's sections in book order, each with
 //              its diagram as a small picture
-//   a section  its diagram in full quality and its parts: ref, part number, name, qty, MRP, Bike Surgeon's stock and rack
+//   a section  its diagram in full quality and its parts: ref, part number, name, qty, MRP, Bike Surgeon's stock and rack (null: not
+//              in our parts list; stk 0: our parts list could not be read)
 //   job card   opened from a job card's part push on the Service floor (the parts login, the mechanic manager, the owners): Add
 //              puts the part straight into that job card's list (the floor page that opened it, parts.js). Prasad and Sameer have
 //              Find Part only there, not in the menu (index.js fpJobCardOnly).
@@ -22,6 +23,7 @@
 //   POST /__gate/api/fp/pick {jc, vb, vm}           the model of the job card's vehicle (as the part push's pick)
 //   POST /__gate/api/fp/ed {jc|reg, vb, vm, v}      the book of that vehicle (kept for its next job cards)
 //   GET  /__gate/fp/img/<brand>/<diagram>?v=[&t=1]  a diagram (t=1: the small copy)
+//   GET  /__gate/api/fp/nums?vb=&fi=&v=             where each number sits on a diagram (its parts' Ref): tap a number, its part
 'use strict';
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
@@ -147,6 +149,17 @@ function figOf(dg, md, pg, v) {
 }
 
 // ---------------- a book: its sections and their parts, with our stock -------------------------------------------------------
+// a section's parts in the order of their Ref, as the diagram numbers them (Sam 2 Dec 8:09 IST, Bike Pharma's list): 1, 2, 2A, 3,
+// 10, 10-1, then a lettered Ref (A1), then the parts with no Ref; the same Ref keeps the book's order
+const REF_RE = /^([A-Z]*)(\d+)([A-Z]*)(?:[-.](\d+))?/;
+function refCmp(a, b) {
+  const x = String(a == null ? '' : a).toUpperCase().trim(), y = String(b == null ? '' : b).toUpperCase().trim();
+  if (!x || !y) return (!x) - (!y);
+  const m = REF_RE.exec(x), n = REF_RE.exec(y);
+  if (!m || !n) return (!m) - (!n) || (x < y ? -1 : x > y ? 1 : 0);
+  return (m[1] < n[1] ? -1 : m[1] > n[1] ? 1 : 0) || (+m[2] - +n[2]) || (m[3] < n[3] ? -1 : m[3] > n[3] ? 1 : 0)
+    || ((+m[4] || 0) - (+n[4] || 0)) || (x < y ? -1 : x > y ? 1 : 0);
+}
 const BOOK = new Map();
 function book(vb, vm, v) {
   return V.cached(BOOK, `${vb}|${vm}|${v}`, 60000, async () => {
@@ -168,22 +181,23 @@ function book(vb, vm, v) {
         p.push([r.ref, r.pn, nice(r.n) || r.pn || '(no name in the catalogue)', r.q, mrp, st, rack, r.rem]);
       }
       if (!p.length) continue;
+      p.sort((x, y) => refCmp(x[0], y[0]));
       n++;
       const fig = figOf(dg, md, pg, ed.v), g = `${md.fw} ${pg.g}`.trim();
       secs.push({ id: pg.key, n: nice(pg.asm) || figName(g) || 'Section', tag: pg.g && pg.g.length <= 10 && figName(g) !== 'Other Parts' ? pg.g : String(n),
         fi: fig ? fig.fi : -1, other: fig ? fig.other : '', note: pg.nofig ? pg.note || 'No diagram in the catalogue for these parts.' : '', np: pk.size, p });
     }
     return { vb, vm, brand: md.brand, cc: md.cc, fw: md.fw, v: ed.v, ed: ed.lab, yrs: yrsText(ed.sp), dgv: dg ? dg.ver : '',
-      eds: md.eds.map(x => ({ v: x.v, lab: x.lab, yrs: yrsText(x.sp) })), pn: allPn.size, secs };
+      eds: md.eds.map(x => ({ v: x.v, lab: x.lab, yrs: yrsText(x.sp) })), pn: allPn.size, stk: o ? 1 : 0, secs };
   }, 60).then(b => { warm(b); return b; });
 }
 
 // ---------------- the pictures: read once from Bike Pharma, kept on this server's disk ---------------------------------------
 const which = cmd => { for (const d of String(process.env.PATH || '/usr/local/bin:/usr/bin:/bin').split(':')) { const f = path.join(d, cmd); try { fs.accessSync(f, fs.constants.X_OK); return f; } catch { /* not here */ } } return ''; };
-const T = { at: 0, pdftoppm: '', pdfinfo: '', im: '' };
+const T = { at: 0, pdftoppm: '', pdfinfo: '', pdftotext: '', im: '' };
 function tools() {
   if (Date.now() - T.at < 60000) return T;
-  T.pdftoppm = which('pdftoppm'); T.pdfinfo = which('pdfinfo'); T.im = which('magick') || which('convert'); T.at = Date.now();
+  T.pdftoppm = which('pdftoppm'); T.pdfinfo = which('pdfinfo'); T.pdftotext = which('pdftotext'); T.im = which('magick') || which('convert'); T.at = Date.now();
   return T;
 }
 const exec = (cmd, args, ms) => new Promise((ok, no) => execFile(cmd, args, { timeout: ms || 90000, maxBuffer: 8 << 20, windowsHide: true },
@@ -366,6 +380,92 @@ function warm(b) {
   })();
 }
 
+// ---------------- the numbers on a diagram ------------------------------------------------------------------------------------
+// Sam 2 Dec 8:09 IST, with Bike Pharma's Pulsar 150 crankshaft: "उसका प्रीव्यू देखो कितना क्लीन ... आइडेंटिफ़ाई कर रहा है कि किस कौन-से पे
+// कौन-सा है": a yellow box on each number of the diagram; tapping a number picks its part, picking a part lights its number. The places
+// are fractions of the drawn diagram (the picture as it is, or the PDF page's part as pdfPic draws it):
+//   tx    the numbers printed in a PDF page's own text (read here with pdftotext, the way Bike Pharma's page reads them with pdf.js)
+//   toks  Bike Pharma's places (its reader's, or the maker's own site's; /api/dghot, only read), lo its unsure ones, ed its Admin's fixes
+const HS_RE = /^[A-Z]?\d{1,3}[A-Z]?(?:-\d{1,2})?$/;
+const unent = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+// pdftotext -bbox: the words of the page with their boxes (points from the top left of the page as drawn, turned with the page)
+function pdfWordNums(html, W, H, cx0, cy0, cx1, cy1) {
+  const it = [], re = /<word xMin="([-\d.]+)" yMin="([-\d.]+)" xMax="([-\d.]+)" yMax="([-\d.]+)">([^<]*)<\/word>/g;
+  for (let w; (w = re.exec(html)) && it.length < 40000;) { const s = unent(w[5]).trim(); if (s) it.push({ s, x0: +w[1], y0: +w[2], x1: +w[3], y1: +w[4], h: +w[4] - +w[2] }); }
+  const nums = [], words = [];
+  for (const o of it) {
+    const parts = o.s.split('/').filter(Boolean), got = []; let at = 0, all = true;
+    for (const p of parts) {
+      const i = o.s.indexOf(p, at), t = p.toUpperCase(); at = i + p.length;
+      if (!HS_RE.test(t)) { all = false; continue; }
+      got.push({ t, x0: o.x0 + (o.x1 - o.x0) * i / o.s.length, x1: o.x0 + (o.x1 - o.x0) * (i + p.length) / o.s.length, y0: o.y0, y1: o.y1, h: o.h });
+    }
+    if (all && got.length) nums.push(...got); else if (/[A-Za-z]{2}|\d{4}/.test(o.s)) words.push(o);
+  }
+  // only the drawing's numbers: not a table's (a name or a part number on the same line), not the page number or a title (other size)
+  const c = nums.filter(n => n.h > 0 && n.x0 >= 0 && n.y0 >= 0 && n.x1 <= W + 1 && n.y1 <= H + 1
+    && !words.some(w => Math.abs((w.y0 + w.y1) / 2 - (n.y0 + n.y1) / 2) < 0.5 * n.h && w.x0 - n.x1 < 7 * n.h && n.x0 - w.x1 < 7 * n.h));
+  if (!c.length) return [];
+  const hc = new Map(); for (const n of c) { const k = Math.round(n.h * 4); hc.set(k, (hc.get(k) || 0) + 1); }
+  const hm = [...hc.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0][0] / 4, cw = cx1 - cx0, ch = cy1 - cy0;
+  if (!(cw > 0 && ch > 0)) return [];
+  const q = v => Math.round(v * 1e4) / 1e4;
+  return c.filter(n => Math.abs(n.h - hm) <= 0.22 * hm)
+    .map(n => [n.t, q((n.x0 / W - cx0) / cw), q((n.y0 / H - cy0) / ch), q((n.x1 / W - cx0) / cw), q((n.y1 / H - cy0) / ch)])
+    .filter(t => t[3] > 0 && t[4] > 0 && t[1] < 1 && t[2] < 1).slice(0, 600);
+}
+// a PDF page's numbers, read once and kept with its pictures
+async function pdfNums(ref) {
+  const m = /^pdf:(.+):(\d+):(\d+):(\d+):([\d.]+),([\d.]+),([\d.]+),([\d.]+)$/.exec(ref);
+  if (!m || !relOk(m[1])) return [];
+  const id = sha('nums|' + ref), file = path.join(DIR, id.slice(0, 2), id + '-n.json');
+  const had = await fsp.readFile(file, 'utf8').then(t => JSON.parse(t), () => null);
+  if (Array.isArray(had)) { touch(file); return had; }
+  return once(file, async () => {
+    const t = tools(); if (!t.pdftotext || !t.pdfinfo) return [];
+    const f = await pdfFile(m[1], +m[2], +m[3]), pg = +m[4], { w, h } = await pageSize(f, pg);
+    const html = await slot(() => exec(t.pdftotext, ['-f', String(pg), '-l', String(pg), '-bbox', '-cropbox', f, '-'], 60000));
+    const list = pdfWordNums(html, w, h, Math.min(1, Math.max(0, +m[5])), Math.min(1, Math.max(0, +m[6])), Math.min(1, +m[7]), Math.min(1, +m[8]));
+    await put(file, Buffer.from(JSON.stringify(list)));
+    return list;
+  });
+}
+// Bike Pharma's places of a diagram's numbers (GET only: a diagram it has not read yet stays without them here)
+const fr = v => typeof v === 'number' && v >= -0.02 && v <= 1.02;
+const tokOk = t => Array.isArray(t) && t.length >= 5 && /^[A-Z0-9][A-Z0-9 ./-]{0,9}$/i.test(String(t[0])) && t.slice(1, 5).every(fr);
+const toks = a => (Array.isArray(a) ? a.filter(tokOk).slice(0, 800).map(t => [String(t[0]).toUpperCase().replace(/\s+/g, ''), ...t.slice(1, 5).map(Number)]) : []);
+const eds = a => (Array.isArray(a) ? a.filter(e => e && ((e.a === 'add' && /^[A-Z0-9][A-Z0-9 ./-]{0,9}$/i.test(String(e.t)) && Array.isArray(e.b) && e.b.length === 4 && e.b.every(fr))
+  || (e.a === 'del' && Array.isArray(e.p) && e.p.length >= 2 && e.p.slice(0, 2).every(fr)))).slice(-600)
+  .map(e => (e.a === 'add' ? { a: 'add', t: String(e.t).toUpperCase().replace(/\s+/g, ''), b: e.b.map(Number) } : { a: 'del', p: e.p.slice(0, 2).map(Number) })) : []);
+async function bpHot(ref) {
+  const r = await C.up('GET', `/api/dghot?u=${encodeURIComponent(ref)}&ocr=1`, { accept: 'application/json', 'accept-encoding': 'gzip' });
+  if (r.statusCode === 404) { r.resume(); return { toks: null, lo: [], ed: [], nf: 1 }; }
+  if (r.statusCode === 429) { r.resume(); return { toks: null, lo: [], ed: [], off: 'busy' }; }
+  if (r.statusCode !== 200) { r.resume(); throw fail(502, `Bike Pharma's catalogue answered ${r.statusCode}.`); }
+  let buf = await C.read(r, 8e6);
+  if (/gzip/i.test(String(r.headers['content-encoding'] || ''))) buf = zlib.gunzipSync(buf);
+  const d = JSON.parse(buf.toString('utf8')) || {};
+  return { toks: Array.isArray(d.toks) ? toks(d.toks) : null, lo: toks(d.lo), ed: eds(d.ed), off: d.off ? String(d.off).slice(0, 120) : d.need ? 'need' : '', site: d.site ? 1 : 0 };
+}
+// kept 6 hours (Bike Pharma's Admin may fix a number); a diagram not read yet is asked again after 10 minutes (Bike Pharma busy: 15 s)
+const HOT = new Map();
+function hotOf(ref) {
+  const e = HOT.get(ref);
+  if (e && e.v && Date.now() - e.at < (e.v.toks ? 6 * 3600e3 : e.v.off === 'busy' ? 15e3 : 600e3)) return Promise.resolve(e.v);
+  if (e && e.busy) return e.busy;
+  const n = { v: e ? e.v : null, at: 0, busy: null };
+  if (HOT.size > 3000) HOT.clear();
+  HOT.set(ref, n);
+  n.busy = bpHot(ref).then(v => { n.v = v; n.at = Date.now(); n.busy = null; return v; },
+    x => { n.busy = null; if (n.v) return n.v; HOT.delete(ref); throw x; });
+  return n.busy;
+}
+async function numsOf(ref) {
+  const [tx, hot] = await Promise.all([ref.startsWith('pdf:') ? pdfNums(ref).catch(e => { console.log('findpart: numbers of a page:', e.message.slice(0, 160)); return []; }) : [],
+    hotOf(ref).catch(e => ({ toks: null, lo: [], ed: [], off: String(e.message || e).slice(0, 120) }))]);
+  return { tx, toks: hot.toks, lo: hot.lo, ed: hot.ed, nf: hot.nf ? 1 : 0, off: hot.off || '', site: hot.site || 0 };
+}
+
 // ---------------- who may open it --------------------------------------------------------------------------------------------
 // the menu's Find Part: the owners and the logins that have it (Logins: the Find Part tick); a job card's: the owners, the parts
 // login and the mechanic manager of the Service floor (vparts.js)
@@ -439,7 +539,7 @@ async function pnAnswer(q) {
     out.push({ vb: slug(x.vb), brand: String(x.vb || ''), pn: String(x.part || ''), n: nice(x.desc || ''), sec: nice(x.asm || ''), q: String(x.qty == null ? '' : x.qty),
       mrp: Number(x.mrp) || (hit ? (hit.find(y => y.mrp) || {}).mrp || 0 : 0), st: hit ? hit.reduce((s, y) => s + y.st, 0) : null, rack: hit ? (hit.find(y => y.rack) || {}).rack || '' : '', models });
   }
-  return { q: String(q).slice(0, 40), twin: r && r.twin ? String(r.twin) : '', n: out.length, lines: out };
+  return { q: String(q).slice(0, 40), twin: r && r.twin ? String(r.twin) : '', n: out.length, stk: o ? 1 : 0, lines: out };
 }
 async function api(req, res, u, s, h) {
   const p = u.pathname, m = req.method, q = k => String(u.searchParams.get(k) || '');
@@ -458,6 +558,17 @@ async function api(req, res, u, s, h) {
     const vb = q('vb'); if (!V.SLUGS.includes(vb)) throw fail(400, 'Pick a brand.');
     const hd = await V.head(vb);
     return send(req, res, 200, { vb, brand: hd.brand, models: hd.models.map(x => ({ vm: x.vm, cc: Number(hd.cc && hd.cc[x.vm]) || 0, yrs: x.from && x.to < 9999 ? `${x.from}-${x.to}` : x.from ? `${x.from}+` : '' })) });
+  }
+  if (m === 'GET' && p === '/__gate/api/fp/nums') {
+    await need(s, h, 'any');
+    if (!catalogue.on()) return send(req, res, 200, { off: true, msg: OFF_MSG });
+    const vb = q('vb'), fi = Number(q('fi'));
+    if (!V.SLUGS.includes(vb)) throw fail(400, 'Pick a brand.');
+    const dg = await dgOf(vb);
+    if (q('v') !== dg.ver) throw fail(410, 'The diagrams were updated: open the page again.');
+    const ref = Number.isInteger(fi) && fi >= 0 ? dg.f[fi] : null;
+    if (typeof ref !== 'string') throw fail(404, 'No such diagram.');
+    return send(req, res, 200, await numsOf(ref));
   }
   if (m === 'GET' && p === '/__gate/api/fp/brands') { await need(s, h, 'any'); return send(req, res, 200, { on: catalogue.on(), brands: V.BRAND_LIST }); }
   if (m === 'GET' && p === '/__gate/api/fp/reg') { await need(s, h, 'cat'); return send(req, res, 200, await regAnswer(q('no'), String(s.name || 'staff').slice(0, 80))); }
@@ -518,4 +629,4 @@ async function img(req, res, u, s, h) {
   } finally { await fh.close().catch(() => {}); }
 }
 
-module.exports = { init, api, img, access, _: { txt, nice, secFix, figName, edName, editions, edPick, modelData, book, dgOf, figOf, picture, pdfFile, pageSize, a85, kind, tools, prune, SZ, MD, BOOK, DG, ACC, mrpOf } };
+module.exports = { init, api, img, access, _: { txt, nice, secFix, figName, edName, editions, edPick, modelData, book, dgOf, figOf, picture, pdfFile, pageSize, a85, kind, tools, prune, SZ, MD, BOOK, DG, ACC, mrpOf, refCmp, pdfWordNums, pdfNums, numsOf, HOT } };

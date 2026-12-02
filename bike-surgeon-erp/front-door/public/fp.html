@@ -22,7 +22,8 @@
 </main>
 <div class="zoom" id="zoom" role="dialog" aria-label="Diagram" hidden>
   <div class="zoom-bar"><b id="zoom-t">Diagram</b><span class="zoom-a"><button class="btn sm" data-a="zout" aria-label="Smaller">−</button><button class="btn sm" data-a="zfit">Fit</button><button class="btn sm" data-a="zin" aria-label="Bigger">+</button><button class="btn sm pri" data-a="zclose">Close</button></span></div>
-  <div class="zoom-in" id="zoom-in"><img id="zoom-img" alt="Diagram" draggable="false"></div>
+  <div class="zoom-in" id="zoom-in"><div class="zpic" id="zoom-pic"><img id="zoom-img" alt="Diagram" draggable="false"><span class="hsl" id="zoom-hs"></span></div></div>
+  <div class="zoom-card" id="zoom-card" hidden></div>
 </div>
 <script src="/__gate/fp.js"></script>
 </body>

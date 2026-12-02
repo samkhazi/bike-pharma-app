@@ -72,13 +72,17 @@ button.tile:hover{border-color:#CFCFCA;box-shadow:0 2px 10px rgba(0,0,0,.06)}
 .pr{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:6px 12px;align-items:center;padding:10px 12px;border-top:1px solid var(--line)}
 .pr:first-child{border-top:0}
 .pr.hit{background:var(--yelS)}
+.pr[data-i]{cursor:pointer}
+@media (hover:hover){.pr[data-i]:hover{background:var(--soft)}}
+.pr.on,.pr.on:hover{background:var(--yelS);box-shadow:inset 4px 0 0 var(--yel)}
+.pr.on .ref{background:var(--yel);color:var(--onYel)}
 .ref{min-width:30px;height:30px;padding:0 6px;border-radius:9px;background:var(--soft);display:grid;place-items:center;font-weight:800;font-family:var(--mono);font-size:12.5px}
 .pm{display:grid;gap:1px;min-width:0}
 .pm b{overflow-wrap:anywhere;line-height:1.3}
 .pm small{color:var(--muted);overflow-wrap:anywhere}
 .ps{display:grid;gap:3px;justify-items:end;text-align:right}
 .ps small{color:var(--muted);font-weight:600;white-space:nowrap}
-.add{min-width:92px}
+.add{min-width:0}
 .add.done{background:var(--greenB);border-color:var(--greenB);color:var(--greenT)}
 .sres-h{display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}
 .pr .go{border:0;background:none;padding:0;text-align:left;color:inherit;display:grid;gap:1px;min-width:0}
@@ -91,15 +95,40 @@ button.tile:hover{border-color:#CFCFCA;box-shadow:0 2px 10px rgba(0,0,0,.06)}
 .crumb button{border:0;background:var(--soft);border-radius:9px;padding:6px 10px;font-weight:700;color:var(--fg)}
 .sec-h{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .sec-h .tag{position:static}
-.dg{display:grid;gap:6px;justify-items:center}
+:root{--dgh:72vh}
+.dg{display:grid;gap:8px;justify-items:center;min-width:0}
 .dgbox{position:relative;width:100%;max-width:880px;border:1px solid var(--line);border-radius:14px;background:#fff;padding:8px;display:grid;place-items:center;min-height:180px}
-.dgbox img{max-width:100%;max-height:72vh;height:auto;display:block}
+div.dgbox[data-a]{cursor:zoom-in}
+.dgi{position:relative;display:block;max-width:100%;line-height:0}
+.dgi img{display:block;max-width:100%;max-height:var(--dgh);height:auto}
+.dgi.fit img{width:100%;height:100%;max-height:none}
+.dgi:not(.fit) .hsl{display:none}
 .dgbox .ph{color:var(--muted);padding:30px 10px;text-align:center}
-.dgbox .ld{position:absolute;right:10px;bottom:10px;display:flex;gap:6px;align-items:center;font-size:12px;color:var(--muted);background:rgba(255,255,255,.92);padding:4px 8px;border-radius:9px}
-.dg small{color:var(--muted)}
+.dgbox .ld{position:absolute;right:10px;bottom:10px;z-index:3;display:flex;gap:6px;align-items:center;font-size:12px;color:var(--muted);background:rgba(255,255,255,.92);padding:4px 8px;border-radius:9px}
+.zb{position:absolute;right:8px;top:8px;z-index:3;width:34px;height:34px;border-radius:10px;background:rgba(255,255,255,.94);border:1px solid var(--line);display:grid;place-items:center;color:var(--fg);box-shadow:0 1px 4px rgba(0,0,0,.08)}
 .pn-nav{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .lay{display:grid;gap:14px}
-@media (min-width:1000px){.lay{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:start}.lay .dg{position:sticky;top:12px}}
+@media (min-width:1000px){:root{--dgh:min(72vh,calc(100vh - 230px))}.lay{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:start}.lay .dg{position:sticky;top:12px}}
+/* on a phone the diagram stays on top while the list moves under it (a block, not a grid: a grid item sticks only in its row) */
+@media (max-width:999px){:root{--dgh:38vh}.lay{display:block}.lay>.dg{margin-bottom:12px}
+  .lay .dg.pic{position:sticky;top:0;z-index:5;background:#fff;padding:6px 0 8px;margin-top:-6px;box-shadow:0 10px 10px -12px rgba(0,0,0,.4)}}
+
+/* the numbers on a diagram (as Bike Pharma's page): a soft yellow box on each, the picked part's filled; the card of the picked part */
+.hsl{position:absolute;inset:0;z-index:2}
+.hs{position:absolute;padding:0;margin:0;border:0;background:rgba(255,204,0,.1);border-radius:4px;box-shadow:0 0 0 1.5px rgba(214,160,0,.7);cursor:pointer;min-width:6px;min-height:6px}
+.hs::before{content:'';position:absolute;inset:-7px}
+.hs:focus-visible{background:rgba(255,204,0,.5);box-shadow:0 0 0 2px #D4A000;outline:0}
+@media (hover:hover){.hs:hover{background:rgba(255,204,0,.5);box-shadow:0 0 0 2px #D4A000}.zpic .hs:hover{box-shadow:0 0 0 calc(2px / var(--zs,1)) #D4A000}}
+.hs.on,.hs.on:hover{background:rgba(255,204,0,.55);box-shadow:0 0 0 2.5px #141413;z-index:1;animation:hsp 1.1s ease-in-out 3}
+@keyframes hsp{50%{background:rgba(255,204,0,.18)}}
+.hsbar{display:flex;gap:6px 8px;align-items:center;justify-content:center;flex-wrap:wrap;font-size:12.5px;color:var(--muted);text-align:center;min-height:18px}
+.hsbar b{color:var(--fg)}
+.hsbar .spin{width:14px;height:14px;border-width:2px}
+.lnk{border:0;background:none;padding:0;font-weight:700;color:var(--fg);text-decoration:underline;text-decoration-color:var(--yel);text-decoration-thickness:2px;text-underline-offset:2px}
+.pcard{width:100%;max-width:880px;display:grid;gap:4px}
+.pcard .pr,.zoom-card .pr{border:2px solid var(--yel);border-radius:12px;background:var(--yelS)}
+.pcard .pr .ref,.zoom-card .pr .ref{background:var(--yel);color:var(--onYel)}
+.pmiss{color:var(--orangeT);font-weight:600;font-size:12px;text-align:center}
 
 /* the menu's start: a vehicle number or a part number, the brands, the models */
 .home{display:grid;gap:14px}
@@ -118,12 +147,18 @@ button.tile:hover{border-color:#CFCFCA;box-shadow:0 2px 10px rgba(0,0,0,.06)}
 .pick{display:grid;gap:10px;padding:14px;border:1px solid var(--line);border-radius:14px}
 
 /* the diagram, big */
-.zoom{position:fixed;inset:0;z-index:50;background:#fff;display:grid;grid-template-rows:auto 1fr}
+.zoom{position:fixed;inset:0;z-index:50;background:#fff;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
 .zoom-bar{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .zoom-bar b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .zoom-a{display:flex;gap:6px}
 .zoom-in{position:relative;overflow:hidden;touch-action:none;background:#fff;cursor:grab}
-.zoom-in img{position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;user-select:none;-webkit-user-select:none}
+.zpic{position:absolute;left:0;top:0;transform-origin:0 0}
+.zpic img{display:block;width:100%;height:100%;max-width:none;user-select:none;-webkit-user-select:none;pointer-events:none}
+.zpic .hs{border-radius:calc(4px / var(--zs,1));box-shadow:0 0 0 calc(1.5px / var(--zs,1)) rgba(214,160,0,.7);min-width:0;min-height:0}
+.zpic .hs::before{inset:calc(-7px / var(--zs,1))}
+.zpic .hs.on,.zpic .hs.on:hover{box-shadow:0 0 0 calc(2.5px / var(--zs,1)) #141413}
+.zoom-card{border-top:1px solid var(--line);padding:8px 12px calc(8px + env(safe-area-inset-bottom,0px));background:#fff}
+.zoom-card .pr{max-width:880px;margin:0 auto}
 
 @media (max-width:640px){
   .wrap{padding:12px 12px 40px;gap:12px}
@@ -133,7 +168,8 @@ button.tile:hover{border-color:#CFCFCA;box-shadow:0 2px 10px rgba(0,0,0,.06)}
   .tn b{font-size:13px}
   .pr{grid-template-columns:auto minmax(0,1fr) auto;padding:10px}
   .pr .ps{grid-column:2;justify-items:start;text-align:left;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-  .pr .add{grid-column:3;grid-row:1 / span 2;align-self:center;min-width:76px}
+  .pr .add{grid-column:3;grid-row:1 / span 2;align-self:center;min-width:0}
+  :root{--dgh:32vh}
   .look{flex-direction:column}
 }
-@media (prefers-reduced-motion:reduce){.spin,.sk{animation:none}.th img{transition:none}}
+@media (prefers-reduced-motion:reduce){.spin,.sk,.hs.on{animation:none}.th img{transition:none}}

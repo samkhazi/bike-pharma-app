@@ -1975,6 +1975,21 @@ if [ -f "$ATTW/lib/boot.php" ] && [ -f "$ATTCFG" ] && [ -f "$CODE/attendance/web
       echo $out ? implode(", ", $out) : "types already set (Admin > Staff changes them)";' "$ATTCFG" 2>&1); then
     echo "OK      incentives: $IS"
   else AT=1; echo "FAILED  incentives: the incentive types could not be set (${IS:0:160})"; fi
+  # Once (inc_2dec, Sam 2 Dec 9:35-9:52 IST): no whole-month attendance cut (it was 90%: each part pays what it reached, the
+  # attendance part needs 95% of the working days as the sheet), and Sultan the service manager (when nobody set a type for
+  # him yet; his target and amount are typed in Admin > Settings > Incentives).
+  if [ -n "$APHP" ] && I2=$("$APHP" -r 'date_default_timezone_set("Asia/Kolkata"); $c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+      $g=$d->prepare("SELECT setting_value FROM system_settings WHERE setting_key=?"); $g->execute(["inc_2dec"]);
+      if ($g->fetchColumn() === "1") { echo "2 Dec setup already done (Admin > Settings and Staff change it)"; exit; }
+      $now=date("Y-m-d H:i:s"); $out=[];
+      $g2=$d->prepare("SELECT setting_value FROM system_settings WHERE setting_key=?"); $g2->execute(["inc_att_gate"]); $v=$g2->fetchColumn();
+      if ($v !== false && (float)$v > 0) { $d->prepare("UPDATE system_settings SET setting_value=?, updated_at=? WHERE setting_key=?")->execute(["0",$now,"inc_att_gate"]); $out[]="the ".$v."% whole-month attendance cut is off"; }
+      $s=$d->prepare("SELECT id, name FROM users WHERE LOWER(name) LIKE ? AND status=? AND (incentive_scheme IS NULL OR incentive_scheme=?)"); $s->execute(["sultan%","active",""]);
+      foreach ($s->fetchAll(PDO::FETCH_ASSOC) as $u) { $d->prepare("UPDATE users SET incentive_scheme=? WHERE id=?")->execute(["service_manager",$u["id"]]); $out[]=$u["name"]." = Service manager"; }
+      $d->prepare("INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (?,?,?)")->execute(["inc_2dec","1",$now]);
+      echo $out ? implode(", ", $out) : "no attendance cut, the service manager type was set before";' "$ATTCFG" 2>&1); then
+    echo "OK      incentives: $I2"
+  else AT=1; echo "FAILED  incentives: the 2 Dec setup could not run (${I2:0:160})"; fi
   # Once (face_2dec, Sam 1 Dec 23:24 IST: "मिसमैच फेस फाउंड आ रहा है ... वो उसी का ही फेस है"): the face strictness 0.60 as in
   # the old app (it was 0.50). A face a little over it is marked with a Face check flag; a sure mark teaches the face.
   if [ -n "$APHP" ] && FS=$("$APHP" -r 'date_default_timezone_set("Asia/Kolkata"); $c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);

@@ -13,7 +13,7 @@ require_once __DIR__ . '/pdf.php';
 
 const BSP_INK = [0.08, 0.08, 0.075], BSP_Y = [1, 0.8, 0], BSP_GREY = [0.42, 0.42, 0.42], BSP_LINE = [0.86, 0.86, 0.84], BSP_SOFT = [0.962, 0.962, 0.952],
     BSP_G = [0.10, 0.50, 0.24], BSP_O = [0.70, 0.40, 0.0], BSP_R = [0.75, 0.13, 0.12], BSP_W = [1, 1, 1], BSP_PALE = [0.8, 0.8, 0.8];
-const BSP_ROLES = ['mechanic' => 'Service mechanics', 'advisor' => 'Service advisors', 'pharma_manager' => 'Bike Pharma manager', 'pharma_staff' => 'Bike Pharma counter staff',
+const BSP_ROLES = ['service_manager' => 'Service manager', 'mechanic' => 'Service mechanics', 'advisor' => 'Service advisors', 'pharma_manager' => 'Bike Pharma manager', 'pharma_staff' => 'Bike Pharma counter staff',
     'motolab_manager' => 'Moto Lab manager', 'motolab_staff' => 'Moto Lab sales executives'];
 
 /** [word, colour] of a part's state. */
@@ -90,7 +90,8 @@ function bs_incentive_pdf(array $sheet, string $scope): array {
         [count($rows) . (count($rows) === 1 ? ' person' : ' people'), 'full ' . $full . ' · part ' . max(0, count($rows) - $full - $none) . ' · nothing ' . $none],
         [$gp > 0 ? (string)$cut : 'Off', $gp > 0 ? 'below ' . bs_num($gp) . '% attendance: no incentive this month' : 'no attendance cut (Settings)']];
     if ($team && isset($team['sales'])) $tiles[] = [bsp_pct($team['sales'], $team['target']) . '%', 'Bike Pharma sales ' . bs_lakh($team['sales']) . ' of ' . bs_lakh($team['target']) . ' target'];
-    elseif ($team && isset($team['job_cards'])) $tiles[] = [$team['job_cards'] . ' job cards', 'completed · 5-star ' . bsp_pct($team['five'], max(1, $team['rated'])) . '% of ' . $team['rated'] . ' answered calls'];
+    elseif ($team && isset($team['job_cards'])) $tiles[] = !empty($team['svc']) ? [bs_lakh($team['svc']['sales']), 'service sales · ' . $team['job_cards'] . ' job cards · ' . $team['comebacks'] . ' comebacks']
+        : [$team['job_cards'] . ' job cards', 'completed · ' . $team['comebacks'] . ' comebacks'];
     elseif ($team && isset($team['ml'])) $tiles[] = [bs_lakh($team['ml']['net']), 'Moto Lab sales without GST, ' . bsp_pct($team['ml']['net'], $team['ml']['start']) . '% of ' . bs_lakh($team['ml']['start'])];
     $p->y += 8;
     $n = count($tiles); $gap = 8; $tw = ($W - $gap * ($n - 1)) / $n; $th = 54;
@@ -141,7 +142,7 @@ function bsp_team(BsPdf $p, array $t, bool $withHead): void {
         8.5, false, BSP_GREY, 'R', $W);
     $p->y += 18; $p->line($p->x0, $p->y, $p->x1, $p->y, BSP_LINE); $p->y += 8;
     if (!$t['lead_in'] && $t['key'] !== '') {
-        $p->para(($t['key'] === 'service' ? ($t['lead'] !== '' ? $t['lead'] . ', the service manager: ' : 'The service manager: ') . 'the manager\'s own incentive waits for the target sheet. The team below is worked out now.'
+        $p->para(($t['key'] === 'service' ? ($t['lead'] !== '' ? $t['lead'] . ', the service manager: no incentive type yet (Staff: Service manager). ' : 'No service manager in this team yet. ') . 'The team below is worked out now.'
             : 'The manager' . ($t['lead'] !== '' ? ' (' . $t['lead'] . ')' : '') . ' has no incentive type set.'), $p->x0, $W, 8.5, false, BSP_O);
         $p->y += 2;
     }
@@ -188,8 +189,17 @@ function bsp_team(BsPdf $p, array $t, bool $withHead): void {
         if (isset($t['margin']) && $t['margin'] !== null) { $p->para('Gross margin on the Bike Pharma bills: ' . bs_num($t['margin']) . '% (a part with no purchase price counts with no profit).', $p->x0, $W, 8, false, BSP_GREY); }
         $p->y += 10;
     } elseif (isset($t['job_cards'])) {                               // Service
-        $p->para('Completed job cards (made by the advisors): ' . $t['job_cards'] . ' · feedback calls answered: ' . $t['rated'] . ', with 5 stars: ' . $t['five']
-            . ' (' . bsp_pct($t['five'], max(1, $t['rated'])) . '%) · comebacks (problem not solved): ' . $t['comebacks'] . '.', $p->x0, $W, 8.5, false, BSP_INK);
+        if (!empty($t['svc'])) {                                     // Sam 2 Dec 9:51 IST: the service sales, parts and labour
+            $sv = $t['svc']; $tv = (float)($t['svc_target'] ?? 0);
+            $p->text($p->x0, $p->y + 10, 'Service sales (paid job card bills)', 9.5, true, BSP_INK);
+            $p->text($p->x0, $p->y + 10, bs_inr($sv['sales']) . ($tv > 0 ? ' of ' . bs_inr($tv) . ' (' . bsp_pct($sv['sales'], $tv) . '%)' : '') . ' · ' . $sv['bills'] . ' bills', 9.5, true, $tv > 0 ? ($sv['sales'] >= $tv ? BSP_G : BSP_R) : BSP_INK, 'R', $W);
+            $p->y += 16;
+            if ($tv > 0) bsp_bar($p, $sv['sales'], max($tv * 1.2, $sv['sales'] * 1.05), [[$tv, bs_lakh($tv) . ' target']], true);
+            $p->para('Parts ' . bs_inr($sv['parts']) . ' · labour ' . bs_inr($sv['labour']) . ($sv['free'] ? ' · ' . $sv['free'] . ' free services' : '') . ($tv > 0 ? '' : ' · the owner types the service target and the amount in Settings > Incentives') . '.', $p->x0, $W, 8, false, BSP_GREY);
+            $p->y += 4;
+        }
+        $p->para('Completed job cards (made by the advisors): ' . $t['job_cards'] . (!empty($t['feedback_real']) ? ' · feedback calls answered: ' . $t['rated'] . ', with 5 stars: ' . $t['five'] . ' (' . bsp_pct($t['five'], max(1, $t['rated'])) . '%)' : ' · feedback calls not counted (not real calls now)')
+            . ' · comebacks (back within ' . (int)($t['back_days'] ?? 15) . ' days): ' . $t['comebacks'] . '.', $p->x0, $W, 8.5, false, BSP_INK);
         $p->y += 10;
     } elseif (isset($t['ml'])) {                                      // The Moto Lab
         $net = (float)$t['ml']['net']; $st = (float)$t['ml']['start'];
@@ -273,7 +283,12 @@ function bsp_person(BsPdf $p, array $r, bool $closed): void {
     $p->y += 46;
     $a = $r['attendance'];
     $p->para('Attendance: present ' . bs_num($a['attended']) . ' of ' . ($a['working_days'] - $a['upcoming']) . ' working days' . ($a['upcoming'] ? ' so far (' . $a['upcoming'] . ' to come)' : '')
-        . ' · late ' . $a['late'] . ' · absent ' . $a['absent'] . ' · leave ' . $a['leaves'] . ' · half days ' . $a['half_days'], $p->x0, $W, 8.3, false, BSP_INK);
+        . ' · late ' . $a['late'] . ' · absent ' . $a['absent'] . ' · leave ' . $a['leaves'] . ' · half days ' . $a['half_days']
+        . (isset($a['week_offs']) ? ' · week offs ' . $a['week_offs'] . (!empty($a['week_off_worked']) ? ' (worked ' . bs_num($a['week_off_worked']) . ')' : '') . (!empty($a['holiday']) ? ' · shop holidays ' . $a['holiday'] : '') . ' · extra days off ' . bs_num($a['extra_off']) : ''),
+        $p->x0, $W, 8.3, false, BSP_INK);
+    // Sam 2 Dec 9:55 IST: when each late day was, with the time, and each day off
+    if (!empty($a['late_days'])) $p->para('Late (came in; minutes after the shift start + grace): ' . implode(', ', array_map(function ($d) { return date('j M', strtotime($d['date'])) . ($d['in'] !== '' ? ' ' . $d['in'] : '') . ($d['min'] > 0 ? ' (+' . $d['min'] . ')' : ''); }, $a['late_days'])) . '.', $p->x0, $W, 7.8, false, BSP_R);
+    if (!empty($a['off_days'])) $p->para('Days off (working days): ' . implode(', ', array_map(function ($d) { return date('j M', strtotime($d['date'])) . ' ' . $d['kind']; }, $a['off_days'])) . '.', $p->x0, $W, 7.8, false, BSP_GREY);
     $g = $r['gate'] ?? ['state' => 'off'];
     if ($g['state'] === 'cut') $p->para($g['text'] . ' The parts below show what they would have been.', $p->x0, $W, 8.3, true, BSP_R);
     elseif ($g['state'] === 'risk') $p->para($g['text'], $p->x0, $W, 8.3, true, BSP_O);

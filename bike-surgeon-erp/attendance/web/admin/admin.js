@@ -159,7 +159,7 @@ function staffForm(x) {
         '<div><label>Free sick days a month</label><input name="sick_free" inputmode="numeric" value="' + esc(x?.sick_free ?? 2) + '"></div>' +
         '<div><label><input type="checkbox" name="pf_applicable" ' + (!x || x.pf_applicable ? 'checked' : '') + '> PF cut</label><input name="pf_amount" inputmode="numeric" value="' + esc(x?.pf_amount ?? 200) + '"></div>' : '') +
       (me.boss ? '<div><label>Incentive type</label><select name="incentive_scheme"><option value="">Automatic (by department)</option><option value="none"' + (x?.incentive_scheme === 'none' ? ' selected' : '') + '>No incentive</option>' +
-        opt([['pharma_staff', 'Bike Pharma counter staff'], ['mechanic', 'Service mechanic'], ['advisor', 'Service advisor'], ['pharma_manager', 'Bike Pharma manager'], ['motolab_manager', 'Moto Lab manager'], ['motolab_staff', 'Moto Lab sales executive']], x?.incentive_scheme) + '</select></div>' +
+        opt([['pharma_staff', 'Bike Pharma counter staff'], ['mechanic', 'Service mechanic'], ['advisor', 'Service advisor'], ['service_manager', 'Service manager'], ['pharma_manager', 'Bike Pharma manager'], ['motolab_manager', 'Moto Lab manager'], ['motolab_staff', 'Moto Lab sales executive']], x?.incentive_scheme) + '</select></div>' +
         '<div><label>Billing link (optional)</label><input name="billing_ref" placeholder="mechanic:12, adviser:3 or none" value="' + esc(x?.billing_ref) + '"><div class="hint">Empty = matched by phone or name. Easier: Incentives → Details → Billing link</div></div>' : '') +
       (x ? '<div><label>Status</label><select name="status">' + opt([['active', 'Active'], ['inactive', 'Inactive (left)']], x.status) + '</select></div>' : '') +
       tools + '<div class="full mbtns"><button type="button" class="btn" onclick="closeModal()">Cancel</button><button class="btn y">Save</button></div></form>', true);
@@ -335,8 +335,8 @@ function incTyped(x, k) {
   const v = t ? t.value : '';
   const inp = k.input === 'yesno'
     ? '<select data-ik="' + k.key + '" data-iu="' + x.user_id + '"><option value="">— pick —</option><option value="1"' + (v === 1 ? ' selected' : '') + '>Yes</option><option value="0"' + (v === 0 ? ' selected' : '') + '>No</option></select>'
-    : '<input data-ik="' + k.key + '" data-iu="' + x.user_id + '" inputmode="decimal" value="' + (v === '' ? '' : v) + '" placeholder="' + (k.key === 'comebacks' ? 'feedback: ' + (k.auto ?? 0) : k.fixable ? 'auto: ' + (k.auto ?? '—') : '0–100') + '">' + (k.input === 'pct' || k.input === 'score' ? '<span class="mut">%</span>' : '');
-  return '<div class="ti"><label>' + (k.key === 'comebacks' ? 'Comebacks by his fault' : k.input === 'yesno' ? 'Done?' : k.fixable ? 'Change' : 'Type') + '</label>' + inp + by + '</div>';
+    : '<input data-ik="' + k.key + '" data-iu="' + x.user_id + '" inputmode="decimal" value="' + (v === '' ? '' : v) + '" placeholder="' + (k.key === 'comebacks' ? 'by itself: ' + (k.auto ?? 0) : k.fixable ? 'auto: ' + (k.auto ?? '—') : '0–100') + '">' + (k.input === 'pct' || k.input === 'score' ? '<span class="mut">%</span>' : '');
+  return '<div class="ti"><label>' + (k.key === 'comebacks' ? 'Comebacks by own fault' : k.input === 'yesno' ? 'Done?' : k.fixable ? 'Change' : 'Type') + '</label>' + inp + by + '</div>';
 }
 function incTarget(x, k) {
   const tk = { branch_target: 'branch_target_amt', gross_margin: 'margin_target', sales: 'sales_target' }[k.key];
@@ -365,8 +365,11 @@ function incTeamHead(tk, list, running) {
     (T ? '<span>Counter sale ' + inr((T.regular || {}).sales + (T.mechanic || {}).sales) + ' (customers ' + inr((T.regular || {}).sales) + ', mechanics ' + inr((T.mechanic || {}).sales) + ')</span><span>Wholesale ' +
       inr((T.wholesale || {}).sales + (T.credit || {}).sales) + ' (paid ' + inr((T.wholesale || {}).sales) + ', on credit ' + inr((T.credit || {}).sales) + ')</span>' : '') +
     (t.workshop !== null && t.workshop !== undefined ? '<span class="mut">Job card parts ' + inr(t.workshop) + ': the workshop\'s, not counted</span>' : '') + '</div>';
-  else if (t.job_cards !== undefined) line = '<div class="iteam"><span>' + t.job_cards + ' job cards completed</span><span>5-star ' + pc(t.five, t.rated) + '% of ' + t.rated + ' answered calls</span><span>' + t.comebacks + ' comebacks</span>' +
-    (!t.lead_in ? '<span class="o">' + (t.lead ? esc(t.lead) + '\'s' : 'The service manager\'s') + ' own incentive waits for the target sheet</span>' : '') + '</div>';
+  else if (t.job_cards !== undefined) line = '<div class="iteam">' + (t.svc ? '<b class="' + (t.svc_target > 0 ? (t.svc.sales >= t.svc_target ? 'g' : 'r') : '') + '">Service sales ' + inr(t.svc.sales) +
+      (t.svc_target > 0 ? ' of ' + inr(t.svc_target) + ' (' + pc(t.svc.sales, t.svc_target) + '%)' : '') + '</b><span>Parts ' + inr(t.svc.parts) + ' · labour ' + inr(t.svc.labour) + ' · ' + t.svc.bills + ' paid bills' + (t.svc.free ? ' (' + t.svc.free + ' free services)' : '') + '</span>' : '') +
+    '<span>' + t.job_cards + ' job cards completed</span>' + (t.feedback_real ? '<span>5-star ' + pc(t.five, t.rated) + '% of ' + t.rated + ' answered calls</span>' : '<span class="mut">Feedback calls not counted: not real calls now</span>') +
+    '<span>' + t.comebacks + ' comebacks (back within ' + (t.back_days || 15) + ' days)</span>' +
+    (!t.lead_in ? '<span class="o">' + (t.lead ? esc(t.lead) + ': pick the incentive type Service manager (Staff)' : 'No service manager in this team yet') + '</span>' : '') + '</div>';
   else if (t.ml) line = '<div class="iteam"><b class="' + (t.ml.net >= t.ml.start ? 'g' : 'r') + '">Sales ' + inr(t.ml.net) + ' without GST of ' + inr(t.ml.start) + ' (' + pc(t.ml.net, t.ml.start) + '%)</b><span>' + t.ml.bills + ' bills</span></div>';
   return '<div class="isec"><h3>' + esc(label) + '</h3><small>' + (t.lead ? 'Manager ' + esc(t.lead) + ' · ' : '') + list.length + ' staff · ' + inr(list.reduce((a, x) => a + x.total, 0)) + (running ? ' so far' : '') +
     (t.cut ? ' · <b class="r">' + t.cut + ' under ' + sh.gate_pct + '% attendance</b>' : '') + '</small><a class="btn s" href="' + pdfUrl('team:' + (tk || 'none')) + '">PDF</a></div>' + line;
@@ -499,9 +502,13 @@ function incDetail(uid) {
     (k.cut ? '<div class="r">Cut by attendance · would be ' + inr(k.cut) + '</div>' : '') +
     (k.typed && k.typed.by ? '<div class="mut">Typed by ' + esc(k.typed.by) + (k.typed.note ? ': ' + esc(k.typed.note) : '') + '</div>' : '') + '</td>' +
     '<td class="n ' + (k.max > 0 && k.amount >= k.max ? 'g' : incBad(k.status) ? 'r' : '') + '"><b>' + inr(k.amount) + '</b>' + (k.pace_amount !== null && k.pace_amount !== undefined && k.pace_amount !== k.amount ? '<div class="mut">' + inr(k.pace_amount) + ' at pace</div>' : '') + '</td><td class="n">' + inr(k.max) + '</td></tr>').join('') + '</tbody></table></div>';
-  const att = '<div class="dbox2"><div class="dbox"><h4>Attendance</h4><p>' + a.attended + ' of ' + (a.working_days - a.upcoming) + ' working days so far' + (a.upcoming ? ' · ' + a.upcoming + ' to come' : '') + '<br>Absent ' + a.absent + ' · leave ' + a.leaves + ' · half days ' + a.half_days + '</p>' +
+  const att = '<div class="dbox2"><div class="dbox"><h4>Attendance</h4><p>' + a.attended + ' of ' + (a.working_days - a.upcoming) + ' working days' + (a.upcoming ? ' so far · ' + a.upcoming + ' to come' : '') + '<br>Absent ' + a.absent + ' · leave ' + a.leaves + ' · half days ' + a.half_days +
+    (a.week_offs !== undefined ? '<br>Week offs ' + a.week_offs + (a.week_off_worked ? ' (worked ' + a.week_off_worked + ')' : '') + (a.holiday ? ' · shop holidays ' + a.holiday : '') + ' · extra days off <b' + (a.extra_off > 1 ? ' class="r"' : '') + '>' + a.extra_off + '</b>' : '') + '</p>' +
     (ak.warn ? '<p class="o">' + esc(ak.warn) + '</p>' : ak.hint ? '<p class="mut">' + esc(ak.hint) + '</p>' : '') + '</div>' +
-    '<div class="dbox"><h4>Punctuality</h4><p>' + a.late + ' late day' + (a.late === 1 ? '' : 's') + '</p>' + (pk.hint ? '<p class="mut">' + esc(pk.hint) + '</p>' : '') + '</div></div>';
+    '<div class="dbox"><h4>Punctuality</h4><p>' + a.late + ' late day' + (a.late === 1 ? '' : 's') + '</p>' + (pk.hint && !(a.late_days || []).length ? '<p class="mut">' + esc(pk.hint) + '</p>' : '') + '</div></div>' +
+    // Sam 2 Dec 9:55 IST: when each late day was (the entry time) and each day off
+    ((a.late_days || []).length ? '<h3>Late days (' + a.late_days.length + ')</h3>' + table(['Day', 'Came in', 'After the shift start + grace'], a.late_days.map(d => '<tr><td>' + dL(d.date) + '</td><td><b>' + esc(d.in || '—') + '</b></td><td class="r">' + (d.min > 0 ? d.min + ' min' : 'late') + '</td></tr>')) : '') +
+    ((a.off_days || []).length ? '<h3>Days off on working days (' + a.off_days.length + ')</h3><p class="mut">The week offs and the shop holidays are not here.</p>' + table(['Day', 'What'], a.off_days.map(d => '<tr><td>' + dL(d.date) + '</td><td>' + esc(d.kind) + '</td></tr>')) : '');
   let cmp = '';
   const list = (sh.compare || {})[x.scheme] || [];
   if (list.length > 1) {
@@ -509,10 +516,21 @@ function incDetail(uid) {
     cmp = '<h3>' + (x.scheme === 'advisor' ? 'Service vehicles of each advisor (top = ₹2,000, the others by share)' : 'Job cards of each mechanic (' + (x.kpis.find(k => k.key === 'vehicles') || {}).text + ')') + '</h3><div class="cmp">' +
       list.slice(0, 14).map(c => '<div class="' + (c.name === x.name ? 'me' : '') + '"><span>' + esc(c.name) + '</span><div class="bar"><i style="width:' + Math.round(100 * c.v / top) + '%"></i></div><b>' + c.v + '</b></div>').join('') + '</div>';
   }
-  const rep = d.repeat && d.repeat.length ? '<h3>Repeat customers credited to him (' + d.repeat.length + ')</h3><p class="mut">A vehicle with a job card this month that had a completed job card before this month (in the 12 months before) goes to the ' +
+  const rep = d.repeat && d.repeat.length ? '<h3>Repeat customers (' + d.repeat.length + ')</h3><p class="mut">A vehicle with a job card this month that had a completed job card before this month (in the 12 months before, more than ' + (d.back_days || 15) + ' days before) goes to the ' +
     (x.scheme === 'advisor' ? 'advisor' : 'mechanic') + ' of that earlier job card, whoever makes the new one. Each vehicle once a month.</p>' +
-    table(['Vehicle', 'Earlier job card', 'This month', 'Credit to'], d.repeat.map(v => '<tr><td><b>' + esc(v.vehicle) + '</b></td><td>#' + v.earlier.jc + ' · ' + dL(v.earlier.day) + '<div class="mut">made by ' + esc(v.earlier.adv) + ' · mechanic ' + esc(v.earlier.mech) + '</div></td>' +
-      '<td>#' + v.now.jc + ' · ' + dL(v.now.day) + '<div class="mut">made by ' + esc(v.now.adv) + (v.now.done ? '' : ' · not completed yet') + '</div></td><td><b>' + esc(x.name) + '</b></td></tr>')) : '';
+    table(['Customer', 'Earlier job card', 'This month'], d.repeat.map(v => '<tr><td><b>' + esc(v.vehicle) + '</b>' + (v.cust || v.model ? '<div class="mut">' + esc([v.cust, v.model].filter(Boolean).join(' · ')) + '</div>' : '') + '</td><td>#' + v.earlier.jc + ' · ' + dL(v.earlier.day) + (v.earlier.what ? ' · ' + esc(v.earlier.what) : '') + '<div class="mut">made by ' + esc(v.earlier.adv) + ' · mechanic ' + esc(v.earlier.mech) + '</div></td>' +
+      '<td>#' + v.now.jc + ' · ' + dL(v.now.day) + (v.now.what ? ' · ' + esc(v.now.what) : '') + '<div class="mut">made by ' + esc(v.now.adv) + (v.now.done ? '' : ' · not completed yet') + '</div></td></tr>')) :
+    (['mechanic', 'advisor'].includes(x.scheme) && x.link ? '<h3>Repeat customers</h3><p class="mut">No repeat customer this month.</p>' : '');
+  const back = d.back && d.back.length ? '<h3>Vehicles back within ' + (d.back_days || 15) + ' days (' + d.back.length + ')</h3><p class="mut">Each counts as a comeback for First-time fix unless the mechanic manager types otherwise (a new problem, a part defect).</p>' +
+    table(['Vehicle', 'Completed', 'Back'], d.back.map(b => '<tr><td><b>' + esc(b.vehicle) + '</b>' + (b.cust ? '<div class="mut">' + esc(b.cust) + '</div>' : '') + '<div class="mut">job card #' + b.jc + '</div></td><td>' + dL(b.done) + '</td><td>#' + b.again.jc + ' · ' + dL(b.again.day) +
+      (b.again.what ? '<div class="mut">' + esc(b.again.what) + ' · made by ' + esc(b.again.adv) + '</div>' : '') + '</td></tr>')) : '';
+  const jobs = d.jobs && d.jobs.length ? '<h3>Job cards completed this month (' + d.vehicles + ')</h3>' + table(['Completed', 'Vehicle', 'Customer · bike', 'Work'], d.jobs.map(j =>
+    '<tr><td>' + dL(j.done) + '<div class="mut">#' + j.jc + '</div></td><td><b>' + esc(j.vehicle) + '</b></td><td>' + esc([j.cust, j.model].filter(Boolean).join(' · ') || '—') + '</td><td>' + esc(j.what || '—') + '</td></tr>')) +
+    (d.vehicles > d.jobs.length ? '<p class="mut">The first ' + d.jobs.length + ' are listed.</p>' : '') : '';
+  const K = d.stock;
+  const stock = K && K.parts ? '<h3>Parts in stock: data clean ' + Math.floor(100 * K.clean / K.parts) + '%</h3><p class="mut">' + K.clean.toLocaleString('en-IN') + ' of ' + K.parts.toLocaleString('en-IN') + ' parts in stock have a purchase price and a selling price above it. Pending ' +
+    (K.no_cost + K.no_margin).toLocaleString('en-IN') + ': ' + K.no_margin.toLocaleString('en-IN') + ' with no margin, ' + K.no_cost.toLocaleString('en-IN') + ' with no purchase price, worth ' + inr(K.pending_value) + ' at the selling price. The biggest first:</p>' +
+    table(['Part', 'Stock', 'Purchase', 'Selling', 'Pending'], (K.pending || []).map(q => '<tr><td><b>' + esc(q.pno || '—') + '</b><div class="mut">' + esc([q.name, q.brand].filter(Boolean).join(' · ')) + '</div></td><td>' + q.stock + '</td><td>' + (q.cost > 0 ? inr(q.cost) : '—') + '</td><td>' + inr(q.price) + '</td><td class="r">' + esc(q.why) + '</td></tr>')) : '';
   const cb = d.comebacks && d.comebacks.length ? '<h3>Comebacks from the feedback calls</h3>' + table(['Vehicle', 'Completed', 'Called', 'Customer said'], d.comebacks.map(c =>
     '<tr><td><b>' + esc(c.vehicle) + '</b><div class="mut">job card #' + c.jc + '</div></td><td>' + dL(c.done) + '</td><td>' + (c.called ? dL(c.called) : '—') + '</td><td>Problem not solved' + (c.note ? ': ' + esc(c.note) : '') + '</td></tr>')) : '';
   let link = '';
@@ -526,13 +544,13 @@ function incDetail(uid) {
     } else {
       const kind = x.scheme === 'mechanic' ? 'mechanic' : 'adviser', cur = x.link && x.link.how === 'set' ? x.link.id : '';
       link = '<h3>Billing link</h3><p class="mut">' + (x.link ? 'Now: <b>' + esc(x.link.name) + '</b> (' + ({ set: 'set by the owner', phone: 'same phone number', name: 'matched by name' }[x.link.how] || '') + ').' : 'Not linked.') + '</p>' +
-        '<div class="acts"><select id="lkid"><option value="">Pick his name in the billing</option>' + r.links[kind].map(p => '<option value="' + p.id + '"' + (p.id === cur ? ' selected' : '') + '>' + esc(p.name) + (p.status && p.status !== 'ACTIVE' && p.status !== 'BUSY' ? ' (' + esc(p.status.toLowerCase()) + ')' : '') + '</option>').join('') + '</select>' +
+        '<div class="acts"><select id="lkid"><option value="">Pick the name in the billing</option>' + r.links[kind].map(p => '<option value="' + p.id + '"' + (p.id === cur ? ' selected' : '') + '>' + esc(p.name) + (p.status && p.status !== 'ACTIVE' && p.status !== 'BUSY' ? ' (' + esc(p.status.toLowerCase()) + ')' : '') + '</option>').join('') + '</select>' +
         '<button class="btn y s" id="lkset">Link</button><button class="btn s" data-lk="auto">Match by phone or name</button><button class="btn s" data-lk="none">Not in the billing</button></div>';
     }
   }
   modal('<div class="dh"><span class="av">' + esc(initials(x.name)) + '</span><div><h2>' + esc(x.name) + '</h2><small>' + esc(x.scheme_label) + incCtr(x) + ' · ' + mL(r.month) + (x.link ? ' · billing: ' + esc(x.link.name) : '') + '</small></div>' +
     '<div class="dt"><b>' + inr(x.total) + '</b><small>of ' + inr(x.max) + (x.pace_total !== null && x.pace_total !== undefined ? ' · ' + inr(x.pace_total) + ' at this pace' : '') + '</small></div></div>' +
-    incGate(x) + parts + att + cmp + rep + cb + link +
+    incGate(x) + parts + att + stock + cmp + back + rep + jobs + cb + link +
     '<div class="mbtns"><a class="btn" href="' + exportUrl('incentives', { month: r.month, user_id: x.user_id }) + '">Excel</a><a class="btn y" href="' + pdfUrl('user:' + x.user_id) + '">PDF</a><button class="btn" onclick="closeModal()">Close</button></div>', true);
   const linkAct = data => act(null, async () => { toast((await api('incentive_link', Object.assign({ user_id: x.user_id }, data))).message); closeModal(); await incReload(); });
   $$('[data-lk]').forEach(b => b.onclick = () => linkAct({ kind: b.dataset.lk }));
@@ -614,7 +632,9 @@ PAGES.settings = async pg => {
     F('offline_hours', 'Offline entry allowed (hours)', 'No internet: phone saves and sends later') +
     '<div class="full"><h3>Late rules (from each shift start)</h3></div>' + F('grace_minutes', 'Grace minutes') + F('late_free', 'Free lates a month') +
     F('late_pcts', 'Late fine % (3rd, 4th, ...)', 'After the list = 100% of a day') + '<div class="hint full">After start + 75 min: flat 50%. After start + 3 h 15 min: half day. (Old app: 11:15 and 1:15 for a 10 AM shift.)</div>' +
-    '<div class="full"><h3>Incentives</h3></div>' + F('inc_att_gate', 'No incentive below attendance %', 'Attendance is a must: present on fewer than this % of the working days (of 26) = no incentive that month. 90 = 24 days, 95 = 25 days, 0 = off.') +
+    '<div class="full"><h3>Incentives</h3></div>' + F('inc_att_gate', 'Whole-month cut below attendance %', '0 = off: each part pays what it reached, and attendance is its own part (25 of 26 days). Above 0: present on fewer than this % of the working days (of 26) = no incentive at all that month (90 = 24 days).') +
+    '<div><label>Customer feedback calls are real</label><select name="inc_feedback_real"><option value="0"' + (s.inc_feedback_real !== '1' ? ' selected' : '') + '>No: no rating incentive</option><option value="1"' + (s.inc_feedback_real === '1' ? ' selected' : '') + '>Yes: pay the rating parts</option></select><div class="hint">Now the calls in the billing are logged seconds apart, 1 minute each, all 5 stars: not real calls. Switch on once real calls are made.</div></div>' +
+    F('inc_svc_target', 'Service manager: monthly target ₹', 'Paid service (job card) bills of the month, parts + labour, as the Sales Report. Empty = not set.') + F('inc_svc_amount', 'Service manager: incentive at the target ₹', 'Paid when the month reaches the target. Empty = not set.') +
     '<div class="full"><h3>Reports</h3></div>' + F('report_email', 'Report email(s)', 'Comma separated') + F('absent_alert_time', 'Absent alert at', '', 'time') + F('daily_report_time', 'Daily report at', '', 'time') +
     '<div class="full mbtns"><button class="btn y">Save settings</button></div></form>';
   $('#addip').onclick = () => { const i = $('[name=shop_ips]'); const l = i.value.split(',').map(x => x.trim()).filter(Boolean); if (!l.includes(r.your_ip)) l.push(r.your_ip); i.value = l.join(', '); };

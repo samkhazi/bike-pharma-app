@@ -2836,7 +2836,10 @@ async function liveCheck() {
 // from the same job cards and bills as the reports. Per mechanic and advisor: job cards completed, 5-star share of the
 // answered feedback calls, comebacks ("problem not solved"), repeat customers (credited to the mechanic and the advisor of
 // the vehicle's earlier job card). Bike Pharma: the counter bills (sales, margin, each billing login's sales) and the dealer
-// dues paid by their due date. The Moto Lab: sales without GST. Names and counts only, no customer phone goes out.
+// dues paid by their due date. The Moto Lab: sales without GST. Sam 2 Dec 9:35-9:46 IST: each person's job cards of the month
+// and the vehicles that came back within INC_BACK_DAYS (a comeback, apart from the feedback calls, which are not real calls
+// now), the paid service bills (the service manager's target) and the parts in stock with a purchase price and a margin
+// (the Bike Pharma manager's data). Names and counts only, no customer phone goes out.
 const incPlate = v => upA(String(v ?? '')).replace(/[^A-Z0-9]/g, '');
 const incPh = v => { const d = String(v ?? '').replace(/\D/g, ''); return d.length >= 10 ? d.slice(-10) : ''; };
 const incYmd = (y, m, d) => (y >= 2000 && m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y}-${pad2(m)}-${pad2(d)}` : '');
@@ -2849,6 +2852,7 @@ function incJcDay(j) {                                               // the job 
 }
 const incAddDays = (ymd, n) => { const t = pymd(ymd); t.setUTCDate(t.getUTCDate() + n); return ymdOf(t); };
 const incBrand = v => upA(String(v ?? '')).replace(/[^A-Z0-9]+/g, ' ').trim();          // "Royal  Enfield" -> "ROYAL ENFIELD"
+const INC_BACK_DAYS = 15;                                            // a vehicle back within 15 days of its completed job card = a comeback
 function incentiveFeed(S, month) {
   return memo(S, 'inc:' + month, () => {
     const [Y, Mo] = month.split('-').map(Number), from = `${month}-01`, dim = new Date(Date.UTC(Y, Mo, 0)).getUTCDate(), to = `${month}-${pad2(dim)}`;
@@ -2871,11 +2875,12 @@ function incentiveFeed(S, month) {
       const done = st(j.status).startsWith('COMPLETED'), own = incJcDay(j), c = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(j.completed_at ?? ''));
       const vno = upA(ptrim(j.vehicle_number ?? '')), ph = incPh(j.phone), a = iv(j.created_by);
       if (a > 0 && !adv.has(a)) adv.set(a, { id: a, name: ptrim(j.created_by_name ?? '') || `Advisor ${a}`, phone: '', status: '' });
-      jcs.push({ id, done, day: own, cday: done ? ((c && incYmd(+c[1], +c[2], +c[3])) || own) : '', key: incPlate(vno) || (ph ? 'P' + ph : ''), vno: vno || '—', mech: iv(j.mechanic_id), adv: a });
+      jcs.push({ id, done, day: own, cday: done ? ((c && incYmd(+c[1], +c[2], +c[3])) || own) : '', key: incPlate(vno) || (ph ? 'P' + ph : ''), vno: vno || '—', mech: iv(j.mechanic_id), adv: a,
+        cust: ptrim(j.name ?? '').slice(0, 40), model: ptrim([j.make, j.model].filter(x => ptrim(x ?? '') !== '').join(' ')).slice(0, 40), what: ptrim(j.service_type ?? '').split('(')[0].trim().slice(0, 40) });
     }
     jcs.sort((a, b) => a.id - b.id);
     const out = { mechanic: new Map(), adviser: new Map() };
-    const one = (kind, pid) => { let o = out[kind].get(pid); if (!o) out[kind].set(pid, o = { vehicles: 0, rated: 0, five: 0, comebacks: 0, repeat: 0, cb: [], rep: [] }); return o; };
+    const one = (kind, pid) => { let o = out[kind].get(pid); if (!o) out[kind].set(pid, o = { vehicles: 0, rated: 0, five: 0, comebacks: 0, repeat: 0, back: 0, cb: [], rep: [], jobs: [], bk: [] }); return o; };
     const nameOf = (kind, pid) => { const p = (kind === 'mechanic' ? mech : adv).get(pid); return p ? p.name : (pid > 0 ? `#${pid}` : '—'); };
     for (const j of jcs) {
       if (!j.done || !j.cday || j.cday < from || j.cday > to) continue;
@@ -2883,6 +2888,7 @@ function incentiveFeed(S, month) {
       for (const [kind, pid] of [['mechanic', j.mech], ['adviser', j.adv]]) {
         if (pid <= 0) continue;
         const o = one(kind, pid); o.vehicles++;
+        if (o.jobs.length < 200) o.jobs.push({ jc: j.id, vehicle: j.vno, done: j.cday, cust: j.cust, model: j.model, what: j.what });
         if (r > 0) { o.rated++; if (r >= 5) o.five++; }
       }
       if (f && j.mech > 0 && lowA(ptrim(f.issue_resolved ?? '')) === 'no') {
@@ -2890,15 +2896,28 @@ function incentiveFeed(S, month) {
         if (o.cb.length < 40) o.cb.push({ jc: j.id, vehicle: j.vno, done: j.cday, called: String(f.called_at ?? '').slice(0, 10), stars: r, note: ptrim(f.complaint ?? '').slice(0, 120) });
       }
     }
+    // comebacks by return (Sam 2 Dec 9:46 IST: the feedback calls are not real calls now): a job card completed this month whose
+    // vehicle has a new job card on a later day within INC_BACK_DAYS; it goes to the mechanic of the completed one
+    const byKey = new Map();
+    for (const j of jcs) if (j.key && j.day) { if (!byKey.has(j.key)) byKey.set(j.key, []); byKey.get(j.key).push(j); }
+    for (const j of jcs) {
+      if (!j.done || !j.cday || j.cday < from || j.cday > to || j.mech <= 0 || !j.key) continue;
+      const lim = incAddDays(j.cday, INC_BACK_DAYS), nx = (byKey.get(j.key) || []).find(x => x.id !== j.id && x.day > j.cday && x.day <= lim);
+      if (!nx) continue;
+      const o = one('mechanic', j.mech); o.back++;
+      if (o.bk.length < 40) o.bk.push({ jc: j.id, vehicle: j.vno, done: j.cday, cust: j.cust, again: { jc: nx.id, day: nx.day, what: nx.what, adv: nameOf('adviser', nx.adv) } });
+    }
     // repeat customers: a vehicle with a job card made this month whose last completed job card before this month (in the 12
-    // months before) was someone's work: its mechanic and its advisor get the repeat customer, once a vehicle a month
+    // months before, and more than INC_BACK_DAYS before: sooner is a comeback) was someone's work: its mechanic and its advisor
+    // get the repeat customer, once a vehicle a month
     const prev = new Map(), seen = new Set();
     for (const j of jcs) if (j.done && j.key && j.cday && j.cday < from) { const p = prev.get(j.key); if (!p || j.cday > p.cday || (j.cday === p.cday && j.id > p.id)) prev.set(j.key, j); }
     for (const j of jcs) {
       if (!j.key || !j.day || j.day < from || j.day > to || seen.has(j.key)) continue;
-      const p = prev.get(j.key); if (!p || p.cday < incAddDays(j.day, -365)) continue;
+      const p = prev.get(j.key); if (!p || p.cday < incAddDays(j.day, -365) || j.day <= incAddDays(p.cday, INC_BACK_DAYS)) continue;
       seen.add(j.key);
-      const row = { vehicle: j.vno, earlier: { jc: p.id, day: p.cday, adv: nameOf('adviser', p.adv), mech: nameOf('mechanic', p.mech) }, now: { jc: j.id, day: j.day, adv: nameOf('adviser', j.adv), done: j.done } };
+      const row = { vehicle: j.vno, cust: j.cust, model: j.model, earlier: { jc: p.id, day: p.cday, adv: nameOf('adviser', p.adv), mech: nameOf('mechanic', p.mech), what: p.what },
+        now: { jc: j.id, day: j.day, adv: nameOf('adviser', j.adv), done: j.done, what: j.what } };
       for (const [kind, pid] of [['mechanic', p.mech], ['adviser', p.adv]]) {
         if (pid <= 0) continue;
         const o = one(kind, pid); o.repeat++; if (o.rep.length < 60) o.rep.push(row);
@@ -2956,6 +2975,28 @@ function incentiveFeed(S, month) {
       if (!j.done || !j.cday || j.cday < from || j.cday > to) continue;
       const r = iv((fb.get(j.id) || {}).overall_rating); if (r > 0) { rated++; if (r >= 5) five++; }
     }
+    // the paid service bills of the month (the Sales Report's Bike Surgeon (Service) card): the service manager's target
+    // (Sam 2 Dec 9:51 IST: "13 लाख सेल किया है सुल्तान ने, कितना लेबर"), parts and labour apart as the Sales Report
+    let svc = 0, svcBills = 0, svcParts = 0, svcFree = 0;
+    for (const id of inRange(S.bsDay, from, upto)) {
+      const c = S.bs.get(id); if (!c || c.kind !== 'service' || !c.paid) continue;
+      svc += brP(c.net_payable); svcParts += brP(rdPartsLabour(c)[0]); svcBills++; if (c.free_service) svcFree++;
+    }
+    // the parts list's parts in stock (Sam 2 Dec 9:41 IST: "कितने आइटम्स के ऊपर ... प्रॉफिट मार्जिन डाला हुआ है ... क्या पेंडिंग है"):
+    // clean = a purchase price and a selling price above it; pending = no purchase price, or selling at or below it (the
+    // biggest stock value first). Today's parts list, whatever the month.
+    const stk = { parts: 0, clean: 0, no_cost: 0, no_margin: 0, value: 0, pending_value: 0, pending: [] }, pend = [];
+    for (const p of S.T.bs.cms_products || []) {
+      const q = fl(noComma(p.stock)); if (!(q > 0)) continue;
+      const cp = fl(noComma(p.net_cost_price)), sp = fl(noComma(p.gross_selling_price)), v = brP(Math.max(0, sp) * q);
+      stk.parts++; stk.value += v;
+      if (cp > 0 && sp > cp) { stk.clean++; continue; }
+      if (cp <= 0) stk.no_cost++; else stk.no_margin++;
+      stk.pending_value += v;
+      pend.push({ pno: ptrim(p.serial_no ?? '').slice(0, 30), name: ptrim(p.name ?? '').slice(0, 50), brand: ptrim(p.brand ?? '').slice(0, 24), stock: q, cost: rp(cp, 2), price: rp(sp, 2), why: cp <= 0 ? 'no purchase price' : 'no margin', v });
+    }
+    pend.sort((a, b) => b.v - a.v);
+    stk.pending = pend.slice(0, 40).map(({ v, ...x }) => x); stk.value = rup(stk.value); stk.pending_value = rup(stk.pending_value);
     const M = mlSummary(S, from, upto);
     const per = kind => { const o = {}; for (const [pid, x] of out[kind]) o[pid] = x; return o; };
     const people = m => [...m.values()].sort((a, b) => a.id - b.id);
@@ -2969,7 +3010,8 @@ function incentiveFeed(S, month) {
         brands: [...byBrand].filter(([, x]) => x.c + x.w > 0).map(([b, x]) => ({ b, c: rup(x.c), w: rup(x.w) })).sort((a, b) => b.c + b.w - a.c - a.w),
         types: Object.fromEntries(Object.entries(types).map(([t, [n, v]]) => [t, { bills: n, sales: rup(v) }])),
         workshop: rup([...byBrand.values()].reduce((a, x) => a + x.w, 0)),
-        collection: { bills: dueBills, due: rup(due), on_time: rup(onTime), pct: due > 0 ? rp(onTime / due * 100, 2) : null } },
+        collection: { bills: dueBills, due: rup(due), on_time: rup(onTime), pct: due > 0 ? rp(onTime / due * 100, 2) : null }, stock: stk },
+      service: { sales: rup(svc), bills: svcBills, parts: rup(svcParts), labour: rup(svc - svcParts), free: svcFree }, back_days: INC_BACK_DAYS,
       motolab: M.success ? { ok: true, sales: M.summary.total_sales, gst: M.summary.gst_total, net: rp(M.summary.total_sales - M.summary.gst_total, 2), bills: M.reconcile.paid_count }
         : { ok: false, error: String(M.error || 'not read') },
     };

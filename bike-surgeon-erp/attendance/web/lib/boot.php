@@ -85,7 +85,10 @@ const SETTING_DEFAULTS = [
     'offline_hours' => '6',
     'report_email' => '', 'daily_report_time' => '21:00', 'absent_alert_time' => '11:00',
     'weekoff_start' => '2026-11-13',
-    'inc_att_gate' => '90',             // Sam 2 Dec 8:55 IST: attendance is a must: present on fewer than this % of the working days = no incentive that month (0 = off)
+    'inc_att_gate' => '0',              // a whole-month cut: present on fewer than this % of the working days = no incentive that month; 0 = off
+                                        // (Sam 2 Dec 9:35 IST: off, each part pays what it reached; attendance stays its own part)
+    'inc_feedback_real' => '0',         // Sam 2 Dec 9:46 IST: the billing's feedback calls are not real calls now: the rating parts pay nothing until 1
+    'inc_svc_target' => '', 'inc_svc_amount' => '',   // the service manager's monthly target (paid service bills) and the amount for it (owner)
 ];
 
 function setting(string $k): string {

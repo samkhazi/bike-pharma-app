@@ -748,11 +748,14 @@ case 'settings': {
 case 'settings_save': {
     $ad = admin(); need_boss($ad);
     $in = (array)arg('settings', []);
-    $num = ['office_latitude', 'office_longitude', 'office_radius', 'block_distance', 'face_threshold', 'grace_minutes', 'late_free', 'offline_hours', 'inc_att_gate'];
+    $num = ['office_latitude', 'office_longitude', 'office_radius', 'block_distance', 'face_threshold', 'grace_minutes', 'late_free', 'offline_hours', 'inc_att_gate', 'inc_svc_target', 'inc_svc_amount'];
     foreach ($in as $k => $v) {
         if (!array_key_exists($k, SETTING_DEFAULTS)) continue;
         $v = trim((string)$v);
-        if (in_array($k, $num, true) && !is_numeric($v)) fail("$k must be a number");
+        if (in_array($k, ['inc_svc_target', 'inc_svc_amount'], true)) $v = str_replace([',', ' ', '₹'], '', $v);
+        if (in_array($k, $num, true) && !is_numeric($v) && !($v === '' && in_array($k, ['inc_svc_target', 'inc_svc_amount'], true))) fail("$k must be a number");
+        if (in_array($k, ['inc_svc_target', 'inc_svc_amount'], true) && $v !== '' && (float)$v < 0) fail('The service target and amount cannot be below 0');
+        if ($k === 'inc_feedback_real' && $v !== '0' && $v !== '1') fail('Feedback calls: pick yes or no');
         if ($k === 'face_threshold' && ((float)$v < 0.3 || (float)$v > 0.65)) fail('Face strictness must be 0.30 to 0.65');
         if ($k === 'inc_att_gate' && ((float)$v < 0 || (float)$v > 100)) fail('Incentive attendance must be 0 to 100 %');
         if (in_array($k, ['flat_from', 'flat_to', 'daily_report_time', 'absent_alert_time'], true) && !valid_time($v)) fail("$k must be a time like 11:15");

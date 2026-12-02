@@ -89,6 +89,7 @@ const SETTING_DEFAULTS = [
                                         // (Sam 2 Dec 9:35 IST: off, each part pays what it reached; attendance stays its own part)
     'inc_feedback_real' => '0',         // Sam 2 Dec 9:46 IST: the billing's feedback calls are not real calls now: the rating parts pay nothing until 1
     'inc_svc_target' => '1200000', 'inc_svc_amount' => '5000',   // the service manager's monthly target (paid service bills; Sam 2 Dec 10:14 IST: ₹12 lakh) and the amount at 100% (the owner's sheet, 10:23 IST: ₹5,000)
+    'inc_ml_start' => '500000',         // the Moto Lab sales (with GST, as the Sales Report) where its sales incentive starts (Sam 2 Dec 15:59 IST: the ₹5 lakh target)
 ];
 
 function setting(string $k): string {

@@ -17,7 +17,7 @@ if (!defined('APP_ACCESS')) { die('Direct access not permitted'); }
 require_once __DIR__ . '/weekoff.php';
 
 const BS_MECH_VEHICLES = 70;                 // Sam 1 Dec 18:29 IST: 70 completed job cards (was 100)
-const BS_ML_START = 600000;                  // The Moto Lab: the sales incentive starts at 6 lakh (without GST)
+const BS_ML_START = 500000;                  // The Moto Lab: the sales incentive starts at the ₹5 lakh target (Settings inc_ml_start)
 const BS_ML_STEP = 50000;                    // +1,000 for every full 50,000 more
 const BS_ML_MIN = 500000;                    // the minimum target: below it the month shows red
 const BS_BACK_DAYS = 15;                     // a vehicle back for a new job card within 15 days = a comeback (billing.js INC_BACK_DAYS)
@@ -104,10 +104,16 @@ function bs_incentive_schemes(): array {
     // the owner's sheet: ₹5,000 at 100% of the target, not valid below 90% (half at 90-99%, as the Bike Pharma manager's), staff
     // performance ₹1,000, customer satisfaction ₹1,000, attendance + on-time ₹1,000: max ₹8,000 (target and amount: Settings)
     $svcAmt = max(0, (int)setting('inc_svc_amount')); $svcTgt = max(0.0, (float)setting('inc_svc_target'));
-    $ml = function (int $base, string $label) use ($att, $pun): array {
+    // Sam 2 Dec 15:59 IST: the Moto Lab sales WITH GST (the bills' total, as the Sales Report); the incentive from the ₹5 lakh
+    // target (Settings inc_ml_start), +₹1,000 for every full ₹50,000 above it
+    $mlStart = bs_ml_start();
+    $ml = function (int $base, string $label) use ($att, $pun, $mlStart): array {
+        $low = $mlStart > BS_ML_MIN;                                   // a minimum target below the start (the 30 Nov rule: ₹5 lakh minimum, from ₹6 lakh)
         return ['label' => $label, 'group' => 'motolab', 'chip' => 'motolab', 'kpis' => [$att, ['label' => 'On-time login'] + $pun,
-            ['key' => 'ml_sales', 'label' => 'Sales incentive', 'max' => $base, 'src' => 'feed', 'rule' => 'ml', 'base' => $base, 'need' => '₹6,00,000 sales without GST, +₹1,000 per ₹50,000 more',
-             'help' => 'The Moto Lab sales of the month without GST: ₹6 lakh = ' . bs_inr($base) . ', then +₹1,000 for every full ₹50,000 more. Below ₹6 lakh ₹0; below ₹5 lakh the month is under the minimum target.']]];
+            ['key' => 'ml_sales', 'label' => 'Sales incentive', 'max' => $base, 'src' => 'feed', 'rule' => 'ml', 'base' => $base, 'start' => $mlStart,
+             'need' => bs_inr($mlStart) . ' sales with GST' . ($low ? '' : ' (the target)') . ', +₹1,000 per ₹50,000 more',
+             'help' => 'The Moto Lab sales of the month with GST, the paid bills\' total as in the Sales Report: ' . bs_inr($mlStart) . ' = ' . bs_inr($base)
+                 . ', then +₹1,000 for every full ₹50,000 more. Below ' . bs_inr($mlStart) . ' ₹0' . ($low ? '; below ₹5 lakh the month is under the minimum target.' : ' (the ₹5 lakh target is not reached).')]]];
     };
     return [
         'service_manager' => ['label' => 'Service manager', 'group' => 'service', 'chip' => 'service_manager', 'kpis' => [$noMark($att), $noMark($pun),
@@ -275,9 +281,19 @@ function bs_kpi_amount(array $k, $v, array $ctx = []): float {
         case 'each':   return (float)min($max, floor($v) * $k['each']);
         case 'target': $t = (float)($ctx['target'] ?? $k['target']); return $t > 0 && $v >= $t ? $max : 0.0;
         case 'top':    $top = (float)($ctx['top'] ?? 0); return $top > 0 ? round($max * min(1, $v / $top)) : 0.0;
-        case 'ml':     return $v >= BS_ML_START ? (float)($k['base'] + 1000 * floor(($v - BS_ML_START) / BS_ML_STEP)) : 0.0;
+        case 'ml':     $s = (float)($k['start'] ?? bs_ml_start()); return $v >= $s ? (float)($k['base'] + 1000 * floor(($v - $s) / BS_ML_STEP)) : 0.0;
     }
     return 0.0;
+}
+
+/** Where the Moto Lab sales incentive starts: Settings > Incentives (inc_ml_start). The Moto Lab sales are its paid bills of the
+ *  month WITH GST, the bills' total as on the printed bills and in the Sales Report. Sam 2 Dec 15:59 IST, with the owner's
+ *  November sheet: "motolab target has already reached, u can see it november sales of moto lab" (over ₹5 lakh in the Sales
+ *  Report, under it without GST): the ₹5 lakh target reached = the incentive (manager ₹5,000, sales executive ₹4,000) and
+ *  +₹1,000 for every full ₹50,000 above it (his 30 Nov text: from ₹6 lakh, without saying with or without GST). */
+function bs_ml_start(): float {
+    $v = (float)str_replace([',', ' ', '₹'], '', setting('inc_ml_start'));
+    return $v >= 100000 ? $v : (float)BS_ML_START;
 }
 
 /* ---------------- the admin panel's numbers ---------------- */
@@ -770,29 +786,32 @@ function bs_kpi_eval(array $k, array $r, array $c): array {
             if ($p !== null && $sales < $tv) $o['text'] .= ' · on pace for ' . bs_lakh($p);
             $o['status'] = $sales >= $tv ? 'done' : ($p === null ? 'ok' : ($p >= $tv * 1.1 ? 'ok' : ($p >= $tv ? 'risk' : 'behind')));
             break;
-        case 'ml':                                                      // The Moto Lab sales without GST
+        case 'ml':                                                      // The Moto Lab sales with GST (Sam 2 Dec 15:59 IST: as the Sales Report)
             $ml = $f['motolab'] ?? ['ok' => false];
             if (empty($ml['ok'])) { $o['status'] = 'err'; $o['text'] = 'The Moto Lab bills are not readable now'; $o['pace_amount'] = 0; break; }
-            $net = (float)$ml['net'];
+            $st = (float)($k['start'] ?? bs_ml_start()); $low = $st > BS_ML_MIN;
+            $net = (float)($ml['sales'] ?? $ml['net']);                 // 'net' = the sales counted (with GST), kept by that name for the page
+            $mlo = ['net' => $net, 'pace' => null, 'bills' => (int)$ml['bills'], 'gst' => (float)($ml['gst'] ?? 0), 'gst_in' => true, 'start' => $st, 'min' => BS_ML_MIN];
             if ((int)$ml['bills'] <= 0 && $net <= 0) {
-                $o['status'] = $closed ? 'miss' : 'wait'; $o['pace_amount'] = 0; $o['ml'] = ['net' => 0.0, 'pace' => null, 'bills' => 0, 'gst' => 0.0];
-                $o['text'] = 'No paid Moto Lab bill' . ($closed ? ' in the month' : ' yet') . ' · ' . bs_inr(BS_ML_START) . ' (without GST) starts the incentive';
+                $o['status'] = $closed ? 'miss' : 'wait'; $o['pace_amount'] = 0; $o['ml'] = ['net' => 0.0, 'bills' => 0, 'gst' => 0.0] + $mlo;
+                $o['text'] = 'No paid Moto Lab bill' . ($closed ? ' in the month' : ' yet') . ' · ' . bs_inr($st) . ' (with GST) starts the incentive';
                 break;
             }
-            $o['value'] = $net; $o['amount'] = (int)bs_kpi_amount($k, $net); $o['reach'] = min(1, $net / BS_ML_START);
+            $o['value'] = $net; $o['amount'] = (int)bs_kpi_amount($k, $net); $o['reach'] = min(1, $net / $st);
             $p = $closed ? null : $proj($net); $o['pace'] = $p;
             $o['pace_amount'] = $closed ? $o['amount'] : ($p !== null ? (int)bs_kpi_amount($k, $p) : null);
-            $o['ml'] = ['net' => $net, 'pace' => $p, 'bills' => (int)$ml['bills'], 'gst' => (float)$ml['gst']];
-            $o['text'] = bs_inr($net) . ' of ' . bs_inr(BS_ML_START) . ' without GST (' . (int)floor(100 * $net / BS_ML_START) . '%)'
+            $o['ml'] = ['pace' => $p] + $mlo;
+            $o['text'] = bs_inr($net) . ' of ' . bs_inr($st) . ' with GST (' . (int)floor(100 * $net / $st) . '%)' . ($net >= $st ? ' · target reached' : '')
                 . ($p !== null ? ' · on pace for ' . bs_lakh($p) . ' = ' . bs_inr($o['pace_amount']) : '');
-            $nextAt = $net < BS_ML_START ? BS_ML_START : BS_ML_START + BS_ML_STEP * (floor(($net - BS_ML_START) / BS_ML_STEP) + 1);
-            $o['hint'] = bs_plural((int)$ml['bills'], 'bill') . ' in the month. ' . ($net < BS_ML_START
-                ? bs_inr(BS_ML_START - $net) . ' more sales (without GST) ' . ($closed ? 'were needed for' : 'start') . ' the incentive of ' . bs_inr($k['base']) . '.'
-                : ($closed ? '' : bs_inr($nextAt - $net) . ' more for the next ₹1,000.'));
+            $nextAt = $net < $st ? $st : $st + BS_ML_STEP * (floor(($net - $st) / BS_ML_STEP) + 1);
+            $o['hint'] = bs_plural((int)$ml['bills'], 'paid bill') . ' in the month, with GST as on the bills (the Sales Report); ' . bs_inr($mlo['gst']) . ' of it is GST. '
+                . ($net < $st ? bs_inr($st - $net) . ' more sales ' . ($closed ? 'were needed for' : 'start') . ' the incentive of ' . bs_inr($k['base']) . '.'
+                    : bs_inr($k['base']) . ' at ' . bs_lakh($st) . ($o['amount'] > $k['base'] ? ' + ' . bs_inr($o['amount'] - $k['base']) . ' (' . (int)(($o['amount'] - $k['base']) / 1000) . ' × ₹50,000 above it)' : '') . '.'
+                        . ($closed ? '' : ' ' . bs_inr($nextAt - $net) . ' more for the next ₹1,000.'));
             $q = $closed ? $net : ($p ?? $net);
-            if ($q < BS_ML_MIN && ($closed || $p !== null)) $o['warn'] = 'Below the ₹5 lakh minimum target' . ($closed ? '' : ' at this pace');
-            if ($closed) $o['status'] = $fin($net >= BS_ML_START);
-            else $o['status'] = $net >= BS_ML_START ? 'ok' : ($p === null ? 'ok' : ($p >= BS_ML_START * 1.05 ? 'ok' : ($p >= BS_ML_START ? 'risk' : 'behind')));
+            if ($q < BS_ML_MIN && ($closed || $p !== null)) $o['warn'] = 'Below the ₹5 lakh ' . ($low ? 'minimum ' : '') . 'target' . ($closed ? '' : ' at this pace');
+            if ($closed) $o['status'] = $fin($net >= $st);
+            else $o['status'] = $net >= $st ? 'ok' : ($p === null ? 'ok' : ($p >= $st * 1.05 ? 'ok' : ($p >= $st ? 'risk' : 'behind')));
             break;
     }
     return $o;
@@ -985,7 +1004,7 @@ function bs_incentive_sheet(PDO $db, string $month, ?string $dept = null, ?strin
     $sheet = ['month' => $month, 'status' => $state['status'], 'closed' => $closed, 'day' => $day, 'days' => $dim, 'pace' => $c['pace'],
         'feed' => ['ok' => $c['feed_ok'], 'error' => $c['feed_ok'] ? '' : (string)($feed['error'] ?? ''), 'built' => (string)($feed['built'] ?? ''), 'missing' => $feed['missing'] ?? []],
         'top_advisor_vehicles' => $c['top'], 'compare' => $cmp, 'staff_avg' => $c['staff_avg'], 'branch' => $c['branch'],
-        'gate_pct' => (float)setting('inc_att_gate'), 'teams' => $teams, 'made' => date('Y-m-d H:i', now_ts()), 'rows' => $out];
+        'gate_pct' => (float)setting('inc_att_gate'), 'ml_start' => bs_ml_start(), 'teams' => $teams, 'made' => date('Y-m-d H:i', now_ts()), 'rows' => $out];
     return bs_sheet_totals($sheet);
 }
 
@@ -1042,7 +1061,8 @@ function bs_team_numbers(PDO $db, array $rows, array $feed, array $c): array {
                 if (isset($t['svc'])) $t['svc']['reached'] = (string)($x['svc']['reached'] ?? '');
             }
         }
-        if ($k === 'motolab' && $ok && !empty($feed['motolab']['ok'])) $t['ml'] = ['net' => (float)$feed['motolab']['net'], 'bills' => (int)$feed['motolab']['bills'], 'start' => BS_ML_START, 'min' => BS_ML_MIN];
+        if ($k === 'motolab' && $ok && !empty($feed['motolab']['ok'])) $t['ml'] = ['net' => (float)($feed['motolab']['sales'] ?? $feed['motolab']['net']), 'gst' => (float)($feed['motolab']['gst'] ?? 0),
+            'gst_in' => true, 'bills' => (int)$feed['motolab']['bills'], 'start' => bs_ml_start(), 'min' => BS_ML_MIN];    // with GST, as the Sales Report
         $out[] = $t;
     }
     return $out;

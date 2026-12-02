@@ -92,7 +92,7 @@ function bs_incentive_pdf(array $sheet, string $scope): array {
     if ($team && isset($team['sales'])) $tiles[] = [bsp_pct($team['sales'], $team['target']) . '%', 'Bike Pharma sales ' . bs_lakh($team['sales']) . ' of ' . bs_lakh($team['target']) . ' target'];
     elseif ($team && isset($team['job_cards'])) $tiles[] = !empty($team['svc']) ? [bs_lakh($team['svc']['sales']), 'service sales · ' . $team['job_cards'] . ' job cards · ' . $team['comebacks'] . ' comebacks']
         : [$team['job_cards'] . ' job cards', 'completed · ' . $team['comebacks'] . ' comebacks'];
-    elseif ($team && isset($team['ml'])) $tiles[] = [bs_lakh($team['ml']['net']), 'Moto Lab sales without GST, ' . bsp_pct($team['ml']['net'], $team['ml']['start']) . '% of ' . bs_lakh($team['ml']['start'])];
+    elseif ($team && isset($team['ml'])) $tiles[] = [bs_lakh($team['ml']['net']), 'Moto Lab sales ' . (!empty($team['ml']['gst_in']) ? 'with' : 'without') . ' GST, ' . bsp_pct($team['ml']['net'], $team['ml']['start']) . '% of ' . bs_lakh($team['ml']['start'])];
     $p->y += 8;
     $n = count($tiles); $gap = 8; $tw = ($W - $gap * ($n - 1)) / $n; $th = 54;
     foreach ($tiles as $i => [$big, $small]) {
@@ -133,7 +133,7 @@ function bs_incentive_pdf(array $sheet, string $scope): array {
 }
 
 /** A team's own numbers: Bike Pharma sales against its target (counter sale, wholesale, job card parts) and the counters;
- *  the Service job cards and feedback; the Moto Lab sales against ₹6 lakh. */
+ *  the Service job cards and feedback; the Moto Lab sales (with GST) against its target (Settings, ₹5 lakh). */
 function bsp_team(BsPdf $p, array $t, bool $withHead): void {
     $W = $p->x1 - $p->x0;
     $p->need(80);
@@ -202,12 +202,13 @@ function bsp_team(BsPdf $p, array $t, bool $withHead): void {
             . ' · comebacks (back within ' . (int)($t['back_days'] ?? 15) . ' days): ' . $t['comebacks'] . '.', $p->x0, $W, 8.5, false, BSP_INK);
         $p->y += 10;
     } elseif (isset($t['ml'])) {                                      // The Moto Lab
-        $net = (float)$t['ml']['net']; $st = (float)$t['ml']['start'];
-        $p->text($p->x0, $p->y + 10, 'Moto Lab sales without GST', 9.5, true, BSP_INK);
-        $p->text($p->x0, $p->y + 10, bs_inr($net) . ' of ' . bs_inr($st) . ' (' . bsp_pct($net, $st) . '%) · ' . $t['ml']['bills'] . ' bills', 9.5, true, $net >= $st ? BSP_G : BSP_R, 'R', $W);
+        $net = (float)$t['ml']['net']; $st = (float)$t['ml']['start']; $mn = (float)$t['ml']['min']; $g = !empty($t['ml']['gst_in']) ? 'with GST' : 'without GST';
+        $p->text($p->x0, $p->y + 10, 'Moto Lab sales ' . $g . (!empty($t['ml']['gst_in']) ? ' (as the Sales Report)' : ''), 9.5, true, BSP_INK);
+        $p->text($p->x0, $p->y + 10, bs_inr($net) . ' of ' . bs_inr($st) . ' (' . bsp_pct($net, $st) . '%) · ' . $t['ml']['bills'] . ' paid bills', 9.5, true, $net >= $st ? BSP_G : BSP_R, 'R', $W);
         $p->y += 16;
-        bsp_bar($p, $net, max($st * 1.35, $net * 1.05), [[(float)$t['ml']['min'], bs_lakh($t['ml']['min']) . ' minimum'], [$st, bs_lakh($st) . ' incentive starts']], true);
-        $p->para($net >= $st ? 'The sales incentive is earned: +Rs 1,000 for every full Rs 50,000 above Rs 6 lakh.' : bs_inr($st - $net) . ' more sales (without GST) were needed for the sales incentive.', $p->x0, $W, 8, false, BSP_GREY);
+        bsp_bar($p, $net, max($st * 1.35, $net * 1.05), $st > $mn ? [[$mn, bs_lakh($mn) . ' minimum'], [$st, bs_lakh($st) . ' incentive starts']] : [[$st, bs_lakh($st) . ' target: the incentive starts']], true);
+        $p->para($net >= $st ? 'The target is reached: the sales incentive is earned, +Rs 1,000 for every full Rs 50,000 above ' . bs_lakh($st) . '.'
+            : bs_inr($st - $net) . ' more sales (' . $g . ') were needed for the sales incentive.', $p->x0, $W, 8, false, BSP_GREY);
         $p->y += 10;
     } else $p->y += 4;
 }
@@ -397,7 +398,7 @@ function bsp_rules(BsPdf $p, array $schemes, float $gate): void {
         if (!isset($sc[$s])) continue;
         $p->need(40);
         $mx = array_sum(array_column($sc[$s]['kpis'], 'max'));
-        $p->text($p->x0, $p->y + 10, $sc[$s]['label'] . ' · up to ' . bs_inr($mx) . ' a month' . ($s === 'motolab_manager' || $s === 'motolab_staff' ? ' at Rs 6 lakh (more with more sales)' : ''), 9.5, true, BSP_INK);
+        $p->text($p->x0, $p->y + 10, $sc[$s]['label'] . ' · up to ' . bs_inr($mx) . ' a month' . ($s === 'motolab_manager' || $s === 'motolab_staff' ? ' at ' . bs_lakh(bs_ml_start()) . ' sales with GST (more with more sales)' : ''), 9.5, true, BSP_INK);
         $p->y += 15;
         foreach ($sc[$s]['kpis'] as $k) {
             $p->need(22);

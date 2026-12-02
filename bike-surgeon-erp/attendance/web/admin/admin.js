@@ -318,14 +318,20 @@ const inr = n => n === null || n === undefined ? '—' : (n < 0 ? '−' : '') + 
 const INC_CHIPS = [['all', 'All'], ['mechanic', 'Mechanics'], ['advisor', 'Service advisors'], ['pharma_manager', 'Bike Pharma manager'], ['pharma_staff', 'Counter staff'], ['motolab', 'Moto Lab']];
 const initials = n => String(n || '').replace(/\(.*?\)/g, ' ').split(/[^A-Za-z]+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || '?';
 const incBad = st => st === 'lost' || st === 'miss';
+const mlL = v => '₹' + (v / 100000).toFixed(1).replace(/\.0$/, '') + ' L';
 function incMonthEnd(m) { return new Date(+m.slice(0, 4), +m.slice(5, 7), 0).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }); }
 function incBar(k) {
   if (k.key === 'ml_sales' && k.ml) {
-    const net = k.ml.net, pace = k.ml.pace, top = Math.max(900000, (pace || 0) * 1.08, net * 1.08), pc = v => (100 * Math.min(v, top) / top).toFixed(1) + '%';
-    return '<div class="mlbar"><div class="bar big"><i style="width:' + pc(net) + '"></i>' + [500000, 600000, 800000].map(v => '<b class="tick" style="left:' + pc(v) + '"></b>').join('') +
+    // Sam 2 Dec 15:59 IST: the sales with GST (as the Sales Report), the incentive from the ₹5 lakh target (Settings); a month
+    // worked out before it has no start: ₹6 lakh, without GST
+    const net = k.ml.net, pace = k.ml.pace, st = k.ml.start || 600000, mn = k.ml.min || 500000, L = v => mlL(v).replace(' ', '');
+    const top = Math.max(900000, st + 300000, (pace || 0) * 1.08, net * 1.08), pc = v => (100 * Math.min(v, top) / top).toFixed(1) + '%';
+    const marks = st > mn ? [[mn, 'minimum target'], [st, 'the incentive starts'], [st + 200000, '+₹4,000 more']] : [[st, 'target: the incentive starts'], [st + 100000, '+₹2,000 more'], [st + 200000, '+₹4,000 more']];
+    return '<div class="mlbar"><div class="bar big"><i style="width:' + pc(net) + '"></i>' + marks.map(([v]) => '<b class="tick" style="left:' + pc(v) + '"></b>').join('') +
       (pace ? '<em class="pace" style="left:' + pc(pace) + '" title="at this pace"></em>' : '') + '</div><div class="marks">' +
-      [[500000, '₹5L', 'minimum target'], [600000, '₹6L', 'the incentive starts'], [800000, '₹8L', '+₹4,000 more']].map(([v, l, t]) => '<span style="left:' + pc(v) + '" title="' + t + '">' + l + '</span>').join('') + '</div>' +
-      '<small>₹5L minimum · ₹6L incentive starts · +₹1,000 every ₹50,000' + (pace ? ' · dashed line = at this pace' : '') + '</small></div>';
+      marks.map(([v, t]) => '<span style="left:' + pc(v) + '" title="' + t + '">' + L(v) + '</span>').join('') + '</div>' +
+      '<small>' + (st > mn ? L(mn) + ' minimum · ' + L(st) + ' incentive starts' : L(st) + ' target: the incentive starts') + ' · +₹1,000 every ₹50,000 · ' + (k.ml.gst_in ? 'with' : 'without') + ' GST' +
+      (pace ? ' · dashed line = at this pace' : '') + '</small></div>';
   }
   return '<div class="bar"><i style="width:' + Math.round(100 * Math.max(0, Math.min(1, k.reach || 0))) + '%"></i></div>';
 }
@@ -370,7 +376,8 @@ function incTeamHead(tk, list, running) {
     '<span>' + t.job_cards + ' job cards completed</span>' + (t.feedback_real ? '<span>5-star ' + pc(t.five, t.rated) + '% of ' + t.rated + ' answered calls</span>' : '<span class="mut">Feedback calls not counted: not real calls now</span>') +
     '<span>' + t.comebacks + ' comebacks (back within ' + (t.back_days || 15) + ' days)</span>' +
     (!t.lead_in ? '<span class="o">' + (t.lead ? esc(t.lead) + ': pick the incentive type Service manager (Staff)' : 'No service manager in this team yet') + '</span>' : '') + '</div>';
-  else if (t.ml) line = '<div class="iteam"><b class="' + (t.ml.net >= t.ml.start ? 'g' : 'r') + '">Sales ' + inr(t.ml.net) + ' without GST of ' + inr(t.ml.start) + ' (' + pc(t.ml.net, t.ml.start) + '%)</b><span>' + t.ml.bills + ' bills</span></div>';
+  else if (t.ml) line = '<div class="iteam"><b class="' + (t.ml.net >= t.ml.start ? 'g' : 'r') + '">Sales ' + inr(t.ml.net) + (t.ml.gst_in ? ' with' : ' without') + ' GST of ' + inr(t.ml.start) + ' (' + pc(t.ml.net, t.ml.start) + '%)' +
+      (t.ml.net >= t.ml.start ? ' · target reached' : '') + '</b><span>' + t.ml.bills + ' paid bills' + (t.ml.gst_in ? ', as the Sales Report' : '') + '</span></div>';
   return '<div class="isec"><h3>' + esc(label) + '</h3><small>' + (t.lead ? 'Manager ' + esc(t.lead) + ' · ' : '') + list.length + ' staff · ' + inr(list.reduce((a, x) => a + x.total, 0)) + (running ? ' so far' : '') +
     (t.cut ? ' · <b class="r">' + t.cut + ' under ' + sh.gate_pct + '% attendance</b>' : '') + '</small><a class="btn s" href="' + pdfUrl('team:' + (tk || 'none')) + '">PDF</a></div>' + line;
 }
@@ -411,7 +418,7 @@ function incCard(x, sh) {
   return '<div class="icard' + (st.cls === 'o' || st.cls === 'r' ? ' warn' : '') + '">' +
     '<div class="ih"><span class="av">' + esc(initials(x.name)) + '</span><div class="nm"><b>' + esc(x.name) + '</b><small>' + esc(x.scheme_label) + incCtr(x) + (x.link ? ' · billing: ' + esc(x.link.name) : '') + '</small></div>' +
     '<span class="chip ' + esc(st.cls) + '">' + esc(st.text) + '</span></div>' +
-    '<div class="itot"><b>' + inr(x.total) + '</b><span>of ' + inr(x.max) + (x.group === 'motolab' ? ' at ₹6 L' : '') + '</span>' +
+    '<div class="itot"><b>' + inr(x.total) + '</b><span>of ' + inr(x.max) + (x.group === 'motolab' ? ' at ' + mlL(sh.ml_start || 600000) : '') + '</span>' +
     (x.pace_total !== null && x.pace_total !== undefined ? '<small>' + inr(x.pace_total) + ' at this pace</small>' : '') + '</div>' + incGate(x) +
     x.kpis.map(k => incPart(x, k)).join('') +
     '<div class="ift"><small>' + (sh.feed && sh.feed.built ? 'Billing read ' + t12(sh.feed.built.slice(11, 16)) : '') + '</small><button class="lk" data-det="' + x.user_id + '">Details →</button></div></div>';
@@ -650,6 +657,7 @@ PAGES.settings = async pg => {
     '<div class="full"><h3>Incentives</h3></div>' + F('inc_att_gate', 'Whole-month cut below attendance %', '0 = off: each part pays what it reached, and attendance is its own part (25 of 26 days). Above 0: present on fewer than this % of the working days (of 26) = no incentive at all that month (90 = 24 days).') +
     '<div><label>Customer feedback calls are real</label><select name="inc_feedback_real"><option value="0"' + (s.inc_feedback_real !== '1' ? ' selected' : '') + '>No: no rating incentive</option><option value="1"' + (s.inc_feedback_real === '1' ? ' selected' : '') + '>Yes: pay the rating parts</option></select><div class="hint">Now the calls in the billing are logged seconds apart, 1 minute each, all 5 stars: not real calls. Switch on once real calls are made.</div></div>' +
     F('inc_svc_target', 'Service manager: monthly target ₹', 'Paid service (job card) bills of the month, parts + labour, as the Sales Report. Empty = not set.') + F('inc_svc_amount', 'Service manager: incentive at 100% of the target ₹', 'The sheet: ₹5,000. 90–99% of the target pays half, below 90% ₹0. Empty = not set.') +
+    F('inc_ml_start', 'Moto Lab: the sales incentive starts at ₹', 'The Moto Lab paid bills of the month with GST, as the Sales Report. 500000 = at the ₹5 lakh target: manager ₹5,000, sales executive ₹4,000, then +₹1,000 for every full ₹50,000 more. 600000 = from ₹6 lakh.') +
     '<div class="full"><h3>Reports</h3></div>' + F('report_email', 'Report email(s)', 'Comma separated') + F('absent_alert_time', 'Absent alert at', '', 'time') + F('daily_report_time', 'Daily report at', '', 'time') +
     '<div class="full mbtns"><button class="btn y">Save settings</button></div></form>';
   $('#addip').onclick = () => { const i = $('[name=shop_ips]'); const l = i.value.split(',').map(x => x.trim()).filter(Boolean); if (!l.includes(r.your_ip)) l.push(r.your_ip); i.value = l.join(', '); };

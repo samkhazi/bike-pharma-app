@@ -93,11 +93,13 @@ function bs_incentive_schemes(): array {
     $att = ['key' => 'attendance', 'label' => 'Attendance', 'max' => 500, 'src' => 'attendance', 'rule' => 'auto', 'need' => 'Above 95% (25 of 26 days)',
         'help' => 'Present on at least 95% of the working days (25 of 26). The week offs and the shop\'s holidays (a day nobody marked) are not working days; a working day with no mark is absent, a leave counts as absent, a half day counts half.'];
     $pun = ['key' => 'punctuality', 'label' => 'Punctuality', 'max' => 500, 'src' => 'punctuality', 'rule' => 'auto', 'need' => '100% on time', 'help' => 'No late day in the month (late = after the shift start + the grace minutes).'];
-    // Sam 2 Dec 9:41 + 9:50 IST: the Bike Pharma manager works outside in the market most of the time: no attendance needed,
-    // the attendance and on-time parts are always paid
-    $free = function (array $k): array {
-        return ['free' => true, 'need' => 'Always paid: works outside in the market', 'help' => 'The Bike Pharma manager works outside in the market most of the time (the owner, 2 Dec): attendance is not needed, this part is always paid in full.'] + $k;
+    // Sam 2 Dec 9:41 + 9:50 IST: the Bike Pharma manager works outside in the market most of the time; 10:08 IST: the service
+    // manager (Sultan) does not mark attendance either: no attendance needed, the attendance and on-time parts are always paid
+    $free = function (array $k, string $why, string $help): array {
+        return ['free' => true, 'need' => 'Always paid: ' . $why, 'help' => $help . ' (the owner, 2 Dec): attendance is not needed, this part is always paid in full.'] + $k;
     };
+    $outside = fn (array $k): array => $free($k, 'works outside in the market', 'The Bike Pharma manager works outside in the market most of the time');
+    $noMark = fn (array $k): array => $free($k, 'no attendance marking needed', 'The service manager does not mark attendance');
     // Sam 2 Dec 9:35-9:51 IST, the service manager (Sultan): the paid service bills of the month against the target and the
     // amount the owner types in Settings > Incentives (the sheet has not come yet)
     $svcAmt = max(0, (int)setting('inc_svc_amount')); $svcTgt = max(0.0, (float)setting('inc_svc_target'));
@@ -107,7 +109,7 @@ function bs_incentive_schemes(): array {
              'help' => 'The Moto Lab sales of the month without GST: ₹6 lakh = ' . bs_inr($base) . ', then +₹1,000 for every full ₹50,000 more. Below ₹6 lakh ₹0; below ₹5 lakh the month is under the minimum target.']]];
     };
     return [
-        'service_manager' => ['label' => 'Service manager', 'group' => 'service', 'chip' => 'service_manager', 'kpis' => [$att, $pun,
+        'service_manager' => ['label' => 'Service manager', 'group' => 'service', 'chip' => 'service_manager', 'kpis' => [$noMark($att), $noMark($pun),
             ['key' => 'svc_sales', 'label' => 'Service sales target', 'max' => $svcAmt, 'src' => 'feed', 'rule' => 'svc', 'target' => $svcTgt,
              'need' => $svcTgt > 0 ? bs_inr($svcTgt) . ' paid service bills in the month' : 'The owner types the target (Settings > Incentives)',
              'help' => 'The paid service (job card) bills of the month, parts and labour, as the Sales Report\'s Bike Surgeon (Service): ' . ($svcTgt > 0 && $svcAmt > 0 ? bs_inr($svcTgt) . ' or more = ' . bs_inr($svcAmt) . '.' : 'the owner types the monthly target and the amount in Settings > Incentives.')],
@@ -130,7 +132,7 @@ function bs_incentive_schemes(): array {
             ['key' => 'repeat', 'label' => 'Repeat customers', 'max' => 1000, 'src' => 'feed', 'rule' => 'each', 'each' => 25, 'need' => '₹25 each, max ₹1,000',
              'help' => '₹25 for each vehicle that came again this month after a job card the advisor made earlier (in the 12 months before), at most 40. It goes to the advisor of the earlier job card, whoever makes the new one.'],
         ]],
-        'pharma_manager' => ['label' => 'Bike Pharma manager', 'group' => 'pharma', 'chip' => 'pharma_manager', 'kpis' => [$free($att), $free($pun),
+        'pharma_manager' => ['label' => 'Bike Pharma manager', 'group' => 'pharma', 'chip' => 'pharma_manager', 'kpis' => [$outside($att), $outside($pun),
             ['key' => 'branch_target', 'label' => 'Monthly sales target', 'max' => 3000, 'src' => 'feed', 'rule' => 'band', 'full' => 100, 'invalid' => 90, 'target_key' => 'branch_target_amt', 'need' => '100% of the target · not valid below 90%',
              'help' => 'The Bike Pharma sales of the month (the Bike Pharma bills: counter sale to customers and mechanics, and wholesale paid or on dealer credit, as the Sales Report) as % of ₹5,00,000 (the sheet) or the target the owner types. 100% full, 90–99% half, below 90% ₹0. The parts of job card bills are the workshop\'s and are shown apart.'],
             ['key' => 'gross_margin', 'label' => 'Gross margin', 'max' => 2000, 'src' => 'feed', 'rule' => 'min', 'target_key' => 'margin_target', 'need' => 'Target margin maintained',
@@ -439,7 +441,7 @@ function bs_kpi_eval(array $k, array $r, array $c): array {
     if (!empty($k['free']) && ($k['src'] === 'attendance' || $k['src'] === 'punctuality')) {
         $o['amount'] = $max; $o['pace_amount'] = $max; $o['reach'] = 1; $o['status'] = $closed ? 'done' : 'ok';
         $o['value'] = $k['src'] === 'attendance' ? (float)$s['attended'] : (int)$s['late'];
-        $o['text'] = 'Always paid: works outside in the market';
+        $o['text'] = (string)$k['need'];
         return $o;
     }
     if ($k['src'] === 'attendance') {

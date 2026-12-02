@@ -423,6 +423,7 @@ function bs_kpi_eval(array $k, array $r, array $c): array {
         elseif ($closed || $left <= 0) {
             $ok = $got >= $need; $o['amount'] = $ok ? $max : 0; $o['status'] = $fin($ok);
             $o['text'] = bs_num($got) . ' of ' . $wd . ' days (needs ' . $need . ')';
+            if (!empty($s['no_record'])) $o['hint'] = bs_plural((int)$s['no_record'], 'day') . ' before ' . date('j M', strtotime(BS_WEEKOFF_START)) . ' with no record not counted (the old app marked only the absent days).';
         } else {
             $can = $got + $left >= $need;
             $o['amount'] = $can ? $max : 0;
@@ -734,7 +735,14 @@ function bs_incentive_sheet(PDO $db, string $month, ?string $dept = null, ?strin
     foreach ($users as $u) {
         $uid = (int)$u['id'];
         $scheme = bs_user_scheme($u);
-        $sum = bs_period_summary($u, $from, $to, $att[$uid] ?? [], $map, $today)['summary'];
+        $per = bs_period_summary($u, $from, $to, $att[$uid] ?? [], $map, $today);
+        $sum = $per['summary'];
+        // Sam 2 Dec 9:31 IST ("इंसेंटिव किसी का दिखा ही नहीं रहा"): a day before BS_WEEKOFF_START with no record is not absent (the old app
+        // counted only the days marked absent, like the salary page; on 10 Nov nobody has a record): it is not a working day
+        // here either, so it neither counts present nor pulls the attendance below its line
+        $sum['no_record'] = 0;
+        foreach ($per['days'] as $x) if ($x['status'] === 'no_record') $sum['no_record']++;
+        $sum['working_days'] -= $sum['no_record'];
         $link = $c['feed_ok'] ? bs_billing_link($u, $scheme, $feed, $links) : null;
         $stats = [];
         if ($link && ($link['kind'] === 'mechanic' || $link['kind'] === 'adviser')) $stats = $feed[$link['kind']][(string)$link['id']] ?? [];
@@ -800,7 +808,7 @@ function bs_incentive_sheet(PDO $db, string $month, ?string $dept = null, ?strin
             'group' => $r['group'], 'chip' => $r['chip'], 'team' => $r['team'], 'link' => $r['link'], 'counter' => $r['counter'] ?? null, 'targets' => $r['target'], 'kpis' => $kpis, 'max' => $max, 'total' => $total,
             'pace_total' => $c['pace'] ? $pace : null, 'to_type' => $type, 'counts' => $n, 'gate' => $gate,
             'attendance' => ['working_days' => (int)$s['working_days'], 'attended' => (float)$s['attended'], 'late' => (int)$s['late'], 'absent' => (int)$s['absent'],
-                'leaves' => (int)$s['leaves'], 'half_days' => (int)$s['half_days'], 'upcoming' => (int)$s['upcoming_days']],
+                'leaves' => (int)$s['leaves'], 'half_days' => (int)$s['half_days'], 'upcoming' => (int)$s['upcoming_days'], 'no_record' => (int)($s['no_record'] ?? 0)],
             'details' => ['repeat' => $r['stats']['rep'] ?? [], 'comebacks' => $r['stats']['cb'] ?? [], 'vehicles' => (int)($r['stats']['vehicles'] ?? 0),
                 'rated' => (int)($r['stats']['rated'] ?? 0), 'five' => (int)($r['stats']['five'] ?? 0)]];
         $row['state'] = bs_row_state($row, $closed);

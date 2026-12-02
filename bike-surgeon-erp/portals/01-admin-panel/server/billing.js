@@ -2977,11 +2977,23 @@ function incentiveFeed(S, month) {
     }
     // the paid service bills of the month (the Sales Report's Bike Surgeon (Service) card): the service manager's target
     // (Sam 2 Dec 9:51 IST: "13 लाख सेल किया है सुल्तान ने, कितना लेबर"), parts and labour apart as the Sales Report
+    // Sam 2 Dec 10:14 IST ("how he has reached ... proper details"): the same bills by day, by the advisor and the mechanic of the
+    // job card, and by the work (the job card's service type)
     let svc = 0, svcBills = 0, svcParts = 0, svcFree = 0;
+    const sDay = new Array(dim).fill(0), sDayN = new Array(dim).fill(0), sAdv = new Map(), sMech = new Map(), sWork = new Map();
+    const sAdd = (m, k, name, v, pl) => { let o = m.get(k); if (!o) m.set(k, o = { name, bills: 0, sales: 0, labour: 0 }); o.bills++; o.sales += v; o.labour += v - pl; };
     for (const id of inRange(S.bsDay, from, upto)) {
       const c = S.bs.get(id); if (!c || c.kind !== 'service' || !c.paid) continue;
-      svc += brP(c.net_payable); svcParts += brP(rdPartsLabour(c)[0]); svcBills++; if (c.free_service) svcFree++;
+      const v = brP(c.net_payable), pl = brP(rdPartsLabour(c)[0]);
+      svc += v; svcParts += pl; svcBills++; if (c.free_service) svcFree++;
+      const d = String(dayOf.get(id) || ''), dn = d.startsWith(month) ? iv(d.slice(8, 10)) : 0;
+      if (dn >= 1 && dn <= dim) { sDay[dn - 1] += v; sDayN[dn - 1]++; }
+      const j = c.job_card || null, a = j ? iv(j.created_by) : 0, m = j ? iv(j.mechanic_id) : 0, w = j ? ptrim(j.service_type ?? '').split('(')[0].trim().slice(0, 40) : '';
+      sAdd(sAdv, a, a > 0 ? nameOf('adviser', a) : 'No advisor on the job card', v, pl);
+      sAdd(sMech, m, m > 0 ? nameOf('mechanic', m) : 'No mechanic on the job card', v, pl);
+      sAdd(sWork, lowA(w) || '~', w || 'Not given', v, pl);
     }
+    const sList = (m, n) => [...m.values()].sort((a, b) => b.sales - a.sales).slice(0, n).map(x => ({ name: x.name, bills: x.bills, sales: rup(x.sales), labour: rup(x.labour) }));
     // the parts list's parts in stock (Sam 2 Dec 9:41 IST: "कितने आइटम्स के ऊपर ... प्रॉफिट मार्जिन डाला हुआ है ... क्या पेंडिंग है"):
     // clean = a purchase price and a selling price above it; pending = no purchase price, or selling at or below it (the
     // biggest stock value first). Today's parts list, whatever the month.
@@ -3011,7 +3023,8 @@ function incentiveFeed(S, month) {
         types: Object.fromEntries(Object.entries(types).map(([t, [n, v]]) => [t, { bills: n, sales: rup(v) }])),
         workshop: rup([...byBrand.values()].reduce((a, x) => a + x.w, 0)),
         collection: { bills: dueBills, due: rup(due), on_time: rup(onTime), pct: due > 0 ? rp(onTime / due * 100, 2) : null }, stock: stk },
-      service: { sales: rup(svc), bills: svcBills, parts: rup(svcParts), labour: rup(svc - svcParts), free: svcFree }, back_days: INC_BACK_DAYS,
+      service: { sales: rup(svc), bills: svcBills, parts: rup(svcParts), labour: rup(svc - svcParts), free: svcFree,
+        daily: sDay.map(rup), daily_bills: sDayN, adv: sList(sAdv, 30), mech: sList(sMech, 40), work: sList(sWork, 20) }, back_days: INC_BACK_DAYS,
       motolab: M.success ? { ok: true, sales: M.summary.total_sales, gst: M.summary.gst_total, net: rp(M.summary.total_sales - M.summary.gst_total, 2), bills: M.reconcile.paid_count }
         : { ok: false, error: String(M.error || 'not read') },
     };

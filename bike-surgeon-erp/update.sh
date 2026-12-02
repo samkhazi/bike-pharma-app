@@ -1990,6 +1990,18 @@ if [ -f "$ATTW/lib/boot.php" ] && [ -f "$ATTCFG" ] && [ -f "$CODE/attendance/web
       echo $out ? implode(", ", $out) : "no attendance cut, the service manager type was set before";' "$ATTCFG" 2>&1); then
     echo "OK      incentives: $I2"
   else AT=1; echo "FAILED  incentives: the 2 Dec setup could not run (${I2:0:160})"; fi
+  # Once (svc_12l_2dec, Sam 2 Dec 10:14 IST: "target monthly sales target is of bike surgeon is 12 lakh"): the service manager's
+  # target ₹12,00,000 when it was saved empty (an unsaved one is ₹12 lakh already); a typed target stays.
+  if [ -n "$APHP" ] && I3=$("$APHP" -r 'date_default_timezone_set("Asia/Kolkata"); $c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+      $g=$d->prepare("SELECT setting_value FROM system_settings WHERE setting_key=?"); $g->execute(["svc_12l_2dec"]);
+      $g2=$d->prepare("SELECT setting_value FROM system_settings WHERE setting_key=?"); $g2->execute(["inc_svc_target"]); $v=$g2->fetchColumn();
+      if ($g->fetchColumn() === "1") { echo "the service target is Rs ".($v===false||$v===""?"12,00,000":$v)." (Admin > Settings changes it)"; exit; }
+      $now=date("Y-m-d H:i:s");
+      if ($v !== false && trim((string)$v) === "") $d->prepare("UPDATE system_settings SET setting_value=?, updated_at=? WHERE setting_key=?")->execute(["1200000",$now,"inc_svc_target"]);
+      $d->prepare("INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (?,?,?)")->execute(["svc_12l_2dec","1",$now]);
+      echo "the service target is Rs ".($v===false||trim((string)$v)===""?"12,00,000":$v);' "$ATTCFG" 2>&1); then
+    echo "OK      incentives: $I3"
+  else AT=1; echo "FAILED  incentives: the service target could not be set (${I3:0:160})"; fi
   # Once (face_2dec, Sam 1 Dec 23:24 IST: "मिसमैच फेस फाउंड आ रहा है ... वो उसी का ही फेस है"): the face strictness 0.60 as in
   # the old app (it was 0.50). A face a little over it is marked with a Face check flag; a sure mark teaches the face.
   if [ -n "$APHP" ] && FS=$("$APHP" -r 'date_default_timezone_set("Asia/Kolkata"); $c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);

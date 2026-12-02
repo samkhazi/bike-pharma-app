@@ -99,7 +99,7 @@ function bs_incentive_schemes(): array {
         return ['free' => true, 'need' => 'Always paid: ' . $why, 'help' => $help . ' (the owner, 2 Dec): attendance is not needed, this part is always paid in full.'] + $k;
     };
     $outside = fn (array $k): array => $free($k, 'works outside in the market', 'The Bike Pharma manager works outside in the market most of the time');
-    $noMark = fn (array $k): array => $free($k, 'no attendance marking needed', 'The service manager does not mark attendance');
+    $noMark = fn (array $k): array => $free($k, 'does not mark attendance', 'The service manager does not mark attendance');
     // Sam 2 Dec 9:35-9:51 IST, the service manager (Sultan): the paid service bills of the month against the target and the
     // amount the owner types in Settings > Incentives (the sheet has not come yet)
     $svcAmt = max(0, (int)setting('inc_svc_amount')); $svcTgt = max(0.0, (float)setting('inc_svc_target'));
@@ -430,6 +430,26 @@ function bs_plural(int $n, string $one, string $many = ''): string { return $n .
  * status: done (earned in full) · part (some) · ok (on track) · risk · behind · lost (not this month any more) ·
  * miss (month closed, not earned) · type (waits to be typed) · link (not linked to the billing) · wait (nothing yet) · err.
  */
+/**
+ * The service manager's sales, as the details show them (Sam 2 Dec 10:14 IST: "how he has reached ... proper details"): the totals,
+ * week by week with the total so far, the day the target was reached, and the bills by the advisor and the mechanic of the job
+ * card and by the work.
+ */
+function bs_svc_detail(array $SV, float $tv, string $month): array {
+    $daily = array_map('floatval', (array)($SV['daily'] ?? [])); $dn = array_map('intval', (array)($SV['daily_bills'] ?? []));
+    $weeks = []; $run = 0.0; $hit = '';
+    foreach ($daily as $i => $v) {
+        $run += $v; $w = intdiv($i, 7);
+        if (!isset($weeks[$w])) $weeks[$w] = ['from' => $i + 1, 'to' => $i + 1, 'bills' => 0, 'sales' => 0.0, 'total' => 0.0];
+        $weeks[$w]['to'] = $i + 1; $weeks[$w]['bills'] += $dn[$i] ?? 0; $weeks[$w]['sales'] += $v; $weeks[$w]['total'] = round($run, 2);
+        if ($hit === '' && $tv > 0 && $run >= $tv && preg_match('/^\d{4}-\d{2}$/', $month)) $hit = sprintf('%s-%02d', $month, $i + 1);
+    }
+    $list = function ($a): array {
+        return array_map(function ($x) { return ['name' => (string)($x['name'] ?? ''), 'bills' => (int)($x['bills'] ?? 0), 'sales' => (float)($x['sales'] ?? 0), 'labour' => (float)($x['labour'] ?? 0)]; }, array_values((array)$a));
+    };
+    return ['sales' => (float)$SV['sales'], 'bills' => (int)$SV['bills'], 'parts' => (float)($SV['parts'] ?? 0), 'labour' => (float)($SV['labour'] ?? 0), 'free' => (int)($SV['free'] ?? 0),
+        'month' => $month, 'target' => $tv, 'reached' => $hit, 'weeks' => array_values($weeks), 'adv' => $list($SV['adv'] ?? []), 'mech' => $list($SV['mech'] ?? []), 'work' => $list($SV['work'] ?? [])];
+}
 function bs_kpi_eval(array $k, array $r, array $c): array {
     $max = (int)$k['max'];
     $o = ['key' => $k['key'], 'label' => $k['label'], 'max' => $max, 'help' => $k['help'] ?? '', 'src' => $k['src'], 'rule' => $k['rule'],
@@ -441,7 +461,7 @@ function bs_kpi_eval(array $k, array $r, array $c): array {
     if (!empty($k['free']) && ($k['src'] === 'attendance' || $k['src'] === 'punctuality')) {
         $o['amount'] = $max; $o['pace_amount'] = $max; $o['reach'] = 1; $o['status'] = $closed ? 'done' : 'ok';
         $o['value'] = $k['src'] === 'attendance' ? (float)$s['attended'] : (int)$s['late'];
-        $o['text'] = (string)$k['need'];
+        $o['text'] = (string)$k['need']; $o['free'] = true;
         return $o;
     }
     if ($k['src'] === 'attendance') {
@@ -713,16 +733,22 @@ function bs_kpi_eval(array $k, array $r, array $c): array {
             $SV = $f['service'] ?? null;
             if ($SV === null) { $o['status'] = 'err'; $o['text'] = 'The service bills are not in the numbers yet (update the admin panel)'; $o['pace_amount'] = 0; break; }
             $sales = (float)$SV['sales']; $tv = (float)$k['target']; $o['value'] = $sales;
-            $o['svc'] = ['sales' => $sales, 'bills' => (int)$SV['bills'], 'parts' => (float)($SV['parts'] ?? 0), 'labour' => (float)($SV['labour'] ?? 0), 'free' => (int)($SV['free'] ?? 0)];
+            $o['svc'] = bs_svc_detail($SV, $tv, (string)($f['month'] ?? ''));
             $o['hint'] = 'Parts ' . bs_inr($o['svc']['parts']) . ' · labour ' . bs_inr($o['svc']['labour']) . ' · ' . bs_plural($o['svc']['bills'], 'paid service bill') . ($o['svc']['free'] ? ' (' . $o['svc']['free'] . ' free services)' : '') . '.';
-            if ($tv <= 0 || $max <= 0) {
+            if ($tv <= 0) {
                 $o['status'] = 'type'; $o['by'] = 'owner'; $o['pace_amount'] = 0;
                 $o['text'] = 'Service sales ' . bs_inr($sales) . ' · the owner types the target and the amount in Settings > Incentives';
                 break;
             }
-            $o['target_value'] = $tv; $o['amount'] = $sales >= $tv ? $max : 0; $o['reach'] = min(1, $sales / $tv);
-            $o['text'] = bs_inr($sales) . ' of ' . bs_inr($tv) . ' (' . (int)floor(100 * $sales / $tv) . '%)';
-            if ($sales < $tv) $o['hint'] .= ' ' . bs_inr($tv - $sales) . ' more for the incentive.';
+            $o['target_value'] = $tv; $o['reach'] = min(1, $sales / $tv);
+            $o['text'] = bs_inr($sales) . ' of ' . bs_inr($tv) . ' (' . (int)floor(100 * $sales / $tv) . '%)' . ($o['svc']['reached'] !== '' ? ' · target reached on ' . date('j M', strtotime($o['svc']['reached'])) : '');
+            if ($sales < $tv) $o['hint'] .= ' ' . bs_inr($tv - $sales) . ' more for the target.';
+            if ($max <= 0) {                                            // the target is there, the amount is not typed yet
+                $o['status'] = 'type'; $o['by'] = 'owner'; $o['pace_amount'] = 0;
+                $o['text'] .= ' · the owner types the amount in Settings > Incentives';
+                break;
+            }
+            $o['amount'] = $sales >= $tv ? $max : 0;
             if ($closed) { $o['status'] = $fin($sales >= $tv); $o['pace_amount'] = $o['amount']; break; }
             $p = $proj($sales); $o['pace'] = $p; $o['pace_amount'] = $p !== null ? ($p >= $tv ? $max : 0) : null;
             if ($p !== null && $sales < $tv) $o['text'] .= ' · on pace for ' . bs_lakh($p);
@@ -988,7 +1014,10 @@ function bs_team_numbers(PDO $db, array $rows, array $feed, array $c): array {
             $t['feedback_real'] = $real; $t['back_days'] = BS_BACK_DAYS;
             if (isset($feed['service'])) $t['svc'] = ['sales' => (float)$feed['service']['sales'], 'bills' => (int)$feed['service']['bills'], 'parts' => (float)($feed['service']['parts'] ?? 0),
                 'labour' => (float)($feed['service']['labour'] ?? 0), 'free' => (int)($feed['service']['free'] ?? 0)];
-            foreach ($list as $r) if ($r['scheme'] === 'service_manager') foreach ($r['kpis'] as $x) if ($x['key'] === 'svc_sales') $t['svc_target'] = (float)($x['target_value'] ?? 0);
+            foreach ($list as $r) if ($r['scheme'] === 'service_manager') foreach ($r['kpis'] as $x) if ($x['key'] === 'svc_sales') {
+                $t['svc_target'] = (float)($x['target_value'] ?? 0);
+                if (isset($t['svc'])) $t['svc']['reached'] = (string)($x['svc']['reached'] ?? '');
+            }
         }
         if ($k === 'motolab' && $ok && !empty($feed['motolab']['ok'])) $t['ml'] = ['net' => (float)$feed['motolab']['net'], 'bills' => (int)$feed['motolab']['bills'], 'start' => BS_ML_START, 'min' => BS_ML_MIN];
         $out[] = $t;

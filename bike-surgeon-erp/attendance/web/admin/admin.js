@@ -366,7 +366,7 @@ function incTeamHead(tk, list, running) {
       inr((T.wholesale || {}).sales + (T.credit || {}).sales) + ' (paid ' + inr((T.wholesale || {}).sales) + ', on credit ' + inr((T.credit || {}).sales) + ')</span>' : '') +
     (t.workshop !== null && t.workshop !== undefined ? '<span class="mut">Job card parts ' + inr(t.workshop) + ': the workshop\'s, not counted</span>' : '') + '</div>';
   else if (t.job_cards !== undefined) line = '<div class="iteam">' + (t.svc ? '<b class="' + (t.svc_target > 0 ? (t.svc.sales >= t.svc_target ? 'g' : 'r') : '') + '">Service sales ' + inr(t.svc.sales) +
-      (t.svc_target > 0 ? ' of ' + inr(t.svc_target) + ' (' + pc(t.svc.sales, t.svc_target) + '%)' : '') + '</b><span>Parts ' + inr(t.svc.parts) + ' · labour ' + inr(t.svc.labour) + ' · ' + t.svc.bills + ' paid bills' + (t.svc.free ? ' (' + t.svc.free + ' free services)' : '') + '</span>' : '') +
+      (t.svc_target > 0 ? ' of ' + inr(t.svc_target) + ' (' + pc(t.svc.sales, t.svc_target) + '%)' + (t.svc.reached ? ' · target reached on ' + dL(t.svc.reached).replace(/^\w+, /, '') : '') : '') + '</b><span>Parts ' + inr(t.svc.parts) + ' · labour ' + inr(t.svc.labour) + ' · ' + t.svc.bills + ' paid bills' + (t.svc.free ? ' (' + t.svc.free + ' free services)' : '') + '</span>' : '') +
     '<span>' + t.job_cards + ' job cards completed</span>' + (t.feedback_real ? '<span>5-star ' + pc(t.five, t.rated) + '% of ' + t.rated + ' answered calls</span>' : '<span class="mut">Feedback calls not counted: not real calls now</span>') +
     '<span>' + t.comebacks + ' comebacks (back within ' + (t.back_days || 15) + ' days)</span>' +
     (!t.lead_in ? '<span class="o">' + (t.lead ? esc(t.lead) + ': pick the incentive type Service manager (Staff)' : 'No service manager in this team yet') + '</span>' : '') + '</div>';
@@ -502,7 +502,9 @@ function incDetail(uid) {
     (k.cut ? '<div class="r">Cut by attendance · would be ' + inr(k.cut) + '</div>' : '') +
     (k.typed && k.typed.by ? '<div class="mut">Typed by ' + esc(k.typed.by) + (k.typed.note ? ': ' + esc(k.typed.note) : '') + '</div>' : '') + '</td>' +
     '<td class="n ' + (k.max > 0 && k.amount >= k.max ? 'g' : incBad(k.status) ? 'r' : '') + '"><b>' + inr(k.amount) + '</b>' + (k.pace_amount !== null && k.pace_amount !== undefined && k.pace_amount !== k.amount ? '<div class="mut">' + inr(k.pace_amount) + ' at pace</div>' : '') + '</td><td class="n">' + inr(k.max) + '</td></tr>').join('') + '</tbody></table></div>';
-  const att = '<div class="dbox2"><div class="dbox"><h4>Attendance</h4><p>' + a.attended + ' of ' + (a.working_days - a.upcoming) + ' working days' + (a.upcoming ? ' so far · ' + a.upcoming + ' to come' : '') + '<br>Absent ' + a.absent + ' · leave ' + a.leaves + ' · half days ' + a.half_days +
+  // Sam 2 Dec 9:50 + 10:08 IST: the Bike Pharma manager and the service manager do not mark attendance: no days, no late list
+  const att = ak.free ? '<div class="dbox"><h4>Attendance</h4><p>Not needed for this role (' + esc(String(ak.text || '').replace(/^Always paid: /, '')) + '): the attendance and on-time parts are always paid in full.</p></div>' :
+    '<div class="dbox2"><div class="dbox"><h4>Attendance</h4><p>' + a.attended + ' of ' + (a.working_days - a.upcoming) + ' working days' + (a.upcoming ? ' so far · ' + a.upcoming + ' to come' : '') + '<br>Absent ' + a.absent + ' · leave ' + a.leaves + ' · half days ' + a.half_days +
     (a.week_offs !== undefined ? '<br>Week offs ' + a.week_offs + (a.week_off_worked ? ' (worked ' + a.week_off_worked + ')' : '') + (a.holiday ? ' · shop holidays ' + a.holiday : '') + ' · extra days off <b' + (a.extra_off > 1 ? ' class="r"' : '') + '>' + a.extra_off + '</b>' : '') + '</p>' +
     (ak.warn ? '<p class="o">' + esc(ak.warn) + '</p>' : ak.hint ? '<p class="mut">' + esc(ak.hint) + '</p>' : '') + '</div>' +
     '<div class="dbox"><h4>Punctuality</h4><p>' + a.late + ' late day' + (a.late === 1 ? '' : 's') + '</p>' + (pk.hint && !(a.late_days || []).length ? '<p class="mut">' + esc(pk.hint) + '</p>' : '') + '</div></div>' +
@@ -531,6 +533,15 @@ function incDetail(uid) {
   const stock = K && K.parts ? '<h3>Parts in stock: data clean ' + Math.floor(100 * K.clean / K.parts) + '%</h3><p class="mut">' + K.clean.toLocaleString('en-IN') + ' of ' + K.parts.toLocaleString('en-IN') + ' parts in stock have a purchase price and a selling price above it. Pending ' +
     (K.no_cost + K.no_margin).toLocaleString('en-IN') + ': ' + K.no_margin.toLocaleString('en-IN') + ' with no margin, ' + K.no_cost.toLocaleString('en-IN') + ' with no purchase price, worth ' + inr(K.pending_value) + ' at the selling price. The biggest first:</p>' +
     table(['Part', 'Stock', 'Purchase', 'Selling', 'Pending'], (K.pending || []).map(q => '<tr><td><b>' + esc(q.pno || '—') + '</b><div class="mut">' + esc([q.name, q.brand].filter(Boolean).join(' · ')) + '</div></td><td>' + q.stock + '</td><td>' + (q.cost > 0 ? inr(q.cost) : '—') + '</td><td>' + inr(q.price) + '</td><td class="r">' + esc(q.why) + '</td></tr>')) : '';
+  // Sam 2 Dec 10:14 IST, the service manager: how the service sales came (week by week, who made the job cards, who worked, what work)
+  const SV = (x.kpis.find(k => k.key === 'svc_sales') || {}).svc, pcD = (a, b) => b > 0 ? Math.floor(100 * a / b) : 0;
+  const svT = (h, list, labour) => list && list.length ? '<h3>' + h + '</h3>' + table([h.startsWith('By work') ? 'Work' : h.startsWith('By mechanic') ? 'Mechanic' : 'Advisor', 'Bills', 'Sales', 'Share'].concat(labour ? ['Labour'] : []),
+    list.map(v => '<tr><td><b>' + esc(v.name) + '</b></td><td>' + v.bills + '</td><td><b>' + inr(v.sales) + '</b></td><td>' + pcD(v.sales, SV.sales) + '%</td>' + (labour ? '<td>' + inr(v.labour) + '</td>' : '') + '</tr>')) : '';
+  const svc = SV ? '<h3>How the service sales came</h3><p class="mut">' + SV.bills + ' paid service bills' + (SV.free ? ' (' + SV.free + ' free services)' : '') + ' · parts ' + inr(SV.parts) + ' · labour ' + inr(SV.labour) +
+    (SV.target > 0 ? ' · target ' + inr(SV.target) + (SV.reached ? ', reached on ' + dL(SV.reached) : SV.sales < SV.target ? ', ' + inr(SV.target - SV.sales) + ' to go' : '') : '') + '.</p>' +
+    (SV.weeks && SV.weeks.length ? table(['Days', 'Bills', 'Sales', 'Total so far'], SV.weeks.map(w => '<tr><td>' + w.from + (w.to > w.from ? '-' + w.to : '') + ' ' + mL(r.month).split(' ')[0].slice(0, 3) + '</td><td>' + w.bills + '</td><td>' + inr(w.sales) +
+      '</td><td><b' + (SV.target > 0 && w.total >= SV.target ? ' class="g"' : '') + '>' + inr(w.total) + '</b>' + (SV.target > 0 ? ' <span class="mut">' + pcD(w.total, SV.target) + '%</span>' : '') + '</td></tr>')) : '') +
+    svT('By service advisor (who made the job card)', SV.adv, true) + svT('By mechanic', SV.mech, true) + svT('By work (the job card\'s service type)', SV.work, false) : '';
   const cb = d.comebacks && d.comebacks.length ? '<h3>Comebacks from the feedback calls</h3>' + table(['Vehicle', 'Completed', 'Called', 'Customer said'], d.comebacks.map(c =>
     '<tr><td><b>' + esc(c.vehicle) + '</b><div class="mut">job card #' + c.jc + '</div></td><td>' + dL(c.done) + '</td><td>' + (c.called ? dL(c.called) : '—') + '</td><td>Problem not solved' + (c.note ? ': ' + esc(c.note) : '') + '</td></tr>')) : '';
   let link = '';
@@ -550,7 +561,7 @@ function incDetail(uid) {
   }
   modal('<div class="dh"><span class="av">' + esc(initials(x.name)) + '</span><div><h2>' + esc(x.name) + '</h2><small>' + esc(x.scheme_label) + incCtr(x) + ' · ' + mL(r.month) + (x.link ? ' · billing: ' + esc(x.link.name) : '') + '</small></div>' +
     '<div class="dt"><b>' + inr(x.total) + '</b><small>of ' + inr(x.max) + (x.pace_total !== null && x.pace_total !== undefined ? ' · ' + inr(x.pace_total) + ' at this pace' : '') + '</small></div></div>' +
-    incGate(x) + parts + att + stock + cmp + back + rep + jobs + cb + link +
+    incGate(x) + parts + att + svc + stock + cmp + back + rep + jobs + cb + link +
     '<div class="mbtns"><a class="btn" href="' + exportUrl('incentives', { month: r.month, user_id: x.user_id }) + '">Excel</a><a class="btn y" href="' + pdfUrl('user:' + x.user_id) + '">PDF</a><button class="btn" onclick="closeModal()">Close</button></div>', true);
   const linkAct = data => act(null, async () => { toast((await api('incentive_link', Object.assign({ user_id: x.user_id }, data))).message); closeModal(); await incReload(); });
   $$('[data-lk]').forEach(b => b.onclick = () => linkAct({ kind: b.dataset.lk }));

@@ -88,7 +88,7 @@ const SETTING_DEFAULTS = [
     'inc_att_gate' => '0',              // a whole-month cut: present on fewer than this % of the working days = no incentive that month; 0 = off
                                         // (Sam 2 Dec 9:35 IST: off, each part pays what it reached; attendance stays its own part)
     'inc_feedback_real' => '0',         // Sam 2 Dec 9:46 IST: the billing's feedback calls are not real calls now: the rating parts pay nothing until 1
-    'inc_svc_target' => '', 'inc_svc_amount' => '',   // the service manager's monthly target (paid service bills) and the amount for it (owner)
+    'inc_svc_target' => '1200000', 'inc_svc_amount' => '',   // the service manager's monthly target (paid service bills; Sam 2 Dec 10:14 IST: ₹12 lakh) and the amount for it (owner)
 ];
 
 function setting(string $k): string {

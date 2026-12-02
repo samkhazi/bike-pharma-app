@@ -195,7 +195,7 @@ function bsp_team(BsPdf $p, array $t, bool $withHead): void {
             $p->text($p->x0, $p->y + 10, bs_inr($sv['sales']) . ($tv > 0 ? ' of ' . bs_inr($tv) . ' (' . bsp_pct($sv['sales'], $tv) . '%)' : '') . ' · ' . $sv['bills'] . ' bills', 9.5, true, $tv > 0 ? ($sv['sales'] >= $tv ? BSP_G : BSP_R) : BSP_INK, 'R', $W);
             $p->y += 16;
             if ($tv > 0) bsp_bar($p, $sv['sales'], max($tv * 1.2, $sv['sales'] * 1.05), [[$tv, bs_lakh($tv) . ' target']], true);
-            $p->para('Parts ' . bs_inr($sv['parts']) . ' · labour ' . bs_inr($sv['labour']) . ($sv['free'] ? ' · ' . $sv['free'] . ' free services' : '') . ($tv > 0 ? '' : ' · the owner types the service target and the amount in Settings > Incentives') . '.', $p->x0, $W, 8, false, BSP_GREY);
+            $p->para('Parts ' . bs_inr($sv['parts']) . ' · labour ' . bs_inr($sv['labour']) . ($sv['free'] ? ' · ' . $sv['free'] . ' free services' : '') . ($tv > 0 ? (!empty($sv['reached']) ? ' · target reached on ' . date('j M', strtotime($sv['reached'])) : '') : ' · the owner types the service target and the amount in Settings > Incentives') . '.', $p->x0, $W, 8, false, BSP_GREY);
             $p->y += 4;
         }
         $p->para('Completed job cards (made by the advisors): ' . $t['job_cards'] . (!empty($t['feedback_real']) ? ' · feedback calls answered: ' . $t['rated'] . ', with 5 stars: ' . $t['five'] . ' (' . bsp_pct($t['five'], max(1, $t['rated'])) . '%)' : ' · feedback calls not counted (not real calls now)')
@@ -282,13 +282,18 @@ function bsp_person(BsPdf $p, array $r, bool $closed): void {
     $p->text($p->x1 - 200, $p->y + 30, 'of ' . bs_inr($r['max']) . ' · ' . ($r['state']['text'] ?? ''), 7.8, false, BSP_GREY, 'R', 192);
     $p->y += 46;
     $a = $r['attendance'];
-    $p->para('Attendance: present ' . bs_num($a['attended']) . ' of ' . ($a['working_days'] - $a['upcoming']) . ' working days' . ($a['upcoming'] ? ' so far (' . $a['upcoming'] . ' to come)' : '')
-        . ' · late ' . $a['late'] . ' · absent ' . $a['absent'] . ' · leave ' . $a['leaves'] . ' · half days ' . $a['half_days']
-        . (isset($a['week_offs']) ? ' · week offs ' . $a['week_offs'] . (!empty($a['week_off_worked']) ? ' (worked ' . bs_num($a['week_off_worked']) . ')' : '') . (!empty($a['holiday']) ? ' · shop holidays ' . $a['holiday'] : '') . ' · extra days off ' . bs_num($a['extra_off']) : ''),
-        $p->x0, $W, 8.3, false, BSP_INK);
-    // Sam 2 Dec 9:55 IST: when each late day was, with the time, and each day off
-    if (!empty($a['late_days'])) $p->para('Late (came in; minutes after the shift start + grace): ' . implode(', ', array_map(function ($d) { return date('j M', strtotime($d['date'])) . ($d['in'] !== '' ? ' ' . $d['in'] : '') . ($d['min'] > 0 ? ' (+' . $d['min'] . ')' : ''); }, $a['late_days'])) . '.', $p->x0, $W, 7.8, false, BSP_R);
-    if (!empty($a['off_days'])) $p->para('Days off (working days): ' . implode(', ', array_map(function ($d) { return date('j M', strtotime($d['date'])) . ' ' . $d['kind']; }, $a['off_days'])) . '.', $p->x0, $W, 7.8, false, BSP_GREY);
+    $fa = null; foreach ($r['kpis'] as $k) if (($k['key'] ?? '') === 'attendance' && !empty($k['free'])) $fa = $k;
+    if ($fa !== null) {                                                // Sam 2 Dec 9:50 + 10:08 IST: no attendance marking for this role
+        $p->para('Attendance: not needed for this role (' . preg_replace('/^Always paid: /', '', (string)$fa['text']) . '): the attendance and on-time parts are always paid in full.', $p->x0, $W, 8.3, false, BSP_INK);
+    } else {
+        $p->para('Attendance: present ' . bs_num($a['attended']) . ' of ' . ($a['working_days'] - $a['upcoming']) . ' working days' . ($a['upcoming'] ? ' so far (' . $a['upcoming'] . ' to come)' : '')
+            . ' · late ' . $a['late'] . ' · absent ' . $a['absent'] . ' · leave ' . $a['leaves'] . ' · half days ' . $a['half_days']
+            . (isset($a['week_offs']) ? ' · week offs ' . $a['week_offs'] . (!empty($a['week_off_worked']) ? ' (worked ' . bs_num($a['week_off_worked']) . ')' : '') . (!empty($a['holiday']) ? ' · shop holidays ' . $a['holiday'] : '') . ' · extra days off ' . bs_num($a['extra_off']) : ''),
+            $p->x0, $W, 8.3, false, BSP_INK);
+        // Sam 2 Dec 9:55 IST: when each late day was, with the time, and each day off
+        if (!empty($a['late_days'])) $p->para('Late (came in; minutes after the shift start + grace): ' . implode(', ', array_map(function ($d) { return date('j M', strtotime($d['date'])) . ($d['in'] !== '' ? ' ' . $d['in'] : '') . ($d['min'] > 0 ? ' (+' . $d['min'] . ')' : ''); }, $a['late_days'])) . '.', $p->x0, $W, 7.8, false, BSP_R);
+        if (!empty($a['off_days'])) $p->para('Days off (working days): ' . implode(', ', array_map(function ($d) { return date('j M', strtotime($d['date'])) . ' ' . $d['kind']; }, $a['off_days'])) . '.', $p->x0, $W, 7.8, false, BSP_GREY);
+    }
     $g = $r['gate'] ?? ['state' => 'off'];
     if ($g['state'] === 'cut') $p->para($g['text'] . ' The parts below show what they would have been.', $p->x0, $W, 8.3, true, BSP_R);
     elseif ($g['state'] === 'risk') $p->para($g['text'], $p->x0, $W, 8.3, true, BSP_O);
@@ -321,6 +326,7 @@ function bsp_person(BsPdf $p, array $r, bool $closed): void {
     }
     $p->line($p->x0, $p->y, $p->x1, $p->y, BSP_LINE);
     $p->y += 8;
+    foreach ($r['kpis'] as $k) if (($k['key'] ?? '') === 'svc_sales' && !empty($k['svc'])) bsp_svc($p, $k['svc']);
     // what was not done
     $miss = [];
     if (($g['state'] ?? '') === 'cut') $miss[] = 'Attendance: ' . $g['text'];
@@ -338,6 +344,41 @@ function bsp_person(BsPdf $p, array $r, bool $closed): void {
         foreach ($lines as $j => $l) { $p->need(11); if ($j === 0) $p->text($p->x0 + 6, $p->y + 8, "\u{2022}", 8, true, BSP_R); $p->text($p->x0 + 16, $p->y + 8, $l, 8, false, BSP_INK); $p->y += 10.5; }
     }
     $p->y += 16;
+}
+/** The service manager's sales (Sam 2 Dec 10:14 IST: "how he has reached ... proper details"): week by week with the total so far,
+ *  by the advisor who made the job card, by the mechanic, by the work. */
+function bsp_svc(BsPdf $p, array $sv): void {
+    $W = $p->x1 - $p->x0; $tv = (float)($sv['target'] ?? 0); $mon = !empty($sv['month']) ? date('M', strtotime($sv['month'] . '-01')) : '';
+    $p->need(90);
+    $p->text($p->x0, $p->y + 10, 'How the service sales came', 9.5, true, BSP_INK);
+    $p->y += 15;
+    $p->para($sv['bills'] . ' paid service bills' . ($sv['free'] ? ' (' . $sv['free'] . ' free services)' : '') . ' · parts ' . bs_inr($sv['parts']) . ' · labour ' . bs_inr($sv['labour'])
+        . ($tv > 0 ? ' · target ' . bs_inr($tv) . (!empty($sv['reached']) ? ', reached on ' . date('j M', strtotime($sv['reached'])) : ($sv['sales'] < $tv ? ', ' . bs_inr($tv - $sv['sales']) . ' to go' : '')) : '') . '.', $p->x0, $W, 8, false, BSP_GREY);
+    $p->y += 2;
+    if (!empty($sv['weeks'])) {
+        $cols = [[0, 130, 'DAYS', 'L'], [130, 70, 'BILLS', 'R'], [200, 130, 'SALES', 'R'], [330, $W - 330, 'TOTAL SO FAR', 'R']];
+        bsp_thead($p, $cols);
+        foreach ($sv['weeks'] as $i => $w) bsp_trow($p, $cols, [$w['from'] . ($w['to'] > $w['from'] ? '-' . $w['to'] : '') . ' ' . $mon, (string)$w['bills'], bs_inr($w['sales']),
+            bs_inr($w['total']) . ($tv > 0 ? ' (' . bsp_pct($w['total'], $tv) . '%)' : '')], $i % 2 === 1, false, null, [3 => $tv > 0 && $w['total'] >= $tv ? BSP_G : BSP_INK]);
+        $p->y += 10;
+    }
+    foreach ([['adv', 'By service advisor (who made the job card)', 'ADVISOR', true, 12], ['mech', 'By mechanic', 'MECHANIC', true, 16], ['work', "By work (the job card's service type)", 'WORK', false, 10]] as [$key, $title, $head, $lab, $n]) {
+        $all = $sv[$key] ?? []; $L = array_slice($all, 0, $n);
+        if (!$L) continue;
+        $p->need(52);
+        $p->text($p->x0, $p->y + 9, $title, 8.8, true, BSP_INK);
+        $p->y += 13;
+        $cols = $lab ? [[0, 200, $head, 'L'], [200, 60, 'BILLS', 'R'], [260, 110, 'SALES', 'R'], [370, 60, 'SHARE', 'R'], [430, $W - 430, 'LABOUR', 'R']]
+            : [[0, 260, $head, 'L'], [260, 60, 'BILLS', 'R'], [320, 120, 'SALES', 'R'], [440, $W - 440, 'SHARE', 'R']];
+        bsp_thead($p, $cols);
+        foreach ($L as $i => $v) {
+            $cells = [$v['name'], (string)$v['bills'], bs_inr($v['sales']), bsp_pct($v['sales'], max(1.0, (float)$sv['sales'])) . '%'];
+            if ($lab) $cells[] = bs_inr($v['labour']);
+            bsp_trow($p, $cols, $cells, $i % 2 === 1);
+        }
+        if (count($all) > $n) $p->para('The first ' . $n . ' are listed.', $p->x0, $W, 7.5, false, BSP_GREY);
+        $p->y += 10;
+    }
 }
 /** How each part is worked out (the strategy), for the roles in the file. */
 function bsp_rules(BsPdf $p, array $schemes, float $gate): void {

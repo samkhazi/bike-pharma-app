@@ -100,7 +100,7 @@ const save=()=>{const ch={},js={};for(const k in S){const j=JSON.stringify(S[k])
   finally{pending--;}});};
 const api=(url,body)=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}).then(async r=>{const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Could not do that.');return d;});
 setInterval(async()=>{if(pending)return;if(RETRY){RETRY=false;save();return;}if(OV||document.hidden)return;try{const d=await (await fetch('/api/rev')).json();if(d.today&&d.today!==TODAY){location.reload();return;}if(d.rev!==REV)reloadState();}catch(e){}},3000);
-let UI={route:BOOT.me&&BOOT.me.desk?'invoice-new':'today',param:'',authed:false,biz:'all',menu:false,tab:{},q:{},draft:null};
+let UI={route:BOOT.me&&BOOT.me.desk?(/^nagaraja?\b/i.test(String(BOOT.me.name||''))?'to-arrange':'invoice-new'):'today',param:'',authed:false,biz:'all',menu:false,tab:{},q:{},draft:null};
 UI.authed=true;
 let OV=null;
 
@@ -140,7 +140,7 @@ function nextNo(b){const pre=b==='bs'?'BS-':'ML-';const n=Math.max(0,...S.invoic
 const NAV_ALL=[
  ['Today',[['today','Today','home']]],
  ['Sales',[['invoices','All invoices','receipt',()=>todays().filter(v=>v.st==='pending'||v.st==='draft').length],['ongoing','Ongoing invoices','clock'],['invoice-new','New invoice','plus'],['finalize','Finalize job card','check'],['quotations','Quotations','doc'],['returns','Returns','undo'],['coupons','Coupons','tag'],['closing','Daily closing','wallet',()=>S.closings.some(x=>x.date===TODAY)?0:1]],'receipt'],
- ['Workshop',[['service','Service floor','wrench',()=>S.jobs.filter(j=>j.st==='delayed').length],['live-floor','Live floor','cam'],['mechanics','Mechanics','users'],['delivery','Delivery','check',()=>S.jobs.filter(j=>j.st==='done'&&!jx(j.jc).del).length],['spares-wait','Waiting for spares','clock',()=>S.spareWait.filter(s=>s.overdue).length],['parts-requests','Parts requests','bell',()=>bwOn()?BWN.n:S.partsReq.filter(p=>p.st==='overdue').length],['to-arrange','To arrange','truck',()=>bwOn()?BWN.nag||0:0],['parts-overview','Parts overview','chart'],['free-service','Free service','star'],['calls','Feedback calls','phone',()=>S.feedback.filter(f=>f.st==='pending').length],['whatsapp','WhatsApp','msg']],'wrench'],
+ ['Workshop',[['service','Service floor','wrench',()=>S.jobs.filter(j=>j.st==='delayed').length],['live-floor','Live floor','cam'],['mechanics','Mechanics','users'],['delivery','Delivery','check',()=>S.jobs.filter(j=>j.st==='done'&&!jx(j.jc).del).length],['spares-wait','Waiting for spares','clock',()=>S.spareWait.filter(s=>s.overdue).length],['parts-requests','Parts requests','bell',()=>bwOn()?BWN.n:S.partsReq.filter(p=>p.st==='overdue').length],['to-arrange','To arrange','truck',()=>bwOn()?BWN.nag||0:0],['part-approvals','Customer approvals','user',()=>bwOn()&&BWN.ap?BWN.ap.yes||0:0],['parts-overview','Parts overview','chart'],['free-service','Free service','star'],['calls','Feedback calls','phone',()=>S.feedback.filter(f=>f.st==='pending').length],['whatsapp','WhatsApp','msg']],'wrench'],
  ['Customers',[['customers','Customers','users'],['mechanic-sales','Mechanic sales','wallet'],['credit','Credit','wallet',()=>LIVE?dlBadge():S.credit.filter(c=>credDue(c)>0.5&&credOld(c)>30).length]],'users'],
  ['Stock',[['inventory','Inventory','box'],['low-stock','Low stock','alert',()=>lowStock().length],['dead-stock','Dead stock','clock'],['item-new','Add item','plus'],['order-sheet','Order sheet','cart'],['vendors','Vendors','truck'],['transfer','Transfer','swap'],['pending-images','Photos','page'],['catalogue','Catalogue','search'],['export','Export','download'],['gst','GST rates','shield']],'box'],
  ['Reports',[['sales','Sales report','chart'],['targets','Manager targets','target',()=>tgtAll().filter(t=>t.status[1]!=='green').length],['daily-report','Daily meeting','cal'],['expenses','Profit & loss','chart'],['ca-export','Export for CA','download'],['counter-reports','Bike Pharma counter','box',()=>ctrOpen()+offWait().length],['history','Change history','clock']],'chart'],
@@ -150,13 +150,13 @@ const NAV_ALL=[
 // Pages only some logins see (the server also leaves their data out for the others): stock transfer for the owner and
 // the spares manager; salaries, advances, commission, vendor bills, expenses & profit and the CA export for the owner and
 // the accountant; gadbad alerts and users for the owner
-const NAV_ROLES={'part-info':['owner'],'to-arrange':['owner'],'parts-overview':['owner'],transfer:['owner','manager'],salary:['owner','accountant'],advances:['owner','accountant'],commission:['owner','accountant'],vendors:['owner','accountant'],vendor:['owner','accountant'],credit:['owner','accountant','manager','reception'],dealers:['owner','accountant','manager','reception'],dealer:['owner','accountant','manager','reception'],expenses:['owner','accountant','manager'],'ca-export':['owner','accountant'],alerts:['owner'],users:['owner'],'bill-settings':['owner'],
+const NAV_ROLES={'part-info':['owner'],'to-arrange':['owner'],'part-approvals':['owner'],'parts-overview':['owner'],transfer:['owner','manager'],salary:['owner','accountant'],advances:['owner','accountant'],commission:['owner','accountant'],vendors:['owner','accountant'],vendor:['owner','accountant'],credit:['owner','accountant','manager','reception'],dealers:['owner','accountant','manager','reception'],dealer:['owner','accountant','manager','reception'],expenses:['owner','accountant','manager'],'ca-export':['owner','accountant'],alerts:['owner'],users:['owner'],'bill-settings':['owner'],
  // The Moto Lab report (its own page, Sam 16 Oct): the logins that see sales; not the service manager
  motolab:['owner','accountant','manager']};
 // The service manager (Sultan Yattina Halli) has the workshop pages only: no Stock section, transfers or Bike Pharma counter reports (Sam, 16 Oct)
 const NO_SVC=new Set(['inventory','low-stock','dead-stock','item-new','order-sheet','vendors','vendor','transfer','pending-images','catalogue','export','gst','counter-reports','mechanic-sales']);
 // A bill desk login (Saniya and the counter staff, Sam 29 Nov) has only the bills and the parts requests; the server sends it empty lists
-const DESK=new Set(['invoice-new','bill','jc','finalize','parts-requests','invoices','ongoing','to-arrange']);
+const DESK=new Set(['invoice-new','bill','jc','finalize','parts-requests','invoices','ongoing','to-arrange','part-approvals']);
 // the managers' reports (Ganesh and Sultan, Sam 30 Nov): the Sales report, and All invoices + Ongoing invoices to look at;
 // Sultan (the service manager) also the Live floor: every bay with its camera and job card (Sam 1 Dec)
 const REP_LF=ME.role==='service'?['live-floor']:[];
@@ -169,7 +169,7 @@ const NAV0=NAV_ALL.map(g=>[g[0],g[1].filter(i=>navOk(i[0])),...g.slice(2)]).filt
 // (Sam 30 Nov: All invoices and Ongoing invoices must be seen at once, not behind "Sales")
 // Nagaraj (the supervisor, Sam 2 Dec) also has To arrange: the parts the counters sent
 const PF_SUP=/^nagaraja?\b/i.test(String(ME.name||''));
-const FLAT=ME.desk?['invoice-new','invoices','ongoing','finalize','parts-requests',...(PF_SUP?['to-arrange']:[])]:ME.rep?['invoices','ongoing','sales',...REP_LF]:null;
+const FLAT=ME.desk?['invoice-new','invoices','ongoing','finalize','parts-requests',...(PF_SUP?['to-arrange','part-approvals']:[])]:ME.rep?['invoices','ongoing','sales',...REP_LF]:null;
 const NAV=FLAT?FLAT.map(r=>NAV0.flatMap(g=>g[1]).find(i=>i[0]===r)).filter(Boolean).map(i=>[i[1],[i]]):NAV0;
 const ACTIVE={bill:'invoice-new',invoice:'invoices',customer:'customers',quote:'quotations',vendor:'vendors',dealers:'credit',dealer:'credit'};
 const secOf=r=>NAV.find(([,items])=>items.some(x=>x[0]===r))||NAV[0];
@@ -1946,18 +1946,18 @@ function pPartsLive(){const head=topbar('Parts requests','Every counter and Sani
   return `<section class="card" style="gap:10px;${r.st==='pending'?'border:2px solid var(--orange)':r.st==='missed'?'border:2px solid var(--red)':''}"><div class="between" style="gap:8px"><div class="cell2"><b><span class="plate">${esc(r.plate)}</span>${r.bay?' · '+esc(bayTxt(r.bay)):''}</b><small>${esc([r.make,r.model].filter(Boolean).join(' '))}${r.jc>0?' · JC #'+r.jc:''}${r.cust?' · '+esc(r.cust):''}</small></div><div class="row" style="gap:6px">${ret?pill('Return','violet'):''}${pill(s[0],s[1])}</div></div>
    <small class="muted">${when}</small><div class="list" style="gap:6px">${parts}</div>${r.total?`<small class="muted">${r.resolved} of ${r.total} parts ready</small>`:''}${a.length?`<div class="row" style="gap:6px;flex-wrap:wrap">${a.join('')}</div>`:''}</section>`;};
  // Sam 2 Dec: the requests of the parts request flow (one card each), the older ones as before
- const FL=L.filter(r=>r.f),OL=L.filter(r=>!r.f),fOpen=FL.filter(r=>!r.f.done);
+ const FL=L.filter(r=>r.f),OL=L.filter(r=>!r.f),fOpen=FL.filter(r=>!r.f.done),cust=r=>r.f.items.some(x=>x.st==='ask'||x.st==='yes');
  const mine=r=>!!me.ctr&&(r.f.ctr===me.ctr||r.f.ctr===0);
  const grp={open:[...fOpen,...OL.filter(r=>r.st==='pending'||r.st==='seen')],mine:fOpen.filter(mine),nag:fOpen.filter(r=>r.f.items.some(x=>x.st==='nag')),
-  late:fOpen.filter(r=>pfLateOpen(r.f)>0),done:[...FL.filter(r=>r.f.done),...OL.filter(r=>r.st==='done')],missed:OL.filter(r=>r.st==='missed')};
- const tl=[['open','All open',grp.open.length],...(me.ctr?[['mine','Counter '+me.ctr,grp.mine.length]]:[]),['nag','With Nagaraj',grp.nag.length],['late','Late',grp.late.length],['done','Done',grp.done.length],
+  late:fOpen.filter(r=>pfLateOpen(r.f)>0),cust:fOpen.filter(cust),done:[...FL.filter(r=>r.f.done),...OL.filter(r=>r.st==='done')],missed:OL.filter(r=>r.st==='missed')};
+ const tl=[['open','All open',grp.open.length],...(me.ctr?[['mine','Counter '+me.ctr,grp.mine.length]]:[]),['nag','With Nagaraj',grp.nag.length],...(grp.cust.length?[['cust','With the customer',grp.cust.length]]:[]),['late','Late',grp.late.length],['done','Done',grp.done.length],
   ...(grp.missed.length||D.missedDates.length?[['missed','Overdue (old)',grp.missed.length]]:[])];
  let tab=tabOf('prl','open');if(!tl.some(x=>x[0]===tab))tab='open';
  const list=grp[tab]||[],fl=list.filter(r=>r.f).sort(pfSort),ol=list.filter(r=>!r.f);
  const open1=r=>UI.pfX&&r.id in UI.pfX?UI.pfX[r.id]:!r.f.done&&(!me.ctr||me.owner||mine(r));
  const ex=fl.filter(open1),co=fl.filter(r=>!open1(r));
  const md=`<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center"><small class="muted">Overdue of the date</small><input class="inp" type="date" data-act="bpr-md" value="${esc(D.md)}" max="${esc(D.today)}" style="width:auto">${D.missedDates.slice(0,7).map(x=>`<button class="chip ${x.d===D.md?'on':''}" data-act="bpr-mdset" data-d="${esc(x.d)}">${esc(x.d.slice(8,10)+'-'+x.d.slice(5,7))} <i>${x.n}</i></button>`).join('')}</div>`;
- return head+(st.err?`<section class="card"><b style="color:var(--orangeT)">${esc(st.err)}</b></section>`:'')+tabs('prl',tl,'open')+(tab==='missed'?md:'')
+ return head+(st.err?`<section class="card"><b style="color:var(--orangeT)">${esc(st.err)}</b></section>`:'')+pfAttendNow(D,FL,busy)+tabs('prl',tl,'open')+(tab==='missed'?md:'')
   +ex.map(r=>pfCard(D,r,busy)).join('')
   +(co.length?`<section class="card" style="gap:4px"><div class="card-h"><h2>${tab==='done'?'Done':ex.length?'Other requests':'Requests'}<span class="sub">Open shows the parts</span></h2></div><div class="pf-rows">${co.map(r=>pfRow(D,r,busy)).join('')}</div></section>`:'')
   +(ol.length?`<div class="grid g2">${ol.map(one).join('')}</div>`:'')
@@ -2031,7 +2031,13 @@ const pfCan=(D,f)=>{const m=(D.flow||{}).me;return !!m&&(m.owner||(f.ctr===0?m.c
 const pfSup=D=>{const m=(D.flow||{}).me;return !!m&&(m.owner||m.sup);};
 const pfLateOpen=f=>f.items.reduce((n,it)=>n+it.steps.filter(s=>!s.at&&!s.skip&&tIST(s.due)<Date.now()).length,0);
 const pfDue=f=>[f.t1,f.t2,f.t3].filter(b=>b&&b.open).map(b=>b.due).sort()[0]||'';
-const pfSort=(a,b)=>{const x=a.f,y=b.f;if(!x.done!==!y.done)return x.done?1:-1;if(x.done)return x.done<y.done?1:-1;const p=pfDue(x),q=pfDue(y);return p<q?-1:p>q?1:b.id-a.id;};
+const pfSort=(a,b)=>{const x=a.f,y=b.f;if(!x.done!==!y.done)return x.done?1:-1;if(x.done)return x.done<y.done?1:-1;return x.pushed<y.pushed?1:x.pushed>y.pushed?-1:b.id-a.id;};
+const pfD3=s=>{const x=String(s||'');return x.length>=10?`${x.slice(8,10)}-${x.slice(5,7)}-${x.slice(0,4)}`:'';};
+const pfD2=s=>{const x=String(s||'');return x.length>=10?`${x.slice(8,10)}-${x.slice(5,7)}`:'';};
+const pfPlus=(ymd,n)=>{const m=/^(\d{4})-(\d\d)-(\d\d)$/.exec(String(ymd||''));return m?new Date(Date.UTC(+m[1],+m[2]-1,+m[3]+n)).toISOString().slice(0,10):'';};
+// the new requests of my counter not attended yet: a big alert on top, newest first (Sam 2 Dec 18:14 IST)
+function pfAttendNow(D,FL,busy){const un=FL.filter(r=>!r.f.done&&!r.f.att&&pfCan(D,r.f)).sort(pfSort);if(!un.length)return '';
+ return `<section class="pf-alert" role="alert"><div class="pf-al-h">${ic('bell')}<b>Attend now · ${un.length} new request${pfS(un.length)}</b></div>${un.slice(0,4).map(r=>`<div class="pf-al-r"><span class="cell2" style="flex:1;min-width:200px"><b>JC #${r.jc} · <span class="plate">${esc(r.plate)}</span>${r.model?' · '+esc(r.model):''}</b><small>Pushed ${pfT(r.f.pushed)}${pfDay(r.f.pushed)} · ${esc(r.f.items.slice(0,4).map(x=>x.name).join(', '))}${r.f.items.length>4?' …':''}</small></span>${r.f.t1&&r.f.t1.open?pfcd(r.f.t1.due):''}<button class="btn pf-dark" data-act="pf-att" data-id="${r.id}" ${busy}>${ic('check')} Attend now</button></div>`).join('')}${un.length>4?`<small>${un.length-4} more below</small>`:''}</section>`;}
 const pfLateDone=f=>f.items.reduce((n,it)=>n+it.steps.filter(s=>s.at&&!s.skip&&s.late).length,0);
 const pfStatus=f=>{if(f.done){const n=pfLateDone(f);return pill(n?`Done · ${n} late`:'Done · on time',n?'red':'green');}return pill(`Pending · ${f.on} of ${f.items.length} on the bill`,'orange');};
 const pfStock=(D,it)=>{const p=D.ps&&D.ps[it.k];if(!p)return D.psErr?'<small class="muted">Stock not readable now</small>':'';const s=p.st;
@@ -2050,6 +2056,9 @@ function pfItem(D,r,it,can,sel,busy){const p=D.ps&&D.ps[it.k],s=p&&p.st,id=r.id,
  else if(it.st==='nf')act=pill('Not found · '+it.nf.why,'gray')+`<small class="muted">${esc(it.nf.ord)}</small>`;
  else if(it.st==='nag')act=`<span class="pill p-violet">With Nagaraj · ${pfcd((it.steps.find(x=>x.s==='nag')||{}).due)}</span>`;
  else if(it.st==='arr')act=`<span class="pill p-orange">Arranged ${pfT(it.arr.at)} · ${pfcd((it.steps.find(x=>x.s==='again')||{}).due)}</span>`+(can?(s?add:mark):'');
+ else if(it.st==='ask')act=pill(`Customer’s OK asked · comes ${pfD2(it.ap.eta)}`,'violet')+`<small class="muted">${it.ap.cs?(it.ap.cs.app?'In the customer’s app':'The advisor told the customer'):'The advisor sends it'}</small>`;
+ else if(it.st==='yes')act=pill(`Customer said yes · Nagaraj by ${pfD2(it.ap.eta)}`,'green');
+ else if(it.st==='no')act=pill('Customer said no','gray');
  else if(!can)act=pill('Not yet','gray');
  else if(picked)act=pill('Selected for Nagaraj','violet');
  else if(s&&s.n>0)act=add;
@@ -2057,31 +2066,44 @@ function pfItem(D,r,it,can,sel,busy){const p=D.ps&&D.ps[it.k],s=p&&p.st,id=r.id,
  const box=it.st==='new'&&can?`<input type="checkbox" data-pfpick="1" data-id="${id}" data-k="${k}" ${picked?'checked':''} ${busy} aria-label="Pick ${esc(it.name)} for Nagaraj">`:'';
  return `<div class="pf-tr ${picked?'pick':''}"><span class="c">${box}</span><span class="p cell2"><b>${esc(it.name)}</b><small>${it.pn?esc(it.pn):'typed'}</small></span><span class="q mono">×${it.q}</span><span class="s">${pfStock(D,it)}</span><span class="a pf-act">${act}</span></div>`;}
 function pfCard(D,r,busy){const f=r.f,can=pfCan(D,f),sel=new Set((UI.pfSel&&UI.pfSel[r.id])||[]),ctr=f.ctr?`Counter ${f.ctr} · ${f.lab}`:'Any counter';
- const n=f.items.filter(x=>x.st==='new'&&sel.has(x.k)).length,late=pfLateOpen(f);
+ const n=f.items.filter(x=>x.st==='new'&&sel.has(x.k)).length,late=pfLateOpen(f),fresh=can&&!f.done?f.items.filter(x=>x.st==='new'):[],all=fresh.length>0&&fresh.every(x=>sel.has(x.k));
+ const selAll=fresh.length?`<button class="btn" data-act="pf-all" data-id="${r.id}" data-on="${all?0:1}" ${busy}>${ic('check')} ${all?'Clear the selection':fresh.length===1?'Select it for Nagaraj':`Select all ${fresh.length} for Nagaraj`}</button>`:'';
  const tm=`<div class="pf-tms">${pfBox('COUNTER · 15 MIN',f.t1,'',b=>`From the push ${pfT(b.from)}, till ${pfT(b.due)}. Attend does not stop it.`,(b,m)=>`All ${b.n} part${pfS(b.n)} done by ${pfT(b.at)}, in ${m} min`)}
   ${pfBox('NAGARAJ · 30 MIN',f.t2,'Starts when you send',b=>`${b.open} part${pfS(b.open)} with Nagaraj, till ${pfT(b.due)}`,(b,m)=>`${b.n} part${pfS(b.n)} done by ${pfT(b.at)}`)}
-  ${pfBox('COUNTER AGAIN · 15 MIN',f.t3,'Starts at Arranged',b=>`Add the arranged part${pfS(b.open)} by ${pfT(b.due)}`,b=>`Added by ${pfT(b.at)}`)}</div>`;
+  ${pfBox('COUNTER AGAIN · 15 MIN',f.t3,'Starts at Arranged',b=>`Add the arranged part${pfS(b.open)} by ${pfT(b.due)}`,b=>`Added by ${pfT(b.at)}`)}${f.t4?pfBox4(f.t4):''}</div>`;
  const att=f.att?`<small><b>Attended by ${esc(f.att.by)}</b> · ${pfT(f.att.at)}</small>`:can&&!f.done?`<button class="btn" data-act="pf-att" data-id="${r.id}" ${busy}>${ic('check')} Attend</button>`:'<small class="muted">Not attended yet</small>';
  const ro=can?'':`<small class="muted">${f.ctr?`Only Counter ${f.ctr} (${esc(f.who.join(', '))}) can attend.`:'Any counter can attend.'} The others see this request read-only.</small>`;
  const send=can&&n?`<div class="pf-send"><div class="cell2"><b>${n} selected</b><small>Nagaraj gets 30 min to arrange ${n===1?'it':'them'}. Your 15 min stops for ${n===1?'this part':'these '+n} and starts again at Arranged.</small></div><button class="btn pf-dark" data-act="pf-send" data-id="${r.id}" ${busy}>${ic('truck')} Send ${n} to Nagaraj</button></div>`:'';
  const acts=[r.bill?`<button class="btn" data-go="bill" data-param="${r.bill.id}">${ic('receipt')} Open ${esc(r.bill.no)}</button>`:'',r.jc>0?`<button class="btn" data-act="bpr-hist" data-jc="${r.jc}">${ic('clock')} History</button>`:'',
   D.owner?`<button class="btn" data-act="bpr-del" data-id="${r.id}" ${busy}>${ic('x')} Delete</button>`:'',`<button class="btn" data-act="pf-fold" data-id="${r.id}">Fold</button>`].join('');
- return `<section class="card pf-card ${late?'late':can&&!f.done?'mine':''}"><div class="pf-hd"><div class="cell2"><b>JC #${r.jc} · <span class="plate">${esc(r.plate)}</span>${r.make||r.model?' · '+esc([r.make,r.model].filter(Boolean).join(' ')):''}</b><small>Pushed ${pfT(f.pushed)}${pfDay(f.pushed)} · ${f.items.length} part${pfS(f.items.length)}${r.bay?' · '+esc(bayTxt(r.bay)):''}</small></div><div class="row" style="gap:6px;flex-wrap:wrap">${pill(ctr,'yel')}${pfStatus(f)}</div></div>
-  ${tm}<div class="between" style="gap:8px">${att}${ro}</div>
+ return `<section class="card pf-card ${f.t4?'four':''} ${late?'late':can&&!f.done?'mine':''}"><div class="pf-hd"><div class="cell2"><b>JC #${r.jc} · <span class="plate">${esc(r.plate)}</span>${r.make||r.model?' · '+esc([r.make,r.model].filter(Boolean).join(' ')):''}</b><small>Pushed ${pfT(f.pushed)}${pfDay(f.pushed)} · ${f.items.length} part${pfS(f.items.length)}${r.bay?' · '+esc(bayTxt(r.bay)):''}</small></div><div class="row" style="gap:6px;flex-wrap:wrap">${pill(ctr,'yel')}${pfStatus(f)}</div></div>
+  ${tm}<div class="between" style="gap:8px">${att}${ro}${selAll}</div>
   <div class="pf-tb"><div class="pf-tr pf-th"><span></span><span>PART</span><span>QTY</span><span>STOCK</span><span style="text-align:right">ACTION</span></div>${f.items.map(it=>pfItem(D,r,it,can,sel,busy)).join('')}</div>
   ${send}<small class="muted">Stays Pending until every part is on the bill. A part Nagaraj marks Not found goes on the order sheet and closes.</small><div class="row" style="gap:6px;flex-wrap:wrap">${acts}</div></section>`;}
 function pfRow(D,r,busy){const f=r.f,can=pfCan(D,f),due=pfDue(f);
  return `<div class="pf-row"><span class="cell2" style="flex:1;min-width:190px"><b><span class="plate">${esc(r.plate)}</span>${r.make||r.model?' · '+esc([r.make,r.model].filter(Boolean).join(' ')):''}</b><small>JC #${r.jc} · pushed ${pfT(f.pushed)}${pfDay(f.pushed)} · ${f.items.length} part${pfS(f.items.length)}</small></span>${pill(f.ctr?'Counter '+f.ctr:'Any counter','yel')}${pfStatus(f)}${due&&!f.done?pfcd(due):''}
   ${can&&!f.att&&!f.done?`<button class="btn pri" data-act="pf-att" data-id="${r.id}" ${busy}>${ic('check')} Attend</button>`:''}<button class="btn" data-act="pf-open" data-id="${r.id}">Open</button></div>`;}
-const pfLegend=()=>`<section class="card" style="gap:8px"><b>What a part shows</b><div class="pf-leg">${pill('In stock','green')}${pill('Out of stock','red')}${pill('Not in our stock list','gray')}${pill('With Nagaraj · 30 min','violet')}${pill('Arranged · 15 min to add','orange')}${pill('On the bill','green')}${pill('Not found · on the order sheet','gray')}</div></section>`;
+const pfLegend=()=>`<section class="card" style="gap:8px"><b>What a part shows</b><div class="pf-leg">${pill('In stock','green')}${pill('Out of stock','red')}${pill('Not in our stock list','gray')}${pill('With Nagaraj · 30 min','violet')}${pill('Customer’s OK asked · comes on a day','violet')}${pill('Customer said yes','green')}${pill('Customer said no','gray')}${pill('Arranged · 15 min to add','orange')}${pill('On the bill','green')}${pill('Not found · on the order sheet','gray')}</div></section>`;
+// a part from outside: the day Nagaraj gave (not a countdown of minutes)
+function pfBox4(b){const T=((JG[bprUrl()]||{}).data||{}).today||'',d=String(b.due||'').slice(0,10);
+ if(b.open){const late=d<T;return `<div class="pf-tm ${late?'bad':'on'}"><span class="l">FROM OUTSIDE · CUSTOMER OK</span><span class="v">${late?'Late':d===T?'Today':'By '+pfD2(d)}</span><small>${b.open} part${pfS(b.open)} · comes by ${pfD3(d)}</small></div>`;}
+ return `<div class="pf-tm ${b.late?'bad':'ok'}"><span class="l">FROM OUTSIDE · CUSTOMER OK</span><span class="v">${b.late?`${b.late} late`:'Done'}</span><small>${b.at?'Arranged '+pfT(b.at)+pfDay(b.at):''}</small></div>`;}
 // To arrange (Nagaraj): the parts the counters sent, by send; Arranged or Not found (with why, onto the order sheet)
-function pfNagRow(D,r,it,sup,busy){const k=esc(it.k),nf=UI.pfNf&&UI.pfNf.id===r.id&&UI.pfNf.k===it.k?UI.pfNf:null;
+const pfNfOf=(r,it)=>UI.pfNf&&UI.pfNf.id===r.id&&UI.pfNf.k===it.k?UI.pfNf:null,pfApOf=(r,it)=>UI.pfAp&&UI.pfAp.id===r.id&&UI.pfAp.k===it.k?UI.pfAp:null;
+function pfNagRow(D,r,it,sup,busy){const k=esc(it.k),nf=pfNfOf(r,it),ap=pfApOf(r,it);
  const row=`<div class="pf-row"><span class="cell2" style="flex:1;min-width:200px"><b>${esc(it.name)}</b><small>${it.pn?esc(it.pn)+' · ':''}qty ${it.q}</small></span><span class="row" style="gap:6px;flex-wrap:wrap">${pfStock(D,it)}</span>
-  ${sup&&!nf?`<button class="btn pri" data-act="pf-arr" data-id="${r.id}" data-k="${k}" ${busy}>${ic('check')} Arranged</button><button class="btn" data-act="pf-nf" data-id="${r.id}" data-k="${k}" ${busy}>${ic('x')} Not found</button>`:''}</div>`;
- if(!nf)return row;
- return row+`<form class="pf-nf" data-form="pf-nf"><b>Why not found?</b><div class="chips">${((D.flow||{}).nf||[]).map(w=>`<button type="button" class="chip ${nf.why===w?'on':''}" data-act="pf-why" data-w="${esc(w)}">${esc(w)}</button>`).join('')}</div>
+  ${sup&&!nf&&!ap?`<button class="btn pri" data-act="pf-arr" data-id="${r.id}" data-k="${k}" ${busy}>${ic('check')} Arranged</button><button class="btn" data-act="pf-ask" data-id="${r.id}" data-k="${k}" ${busy}>${ic('user')} Send for customer approval</button><button class="btn" data-act="pf-nf" data-id="${r.id}" data-k="${k}" ${busy}>${ic('x')} Not found</button>`:''}</div>`;
+ return row+(nf?pfNfForm(D,nf,busy):'')+(ap?pfApForm(D,ap,busy):'');}
+const pfNfForm=(D,nf,busy)=>`<form class="pf-nf" data-form="pf-nf"><b>Why not found?</b><div class="chips">${((D.flow||{}).nf||[]).map(w=>`<button type="button" class="chip ${nf.why===w?'on':''}" data-act="pf-why" data-w="${esc(w)}">${esc(w)}</button>`).join('')}</div>
   <input class="inp" id="pfNfNote" placeholder="${nf.why==='Other'?'Write why (needed)':'Note (not needed)'}" value="${esc(nf.note)}" maxlength="200" autocomplete="off">
-  <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn pri" type="submit" ${busy}>${ic('cart')} Save · goes to the order sheet</button><button class="btn" type="button" data-act="pf-nfx">Cancel</button></div></form>`;}
+  <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn pri" type="submit" ${busy}>${ic('cart')} Save · goes to the order sheet</button><button class="btn" type="button" data-act="pf-nfx">Cancel</button></div></form>`;
+// Send for customer approval (Sam 2 Dec 18:14 IST): when the part comes (1, 2 or 3 days, or a date) and its price if known
+function pfApForm(D,a,busy){const t=D.today;
+ return `<form class="pf-nf" data-form="pf-ap"><b>${a.re?'When does the part come now?':'When does the part come?'}</b><div class="chips">${[1,2,3].map(n=>`<button type="button" class="chip ${a.days===n?'on':''}" data-act="pf-apd" data-n="${n}">In ${n} day${pfS(n)} · ${pfD2(pfPlus(t,n))}</button>`).join('')}
+  <label class="chip ${!a.days&&a.eta?'on':''}" style="gap:6px">${ic('cal')}<input type="date" id="pfApDate" min="${esc(t)}" max="${esc(pfPlus(t,90))}" value="${a.days?'':esc(a.eta)}" aria-label="Or pick a date" style="border:0;background:transparent;font:inherit;color:inherit;padding:0"></label></div>
+  ${a.cs?'':`<label class="field">Price for the customer, if you know it<input class="inp" id="pfApAmt" inputmode="decimal" value="${esc(a.amt)}" placeholder="₹ (not needed)" maxlength="10" autocomplete="off"></label>`}
+  <small class="muted">${a.re?'The advisor sees the new day.':'The job card goes on top of the advisor’s Service floor with an alert. The advisor sends it to the customer’s app and calls the customer.'}</small>
+  <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn pri" type="submit" ${busy}>${ic('check')} ${a.re?'Save the new day':'Send for customer approval'}</button><button class="btn" type="button" data-act="pf-apx">Cancel</button></div></form>`;}
 function pToArrange(){const head=topbar('To arrange','Parts the counters sent you. Arrange each one within 30 minutes, or mark it Not found.');
  if(!bwOn())return head+card('To arrange','<div class="empty">Bills in the ERP are switched off.</div>');
  const st=jget(bprUrl()),D=st.data;if(!D)return head+bWait(st,'the parts');
@@ -2089,32 +2111,76 @@ function pToArrange(){const head=topbar('To arrange','Parts the counters sent yo
  for(const r of FL){if(r.f.done)continue;const by=new Map();
   for(const it of r.f.items){if(it.st!=='nag')continue;const key=it.sent.at+'|'+it.sent.by;if(!by.has(key))by.set(key,{r,at:it.sent.at,by:it.sent.by,due:(it.steps.find(s=>s.s==='nag')||{}).due||'',its:[]});by.get(key).its.push(it);}
   G.push(...by.values());}
- G.sort((a,b)=>a.due<b.due?-1:a.due>b.due?1:0);
+ G.sort((a,b)=>a.at<b.at?1:a.at>b.at?-1:b.r.id-a.r.id);   // the latest sent on top (Sam 2 Dec 18:14 IST)
  const nOpen=G.reduce((n,g)=>n+g.its.length,0),nLate=G.filter(g=>tIST(g.due)<Date.now()).reduce((n,g)=>n+g.its.length,0);
+ const nYes=FL.reduce((n,r)=>n+r.f.items.filter(x=>x.st==='yes').length,0),nAsk=FL.reduce((n,r)=>n+r.f.items.filter(x=>x.st==='ask').length,0);
+ const apBar=nYes||nAsk?`<section class="card pf-apbar ${nYes?'yes':''}"><div class="between" style="gap:10px"><span class="cell2"><b>${nYes?`The customer said yes to ${nYes} part${pfS(nYes)}: arrange ${nYes===1?'it':'them'}`:`${nAsk} part${pfS(nAsk)} waiting for the customer’s OK`}</b><small>${nYes&&nAsk?`${nAsk} more waiting for the customer’s OK · `:''}Customer approvals has each part, its day and the advisor’s message.</small></span><button class="btn ${nYes?'pri':''}" data-go="part-approvals">${ic('user')} Customer approvals</button></div></section>`:'';
  const grp=g=>{const r=g.r,f=r.f,late=tIST(g.due)<Date.now(),ctr=f.ctr?'Counter '+f.ctr:'the counter';
   return `<section class="card pf-card ${late?'late':''}"><div class="pf-hd"><div class="cell2"><b>Sent by ${esc(g.by)} · ${ctr} · ${pfT(g.at)}${pfDay(g.at)} · ${g.its.length} part${pfS(g.its.length)}</b><small>JC #${r.jc} · <span class="plate">${esc(r.plate)}</span>${r.make||r.model?' · '+esc([r.make,r.model].filter(Boolean).join(' ')):''}</small></div>
    <div class="pf-tm ${late?'bad':'on'}" style="min-width:180px"><span class="l">NAGARAJ · 30 MIN</span><span class="v">${pfcd(g.due)}</span><small>${late?`30 min ended ${pfT(g.due)}`:`of 30 min · till ${pfT(g.due)}`}</small></div></div>
    <div class="pf-rows">${g.its.map(it=>pfNagRow(D,r,it,sup,busy)).join('')}</div><small class="muted">Arranged: bring the part to ${esc(g.by)} at ${ctr}. Their 15 min to add it start then.</small></section>`;};
- const dn=[];for(const r of FL)for(const it of r.f.items){const s=it.steps.find(x=>x.s==='nag'&&!x.skip&&x.at&&x.at.slice(0,10)===D.today);if(s)dn.push({r,it,s});}
+ const dn=[];for(const r of FL)for(const it of r.f.items)for(const s of it.steps)if((s.s==='nag'||s.s==='eta')&&!s.skip&&s.at&&s.at.slice(0,10)===D.today)dn.push({r,it,s});
  dn.sort((a,b)=>a.s.at<b.s.at?1:-1);
- const res=s=>(s.what==='nf'?pill('On the order sheet','gray'):'')+(s.late?pill(`Late ${Math.max(1,pfMin(s.due,s.at))} min`,'red'):s.what==='nf'?'':pill('On time','green'));
+ const res=s=>(s.what==='nf'?pill('On the order sheet','gray'):s.what==='ask'?pill('Customer’s OK asked','violet'):'')+(s.late?pill(s.s==='eta'?'Late':`Late ${Math.max(1,pfMin(s.due,s.at))} min`,'red'):s.what==='nf'?'':pill('On time','green'));
  const done=`<section class="card" style="gap:8px"><div class="card-h"><h2>Done today</h2><div class="row" style="gap:6px;flex-wrap:wrap">${pill(`On time ${dn.filter(x=>!x.s.late).length}`,'green')}${pill(`Late ${dn.filter(x=>x.s.late).length}`,'red')}${pill(`Not found ${dn.filter(x=>x.s.what==='nf').length}`,'gray')}</div></div>
-  <div class="pf-rows">${dn.map(({r,it,s})=>`<div class="pf-row"><span class="cell2" style="flex:1;min-width:200px"><b>${esc(it.name)}</b><small>JC #${r.jc} · ${esc(r.plate)} · from ${esc(it.sent.by)} · ${s.what==='nf'?'not found':'arranged'} ${pfT(s.at)} in ${s.min} min${it.nf?' · '+esc(it.nf.why):''}</small></span><span class="row" style="gap:6px">${res(s)}</span></div>`).join('')||'<div class="empty">Nothing done yet today.</div>'}</div></section>`;
- return head+(st.err?`<section class="card"><b style="color:var(--orangeT)">${esc(st.err)}</b></section>`:'')+`<div class="row" style="gap:6px;flex-wrap:wrap">${pill(`${nOpen} open`,'violet')}${nLate?pill(`${nLate} late`,'red'):''}</div>`
+  <div class="pf-rows">${dn.map(({r,it,s})=>`<div class="pf-row"><span class="cell2" style="flex:1;min-width:200px"><b>${esc(it.name)}</b><small>JC #${r.jc} · ${esc(r.plate)} · from ${esc(it.sent.by)} · ${s.what==='nf'?'not found':s.what==='ask'?'sent for the customer’s OK':s.s==='eta'?'arranged from outside':'arranged'} ${pfT(s.at)}${s.s==='eta'?'':` in ${s.min} min`}${it.nf?' · '+esc(it.nf.why):''}</small></span><span class="row" style="gap:6px">${res(s)}</span></div>`).join('')||'<div class="empty">Nothing done yet today.</div>'}</div></section>`;
+ return head+(st.err?`<section class="card"><b style="color:var(--orangeT)">${esc(st.err)}</b></section>`:'')+apBar+`<div class="row" style="gap:6px;flex-wrap:wrap">${pill(`${nOpen} open`,'violet')}${nLate?pill(`${nLate} late`,'red'):''}</div>`
   +(G.map(grp).join('')||'<section class="card"><div class="empty">Nothing to arrange now.</div></section>')+done
-  +(sup?'':'<section class="card"><small class="muted">Only Nagaraj (the supervisor) marks a part Arranged or Not found. You see this page read-only.</small></section>');}
+  +(sup?'':'<section class="card"><small class="muted">Only Nagaraj (the supervisor) marks a part Arranged or Not found, or sends it for the customer’s approval. You see this page read-only.</small></section>');}
+/* ---- Customer approvals (Nagaraj; Sam 2 Dec 18:14 IST) ----
+   A part from outside: Nagaraj gives the day it comes; the job card's advisor sends it to the customer from the Service floor
+   (the customer's app: Approve / Not now) and calls; the customer's yes comes here; Arranged tells the customer's app that the
+   part has come. A reminder every day until each approved part is arranged. */
+const PA_TABS=[['yes','Approved · to arrange'],['ask','Waiting for the OK'],['arr','Arranged'],['nf','Not found'],['no','Said no']];
+const pfApSt=it=>it.st==='bill'?'arr':it.st;
+function pfApTags(it,today){const a=it.ap,t=[],open=it.st==='ask'||it.st==='yes';
+ if(it.st==='ask')t.push(a.cs?pill(a.cs.app?`In the customer’s app · ${pfT(a.cs.at)}${pfDay(a.cs.at)}`:`Advisor told the customer · ${pfT(a.cs.at)}${pfDay(a.cs.at)}`,'violet'):pill('Not arranged yet · the advisor sends it','orange'));
+ if(a.ok&&a.ok.v==='yes')t.push(pill(`Customer said yes${a.ok.via==='app'?' in the app':a.ok.by?' · '+a.ok.by:''} · ${pfT(a.ok.at)}${pfDay(a.ok.at)}`,'green'));
+ if(a.ok&&a.ok.v==='no')t.push(pill(`Customer said no · ${pfT(a.ok.at)}${pfDay(a.ok.at)}`,'gray'));
+ if(open&&a.eta<today)t.push(pill(`Late · was to come ${pfD2(a.eta)}`,'red'));
+ else if(open&&a.eta===today)t.push(pill('Comes today','orange'));
+ if(it.arr)t.push(pill(`Arranged ${pfT(it.arr.at)}${pfDay(it.arr.at)}`,'green'));
+ if(it.arr&&a.told)t.push(pill('Customer’s app told: the part has come','green'));
+ if(it.st==='bill')t.push(pill('On the bill','green'));
+ if(it.st==='nf')t.push(pill('Not found · '+it.nf.why,'gray'));
+ return t.join('');}
+function pfApRow(D,r,it,sup,busy){const a=it.ap,k=esc(it.k),f=r.f,nf=pfNfOf(r,it),ap=pfApOf(r,it),open=it.st==='ask'||it.st==='yes';
+ const b=sup&&open&&!nf&&!ap?[it.st==='yes'?`<button class="btn pri" data-act="pf-arr" data-id="${r.id}" data-k="${k}" ${busy}>${ic('check')} Arranged</button>`:'',
+  `<button class="btn" data-act="pf-ask" data-id="${r.id}" data-k="${k}" data-re="1" ${busy}>${ic('cal')} Change the day</button>`,
+  `<button class="btn" data-act="pf-nf" data-id="${r.id}" data-k="${k}" ${busy}>${ic('x')} Not found</button>`].join(''):'';
+ return `<div class="pf-ap ${it.st==='yes'?'yes':''} ${open&&a.eta<D.today?'late':''}"><div class="between" style="gap:8px;align-items:flex-start"><span class="cell2" style="flex:1;min-width:220px"><b>${esc(it.name)}${it.q>1?' ×'+it.q:''}</b>
+  <small>JC #${r.jc} · <span class="plate">${esc(r.plate)}</span>${r.model?' · '+esc(r.model):''} · ${f.ctr?'Counter '+f.ctr:'any counter'}</small>
+  <small>Asked ${pfT(a.at)}${pfDay(a.at)} by ${esc(a.by)} · comes by <b>${pfD3(a.eta)}</b>${a.amt!=null?' · '+inr(a.amt,a.amt%1?2:0):''}${a.cs?` · sent by ${esc(a.cs.by)}`:''}</small></span>
+  <span class="row" style="gap:6px;flex-wrap:wrap;justify-content:flex-end">${pfApTags(it,D.today)}</span></div>${b?`<div class="row" style="gap:6px;flex-wrap:wrap">${b}</div>`:''}${nf?pfNfForm(D,nf,busy):''}${ap?pfApForm(D,ap,busy):''}</div>`;}
+function pPartApprovals(){const head=topbar('Customer approvals','Parts from outside: the customer’s OK, then Arranged. A reminder comes every day until each one is arranged.');
+ if(!bwOn())return head+card('Customer approvals','<div class="empty">Bills in the ERP are switched off.</div>');
+ const st=jget(bprUrl()),D=st.data;if(!D)return head+bWait(st,'the parts');
+ const busy=UI.bwBusy?'disabled':'',sup=pfSup(D),L=[];
+ for(const r of D.list)if(r.f)for(const it of r.f.items)if(it.ap)L.push({r,it});
+ const by=Object.fromEntries(PA_TABS.map(t=>[t[0],L.filter(x=>pfApSt(x.it)===t[0])]));
+ let tab=tabOf('pap','');if(!by[tab])tab=by.yes.length?'yes':'ask';
+ const list=by[tab].slice().sort((x,y)=>tab==='yes'||tab==='ask'?(x.it.ap.eta<y.it.ap.eta?-1:x.it.ap.eta>y.it.ap.eta?1:x.it.ap.at<y.it.ap.at?1:-1):(x.it.ap.at<y.it.ap.at?1:-1));
+ const late=[...by.yes,...by.ask].filter(x=>x.it.ap.eta<D.today).length;
+ const k=`<div class="kpis">${kpi('Approved · to arrange',by.yes.length,'the customer said yes',by.yes.length?'color:var(--greenT)':'')}${kpi('Waiting for the OK',by.ask.length,'with the advisor and the customer')}${kpi('Late',late,'past the day given',late?'color:var(--redT)':'')}${kpi('Arranged',by.arr.length,'today and still open')}</div>`;
+ return head+(st.err?`<section class="card"><b style="color:var(--orangeT)">${esc(st.err)}</b></section>`:'')+k+tabs('pap',PA_TABS.map(t=>[t[0],t[1],by[t[0]].length]),tab)
+  +`<section class="card" style="gap:0">${list.map(x=>pfApRow(D,x.r,x.it,sup,busy)).join('')||'<div class="empty">Nothing here.</div>'}</section>`
+  +'<section class="card" style="gap:6px"><b>How it goes</b><small class="muted">1. To arrange: Send for customer approval, with the day the part comes. 2. The job card goes on top of the advisor’s Service floor; the advisor sends it to the customer’s app and calls. 3. The customer’s yes shows here. 4. Arranged: the counter adds it in 15 min and the customer’s app says the part has come. Not found: the advisor calls the customer.</small></section>'
+  +(sup?'':'<section class="card"><small class="muted">Only Nagaraj (the supervisor) marks these parts. You see this page read-only.</small></section>');}
+ROUTES['part-approvals']=pPartApprovals;
 // Parts overview (the owner): today or this month
-const pfNext=f=>{const c=f.ctr?'Counter '+f.ctr:'The counter';const L=[[f.t1,f.att?`${c} · add or send`:`Attend · ${c}`],[f.t2,'Nagaraj · arrange'],[f.t3,`${c} · add the arranged part`]]
- .filter(x=>x[0]&&x[0].open).sort((a,b)=>a[0].due<b[0].due?-1:1);return L.length?{lab:L[0][1],due:L[0][0].due}:null;};
+const pfNext=f=>{const c=f.ctr?'Counter '+f.ctr:'The counter';const L=[[f.t1,f.att?`${c} · add or send`:`Attend · ${c}`],[f.t2,'Nagaraj · arrange'],[f.t3,`${c} · add the arranged part`],[f.t4,'Nagaraj · the part from outside',1]]
+ .filter(x=>x[0]&&x[0].open).sort((a,b)=>a[0].due<b[0].due?-1:1);return L.length?{lab:L[0][1],due:L[0][0].due,day:!!L[0][2]}:null;};
+const pfNx=nx=>nx.day?'by '+pfD2(nx.due):pfcd(nx.due);
 const pfEnd=f=>Math.max(...[f.t1&&f.t1.open?tIST(f.t1.due):0,f.t2&&f.t2.open?tIST(f.t2.due)+900000:0,f.t3&&f.t3.open?tIST(f.t3.due):0]);
 function pfTl(r,today){const f=r,st=(c,b,s)=>`<div class="pf-st"><span class="pf-dot ${c}"></span><div class="cell2"><b>${b}</b><small>${s}</small></div></div>`;
  const ev=[st('','Pushed',pfT(f.pushed)+(f.pushed.slice(0,10)!==today?`, ${f.pushed.slice(8,10)}-${f.pushed.slice(5,7)}`:''))];
  if(f.att)ev.push(st('','Attended',`${esc(f.att.by)} · ${pfT(f.att.at)}`));
- for(const e of f.tl){const a=e.n-e.nf,lab=e.kind==='bill'?`${e.n} on the bill`:e.kind==='send'?`${e.n} to Nagaraj`:`Nagaraj · ${[a?a+' arranged':'',e.nf?e.nf+' not found':''].filter(Boolean).join(', ')}`;
-  ev.push(st(e.late?'late':'',lab,`${esc(e.by.join(', '))}${e.by.length?' · ':''}${pfT(e.at)} · in ${e.min} min${e.late?' · late':''}`));}
+ for(const e of f.tl){const a=e.n-e.nf,lab=e.kind==='bill'?`${e.n} on the bill`:e.kind==='send'?`${e.n} to Nagaraj`:e.kind==='ask'?`Nagaraj · ${e.n} sent for the customer’s OK`:e.kind==='cs'?`Advisor · ${e.n} sent to the customer`
+   :e.kind==='yes'?`Customer · said yes to ${e.n}`:e.kind==='no'?`Customer · said no to ${e.n}`:`Nagaraj · ${[a?a+' arranged':'',e.nf?e.nf+' not found':''].filter(Boolean).join(', ')}`,mins=['bill','send','ask','nag'].includes(e.kind)&&e.min>0;
+  ev.push(st(e.late?'late':'',lab,`${esc(e.by.join(', '))}${e.by.length?' · ':''}${pfT(e.at)}${pfDay(e.at)}${mins?` · in ${e.min} min`:''}${e.late?' · late':''}`));}
  if(f.done)ev.push(st('','Done',pfT(f.done)));
- else{const nx=pfNext(f);if(nx)ev.push(st('now',nx.lab,pfcd(nx.due)));const end=pfEnd(f);ev.push(st('next','On the bill',end?'by '+pfTm(end):''));}
- const sp=f.done?pfStatus(f):(()=>{const nx=pfNext(f);return nx?`<span class="pill p-orange">Pending · ${pfcd(nx.due)}</span>`:pill('Pending','orange');})();
+ else{const nx=pfNext(f);if(nx)ev.push(st('now',nx.lab,pfNx(nx)));const end=pfEnd(f);ev.push(st('next','On the bill',f.t4&&f.t4.open?'after the part comes, by '+pfD2(f.t4.due):end?'by '+pfTm(end):''));}
+ const sp=f.done?pfStatus(f):(()=>{const nx=pfNext(f);return nx?`<span class="pill p-orange">Pending · ${pfNx(nx)}</span>`:pill('Pending','orange');})();
  return `<section class="card" style="gap:10px"><div class="pf-hd"><div class="cell2"><b>JC #${r.jc} · <span class="plate">${esc(r.plate)}</span></b><small>${esc(r.model||'')}${r.model?' · ':''}${f.ctr?'Counter '+f.ctr+' · '+esc(f.lab):'Any counter'} · ${f.items.length} part${pfS(f.items.length)}</small></div>${sp}</div><div class="pf-tl">${ev.join('')}</div></section>`;}
 function pPartsOverview(){const p=tabOf('pfo','today')==='month'?'month':'today',url='/api/bill/parts/overview?p='+p;
  const head=topbar('Parts overview','Every parts request: on the bill, with Nagaraj, on time and late.');
@@ -2122,10 +2188,10 @@ function pPartsOverview(){const p=tabOf('pfo','today')==='month'?'month':'today'
  if(!bwOn())return head+card('Parts overview','<div class="empty">Bills in the ERP are switched off.</div>');
  const st=jget(url),D=st.data;if(!D)return head+seg+bWait(st,'the overview');
  const T=D.tiles,pct=T.steps?Math.round(T.on*100/T.steps):null;
- const k=`<div class="kpis">${kpi('Requests',T.reqs,`${T.parts} part${pfS(T.parts)}`)}${kpi('On the bill',T.bill,`of ${T.parts} part${pfS(T.parts)}`)}${kpi('On time',pct==null?'—':pct+'%',`${T.on} of ${T.steps} steps`,pct!=null&&pct<80?'color:var(--redT)':'')}${kpi('Late',T.late,'steps past the time',T.late?'color:var(--redT)':'')}${kpi('Open now',T.open,`${T.withNag} part${pfS(T.withNag)} with Nagaraj`)}${kpi('Not found',T.nf,'on the order sheet')}</div>`;
+ const k=`<div class="kpis">${kpi('Requests',T.reqs,`${T.parts} part${pfS(T.parts)}`)}${kpi('On the bill',T.bill,`of ${T.parts} part${pfS(T.parts)}`)}${kpi('On time',pct==null?'—':pct+'%',`${T.on} of ${T.steps} steps`,pct!=null&&pct<80?'color:var(--redT)':'')}${kpi('Late',T.late,'steps past the time',T.late?'color:var(--redT)':'')}${kpi('Open now',T.open,`${T.withNag} part${pfS(T.withNag)} with Nagaraj${T.withAsk?` · ${T.withAsk} with the customer`:''}`)}${kpi('Not found',T.nf,'on the order sheet')}</div>`;
  const ppl=card('By person',table(['Person','Counter','Requests','On the bill','On time','Late','Avg time'],D.people.map(x=>`<tr><td><span class="row" style="gap:8px;flex-wrap:nowrap">${av(initials(x.name),x.role==='nag'?'violet':'yel',30)}<b>${esc(x.name)}</b></span></td><td>${x.role==='nag'?'Arranging · 30 min':x.ctr?`${x.ctr} · ${esc(x.lab)}`:'—'}</td><td>${x.role==='nag'?'—':x.reqs}</td><td>${x.role==='nag'?'—':x.bill}</td><td>${pill(String(x.on),'green')}</td><td>${x.late?pill(String(x.late),'red'):'0'}</td><td class="mono">${x.avg==null?'—':x.avg+' min'}</td></tr>`),720,'No one worked on a request yet.')
   +(D.waiting.length?`<small class="pf-red"><b>Not done yet and late:</b> ${D.waiting.map(w=>`${esc(w.who)} · ${w.n} step${pfS(w.n)}`).join(', ')}</small>`:'')
-  +'<small class="muted">On time: the counter adds the parts in stock and sends the rest to Nagaraj within 15 min of the push; Nagaraj arranges within 30 min; the counter adds an arranged part within 15 min.</small>');
+  +'<small class="muted">On time: the counter adds the parts in stock and sends the rest to Nagaraj within 15 min of the push; Nagaraj arranges within 30 min (or sends it for the customer’s OK); a part from outside comes by the day Nagaraj gave; the counter adds an arranged part within 15 min.</small>');
  const days=p==='month'?card('Day by day',table(['Date','Requests','Parts','On the bill','Not found','On time','Late'],D.days.map(d=>`<tr><td class="mono">${d.d.slice(8,10)}-${d.d.slice(5,7)}</td><td>${d.reqs}</td><td>${d.parts}</td><td>${d.bill}</td><td>${d.nf}</td><td>${d.on}</td><td>${d.late?pill(String(d.late),'red'):'0'}</td></tr>`),620,'No requests this month.')):'';
  const lst=D.list.length?`<h2 style="font-size:17px;margin:4px 0 0">Today’s requests</h2><div class="grid g2e">${D.list.map(r=>pfTl(r,D.today)).join('')}</div>`:'<section class="card"><div class="empty">No requests today.</div></section>';
  return head+(st.err?`<section class="card"><b style="color:var(--orangeT)">${esc(st.err)}</b></section>`:'')+seg+k+ppl+days+lst;}
@@ -2148,13 +2214,22 @@ document.head.insertAdjacentHTML('beforeend',`<style>
 .pf-send{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;background:var(--soft);border-radius:14px;padding:12px 14px}
 .btn.pf-dark{background:var(--side);border-color:var(--side);color:#fff}
 .pf-rows{display:flex;flex-direction:column}.pf-row{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--line)}.pf-row:first-child{border-top:0}
-.pf-leg{display:flex;gap:6px;flex-wrap:wrap}
+.pf-leg{display:flex;gap:6px;flex-wrap:wrap}.pf-card.four .pf-tms{grid-template-columns:repeat(4,minmax(0,1fr))}
+.pf-alert{display:flex;flex-direction:column;gap:8px;background:color-mix(in srgb,var(--red) 9%,var(--card));border:2px solid var(--red);border-radius:18px;padding:14px 16px;animation:pfPulse 1.6s ease-in-out infinite}
+.pf-al-h{display:flex;align-items:center;gap:8px;font-size:18px;color:var(--redT)}.pf-al-h b{font-weight:800}
+.pf-al-r{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;border-top:1px solid color-mix(in srgb,var(--red) 25%,transparent);padding-top:8px}
+@keyframes pfPulse{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--red) 35%,transparent)}50%{box-shadow:0 0 0 6px color-mix(in srgb,var(--red) 0%,transparent)}}
+@media (prefers-reduced-motion:reduce){.pf-alert{animation:none}}
+.pf-ap{display:flex;flex-direction:column;gap:8px;padding:12px 0;border-top:1px solid var(--line)}.pf-ap:first-child{border-top:0}
+.pf-ap.yes{box-shadow:inset 3px 0 0 var(--greenT);padding-left:12px}.pf-ap.late{box-shadow:inset 3px 0 0 var(--redT);padding-left:12px}
+.pf-apbar.yes{box-shadow:0 0 0 2px var(--greenT),var(--shadow)}
+.pf-big-h{display:flex;align-items:center;gap:10px;color:var(--redT)}.pf-big-h h2{font-size:21px;margin:0;color:var(--ink,inherit)}
 .pf-nf{display:flex;flex-direction:column;gap:10px;border:1.5px solid var(--line);border-radius:14px;padding:12px;background:var(--soft);margin-bottom:6px}
 .pf-tl{display:flex;flex-direction:column}.pf-st{display:grid;grid-template-columns:16px minmax(0,1fr);gap:10px;position:relative;padding-bottom:12px}.pf-st:last-child{padding-bottom:0}
 .pf-st::before{content:'';position:absolute;left:7px;top:17px;bottom:0;width:2px;background:var(--line)}.pf-st:last-child::before{display:none}
 .pf-dot{width:12px;height:12px;border-radius:99px;margin:3px 0 0 2px;background:var(--greenT)}.pf-dot.late{background:var(--redT)}.pf-dot.now{background:var(--yel);box-shadow:0 0 0 3px color-mix(in srgb,var(--yel) 35%,transparent)}
 .pf-dot.next{background:var(--card);border:2px solid var(--gray);width:12px;height:12px;box-sizing:border-box}
-@media (max-width:760px){.pf-tms{gap:6px}.pf-tm{padding:8px}.pf-tm .v{font-size:14px}.pf-tm small{display:none}.pf-th{display:none}
+@media (max-width:760px){.pf-card.four .pf-tms{grid-template-columns:repeat(2,minmax(0,1fr))}.pf-tms{gap:6px}.pf-tm{padding:8px}.pf-tm .v{font-size:14px}.pf-tm small{display:none}.pf-th{display:none}
  .pf-tr{grid-template-columns:22px minmax(0,1fr) auto;grid-template-areas:"c p q" ". s s" ". a a";row-gap:6px}
  .pf-tr>.c{grid-area:c}.pf-tr>.p{grid-area:p}.pf-tr>.q{grid-area:q}.pf-tr>.s{grid-area:s}.pf-tr>.a{grid-area:a}.pf-act{justify-content:flex-start}}
 </style>`);
@@ -2166,25 +2241,57 @@ document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]
  if(a==='pf-mark'){if(confirm(`Is ${t.dataset.n||'this part'} on the bill now? Put it on the bill yourself first, then tap OK.`))await bprPost('fmark',{id,k});return;}
  if(a==='pf-send'){const ks=(UI.pfSel&&UI.pfSel[id])||[];if(!ks.length)return;if(await bprPost('fsend',{id,ks})){delete UI.pfSel[id];render();}return;}
  if(a==='pf-arr'){await bprPost('farr',{id,k});return;}
- if(a==='pf-nf'){UI.pfNf={id,k,why:'',note:''};render();return;}
+ if(a==='pf-nf'){UI.pfAp=null;UI.pfNf={id,k,why:'',note:''};render();return;}
  if(a==='pf-why'&&UI.pfNf){UI.pfNf.why=t.dataset.w||'';render();const el=document.getElementById('pfNfNote');if(el&&UI.pfNf.why==='Other')el.focus();return;}
- if(a==='pf-nfx'){UI.pfNf=null;render();}});
+ if(a==='pf-nfx'){UI.pfNf=null;render();return;}
+ if(a==='pf-all'){const D=(JG[bprUrl()]||{}).data,r=D&&D.list.find(x=>x.id===id);if(!r||!r.f)return;UI.pfSel=UI.pfSel||{};UI.pfSel[id]=t.dataset.on==='1'?r.f.items.filter(x=>x.st==='new').map(x=>x.k):[];render();return;}
+ if(a==='pf-ask'){const D=(JG[bprUrl()]||{}).data,r=D&&D.list.find(x=>x.id===id),it=r&&r.f&&r.f.items.find(x=>x.k===k);if(!it)return;const p=it.ap,re=t.dataset.re==='1'&&!!p;
+  UI.pfNf=null;UI.pfAp={id,k,re,days:0,eta:re?p.eta:'',amt:re&&p.amt!=null?String(p.amt):'',cs:re&&!!p.cs};render();return;}
+ if(a==='pf-apd'&&UI.pfAp){const n=+t.dataset.n||0,D=(JG[bprUrl()]||{}).data;UI.pfAp.days=n;UI.pfAp.eta=D?pfPlus(D.today,n):'';render();return;}
+ if(a==='pf-apx'){UI.pfAp=null;render();return;}
+ if(a==='pf-ago'){const r=t.dataset.r||'parts-requests';if(id)UI.pfX={...(UI.pfX||{}),[id]:true};OV=null;if(r==='parts-requests')UI.tab.prl='open';delete JG[bprUrl()];go(r);}});
 document.addEventListener('change',e=>{const t=e.target;if(!t.dataset||t.dataset.pfpick!=='1')return;const id=+t.dataset.id,k=t.dataset.k;UI.pfSel=UI.pfSel||{};
  const s=new Set(UI.pfSel[id]||[]);if(t.checked)s.add(k);else s.delete(k);UI.pfSel[id]=[...s];render();});
-document.addEventListener('input',e=>{if(e.target.id==='pfNfNote'&&UI.pfNf)UI.pfNf.note=e.target.value;});
+document.addEventListener('input',e=>{if(e.target.id==='pfNfNote'&&UI.pfNf)UI.pfNf.note=e.target.value;if(e.target.id==='pfApAmt'&&UI.pfAp)UI.pfAp.amt=e.target.value;});
+document.addEventListener('change',e=>{if(e.target.id!=='pfApDate'||!UI.pfAp)return;UI.pfAp.eta=e.target.value;UI.pfAp.days=0;render();});
+document.addEventListener('submit',async e=>{if(e.target.dataset.form!=='pf-ap')return;e.preventDefault();const a=UI.pfAp;if(!a)return;
+ if(!a.days&&!a.eta){toast('Pick when the part comes: in 1, 2 or 3 days, or a date');return;}
+ if(await bprPost('fask',{id:a.id,k:a.k,days:a.days||0,eta:a.days?'':a.eta,amt:a.cs?'':a.amt})){UI.pfAp=null;render();}});
 document.addEventListener('submit',async e=>{if(e.target.dataset.form!=='pf-nf')return;e.preventDefault();const n=UI.pfNf;if(!n)return;
  if(!n.why){toast('Pick why it is not found');return;}if(n.why==='Other'&&!String(n.note||'').trim()){toast('Write why it is not found');return;}
  if(await bprPost('fnf',{id:n.id,k:n.k,why:n.why,note:n.note})){UI.pfNf=null;render();}});
 // the open page reads again every 30 s (not while a box is open, a field is in use or something is saving)
-setInterval(()=>{if(document.hidden||OV||UI.bwBusy||UI.pfNf||!bwOn())return;const ae=document.activeElement;if(ae&&/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)&&ae.type!=='checkbox')return;
- const u=UI.route==='parts-requests'||UI.route==='to-arrange'?bprUrl():UI.route==='parts-overview'?'/api/bill/parts/overview?p='+(tabOf('pfo','today')==='month'?'month':'today'):'';
+setInterval(()=>{if(document.hidden||OV||UI.bwBusy||UI.pfNf||UI.pfAp||!bwOn())return;const ae=document.activeElement;if(ae&&/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)&&ae.type!=='checkbox')return;
+ const u=UI.route==='parts-requests'||UI.route==='to-arrange'||UI.route==='part-approvals'?bprUrl():UI.route==='parts-overview'?'/api/bill/parts/overview?p='+(tabOf('pfo','today')==='month'?'month':'today'):'';
  if(u&&JG[u]&&!JG[u].loading){JG[u].rev=-1;render();}},30000);
 // the red count of Parts requests, and a popup when a new one comes (the shell shows it while this panel is not on screen)
-let BWN={n:0,nag:0,last:0,init:false};
+let BWN={n:0,nag:0,ap:null,last:0,init:false};
 let BWNT=0;
-async function bwCount(){if(!LIVE||ME.business==='ml'||ME.rep)return;const sw=JG['/api/bill/state'];if(!sw||!sw.data){jget('/api/bill/state');if(BWNT++<10)setTimeout(bwCount,3000);return;}if(!bwOn())return;try{const d=await (await fetch('/api/bill/parts-count',{cache:'no-store'})).json();if(!d||!d.on)return;const lid=d.last?d.last.id:0,was=BWN.n,wasN=BWN.nag;
- if(BWN.init&&d.last&&lid>BWN.last){const txt=`${d.last.bike}: ${d.last.parts.join(', ')}`;toast('New parts request · '+txt);try{if(parent!==window)parent.postMessage({bsNag:{title:'New parts request',text:txt,button:'Open Parts requests',route:'parts-requests'}},location.origin);}catch(e){}}
- BWN={n:d.n,nag:d.nag||0,last:Math.max(lid,BWN.last),init:true};if(d.n!==was||BWN.nag!==wasN)render();}catch(e){}}
+async function bwCount(){if(!LIVE||ME.business==='ml'||ME.rep)return;const sw=JG['/api/bill/state'];if(!sw||!sw.data){jget('/api/bill/state');if(BWNT++<10)setTimeout(bwCount,3000);return;}if(!bwOn())return;try{const d=await (await fetch('/api/bill/parts-count',{cache:'no-store'})).json();if(!d||!d.on)return;const lid=d.last?d.last.id:0,was=BWN.n,wasN=BWN.nag,wasA=JSON.stringify(BWN.ap),wasY=BWN.ap?BWN.ap.yes:0,me=d.me||{};
+ if(BWN.init&&d.last&&lid>BWN.last){const txt=`${d.last.bike}: ${d.last.parts.join(', ')}`,c=d.last.ctr;toast('New parts request · '+txt);
+  // the big alert at the request's own counter (any counter for a request of no counter); the older requests: whoever gets them
+  if(c==null?!me.owner:me.ctr>0&&(c===me.ctr||c===0))pfAlert({title:'New parts request · attend now',text:txt,sub:c>0?`Counter ${c}: 15 minutes to add the parts in stock and send the rest to Nagaraj.`:'',button:'Open the request',route:'parts-requests',id:lid});
+  try{if(parent!==window)parent.postMessage({bsNag:{title:'New parts request',text:txt,button:'Open Parts requests',route:'parts-requests'}},location.origin);}catch(e){}}
+ if(BWN.init&&me.sup&&(d.nag||0)>wasN)pfAlert({title:'Parts to arrange',text:`${d.nag} part${pfS(d.nag)} with you now. Arrange each within 30 minutes, send it for the customer’s approval, or mark it Not found.`,button:'Open To arrange',route:'to-arrange',nag:1});
+ if(BWN.init&&me.sup&&d.ap&&d.ap.yes>wasY)pfAlert({title:'The customer said yes',text:`${d.ap.yes} part${pfS(d.ap.yes)} approved by the customer: arrange ${d.ap.yes===1?'it':'them'}.`,button:'Open Customer approvals',route:'part-approvals',nag:1});
+ BWN={n:d.n,nag:d.nag||0,ap:d.ap||null,last:Math.max(lid,BWN.last),init:true};pfDaily(d);if(d.n!==was||BWN.nag!==wasN||JSON.stringify(BWN.ap)!==wasA)render();}catch(e){}}
+// a big alert in this panel (another box open: only the toast); the shell shows the same while this panel is not on screen
+function pfAlert(x){if(x.nag)try{if(parent!==window)parent.postMessage({bsNag:{title:x.title,text:x.text,button:x.button,route:x.route}},location.origin);}catch(e){}
+ if(OV&&OV.t!=='pfa'){toast(x.title);return;}OV={t:'pfa',...x};render();pfBeep();}
+const pfBeep=()=>{try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const c=new C(),o=c.createOscillator(),g=c.createGain();o.frequency.value=880;g.gain.value=.08;o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+.4);setTimeout(()=>{c.close().catch(()=>{});},900);}catch(e){}};
+XOV.pfa=()=>`<div class="scrim"><div class="modal" data-stop role="alertdialog" aria-labelledby="pfaH" style="max-width:520px;gap:14px;border:2px solid var(--red)"><div class="pf-big-h">${ic('bell')}<h2 id="pfaH">${esc(OV.title)}</h2></div>
+ <p style="margin:0;font-size:16px">${esc(OV.text)}</p>${OV.sub?`<small class="muted">${esc(OV.sub)}</small>`:''}
+ <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn pri" data-act="pf-ago" data-r="${esc(OV.route)}" data-id="${+OV.id||0}">${esc(OV.button)}</button><button class="btn" data-act="close-ov">Later</button></div></div></div>`;
+// Nagaraj: once a day (from 9 am) while parts asked on an earlier day wait for the customer's OK or are approved and not
+// arranged yet (the day he asks, he knows)
+function pfDaily(d){if(!(d.me&&d.me.sup)||!d.ap||!d.ap.old||!d.today)return;if(new Date(Date.now()+19800000).getUTCHours()<9)return;
+ let seen=PF_DAILY;try{seen=localStorage.getItem('bs.pfDaily')||seen;}catch(e){}if(seen===d.today)return;
+ PF_DAILY=d.today;try{localStorage.setItem('bs.pfDaily',d.today);}catch(e){}
+ const a=d.ap;pfAlert({title:'Customer approvals · today',text:[a.yes?`${a.yes} part${pfS(a.yes)} approved: arrange ${a.yes===1?'it':'them'}${a.late?` (${a.late} late)`:''}.`:'',a.ask?`${a.ask} part${pfS(a.ask)} waiting for the customer’s OK.`:''].filter(Boolean).join(' '),
+  sub:'This comes every day until each part is arranged.',button:'Open Customer approvals',route:'part-approvals',nag:1});}
+let PF_DAILY='';
+// the shell's Open shows the page: the same alert here is gone
+addEventListener('message',e=>{if(e.origin===location.origin&&e.data&&typeof e.data.bsGo==='string'&&OV&&OV.t==='pfa'){OV=null;render();}});
 setTimeout(bwCount,2500);setInterval(()=>{if(!document.hidden)bwCount();},30000);
 // another panel of this screen opens a page here (the Cashier's Make bill: jc-<job card>)
 addEventListener('message',e=>{if(e.origin!==location.origin||!e.data||typeof e.data.bsGo!=='string'||!/^[a-z0-9-]{1,40}$/.test(e.data.bsGo))return;const r=e.data.bsGo;

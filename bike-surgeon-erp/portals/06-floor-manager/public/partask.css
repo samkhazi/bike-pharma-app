@@ -1,0 +1,16 @@
+/* Parts from outside, the customer's OK (partask.js, Sam 2 Dec 2026) */
+.pa-alert{display:flex;flex-direction:column;gap:6px;background:var(--card);border:2px solid var(--violet);border-radius:18px;padding:14px 16px;box-shadow:var(--shadow)}
+.pa-alert.hot{border-color:var(--red);background:color-mix(in srgb,var(--red) 6%,var(--card));animation:paPulse 1.6s ease-in-out infinite}
+@keyframes paPulse{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--red) 35%,transparent)}50%{box-shadow:0 0 0 6px color-mix(in srgb,var(--red) 0%,transparent)}}
+@media (prefers-reduced-motion:reduce){.pa-alert.hot{animation:none}}
+.pa-h{display:flex;align-items:center;gap:8px;font-size:17px;color:var(--redT)}.pa-alert:not(.hot) .pa-h{color:var(--violetT)}
+.pa-h b{flex:1;font-weight:800}.pa-h .i{width:20px;height:20px}
+.pa-row{display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--line)}
+.pa-row:first-child{border-top:0}.pa-alert .pa-row:first-of-type{border-top:1px solid color-mix(in srgb,var(--red) 20%,var(--line))}
+.pa-main{display:flex;flex-direction:column;gap:2px;min-width:220px;flex:1}.pa-main small{color:var(--muted);line-height:1.45}.pa-main a{color:var(--link);font-weight:700}
+.pa-side{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.pa-modal{gap:12px;max-height:calc(100vh - 32px);overflow:auto}.pa-mh{font-size:18px;font-weight:800;margin:0}
+.pa-box{display:flex;flex-direction:column;gap:3px;border:1.5px solid color-mix(in srgb,var(--yel) 55%,var(--line));border-radius:14px;padding:12px}.pa-box small{color:var(--muted)}
+.pa-modal textarea.inp{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:9px 12px;font:inherit;font-weight:500;resize:vertical}
+.pa-acts{flex-wrap:wrap;gap:8px}
+@media (max-width:700px){.pa-side{justify-content:flex-start}.pa-main{min-width:0;flex-basis:100%}}

@@ -216,7 +216,7 @@ function fromHash() {
   let m = h.match(/^jc-(\d{1,9})$/); if (m) { UI.route = 'jc'; UI.param = m[1]; return true; }
   m = h.match(/^new(?:-(\d{1,9}|bk\d{1,9}))?$/); if (m) { UI.route = 'new'; UI.param = m[1] || ''; return true; }
   m = h.match(/^jobs(?:-([poncx]|all))?$/); if (m) { UI.route = 'jobs'; UI.param = ''; if (m[1]) UI.tab = m[1]; return true; }
-  if (['today', 'bookings', 'mechanics', 'mm', 'trays', 'bays', 'pickups', 'parts'].includes(h)) { UI.route = h; UI.param = ''; return true; }
+  if (['today', 'bookings', 'mechanics', 'mm', 'trays', 'bays', 'pickups', 'parts', 'pa'].includes(h)) { UI.route = h; UI.param = ''; return true; }
   return false;
 }
 function toast(t) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = t; document.body.appendChild(el); setTimeout(() => el.remove(), 2600); }
@@ -234,6 +234,9 @@ function nav() {
     ['mechanics', 'Mechanics', 'wrench', D ? `${busy}/${D.mstats.length}` : ''],
   ];
   if (canMake()) items.splice(1, 0, ['new', 'New job card', 'plus', '']);
+  // the parts that wait for the customer's OK (partask.js, Sam 2 Dec): the advisors and the owner, after the job cards
+  const paN = !mech && window.BSF.paNav ? BSF.paNav() : null;
+  if (paN) items.splice(items.findIndex(x => x[0] === 'jobs') + 1, 0, paN);
   // the pickups (pickup.js): the advisors and the owner see them after the online bookings; the pickup login has only them
   const pkB = PKON && window.BSF.pkBadge ? BSF.pkBadge() : ['', false];
   if (PKON && !mech) items.splice(items.findIndex(x => x[0] === 'bookings') + 1, 0, ['pickups', 'Pickups', 'bike', pkB[0], pkB[1]]);
@@ -329,7 +332,7 @@ function pToday() {
     + card('Mechanics now', busy.length ? `<div>${busy.slice(0, 8).map(m => `<div class="att"><span class="ico p-blue">${esc(initials(m.n))}</span><span class="grow"><b>${esc(m.n)}</b><small>${m.now.map(j => esc(j.p || '#' + j.id)).slice(0, 3).join(', ')}${m.now.length > 3 ? ' …' : ''}</small></span>${pill(plural(m.now.length, 'job card'), 'blue')}</div>`).join('')}</div>`
       : '<div class="empty">No mechanic has an ongoing job card.</div>', `${busy.length} of ${D.mstats.length} busy`, '<button class="link" data-go="mechanics">All mechanics ›</button>');
   const chips = adv.length ? `<div class="chips">${adv.map(([n, x]) => `<span class="chip">${esc(n)} <i>${x}</i></span>`).join('')}</div>` : '';
-  return top('Today', `${DAYS[d.getUTCDay()]}, ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${first ? ` · ${hi}, ${esc(first)}` : ''}`) + warnings() + kpis
+  return top('Today', `${DAYS[d.getUTCDay()]}, ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${first ? ` · ${hi}, ${esc(first)}` : ''}`) + warnings() + (window.BSF.paTop ? BSF.paTop() : '') + kpis
     + `<div class="grid g2">${card('Needs attention', attHtml + stale, att.length ? String(att.length) : '')}<div class="grid" style="align-content:start">${side}</div></div>`
     + card('Made today', (chips ? chips : '') + (made.length ? `<div class="jlist">${HEAD}${made.map(row).join('')}</div>` : '<div class="empty">No job card has been made today yet.</div>'), String(made.length), `<button class="link" data-go="jobs" data-tab="all" data-age="today">Open in Job cards ›</button>`);
 }
@@ -353,7 +356,7 @@ function pJobs() {
   const note = show && !show.err ? `<p class="note">Showing <b>${show.cards.length}</b> of <b>${show.total}</b>${UI.q.trim() ? ` for “${esc(UI.q.trim())}”` : ''}${UI.mine ? ', made by you' : ''} · newest first${stale ? ' · updating…' : ''}</p>` : '';
   const xnote = UI.tab === 'x' ? '<div class="warnbox">These job cards have a status that none of the tabs shows, for example a status typed with a space or a line break, or "Work in progress", or approved but still pending. They are listed here so that the tabs add up to every job card.</div>' : '';
   const pnote = UI.tab === 'c' && cnt.c ? `<p class="note">This tab also has the paused job cards (a job of more than one day, “Paused”).</p>` : '';
-  return top('Job cards', `All job cards · <b>${D.counts.all}</b> in all`) + warnings()
+  return top('Job cards', `All job cards · <b>${D.counts.all}</b> in all`) + warnings() + (window.BSF.paTop ? BSF.paTop() : '')
     + `<section class="card"><div class="bar2">${seg}</div><div class="bar2">${ages}</div>${xnote}${pnote}${note}${body}</section>`;
 }
 
@@ -454,7 +457,7 @@ function pJc() {
   const extra = (cont ? `<button class="btn pri" data-go="new" data-param="${j.id}">${ic('doc')}Continue job card</button>` : '')
     + '';
   return top(`Job card #${j.id} ${pill(sl, sc)}`, `<span class="mono">${esc(j.p || '—')}</span>${model ? ' · ' + esc(model) : ''} · made ${esc(when(j.at) || '—')}${j.by ? ' by ' + esc(j.by) : ''}`, ['jobs', 'Job cards'], extra)
-    + track + tiles + ext.html + `<div class="grid g2"><div class="grid" style="align-content:start">${comp}${lab}${parts}${reqs}</div><div class="grid" style="align-content:start">${cust}${bills}${qc}${chk}${quo}</div></div>`;
+    + track + tiles + (window.BSF.paJc ? BSF.paJc(j.id) : '') + ext.html + `<div class="grid g2"><div class="grid" style="align-content:start">${comp}${lab}${parts}${reqs}</div><div class="grid" style="align-content:start">${cust}${bills}${qc}${chk}${quo}</div></div>`;
 }
 
 // ---------------- Online bookings ------------------------------------------------------------------------------------------------

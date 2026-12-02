@@ -820,6 +820,7 @@ const PARTS_ACTS = {
   // Sam 2 Dec, the parts request flow: the brand's counter attends, adds each part, sends the rest to Nagaraj; Nagaraj arranges
   fattend: (me, b) => bw.prfAttend(me, b), fadd: (me, b) => bw.prfAdd(me, b), fsend: (me, b) => bw.prfSend(me, b), fmark: (me, b) => bw.prfMark(me, b),
   farr: (me, b) => bw.prfArranged(me, b), fnf: (me, b) => bw.prfNotFound(me, b),
+  fask: (me, b) => bw.prfAsk(me, b),   // Sam 2 Dec 18:14 IST: Nagaraj sends a part for the customer's approval (the day it comes)
 };
 router.post('/bill/parts/:act', bwRun(async (req, b) => {
   const f = Object.hasOwn(PARTS_ACTS, req.params.act) ? PARTS_ACTS[req.params.act] : null;

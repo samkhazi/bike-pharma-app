@@ -41,6 +41,11 @@
 #                                                       old app's export (.sql from Hostinger phpMyAdmin) with CloudPanel's File
 #                                                       Manager first; a backup, then only what the new one does not have yet
 #                                                       from 30 Nov on; again with a newer export adds only what is still missing)
+# 2 Dec update 32 (Sam 6:14 PM: "a part from outside needs the customer's OK: Nagaraj sends it for approval with the days,
+# the advisor sends it to the customer's app and calls, the customer approves, Nagaraj arranges, the app says it came"): the
+# Service floor reads and writes its own columns of the parts requests in the admin panel's database (ADMIN_DB_FILE) and asks
+# the customer app with a key of the app's integration list (APP_API_URL + APP_API_KEY: made here once, never printed; the
+# app restarts once when its list gets the key; if it does not come up, its list is put back).
 # 2 Dec update 31 (Sam 1 Dec 11:18 PM: "Find Part should be Bike Surgeon's own and fast on a weak phone network: no Bike
 # Pharma app, logo or loading; in the job card's part push like Bike Pharma's Pulsar 150 page, the sections with their
 # diagrams, a section's diagram with its parts, our stock and MRP, Add puts the part in the job card; no SERVICE PARTS; Prasad
@@ -1797,6 +1802,34 @@ fenv() { local k l; for k in $FLK; do l=$(grep "^$k=" "$ADM/.env" | tail -1)
   elif grep -q "^$k=" "$FLD/.env"; then CH=1; [ "${1:-}" = check ] && continue
     { grep -v "^$k=" "$FLD/.env" || true; } > "$T/env"; cat "$T/env" > "$FLD/.env"; fi
   rm -f "$T/env"; done; }
+# the customer's OK for parts from outside (update 32): the admin panel's database (ADMIN_DB_FILE, the same login runs both)
+# and the customer app (APP_API_URL + APP_API_KEY, a key of the app's INTEGRATION_API_KEYS: made here once, never printed);
+# check: CH=1 when one is missing; else written, and the app restarts once when its list gets the key (put back if it fails)
+PAU=bikesurgeon-api; PAENV=/home/bikesurgeon-api/shared/.env
+fpa() { local ab ap u k l n i ANB; [ -f "$PAENV" ] || return 0
+  ab=$(getenv "$ADM/.env" DB_FILE); case "$ab" in "") ab=$ADM/data/admin.db;; /*) ;; *) ab=$ADM/$ab;; esac
+  [ -f "$ab" ] || return 0
+  ap=$(getenv "$PAENV" PORT); [ -n "$ap" ] || ap=3050; u=http://127.0.0.1:$ap; k=$(getenv "$FLD/.env" APP_API_KEY)
+  if [ "${1:-}" = check ]; then
+    [ "$(getenv "$FLD/.env" ADMIN_DB_FILE)" = "$ab" ] && [ "$(getenv "$FLD/.env" APP_API_URL)" = "$u" ] && [ ${#k} -ge 24 ] \
+      && getenv "$PAENV" INTEGRATION_API_KEYS | tr ',' '\n' | grep -qxF -- "$k" || CH=1
+    return 0; fi
+  [ "$(getenv "$FLD/.env" ADMIN_DB_FILE)" = "$ab" ] || setenv "$FLD/.env" ADMIN_DB_FILE "$ab"
+  [ "$(getenv "$FLD/.env" APP_API_URL)" = "$u" ] || setenv "$FLD/.env" APP_API_URL "$u"
+  if [ ${#k} -lt 24 ] || ! [[ "$k" =~ ^[A-Za-z0-9]+$ ]]; then
+    k=$("$B/node" -e 'process.stdout.write(require("crypto").randomBytes(24).toString("hex"))'); [ ${#k} = 48 ] || return 1
+    setenv "$FLD/.env" APP_API_KEY "$k"; fi
+  l=$(grep '^INTEGRATION_API_KEYS=' "$PAENV" | tail -1)
+  getenv "$PAENV" INTEGRATION_API_KEYS | tr ',' '\n' | grep -qxF -- "$k" && return 0
+  n=$(getenv "$PAENV" INTEGRATION_API_KEYS); setenv "$PAENV" INTEGRATION_API_KEYS "${n:+$n,}$k"; chown "$PAU" "$PAENV"; chmod 600 "$PAENV"
+  ANB=$(ls -d /home/$PAU/.nvm/versions/node/v22*/bin 2>/dev/null | sort -V | tail -1)
+  paup() { [ -n "$ANB" ] && [ -x "$ANB/pm2" ] && su - "$PAU" -s /bin/bash -c "export PATH=$ANB:\$PATH; pm2 restart bs-app --update-env >/dev/null" || return 1
+    for i in $(seq 1 30); do sleep 2; curl -fsS -m 3 "$u/health/ready" >/dev/null 2>&1 && return 0; done; return 1; }
+  if paup; then echo "OK      the customer app knows the Service floor now (its key is kept only in the two .env files)"; return 0; fi
+  { grep -v '^INTEGRATION_API_KEYS=' "$PAENV" || true; [ -z "$l" ] || printf '%s\n' "$l"; } > "$T/env" && cat "$T/env" > "$PAENV"; rm -f "$T/env"
+  chown "$PAU" "$PAENV"; chmod 600 "$PAENV"; paup
+  echo "FAILED  the customer app did not come up with the Service floor's key: its list is put back. Send me a screenshot of:  su - $PAU -c 'pm2 logs bs-app --lines 30 --nostream'"
+  return 1; }
 if [ -z "$FLD" ] || [ ! -f "$FLD/server/routes.js" ] || [ ! -f "$FLD/.env" ]; then
   echo "FAILED  Service floor folder not found: not changed"
 elif [ -z "$FFL" ] || [ ! -f "$CODE/portals/base-28nov-floor.sha256" ]; then
@@ -1813,7 +1846,7 @@ else
     # a file there must be the one of the first install (29 Oct); the other files are new
     NEWF=1; [ ! -f "$d" ] || grep -qxF "$(sha "$d")  06-floor-manager/$f" "$CODE"/portals/base-*.sha256 || BAD="$BAD $f"
   done
-  CH=0; fenv check; [ -n "$(getenv "$FLD/.env" DEMO_CLOCK)" ] && CH=1; K=$(fq last)
+  CH=0; fenv check; fpa check; [ -n "$(getenv "$FLD/.env" DEMO_CLOCK)" ] && CH=1; K=$(fq last)
   if [ -n "$BAD" ]; then
     echo "STOP    changed on this server by hand:$BAD"
     echo "        The Service floor is not changed. Send me a screenshot of this."
@@ -1827,7 +1860,7 @@ else
       && chmod 600 "$BK/floor-portal.db"; }; then
     echo "FAILED  backup of the Service floor in $BK: not changed"
   else   # its .env: the billing's database lines and the real clock (a demo clock would make "today" another day), then the new code
-    fenv; [ -n "$(getenv "$FLD/.env" DEMO_CLOCK)" ] && setenv "$FLD/.env" DEMO_CLOCK ""
+    fenv; fpa || true; [ -n "$(getenv "$FLD/.env" DEMO_CLOCK)" ] && setenv "$FLD/.env" DEMO_CLOCK ""
     [ "$(stat -c %U "$FLD/.env")" = "$PU" ] && chmod 600 "$FLD/.env"   # it holds the database password now
     OLDPID=$(pidof_port 3026); T0=$(date +%s%3N); K=none
     fput && restart "$FLD" 3026 || echo "FAILED  copy or restart of the Service floor"
@@ -1881,6 +1914,16 @@ if [ $FLM = 1 ] && [ -n "$(getenv "$FLD/.env" JC_DB_USER)" ]; then
   if [ "$(getenv "$FLD/.env" PICK_WRITE)" != 1 ]; then echo "NEXT    The pickups in the Service floor (Rihan accepts a home pickup, the code, the map, Make job card): once,  bash $ME pickup"
   else PK=0; for i in $(seq 1 30); do curl -s -m 3 http://127.0.0.1:3026/healthz | grep -q '"pk":true' && { PK=1; break; }; sleep 2; done
     if [ $PK = 1 ]; then echo "OK      The pickups are on in the Service floor"; else echo "WARN    The pickups are not on: once more,  bash $ME pickup"; fi; fi
+fi
+# the customer's OK for parts from outside (update 32): the floor has the admin panel's database, and the app takes its key
+# (asked with the key in a private file, so it is never on a command line or printed)
+if [ $FLM = 1 ] && [ -f "$PAENV" ]; then
+  PA=0; for i in $(seq 1 15); do curl -s -m 3 http://127.0.0.1:3026/healthz | grep -q '"pa":true' && { PA=1; break; }; sleep 2; done
+  ( umask 077; printf 'x-api-key: %s\n' "$(getenv "$FLD/.env" APP_API_KEY)" > "$T/hk" )
+  HC=$(curl -s -o /dev/null -w '%{http_code}' -m 8 -H @"$T/hk" "$(getenv "$FLD/.env" APP_API_URL)/integration/v1/external-refs?entityType=job_card&system=old_bs&externalId=0" 2>/dev/null); rm -f "$T/hk"
+  if [ $PA = 1 ] && [ "$HC" = 200 ]; then echo "OK      Customer approvals are on: Nagaraj > Send for customer approval, the advisors > Customer OK, the customer's app"
+  elif [ $PA != 1 ]; then echo "WARN    the Service floor does not read the parts requests of the admin panel yet. Send me a screenshot of this."
+  else echo "WARN    the customer app did not take the Service floor's key (answer $HC): the advisors can still mark the customer's yes or no. Send me a screenshot of this."; fi
 fi
 
 echo "== 4. Front door: the new code (sign-in page, one screen, Vehicle number page)"

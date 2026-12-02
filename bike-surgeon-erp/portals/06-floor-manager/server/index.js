@@ -16,6 +16,9 @@ const newjc = require('./newjc');
 const mech = require('./mech');
 // 29 Nov 2026 (Sam: "Rihan ka pickup portal"): the customer app's home pickups, accepted and picked up here (server/pickup.js)
 const pickup = require('./pickup');
+// 2 Dec 2026 (Sam: parts from outside, the customer's OK): Nagaraj's asks on top of the floor, the advisor sends them to the
+// customer's app (server/partask.js); it writes only its own columns of the admin panel's parts flow
+const partask = require('./partask');
 // 1 Dec 2026 (Sam: Sultan's and the owner's portal show every running bay with its camera): the bay cameras (server/cams.js)
 const cams = require('./cams');
 
@@ -38,8 +41,9 @@ function createApp() {
     if (origin && new URL(origin).host !== req.headers.host) return res.status(403).json({ error: 'Cross-site request blocked.' });
     next();
   });
-  // newjc: New job card is switched on, mm: the mechanic manager's buttons, pk: the pickups (update.sh asks)
-  app.get('/healthz', (req, res) => res.json({ ok: true, newjc: newjc.on(), mm: mech.on(), pk: pickup.on() }));
+  // newjc: New job card is switched on, mm: the mechanic manager's buttons, pk: the pickups, pa: the customer's OK of a part from
+// outside, app: the customer's app linked (update.sh asks)
+  app.get('/healthz', (req, res) => res.json({ ok: true, newjc: newjc.on(), mm: mech.on(), pk: pickup.on(), pa: partask.on(), app: partask.appOn() }));
   if (live.on()) {
     // the pages read the billing (server/billing.js); the design's sample floor (its own tables) is never shown or sent
     const wrapA = fn => (req, res, next) => Promise.resolve().then(() => fn(req, res)).then(v => { if (!res.headersSent) res.json(v); }, next);
@@ -63,6 +67,7 @@ function createApp() {
     if (newjc.on()) newjc.routes(app, requireUser);
     if (mech.on()) mech.routes(app, requireUser);
     if (pickup.on()) pickup.routes(app, requireUser);
+    if (partask.on()) partask.routes(app, requireUser);
     cams.routes(app, requireUser);
     // read only until switch day: approvals, bookings and mechanics are changed in the service app (the billing); a new job
     // card is made above (/api/newjc). Sign in, sign out, a PIN change and the other panels' feeds still work.
@@ -106,7 +111,7 @@ function start(port = Number(process.env.PORT || 3000)) {
   backupTick(); setInterval(backupTick, 5 * 60 * 1000).unref();
   // mechanic / bay to the Spares Maintainer portal and QC to the cashier, every minute until they go (round 7); LIVE: off
   // (they would send the sample floor), the billing's job cards are read every few seconds instead
-  if (live.on()) live.start().forEach(t => t.unref());
+  if (live.on()) { live.start().forEach(t => t.unref()); partask.start().forEach(t => t.unref()); }
   else require('./links').start().forEach(t => t.unref());
   return createApp().listen(port, () => console.log(`Service Manager Portal on http://localhost:${port}${live.on() ? ' (LIVE: the billing\'s job cards)' : ''}`));
 }

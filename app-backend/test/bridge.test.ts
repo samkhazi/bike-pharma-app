@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { createApp } from "../src/app.js";
 import { createOldDb, istTime } from "../src/bridge/old-db.js";
+import { pruneDeleted } from "../src/bridge/prune.js";
 import { pickupEventOf, runBridgeOnce, serviceCompleteOf, shopLinkOf, type BridgeDeps } from "../src/bridge/sync.js";
 import { loadConfig } from "../src/config.js";
 import { createPool } from "../src/db.js";
@@ -637,4 +638,57 @@ test("resend: a customer's bookings with their time (app and website), then the 
   } finally {
     fake.close();
   }
+});
+
+test("deleted in the shop, gone from the app (BRIDGE_PRUNE): after two checks 5 minutes apart, never one with a bill", { skip: !enabled }, async () => {
+  // a new job card in the shop for the app's customer, and a new app booking that goes to the shop's booking list
+  await mysql(`
+    INSERT INTO job_card (id, user_id, phone, name, vehicle_number, make, model, last_service_date, service_type, service_package, estimated_cost, odo_reading,
+      fuel_level, image1, image2, identifier, approval, created_at, slot_start, slot_end, delivery_time, status, stream_status, dd, mm, yy, mechanic_id, bay_id)
+      VALUES (3101, '501', '${PHONE}', 'Ravi', 'KA17HR3447', 'Honda', 'Honda sp125', '', 'GENERAL SERVICING', '125cc', '330', '28100', '20', '', '', '', 'PENDING',
+      '2026-12-02 10:00:00', '10:00:00', '11:00:00', '', 'PENDING', 'ACTIVE', '2', '12', '2026', NULL, '1');`, OLD_DB);
+  const bike = await call("POST", "/v1/vehicles", { token: state.token, body: { registrationNumber: "KA17PR0001", make: "TVS", model: "Apache RTR 160", bodyType: "naked" } });
+  assert.equal(bike.status, 201, JSON.stringify(bike.data));
+  const services = (await call("GET", "/v1/services")).data;
+  const first = (services.services ?? services.items ?? services)[0];
+  const [start, end] = appSlot(14);
+  const booked = await call("POST", "/v1/bookings", { token: state.token, body: { vehicleId: bike.data.id, serviceIds: [first.id], mode: "visit", slotStart: start, slotEnd: end } });
+  assert.equal(booked.status, 201, JSON.stringify(booked.data));
+  await run();
+  const ref = async (oldId: number) => (await db.query(`SELECT entity_id FROM ${SCHEMA}.external_references
+    WHERE entity_type = 'job_card' AND system = 'old_bs' AND external_id = $1`, [String(oldId)])).rows[0]?.entity_id as string | undefined;
+  const there = async (id: string) => (await db.query(`SELECT count(*)::int AS n FROM ${SCHEMA}.job_cards WHERE id = $1`, [id])).rows[0].n === 1;
+  const jobId = await ref(3101);
+  assert.ok(jobId, "the shop's new job card is in the app");
+  const oldBooking = Number((await db.query(`SELECT old_booking_id FROM ${SCHEMA}.bridge_booking_requests WHERE job_card_id = $1`, [booked.data.id])).rows[0]?.old_booking_id);
+  assert.ok(oldBooking > 0, "the app booking is in the shop's booking list");
+  const billed = await ref(3001);
+  assert.ok(billed && (await there(billed)));
+
+  // deleted in the shop (with the one that has a bill in the app); switched off, nothing happens
+  await mysql(`DELETE FROM job_card WHERE id IN (3101, 3001); DELETE FROM a_service_bookings WHERE id = ${oldBooking};`, OLD_DB);
+  assert.equal((await run()).removed, 0);
+  assert.ok(await there(jobId));
+
+  const on: BridgeDeps = { ...deps, config: { ...config, BRIDGE_PRUNE: "on" } };
+  const t0 = Date.now() + 86_400_000;
+  assert.equal(await pruneDeleted(on, t0), 0, "first check: only noted");
+  assert.equal(await pruneDeleted(on, t0 + 60_000), 0, "a minute later: not checked again");
+  assert.ok(await there(jobId));
+  assert.equal(await pruneDeleted(on, t0 + 5 * 60_000), 2, "5 minutes later: both go");
+  assert.ok(!(await there(jobId)), "the job card deleted in the shop is gone");
+  assert.ok(!(await there(booked.data.id)), "the booking deleted in the shop is gone");
+  assert.equal(await ref(3101), undefined, "its link went too, so the bridge never brings it back");
+  assert.ok(await there(billed), "the job card with a bill in the app stays");
+  assert.equal((await call("GET", `/v1/bookings/${booked.data.id}`, { token: state.token })).status, 404);
+  const log = JSON.parse((await db.query(`SELECT value FROM ${SCHEMA}.bridge_state WHERE key = 'prune_log'`)).rows[0].value) as { what: string }[];
+  assert.equal(log.length, 2);
+  assert.match(log.map((line) => line.what).join(" | "), /job card #3101 deleted in the shop/);
+  assert.match(log.map((line) => line.what).join(" | "), new RegExp(`booking #${oldBooking} deleted in the shop`));
+  await run();
+  assert.equal(await ref(3101), undefined, "not copied again");
+
+  // the shop's table looks emptied or replaced: nothing is taken
+  const emptied: BridgeDeps = { ...on, old: { select: async (_table, cols) => (cols.m ? [{ m: 1 }] : []), write: async () => "" } };
+  await assert.rejects(pruneDeleted(emptied, t0 + 20 * 60_000), /looks empty or replaced/);
 });

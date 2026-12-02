@@ -96,6 +96,9 @@ const schema = z
     OLD_DB_WRITE: z.enum(["off", "on"]).default("off"),
     OLD_DB_WRITE_USER: z.string().optional(),
     OLD_DB_WRITE_PASS: z.string().optional(),
+    // on = a job card or booking deleted in the old database goes from the app too (checked every 5 minutes; never one with a
+    // bill or wallet money; nothing when many are missing at once). bash /root/bs-erp-update.sh turns it on (Sam, 2 Dec 2026).
+    BRIDGE_PRUNE: z.enum(["off", "on"]).default("off"),
     // on = a customer's old wallet balance is copied once, the first time they log in to this app.
     BRIDGE_IMPORT_WALLET: z.enum(["off", "on"]).default("on"),
     INVENTORY_URL: z.url().optional(),

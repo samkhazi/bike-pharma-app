@@ -20,6 +20,11 @@ Back to the workshop:
 - With `OLD_DB_WRITE=on`, app bookings are added to `a_service_bookings` (status `pending`) so reception sees them. When
   reception opens the job card for that bike, the app booking follows it.
 - Workshop bills are paid at the counter. The app shows them and refuses to take payment for them (`pay_at_workshop`).
+- With `BRIDGE_PRUNE=on` (`src/bridge/prune.ts`), a job card deleted in the old database, or an app booking deleted from
+  `a_service_bookings` before it became a job card, goes from the app too: checked every 5 minutes, deleted when two checks
+  5 minutes apart both miss it, the way `appdelete` deletes it. Never one with a bill, wallet money or a referral reward in
+  the app; nothing when more than 25 (or more than half) are missing at once or the old table looks empty or replaced.
+  What was taken out is kept in `bridge_state` (`prune_log`).
 
 Status mapping: `PENDING`/`NOT_APPROVED` → at the workshop; `ONGOING`/`Work in progress`/`STREAM_STOPPED` → being serviced;
 `COMPLETED` → delivered once a bill exists (or 24 h after completion); `CANCEL…` → cancelled. Stages only move forward.

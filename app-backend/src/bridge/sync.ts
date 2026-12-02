@@ -9,6 +9,7 @@ import { upsertBay, upsertStaff } from "../services/catalog.js";
 import { addWalletTransaction } from "../services/customers.js";
 import { notify } from "../services/notifications.js";
 import { getState, sendSales, setState, syncParts, type InventorySettings } from "./inventory.js";
+import { pruneDeleted } from "./prune.js";
 import { int, istAt, istNowText, istTime, num, PHONE10, phone10, plateOf, sqlIds, sqlText, str, type OldDb, type OldRow } from "./old-db.js";
 
 /**
@@ -18,7 +19,8 @@ import { int, istAt, istNowText, istTime, num, PHONE10, phone10, plateOf, sqlIds
  *   3. for every customer who has logged in to the app, copies their old bikes, job cards and bills once;
  *   4. follows the job cards of app customers live: bay, mechanic, camera on/off, labour, status, the bill and its payment.
  *      The customer gets the same notifications as for any other change, and the tracker and the live camera work as built;
- *   5. (OLD_DB_WRITE=on) puts app bookings in the old site's booking list, so reception converts them as before.
+ *   5. (OLD_DB_WRITE=on) puts app bookings in the old site's booking list, so reception converts them as before;
+ *   6. (BRIDGE_PRUNE=on) takes out of the app a job card or booking deleted in the old database (prune.ts).
  *
  * The old database is only read, except step 5 when it is switched on. Ids from the old site are kept in
  * external_references (system "old_bs"), so nothing is copied twice.
@@ -46,6 +48,8 @@ export type BridgeSummary = {
   bookingsSent: number;
   bookingsFollowed: number;
   serviceComplete: number;
+  /** app job cards and bookings taken out because they were deleted in the old database (BRIDGE_PRUNE=on) */
+  removed: number;
   errors: string[];
 };
 
@@ -858,7 +862,7 @@ async function followServiceComplete(deps: BridgeDeps) {
 // ---------------------------------------------------------------------------
 
 export async function runBridgeOnce(deps: BridgeDeps): Promise<BridgeSummary> {
-  const summary: BridgeSummary = { at: new Date().toISOString(), bays: 0, staff: 0, parts: 0, salesSent: 0, customersImported: 0, jobCards: 0, bookingsSent: 0, bookingsFollowed: 0, serviceComplete: 0, errors: [] };
+  const summary: BridgeSummary = { at: new Date().toISOString(), bays: 0, staff: 0, parts: 0, salesSent: 0, customersImported: 0, jobCards: 0, bookingsSent: 0, bookingsFollowed: 0, serviceComplete: 0, removed: 0, errors: [] };
   const step = async (name: string, work: () => Promise<void>) => {
     try {
       await work();
@@ -879,6 +883,9 @@ export async function runBridgeOnce(deps: BridgeDeps): Promise<BridgeSummary> {
     await step("customers", async () => { summary.customersImported = await importCustomers(deps); });
     await step("job cards", async () => { summary.jobCards = await syncLiveJobs(deps); });
     await step("service complete", async () => { summary.serviceComplete = await followServiceComplete(deps); });
+    if (deps.config.BRIDGE_PRUNE === "on") {
+      await step("deleted in the shop", async () => { summary.removed = await pruneDeleted(deps); });
+    }
     if (deps.config.OLD_DB_WRITE === "on") {
       await step("bookings to the old site", async () => { summary.bookingsSent = await sendBookings(deps); });
       await step("bookings followed", async () => { summary.bookingsFollowed = await followBookings(deps); });

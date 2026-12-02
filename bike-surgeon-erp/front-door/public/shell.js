@@ -49,7 +49,7 @@
   $('who').textContent = me.owner ? 'Owner · everything in one place' : 'Your pages';
   $('mename').textContent = me.name; $('memail').textContent = me.email;
   $('av').textContent = (String(me.name || '').match(/[A-Za-z]+/g) || ['?']).map(w => w[0]).join('').slice(0, 2).toUpperCase();
-  if (me.owner) $('logins').hidden = false;
+  if (me.owner) { $('logins').hidden = false; $('appdb').hidden = false; }
 
   // ---- the panels in frames ------------------------------------------------------------------------------------------
   const docOf = g => { try { return g.frame && g.frame.contentDocument; } catch { return null; } };
@@ -227,6 +227,7 @@
   document.addEventListener('click', e => { if (!e.target.closest('.me')) $('mepop').hidden = true; });
   $('out').addEventListener('click', () => post('/__gate/logout').finally(toLogin));
   $('logins').addEventListener('click', () => { location.href = '/__gate/logins'; });
+  $('appdb').addEventListener('click', () => { location.href = '/__gate/appdb'; });
   $('pw').addEventListener('click', async () => {
     const old = prompt('Your current password'); if (!old) return;
     const pw = prompt('New password (at least 8 letters or numbers)'); if (!pw) return;

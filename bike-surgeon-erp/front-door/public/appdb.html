@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>App database · Bike Surgeon</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="/__gate/appdb.css">
+</head>
+<body>
+<div class="ad">
+  <header class="ad-top">
+    <a class="ad-back" href="/" title="Back to the ERP">&larr; ERP</a>
+    <div class="ad-title"><b>App database</b><small id="dbname">The customer app's own data</small></div>
+    <nav class="ad-tabs" aria-label="Views"><button type="button" data-tab="tables" class="on">Tables</button><button type="button" data-tab="sql">SQL</button></nav>
+  </header>
+  <div class="ad-body">
+    <aside class="ad-side" aria-label="Tables">
+      <input id="tfind" type="search" placeholder="Find a table" aria-label="Find a table">
+      <select id="tpick" aria-label="Table"></select>
+      <nav id="tlist"><p class="muted">Loading…</p></nav>
+    </aside>
+    <main class="ad-main" id="main"><p class="muted">Loading…</p></main>
+  </div>
+</div>
+<div class="ad-ov" id="ov" hidden></div>
+<div class="ad-toast" id="toast" role="status" aria-live="polite" hidden></div>
+<script src="/__gate/appdb.js"></script>
+</body>
+</html>

@@ -17,6 +17,7 @@ const catalogue = require('./catalogue');   // Catalogue page: Bike Pharma's Fin
 const vparts = require('./vparts');   // the Service floor's part push: the parts of a job card's vehicle (vparts.js)
 const findpart = require('./findpart');   // Find Part, Bike Surgeon's own page: sections, diagrams, parts with our stock (findpart.js)
 const attendance = require('./attendance');   // the attendance app on /attendance (no ERP sign-in; it has its own): attendance.js
+const appdb = require('./appdb');   // the customer app's database for the owners, like phpMyAdmin (Sam 2 Dec 20:22 IST): appdb.js
 
 const COOKIE = 'bs_gate';
 const DAYS = 14;
@@ -500,14 +501,14 @@ async function gateRoute(req, res, u) {
     const app = appOrigin(req) || appRef(req);   // inside the customer app: its own start screen (the staff sign-in is there)
     return app ? redirect(res, app + '/?staff=out') : page(res, 'login.html');
   }
-  if (m === 'GET' && /^\/__gate\/(login\.js|login\.css|building\.jpg|logo-white\.svg|bar\.js|logins\.js|gate\.css|logo\.svg|shell\.js|shell\.css|inshell\.js|inshell\.css|out\.js|gaadi\.js|gaadi\.css|fp\.js|fp\.css)$/.test(p)) return page(res, p.slice(8), 200, {}, undefined, /^v=[0-9a-f]{10}$/.test(u.search.slice(1)) && u.search.slice(3) === gv(p.slice(8)));
+  if (m === 'GET' && /^\/__gate\/(login\.js|login\.css|building\.jpg|logo-white\.svg|bar\.js|logins\.js|gate\.css|logo\.svg|shell\.js|shell\.css|inshell\.js|inshell\.css|out\.js|gaadi\.js|gaadi\.css|fp\.js|fp\.css|appdb\.js|appdb\.css)$/.test(p)) return page(res, p.slice(8), 200, {}, undefined, /^v=[0-9a-f]{10}$/.test(u.search.slice(1)) && u.search.slice(3) === gv(p.slice(8)));
   if (m === 'POST' && p === '/__gate/login') {
     const b = await body(req); const raw = signIn(b.login ?? b.email, b.password);
     setCookie(res, raw, DAYS * 86400); preLogin(raw); return json(res, 200, { ok: true });
   }
   const s = session(req);
   if (!s && m === 'GET' && (p === '/__gate/gaadi' || p === '/__gate/fp')) return req.headers['sec-fetch-dest'] === 'iframe' ? page(res, 'out.html', 200, {}, OUT_CSP) : redirect(res, '/__gate/login');
-  if (!s) return m === 'GET' && p === '/__gate/logins' ? redirect(res, '/__gate/login') : json(res, 401, { error: 'Please sign in again.' });
+  if (!s) return m === 'GET' && (p === '/__gate/logins' || p === '/__gate/appdb') ? redirect(res, '/__gate/login') : json(res, 401, { error: 'Please sign in again.' });
   if (m === 'POST' && p === '/__gate/logout') { run('DELETE FROM sessions WHERE token = ?', s.token); keyOut(s); setCookie(res, '', 0); return json(res, 200, { ok: true }); }
   if (m === 'GET' && p === '/__gate/me') return json(res, 200, { ...meOf(s), app: appOrigin(req) });   // app: shell.js remembers it (signed out: back to the app)
   if (m === 'POST' && p === '/__gate/switch') {
@@ -547,6 +548,12 @@ async function gateRoute(req, res, u) {
   if (m === 'GET' && p === '/__gate/cat-open') {
     if (!toolOk(s, 'cat')) throw err(403, 'Find Part is not on for your login. The owner can switch it on in Logins.');
     return json(res, 200, catalogue.on() ? { url: '/__gate/fp' } : { off: true });
+  }
+  // owner only: the customer app's database (appdb.js: its tables, rows, SQL and CSV; every change in the audit list)
+  if (p === '/__gate/appdb' || p.startsWith('/__gate/api/appdb/')) {
+    if (!s.owner) throw err(403, 'Only the owners can open the app database.');
+    if (m === 'GET' && p === '/__gate/appdb') return page(res, 'appdb.html', 200, {}, APPDB_CSP);
+    return await appdb.api(req, res, u, s, { json, body, audit, idOf });
   }
   // owner only: the logins
   if (!s.owner) throw err(403, 'Only the owner can change logins.');
@@ -624,6 +631,7 @@ const PROBLEM_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline' https:
 const OUT_CSP = "default-src 'self'; script-src 'self'; frame-ancestors 'self'";
 const GAADI_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; script-src 'self'; connect-src 'self'; frame-ancestors 'self'";
 const FP_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; script-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'";
+const APPDB_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 function redirect(res, to) { res.writeHead(302, { location: to, 'cache-control': 'no-store' }); res.end(); }
 
 async function handle(req, res) {
@@ -634,6 +642,7 @@ async function handle(req, res) {
     if (u.pathname === '/.well-known/assetlinks.json') return attendance.assetlinks(req, res);   // the attendance's Android app
     if (u.pathname.startsWith('/__gate/cat/t/')) return await catalogue.handle(req, res, u);   // the Catalogue page: its ticket, no cookie (sealed off)
     if (u.pathname.startsWith('/__gate/')) return await gateRoute(req, res, u);
+    if (req.method === 'GET' && (u.pathname === '/appdb' || u.pathname === '/appdb/')) return redirect(res, '/__gate/appdb');   // easy to type
     const s = session(req);
     const r = route(req, u);
     if (!s) {

@@ -43,6 +43,21 @@ front door's cookie there plus `bs_app` (the app's address), and the one screen 
 one screen straight away; signing out (or a finished sign-in) sends `/__gate/login` back to the app's login screen
 (`https://localhost/?staff=out`). The one screen keeps clear of the phone's status bar and buttons (safe-area insets).
 
+## App database (Sam, 2 Dec 2026: "the customer app's database, editable like phpMyAdmin")
+`/__gate/appdb` (also `/appdb`; public/appdb.html + appdb.js + appdb.css, server/appdb.js), owners only: the menu's own name >
+App database. Every table of the customer app's PostgreSQL with its row count; a table's rows 50 a page, sorted by any column,
+searched in one column or all (NULL finds the empty ones); a row opens on the right to change, delete or add (values go as text
+and the database checks them: a wrong date or number shows its reason); a link column opens the row it points to; Download CSV;
+an SQL tab. Job cards copied from the shop carry a SHOP tag (a change there comes back when that job card changes in the shop);
+deleting a job card takes its notifications, review and warranties too, never one with a bill or wallet money in the app.
+- psql runs with the login bs_appdb (rows only: it cannot change or drop a table): APPDB_HOST, APPDB_PORT, APPDB_NAME,
+  APPDB_USER, APPDB_PASS, PSQL_BIN in .env, made by `bash /root/bs-erp-update.sh` (never printed). The password goes in psql's
+  environment, and every command string starts with a comment line, so psql never runs one of its own backslash commands.
+- Every change and every SQL line goes in the audit list. The same run copies the app's database now and every night at 2 AM
+  IST to /root/app-db-backups (newest 7; /root/bs-app-db-backup.sh from /etc/cron.d/bs-app-db-backup).
+- API (owners): GET /__gate/api/appdb/tables, GET t/<table>?q=&col=&sort=&dir=&page=, GET t/<table>/row?pk=<json>,
+  GET t/<table>/csv, POST t/<table>/save {pk, set}, POST t/<table>/add {set}, POST t/<table>/del {pk}, POST sql {sql}.
+
 ## Vehicle number page (Sam, 27 Nov 2026: "VR Garage in job card + billing counter")
 `/__gate/gaadi` (public/gaadi.html + gaadi.js, server/vehicles.js) is at the top of every login's menu in the one screen. A
 registration number gives the chassis, model, engine number and owner from VR Garage; staff can change the customer name and

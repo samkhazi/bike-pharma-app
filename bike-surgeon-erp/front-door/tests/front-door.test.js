@@ -462,6 +462,31 @@ test('2 Dec: the app opened again after the phone lost the cookie: its key gives
   assert.equal((await resume(k2)).status, 401);
 });
 
+test("2 Dec: App database (the customer app's own database) only for the owners: /appdb opens it, staff 403, no sign-in 401, not set up 503", async () => {
+  // a second owner (the first one's email is locked by the test above for 10 minutes)
+  const g = require('../server/index.js'), D = g._db();
+  const id = Number(D.prepare('INSERT INTO logins (name, email, pass, owner, created_at) VALUES (?,?,?,1,?)').run('Owner Two', 'owner2@shop.in', g.hashPass('owner2-pass-1'), new Date().toISOString()).lastInsertRowid);
+  D.prepare('INSERT INTO panels (login_id, portal, phone, pin, pos) VALUES (?,?,?,?,0)').run(id, 'admin', '9000000002', g.seal('1234'));
+  const o = client();
+  assert.equal((await o.post('/__gate/login', { email: 'owner2@shop.in', password: 'owner2-pass-1' })).status, 200);
+  assert.equal((await client()('/appdb')).headers.get('location'), '/__gate/appdb');
+  const anon = await client()('/__gate/appdb'); assert.equal(anon.status, 302); assert.equal(anon.headers.get('location'), '/__gate/login');
+  assert.equal((await client()('/__gate/api/appdb/tables')).status, 401);
+  const p = await o('/__gate/appdb');
+  assert.equal(p.status, 200); assert.match(p.body, /App database/); assert.match(p.body, /\/__gate\/appdb\.js\?v=[0-9a-f]{10}"/);
+  assert.match(p.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+  const t = await o('/__gate/api/appdb/tables');
+  assert.equal(t.status, 503); assert.match(t.body.error, /bs-erp-update\.sh/);
+  assert.equal((await o.post('/__gate/api/appdb/sql', { sql: 'SELECT 1' }, { origin: 'https://other.example' })).status, 403);
+  assert.equal((await o.post('/__gate/api/logins', { name: 'Rafi', email: 'rafi@shop.in', password: 'rafi-pass-12', panels: [{ portal: 'cashier', phone: '9811120999' }] })).status, 200);
+  const r = client();
+  await r.post('/__gate/login', { email: 'rafi@shop.in', password: 'rafi-pass-12' });
+  assert.equal((await r('/__gate/me')).body.owner, false);
+  assert.equal((await r('/__gate/appdb')).status, 403);
+  assert.equal((await r('/__gate/api/appdb/tables')).status, 403);
+  assert.equal((await r.post('/__gate/api/appdb/sql', { sql: 'SELECT 1' })).status, 403);
+});
+
 test('1 Dec: Sultan has no Vehicle number and no Catalogue (his login and an older one of only his panels), once; a later tick stays', () => {
   const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { spawnSync } = require('node:child_process');
   const { DatabaseSync } = require('node:sqlite');

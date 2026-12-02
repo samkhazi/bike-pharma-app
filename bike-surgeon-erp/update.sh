@@ -41,6 +41,11 @@
 #                                                       old app's export (.sql from Hostinger phpMyAdmin) with CloudPanel's File
 #                                                       Manager first; a backup, then only what the new one does not have yet
 #                                                       from 30 Nov on; again with a newer export adds only what is still missing)
+# 2 Dec update 33 (Sam 8:22 PM: "the app's database should open like phpMyAdmin, to edit anything of the customer app";
+# "A + B dono"): A) App database for the owners (the menu's own name > App database): every table of the customer app, its
+# rows to search, change, add, delete, SQL and CSV, with a login of its own that changes rows only (made here once, never
+# printed); the app's database copied now and every night at 2 AM IST (/root/app-db-backups, newest 7). B) a job card or
+# booking deleted in the billing goes from the app too (checked every 10 minutes; never one with a bill).
 # 2 Dec update 32 (Sam 6:14 PM: "a part from outside needs the customer's OK: Nagaraj sends it for approval with the days,
 # the advisor sends it to the customer's app and calls, the customer approves, Nagaraj arranges, the app says it came"): the
 # Service floor reads and writes its own columns of the parts requests in the admin panel's database (ADMIN_DB_FILE) and asks
@@ -2097,6 +2102,80 @@ elif command -v apt-get >/dev/null && { DEBIAN_FRONTEND=noninteractive apt-get i
     && command -v pdftoppm >/dev/null && command -v pdfinfo >/dev/null; then
   echo "OK      Find Part: the diagram tools put in (poppler-utils, imagemagick)"
 else echo "WARN    Find Part: the diagram tools could not be put in, so diagrams show as No picture. Once:  apt install -y poppler-utils imagemagick"; fi
+# the customer app's database for the owners (update 33): the App database page (owners only: the menu's own name > App
+# database, or panel.bikesurgeon.online/appdb) signs in to the app's PostgreSQL as bs_appdb, a login that reads and changes
+# rows but never changes or drops the app's tables (its password is made here once, kept only in the front door's .env, never
+# printed). The app's database is copied first, then every night in the 02:00 IST hour to /root/app-db-backups (newest 7).
+APENV=/home/bikesurgeon-api/shared/.env; ABK=/root/app-db-backups; ABS=/root/bs-app-db-backup.sh; ACR=/etc/cron.d/bs-app-db-backup
+appdb() { local a h port db own pw ps n kv f
+  [ -f "$APENV" ] || { echo "SKIP    App database: the customer app is not on this server"; return 0; }
+  a=$(grep '^DATABASE_URL=' "$APENV" | tail -1 | cut -d= -f2- | tr -d '"'"'"' \r' | "$B/node" -e 'let t="";process.stdin.on("data",c=>t+=c).on("end",()=>{try{const u=new URL(t.trim());
+    console.log([u.hostname,u.port||"5432",decodeURIComponent(u.pathname.slice(1)),decodeURIComponent(u.username)].join(" "))}catch{}})')
+  read -r h port db own <<< "$a"
+  case "$h" in 127.0.0.1|localhost|::1|"[::1]") ;; *) echo "SKIP    App database: the app's database is not on this server"; return 0;; esac
+  [[ "$port" =~ ^[0-9]+$ && "$db" =~ ^[A-Za-z0-9_]+$ && "$own" =~ ^[A-Za-z0-9_]+$ ]] || { echo "FAILED  App database: the app's DATABASE_URL could not be read"; return 1; }
+  ps=$(command -v psql) && command -v pg_dump >/dev/null && command -v runuser >/dev/null || { echo "FAILED  App database: psql / pg_dump are not on this server"; return 1; }
+  pgr() { (cd / && runuser -u postgres -- "$ps" -X -v ON_ERROR_STOP=1 -qtA -p "$port" -d "$db" "$@"); }
+  [ "$(pgr -c 'SELECT 1' 2>/dev/null)" = 1 ] || { echo "FAILED  App database: PostgreSQL did not answer (as postgres)"; return 1; }
+  # the copies: cron starts the script every hour, it copies only in the 02:00 IST hour (whatever the server's clock); one now
+  { echo '#!/bin/sh'
+    echo "# The customer app's database ($db), copied by cron ($ACR) every night in the 02:00 IST hour;"
+    echo "# made by bash /root/bs-erp-update.sh. The newest 7 copies stay in $ABK.   sh $ABS now   copies at once."
+    echo 'set -u'
+    echo '[ "${1:-}" = now ] || [ "$(TZ=Asia/Kolkata date +%H)" = 02 ] || exit 0'
+    echo "D=$ABK; P=$port; N=$db"
+    echo 'umask 077; mkdir -p "$D" && cd / || exit 1'
+    echo 'F="$D/app-db-$(TZ=Asia/Kolkata date +%Y%m%d-%H%M).dump"'
+    echo 'if runuser -u postgres -- pg_dump -Fc -p "$P" "$N" > "$F.part" 2>> "$D/errors.log" && [ -s "$F.part" ]; then mv -f "$F.part" "$F"'
+    echo '  ls -1t "$D"/app-db-*.dump | tail -n +8 | while read -r f; do rm -f -- "$f"; done'
+    echo 'else rm -f -- "$F.part"; echo "$(date) the copy did not work" >> "$D/errors.log"; exit 1; fi'; } > "$ABS.new" \
+    && chmod 700 "$ABS.new" && mv -f "$ABS.new" "$ABS"
+  if [ -d "${ACR%/*}" ]; then printf '%s\n' "# the customer app's database, copied every night (02:00 IST hour): made by bash /root/bs-erp-update.sh" \
+      "30 * * * * root $ABS" > "$ACR" && chmod 644 "$ACR"
+  else echo "WARN    App database: no cron on this server, so no nightly copy (only the one now)"; fi
+  if sh "$ABS" now && f=$(ls -1t "$ABK"/app-db-*.dump 2>/dev/null | head -1) && [ -s "$f" ]; then
+    echo "OK      App database: copied now to $f ($(du -h "$f" | cut -f1)); then every night at 2 AM IST, the newest 7 kept"
+  else echo "FAILED  App database: the copy did not work, so its page is not switched on. Send me a screenshot of:  tail -5 $ABK/errors.log"; return 1; fi
+  # the page's own login: rows only (made once; the same password again on the next update)
+  pw=$(getenv "$FD/.env" APPDB_PASS)
+  [ "$(getenv "$FD/.env" APPDB_USER)" = bs_appdb ] && [[ "$pw" =~ ^[0-9a-f]{48}$ ]] || pw=$("$B/node" -e 'process.stdout.write(require("crypto").randomBytes(24).toString("hex"))')
+  [[ "$pw" =~ ^[0-9a-f]{48}$ ]] || { echo "FAILED  App database: no password could be made"; return 1; }
+  ( umask 077; { echo "SELECT 'CREATE ROLE bs_appdb LOGIN' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bs_appdb') \\gexec"
+    echo "ALTER ROLE bs_appdb WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 10 PASSWORD '$pw';"
+    echo "GRANT CONNECT ON DATABASE \"$db\" TO bs_appdb; GRANT USAGE ON SCHEMA public TO bs_appdb;"
+    echo "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO bs_appdb;"
+    echo "GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO bs_appdb;"
+    echo "ALTER DEFAULT PRIVILEGES FOR ROLE \"$own\" IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO bs_appdb;"
+    echo "ALTER DEFAULT PRIVILEGES FOR ROLE \"$own\" IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO bs_appdb;"; } > "$T/appdb.sql" )
+  pgr < "$T/appdb.sql" > "$T/appdb.out" 2>&1; n=$?; rm -f "$T/appdb.sql"
+  [ $n = 0 ] || { echo "FAILED  App database: its login could not be made ($(grep -m1 -E 'ERROR|FATAL' "$T/appdb.out" | sed "s/$pw/(password)/g" | head -c 200))"; return 1; }
+  n=$(PGPASSWORD="$pw" PGCONNECT_TIMEOUT=5 "$ps" -X -qtA -h 127.0.0.1 -p "$port" -U bs_appdb -d "$db" \
+    -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND has_table_privilege(format('%I.%I', schemaname, tablename), 'UPDATE')" 2>/dev/null)
+  [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt 0 ] || { echo "FAILED  App database: its login does not sign in"; return 1; }
+  for kv in "APPDB_HOST=127.0.0.1" "APPDB_PORT=$port" "APPDB_NAME=$db" "APPDB_USER=bs_appdb" "APPDB_PASS=$pw" "PSQL_BIN=$ps"; do
+    [ "$(getenv "$FD/.env" "${kv%%=*}")" = "${kv#*=}" ] || setenv "$FD/.env" "${kv%%=*}" "${kv#*=}"; done
+  [ "$(stat -c %U "$FD/.env")" != "$PU" ] || chmod 600 "$FD/.env"
+  echo "OK      App database: $n tables, for the owners (menu: your name > App database, or panel.bikesurgeon.online/appdb)"; }
+appdb || true
+# B) the app's bridge takes out a job card or booking deleted in the shop's database (BRIDGE_PRUNE=on in the app's .env;
+# app-backend/src/bridge/prune.ts: checked every 5 minutes, gone when two checks miss it, never one with a bill or wallet
+# money, nothing when many are missing at once). The app restarts once when it is switched on; if it does not come up, put back.
+aprune() { local l ap ab u=${PAU:-bikesurgeon-api}
+  [ -f "$APENV" ] || return 0
+  [ "$(getenv "$APENV" BRIDGE)" = on ] || { echo "SKIP    App: its link to the shop (BRIDGE) is off, so nothing is taken out of the app"; return 0; }
+  if [ "$(getenv "$APENV" BRIDGE_PRUNE)" = on ]; then echo "OK      App: a job card or booking deleted in the shop goes from the app too (checked every 5 minutes)"; return 0; fi
+  l=$(grep '^BRIDGE_PRUNE=' "$APENV" | tail -1)
+  setenv "$APENV" BRIDGE_PRUNE on; chown "$u" "$APENV"; chmod 600 "$APENV"
+  ap=$(getenv "$APENV" PORT); [ -n "$ap" ] || ap=3050
+  ab=$(ls -d /home/$u/.nvm/versions/node/v22*/bin 2>/dev/null | sort -V | tail -1)
+  aup() { [ -n "$ab" ] && [ -x "$ab/pm2" ] && su - "$u" -s /bin/bash -c "export PATH=$ab:\$PATH; pm2 restart bs-app --update-env >/dev/null" || return 1
+    for i in $(seq 1 30); do sleep 2; curl -fsS -m 3 "http://127.0.0.1:$ap/health/ready" >/dev/null 2>&1 && return 0; done; return 1; }
+  if aup; then echo "OK      App: a job card or booking deleted in the shop now goes from the app too (checked every 5 minutes; never one with a bill)"; return 0; fi
+  { grep -v '^BRIDGE_PRUNE=' "$APENV" || true; [ -z "$l" ] || printf '%s\n' "$l"; } > "$T/env" && cat "$T/env" > "$APENV"; rm -f "$T/env"
+  chown "$u" "$APENV"; chmod 600 "$APENV"; aup
+  echo "FAILED  App: it did not come up with BRIDGE_PRUNE=on, so it is put back. Send me a screenshot of:  su - $u -c 'pm2 logs bs-app --lines 30 --nostream'"
+  return 1; }
+aprune || true
 OLDPID=$(pidof_port 3022); T0=$(date +%s%3N)
 cp -r "$CODE/front-door/." "$FD/" && chown -R "$PU:" "$FD/server" "$FD/public" "$FD/tools" "$FD/tests" "$FD/package.json" "$FD/README.md"
 su - "$PU" -c "$NODE; cd $PANEL && npx pm2 restart front-door >/dev/null" || echo "FAILED  restart of the front door"

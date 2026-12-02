@@ -18,6 +18,7 @@ const vparts = require('./vparts');   // the Service floor's part push: the part
 const findpart = require('./findpart');   // Find Part, Bike Surgeon's own page: sections, diagrams, parts with our stock (findpart.js)
 const attendance = require('./attendance');   // the attendance app on /attendance (no ERP sign-in; it has its own): attendance.js
 const appdb = require('./appdb');   // the customer app's database for the owners, like phpMyAdmin (Sam 2 Dec 20:22 IST): appdb.js
+const partbot = require('./partbot');   // Find Part in the website's chatbot + Website enquiries (Sam 2 Dec 22:22 IST): partbot.js
 
 const COOKIE = 'bs_gate';
 const DAYS = 14;
@@ -44,7 +45,7 @@ function open(file = env('DB_FILE') || path.join(__dirname, '..', 'data', 'front
     CREATE TABLE IF NOT EXISTS people (portal TEXT NOT NULL, phone TEXT NOT NULL, name TEXT NOT NULL, sample TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (portal, phone));`);
   migrate(); addCols(); sultanToolsOff(); findPartOn(); fpJobCardOnly();
-  vehicles.init(db); vparts.init(db); findpart.init(db);
+  vehicles.init(db); vparts.init(db); findpart.init(db); partbot.init(db);
   return db;
 }
 // people: the real staff inside each panel (name, their own number), written by tools/name-logins.js; sample = the demo
@@ -450,7 +451,7 @@ function body(req, limit = 100000) {
 // ---------------- the front door's own pages and API ------------------------------------------------------------------
 const meOf = s => ({ name: s.name, email: idOf(s), owner: !!s.owner, portal: s.portal, portalName: PORTALS[s.portal] && PORTALS[s.portal].name,
   panels: panelsOf(s.login_id).map(p => ({ key: p.portal, name: PORTALS[p.portal].name, label: labelOf(p.portal, p.phone) })),
-  gaadi: toolOk(s, 'gaadi'), cat: catalogue.on() && toolOk(s, 'cat') });
+  gaadi: toolOk(s, 'gaadi'), cat: catalogue.on() && toolOk(s, 'cat'), enq: partbot.canSee(s, { toolOk }) ? partbot.newCount() : null });
 // the heading of a panel in a person's menu when the person sees only a part of it (Admin: "Bills", "Reports")
 const labelOf = (portal, phone) => (one('SELECT label FROM people WHERE portal = ? AND phone = ?', portal, phone) || {}).label || '';
 // who a phone is inside a panel: a real staff member (people) or a person of the sample data
@@ -501,13 +502,13 @@ async function gateRoute(req, res, u) {
     const app = appOrigin(req) || appRef(req);   // inside the customer app: its own start screen (the staff sign-in is there)
     return app ? redirect(res, app + '/?staff=out') : page(res, 'login.html');
   }
-  if (m === 'GET' && /^\/__gate\/(login\.js|login\.css|building\.jpg|logo-white\.svg|bar\.js|logins\.js|gate\.css|logo\.svg|shell\.js|shell\.css|inshell\.js|inshell\.css|out\.js|gaadi\.js|gaadi\.css|fp\.js|fp\.css|appdb\.js|appdb\.css)$/.test(p)) return page(res, p.slice(8), 200, {}, undefined, /^v=[0-9a-f]{10}$/.test(u.search.slice(1)) && u.search.slice(3) === gv(p.slice(8)));
+  if (m === 'GET' && /^\/__gate\/(login\.js|login\.css|building\.jpg|logo-white\.svg|bar\.js|logins\.js|gate\.css|logo\.svg|shell\.js|shell\.css|inshell\.js|inshell\.css|out\.js|gaadi\.js|gaadi\.css|fp\.js|fp\.css|appdb\.js|appdb\.css|enq\.js|enq\.css)$/.test(p)) return page(res, p.slice(8), 200, {}, undefined, /^v=[0-9a-f]{10}$/.test(u.search.slice(1)) && u.search.slice(3) === gv(p.slice(8)));
   if (m === 'POST' && p === '/__gate/login') {
     const b = await body(req); const raw = signIn(b.login ?? b.email, b.password);
     setCookie(res, raw, DAYS * 86400); preLogin(raw); return json(res, 200, { ok: true });
   }
   const s = session(req);
-  if (!s && m === 'GET' && (p === '/__gate/gaadi' || p === '/__gate/fp')) return req.headers['sec-fetch-dest'] === 'iframe' ? page(res, 'out.html', 200, {}, OUT_CSP) : redirect(res, '/__gate/login');
+  if (!s && m === 'GET' && (p === '/__gate/gaadi' || p === '/__gate/fp' || p === '/__gate/enq')) return req.headers['sec-fetch-dest'] === 'iframe' ? page(res, 'out.html', 200, {}, OUT_CSP) : redirect(res, '/__gate/login');
   if (!s) return m === 'GET' && (p === '/__gate/logins' || p === '/__gate/appdb') ? redirect(res, '/__gate/login') : json(res, 401, { error: 'Please sign in again.' });
   if (m === 'POST' && p === '/__gate/logout') { run('DELETE FROM sessions WHERE token = ?', s.token); keyOut(s); setCookie(res, '', 0); return json(res, 200, { ok: true }); }
   if (m === 'GET' && p === '/__gate/me') return json(res, 200, { ...meOf(s), app: appOrigin(req) });   // app: shell.js remembers it (signed out: back to the app)
@@ -549,6 +550,9 @@ async function gateRoute(req, res, u) {
     if (!toolOk(s, 'cat')) throw err(403, 'Find Part is not on for your login. The owner can switch it on in Logins.');
     return json(res, 200, catalogue.on() ? { url: '/__gate/fp' } : { off: true });
   }
+  // Website enquiries (partbot.js): what the website's chatbot was asked for (the customer's number, bike, parts) and what was
+  // searched; the owners and the logins with Find Part
+  if (p === '/__gate/enq' || p === '/__gate/api/enq' || p.startsWith('/__gate/api/enq/')) return await partbot.admin(req, res, u, s, { json, body, audit, idOf, toolOk, page });
   // owner only: the customer app's database (appdb.js: its tables, rows, SQL and CSV; every change in the audit list)
   if (p === '/__gate/appdb' || p.startsWith('/__gate/api/appdb/')) {
     if (!s.owner) throw err(403, 'Only the owners can open the app database.');
@@ -641,6 +645,7 @@ async function handle(req, res) {
     if (u.pathname === '/attendance' || u.pathname.startsWith('/attendance/')) return attendance.handle(req, res, u, fail);
     if (u.pathname === '/.well-known/assetlinks.json') return attendance.assetlinks(req, res);   // the attendance's Android app
     if (u.pathname.startsWith('/__gate/cat/t/')) return await catalogue.handle(req, res, u);   // the Catalogue page: its ticket, no cookie (sealed off)
+    if (u.pathname.startsWith('/__pub/')) return await partbot.handle(req, res, u);   // the website's chatbot (no sign in; its own origin check)
     if (u.pathname.startsWith('/__gate/')) return await gateRoute(req, res, u);
     if (req.method === 'GET' && (u.pathname === '/appdb' || u.pathname === '/appdb/')) return redirect(res, '/__gate/appdb');   // easy to type
     const s = session(req);

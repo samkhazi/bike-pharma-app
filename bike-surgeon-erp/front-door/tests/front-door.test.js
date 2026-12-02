@@ -487,6 +487,78 @@ test("2 Dec: App database (the customer app's own database) only for the owners:
   assert.equal((await r.post('/__gate/api/appdb/sql', { sql: 'SELECT 1' })).status, 403);
 });
 
+test("2 Dec 22:22 IST: the website's chatbot (Find Part): the script for any page, the questions only from bikesurgeon.in, the enquiries in the ERP for the owners and the Find Part logins", async () => {
+  const g = require('../server/index.js'), pb = require('../server/partbot.js');
+  // the catalogue's names as a customer reads them (names only go out: no part numbers, prices or pages)
+  const f = pb._.friendly;
+  assert.equal(f('Shoe Set, Brake'), 'Brake Shoe Set');
+  assert.equal(f('Winker ASSY., R. FR.'), 'Right Front Winker');
+  assert.equal(f('Plug, Spark (CPR8EA-9)'), 'Spark Plug (CPR8EA-9)');
+  assert.equal(f('Element COMP., Air/C'), 'Air Filter Element');
+  assert.equal(f('Brake Shoe ASSY'), 'Brake Shoe');
+  assert.equal(f('Bolt, Flange, 6X12'), 'Bolt, Flange, 6X12');   // two commas: as it is
+  assert.equal(f('Handle Bar, Controls', false), 'Handle Bar, Controls');   // a section's name is never turned round
+  assert.equal(pb._.phoneOf('+91 98765 43210'), '9876543210'); assert.equal(pb._.phoneOf('098765 43210'), '9876543210'); assert.equal(pb._.phoneOf('5876543210'), '');
+  // the script: any page may load it
+  const js = await fetch(base + '/__pub/partbot.js', { headers: { origin: 'https://anything.example' } });
+  assert.equal(js.status, 200); assert.match(js.headers.get('content-type'), /javascript/); assert.equal(js.headers.get('access-control-allow-origin'), '*');
+  assert.match(await js.text(), /__bsPartBot/);
+  const SITE = { origin: 'https://bikesurgeon.in' };
+  const pub = async (path, b, h = SITE) => { const r = await fetch(base + path, b ? { method: 'POST', headers: { 'content-type': 'text/plain;charset=UTF-8', ...h }, body: JSON.stringify(b) } : { headers: h });
+    return { status: r.status, body: await r.json(), allow: r.headers.get('access-control-allow-origin') }; };
+  // the catalogue off: the chatbot is told (it then takes the bike and the part as a message)
+  const off = await pub('/__pub/pb/brands');
+  assert.equal(off.status, 200); assert.deepEqual(off.body, { on: false, brands: [] }); assert.equal(off.allow, 'https://bikesurgeon.in');
+  assert.equal((await pub('/__pub/pb/brands', null, { origin: 'https://www.bikesurgeon.in' })).allow, 'https://www.bikesurgeon.in');
+  assert.equal((await pub('/__pub/pb/brands', null, { origin: 'https://other.example' })).status, 403);
+  const pre = await fetch(base + '/__pub/pb/enq', { method: 'OPTIONS', headers: SITE });
+  assert.equal(pre.status, 204); assert.equal(pre.headers.get('access-control-allow-origin'), 'https://bikesurgeon.in');
+  // an enquiry: a valid mobile number and a part; only from the website (no other page, no robot)
+  assert.equal((await pub('/__pub/pb/enq', { phone: '9876543210', parts: ['Brake Shoe Set'] }, {})).status, 403);
+  assert.equal((await pub('/__pub/pb/enq', { phone: '9876543210', parts: ['Brake Shoe Set'] }, { origin: 'https://other.example' })).status, 403);
+  assert.match((await pub('/__pub/pb/enq', { phone: '12345', parts: ['Brake Shoe Set'] })).body.error, /10-digit/);
+  assert.match((await pub('/__pub/pb/enq', { phone: '9876543210' })).body.error, /part you need/);
+  assert.deepEqual((await pub('/__pub/pb/enq', { phone: '9876543210', parts: ['x'], hp: 'robot' })).body, { ok: true, id: 0 });
+  const e1 = await pub('/__pub/pb/enq', { phone: '+91 98765 43210', reg: 'ka17ab1234', vb: 'honda', vm: 'Activa 6G', bike: 'Honda Activa 6G', parts: ['Brake Shoe Set'], finds: ['Brake'], page: 'https://bikesurgeon.in/' });
+  assert.equal(e1.status, 200); assert.equal(e1.body.ok, true); assert.ok(e1.body.id > 0);
+  // the same number again soon (another part): the same enquiry
+  assert.deepEqual((await pub('/__pub/pb/enq', { phone: '9876543210', bike: 'Honda Activa 6G', parts: ['Air Filter Element'] })).body, { ok: true, id: e1.body.id, again: true });
+  assert.deepEqual((await pub('/__pub/pb/seen', { sid: 'abc', bike: 'Honda Activa 6G', q: 'Brake', how: 'typed' })).body, { ok: true });
+  // the ERP: an owner sees it (the menu's count too), marks it Called with a note
+  const o = client();
+  assert.equal((await o.post('/__gate/login', { email: 'owner2@shop.in', password: 'owner2-pass-1' })).status, 200);
+  assert.equal((await o('/__gate/me')).body.enq, 1);
+  const pg = await o('/__gate/enq');
+  assert.equal(pg.status, 200); assert.match(pg.body, /Website enquiries/); assert.match(pg.body, /\/__gate\/enq\.js\?v=[0-9a-f]{10}"/);
+  assert.match(pg.headers.get('content-security-policy'), /frame-ancestors 'self'/);
+  const l = (await o('/__gate/api/enq?st=new')).body;
+  assert.deepEqual(l.counts, { new: 1, called: 0, done: 0 });
+  assert.equal(l.rows.length, 1);
+  const r = l.rows[0];
+  assert.equal(r.phone, '9876543210'); assert.equal(r.reg, 'KA17AB1234'); assert.equal(r.bike, 'Honda Activa 6G');
+  assert.deepEqual(r.parts, ['Brake Shoe Set', 'Air Filter Element']); assert.deepEqual(r.finds, ['Brake']);
+  assert.equal((await o('/__gate/api/enq?st=all&q=air filter')).body.rows.length, 1);
+  assert.equal((await o('/__gate/api/enq?st=all&q=pulsar')).body.rows.length, 0);
+  const c = await o.post(`/__gate/api/enq/${r.id}`, { st: 'called', staffNote: 'Coming tomorrow' });
+  assert.equal(c.status, 200); assert.equal(c.body.newCount, 0); assert.equal(c.body.row.st, 'called'); assert.equal(c.body.row.staffNote, 'Coming tomorrow'); assert.equal(c.body.row.stBy, 'Owner Two');
+  assert.equal((await o.post(`/__gate/api/enq/${r.id}`, { st: 'gone' })).status, 400);
+  assert.equal((await o.post(`/__gate/api/enq/${r.id}`, { st: 'done' }, { origin: 'https://other.example' })).status, 403);
+  const fd = (await o('/__gate/api/enq/finds')).body;
+  assert.equal(fd.last[0].q, 'Brake'); assert.deepEqual(fd.top.map(x => [x.q, x.n]), [['Brake', 1]]);
+  // a login with Find Part sees them; one without it does not; no sign-in: the sign-in page
+  for (const [email, tools] of [['enqcat@shop.in', ['cat']], ['enqgaadi@shop.in', ['gaadi']]]) {
+    assert.equal((await o.post('/__gate/api/logins', { name: email.slice(0, 7), email, password: 'enq-pass-123', tools, panels: [{ portal: 'cashier', phone: email === 'enqcat@shop.in' ? '9811120901' : '9811120902' }] })).status, 200);
+  }
+  const yes = client(); await yes.post('/__gate/login', { email: 'enqcat@shop.in', password: 'enq-pass-123' });
+  assert.equal((await yes('/__gate/me')).body.enq, 0); assert.equal((await yes('/__gate/api/enq?st=all')).body.rows.length, 1);
+  const no = client(); await no.post('/__gate/login', { email: 'enqgaadi@shop.in', password: 'enq-pass-123' });
+  assert.equal((await no('/__gate/me')).body.enq, null);
+  assert.equal((await no('/__gate/enq')).status, 403); assert.equal((await no('/__gate/api/enq')).status, 403);
+  assert.equal((await no.post(`/__gate/api/enq/${r.id}`, { st: 'done' })).status, 403);
+  assert.equal((await client()('/__gate/api/enq')).status, 401);
+  assert.equal(g._db().prepare("SELECT count(*) n FROM audit WHERE what LIKE 'website enquiry #%'").get().n, 1);
+});
+
 test('1 Dec: Sultan has no Vehicle number and no Catalogue (his login and an older one of only his panels), once; a later tick stays', () => {
   const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { spawnSync } = require('node:child_process');
   const { DatabaseSync } = require('node:sqlite');

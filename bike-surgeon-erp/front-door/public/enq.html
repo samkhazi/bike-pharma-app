@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Website enquiries · Bike Surgeon</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="/__gate/enq.css">
+</head>
+<body>
+<div class="eq">
+  <header class="eq-top">
+    <a class="eq-back" id="back" href="/" title="Back to the ERP">&larr; ERP</a>
+    <div class="eq-title"><b>Website enquiries</b><small>From the chatbot of bikesurgeon.in: Find Part</small></div>
+    <nav class="eq-tabs" aria-label="Views"><button type="button" data-tab="enq" class="on">Enquiries</button><button type="button" data-tab="finds">What customers searched</button></nav>
+  </header>
+  <main class="eq-main">
+    <section id="tab-enq">
+      <div class="eq-bar">
+        <div class="eq-pills" id="pills" role="tablist" aria-label="Status"></div>
+        <input id="q" type="search" placeholder="Search number, bike, part" aria-label="Search enquiries">
+      </div>
+      <div id="list" class="eq-list"><p class="muted">Loading…</p></div>
+    </section>
+    <section id="tab-finds" hidden>
+      <h2 class="eq-h">Most searched in 30 days</h2>
+      <div id="top" class="eq-top-list"><p class="muted">Loading…</p></div>
+      <h2 class="eq-h">Latest searches</h2>
+      <div class="eq-tablewrap"><table class="eq-table"><thead><tr><th>When</th><th>Bike</th><th>Part</th><th>How</th></tr></thead><tbody id="last"></tbody></table></div>
+    </section>
+  </main>
+</div>
+<div class="eq-toast" id="toast" role="status" aria-live="polite" hidden></div>
+<script src="/__gate/enq.js"></script>
+</body>
+</html>

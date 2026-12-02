@@ -35,6 +35,8 @@
   const TOOLS = [];
   if (me.gaadi) TOOLS.push({ key: 'gaadi', name: 'Vehicle number', frame: null, svg: '<rect x="2.5" y="6.5" width="19" height="11" rx="2.5"/><path d="M6.5 12h2.5M11 12h2M15 12h2.5"/>' });
   if (me.cat) TOOLS.push({ key: 'cat', name: 'Find Part', frame: null, svg: '<path d="M3.5 5.5c2.6-1 5.4-1 8.5.8v13c-3.1-1.8-5.9-1.8-8.5-.8z"/><path d="M20.5 5.5c-2.6-1-5.4-1-8.5.8v13c3.1-1.8 5.9-1.8 8.5-.8z"/>' });
+  // Website enquiries (Sam 2 Dec 22:22 IST): what the website's chatbot was asked for; the owners and the logins with Find Part
+  if (me.enq != null) TOOLS.push({ key: 'enq', name: 'Website enquiries', frame: null, badge: Number(me.enq) || 0, svg: '<path d="M4 5.5h16v10.5H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/>' });
   const toolOf = k => TOOLS.find(t => t.key === k);
   // the panels read this (inshell.js): without the Vehicle number page their buttons to it hide (the details stay as text)
   window.__bsTools = { gaadi: !!toolOf('gaadi') };
@@ -109,6 +111,10 @@
   // no: a vehicle number for Vehicle number; "reg=..." / "vin=..." for the Catalogue
   function toolFrame(t, no) {
     if (t.key === 'cat') return catFrame(t, no);
+    if (t.key === 'enq') {
+      if (!t.frame) { const f = document.createElement('iframe'); f.title = t.name; f.src = '/__gate/enq'; t.frame = f; $('frames').append(f); }
+      return t.frame;
+    }
     if (!t.frame) {
       const f = document.createElement('iframe');
       f.title = t.name; f.src = '/__gate/gaadi' + (no ? '#' + encodeURIComponent(no) : '');
@@ -200,7 +206,7 @@
       return `<section class="grp ${g.shut ? 'shut' : ''}">${head}<div class="items">${body}</div></section>`;
     }).join('');
     const tOn = toolOf(cur);
-    const tool = !TOOLS.length ? '' : `<section class="grp tool"><div class="items">${TOOLS.map(t => `<button type="button" class="it ${cur === t.key ? 'on' : ''}" data-tool="${t.key}" ${cur === t.key ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${t.svg}</svg><span>${t.name}</span></button>`).join('')}</div></section>`;
+    const tool = !TOOLS.length ? '' : `<section class="grp tool"><div class="items">${TOOLS.map(t => `<button type="button" class="it ${cur === t.key ? 'on' : ''}" data-tool="${t.key}" ${cur === t.key ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${t.svg}</svg><span>${t.name}</span>${t.badge ? `<span class="badge blink">${t.badge}</span>` : ''}</button>`).join('')}</div></section>`;
     const box = $('groups'), top = $('menu').scrollTop;
     box.innerHTML = tool + html; $('menu').scrollTop = top;
     const g = byKey(cur), on = g && g.items.find(x => x.on);
@@ -236,7 +242,11 @@
   });
 
   // signed out somewhere else (or the login switched off): the whole screen goes to sign in, not a panel's own PIN page
-  const still = () => fetch('/__gate/me', { cache: 'no-store' }).then(r => { if (r.status === 401) toLogin(); }, () => {});
+  const still = () => fetch('/__gate/me', { cache: 'no-store' }).then(r => {
+    if (r.status === 401) return toLogin();
+    if (!r.ok) return;
+    return r.json().then(m => { const t = toolOf('enq'); if (t && m && m.enq != null && Number(m.enq) !== t.badge) { t.badge = Number(m.enq) || 0; draw(); } });
+  }).catch(() => {});
   setInterval(still, 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) still(); });
 

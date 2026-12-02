@@ -58,6 +58,26 @@ deleting a job card takes its notifications, review and warranties too, never on
 - API (owners): GET /__gate/api/appdb/tables, GET t/<table>?q=&col=&sort=&dir=&page=, GET t/<table>/row?pk=<json>,
   GET t/<table>/csv, POST t/<table>/save {pk, set}, POST t/<table>/add {set}, POST t/<table>/del {pk}, POST sql {sql}.
 
+## Find Part in the website's chatbot (Sam, 2 Dec 2026 22:22 IST: "the customer asks a part, the bot shows the catalogue's parts")
+bikesurgeon.in (on its own host) loads one line after its `<script src="script.js"></script>`:
+`<script src="https://panel.bikesurgeon.online/__pub/partbot.js" defer></script>` (public/partbot.js; later changes need no
+new upload). In the website's own chatbot, "Spare Parts" becomes "🔍 Find Part" (first): the vehicle number (VR Garage: brand,
+model and year only, never the owner, address, chassis or engine number) or the brand and model, then that bike's parts by
+section to tap, or typed (live matches; customers' words like indicator, silencer, shocker find the catalogue's winker, muffler,
+cushion). Every part says "✅ Available ... We will arrange it for you. For more details, contact our showroom", never "not
+available"; "Send enquiry" takes the mobile number. A message like "clutch plate for pulsar 150" or "KA17AB1234" goes straight
+in; the website's other answers (Booking, Live, a question) stay its own (script.js). Names only, made readable ("Shoe Set,
+Brake" -> "Brake Shoe Set"): no part numbers, prices, stock or pages leave the server.
+- server/partbot.js: GET /__pub/pb/brands, models?vb=, reg?no=, guess?t=, parts?vb=&vm=&y= (6 hours in memory); POST enq,
+  seen (text/plain JSON: no preflight). Only from PB_ORIGINS (default https://bikesurgeon.in and https://www.bikesurgeon.in);
+  300 questions per visitor in 10 minutes; new vehicle numbers from the website PB_VR_DAY (40) a day, PB_VR_VISITOR (6) a
+  visitor a day (a number asked before costs nothing); enquiries 6 an hour a visitor, 6 a day a number, 400 a day; the same
+  number again within 30 minutes joins its enquiry. Tables web_enq and web_find (searches kept 90 days) in data/front.db.
+- ERP: menu > Website enquiries (owners and the logins with Find Part; the count of New blinks), /__gate/enq (public/enq.*):
+  New / Called / Done, the number to call or WhatsApp, bike, vehicle number, parts, what was searched, the staff note, who
+  marked it; "What customers searched" (most searched in 30 days, latest 300). API: GET /__gate/api/enq?st=&q=,
+  GET /__gate/api/enq/finds, POST /__gate/api/enq/<id> {st, staffNote}.
+
 ## Vehicle number page (Sam, 27 Nov 2026: "VR Garage in job card + billing counter")
 `/__gate/gaadi` (public/gaadi.html + gaadi.js, server/vehicles.js) is at the top of every login's menu in the one screen. A
 registration number gives the chassis, model, engine number and owner from VR Garage; staff can change the customer name and

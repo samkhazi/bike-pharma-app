@@ -100,8 +100,9 @@ function bs_incentive_schemes(): array {
     };
     $outside = fn (array $k): array => $free($k, 'works outside in the market', 'The Bike Pharma manager works outside in the market most of the time');
     $noMark = fn (array $k): array => $free($k, 'does not mark attendance', 'The service manager does not mark attendance');
-    // Sam 2 Dec 9:35-9:51 IST, the service manager (Sultan): the paid service bills of the month against the target and the
-    // amount the owner types in Settings > Incentives (the sheet has not come yet)
+    // Sam 2 Dec 9:35-9:51 IST, the service manager (Sultan): the paid service bills of the month against the target; 10:23 IST,
+    // the owner's sheet: ₹5,000 at 100% of the target, not valid below 90% (half at 90-99%, as the Bike Pharma manager's), staff
+    // performance ₹1,000, customer satisfaction ₹1,000, attendance + on-time ₹1,000: max ₹8,000 (target and amount: Settings)
     $svcAmt = max(0, (int)setting('inc_svc_amount')); $svcTgt = max(0.0, (float)setting('inc_svc_target'));
     $ml = function (int $base, string $label) use ($att, $pun): array {
         return ['label' => $label, 'group' => 'motolab', 'chip' => 'motolab', 'kpis' => [$att, ['label' => 'On-time login'] + $pun,
@@ -110,9 +111,13 @@ function bs_incentive_schemes(): array {
     };
     return [
         'service_manager' => ['label' => 'Service manager', 'group' => 'service', 'chip' => 'service_manager', 'kpis' => [$noMark($att), $noMark($pun),
-            ['key' => 'svc_sales', 'label' => 'Service sales target', 'max' => $svcAmt, 'src' => 'feed', 'rule' => 'svc', 'target' => $svcTgt,
-             'need' => $svcTgt > 0 ? bs_inr($svcTgt) . ' paid service bills in the month' : 'The owner types the target (Settings > Incentives)',
-             'help' => 'The paid service (job card) bills of the month, parts and labour, as the Sales Report\'s Bike Surgeon (Service): ' . ($svcTgt > 0 && $svcAmt > 0 ? bs_inr($svcTgt) . ' or more = ' . bs_inr($svcAmt) . '.' : 'the owner types the monthly target and the amount in Settings > Incentives.')],
+            ['key' => 'svc_sales', 'label' => 'Monthly sales target', 'max' => $svcAmt, 'src' => 'feed', 'rule' => 'svc', 'target' => $svcTgt, 'full' => 100, 'invalid' => 90,
+             'need' => $svcTgt > 0 ? '100% of ' . bs_inr($svcTgt) . ' · not valid below 90%' : 'The owner types the target (Settings > Incentives)',
+             'help' => 'The paid service (job card) bills of the month, parts and labour, as the Sales Report\'s Bike Surgeon (Service), as % of the target the owner types in Settings > Incentives' . ($svcTgt > 0 ? ' (' . bs_inr($svcTgt) . ')' : '') . ': 100% full' . ($svcAmt > 0 ? ' (' . bs_inr($svcAmt) . ')' : '') . ', 90–99% half, below 90% ₹0.'],
+            ['key' => 'staff_perf', 'label' => 'Staff performance', 'max' => 1000, 'src' => 'feed', 'fix' => 'owner', 'input' => 'score', 'rule' => 'score', 'need' => 'Staff KPIs monitored',
+             'help' => '₹1,000 × the share of their incentive the service team (the mechanics and the advisors) earned this month, all of them together. A part nobody is paid now (the feedback call ratings, while the calls are not real) is left out. The owner can type a score instead.'],
+            ['key' => 'satisfaction', 'label' => 'Customer satisfaction', 'max' => 1000, 'src' => 'feed', 'fix' => 'owner', 'input' => 'score', 'rule' => 'score', 'feedback' => true, 'need' => 'No repeated complaints',
+             'help' => '₹1,000 × the share of the month\'s answered feedback calls with 5 stars, while the feedback calls are real calls (Settings > Incentives); until then the owner types a score. The vehicles back for a new job card within ' . BS_BACK_DAYS . ' days are shown to help.'],
         ]],
         'mechanic' => ['label' => 'Service mechanic', 'group' => 'mechanic', 'chip' => 'mechanic', 'kpis' => [$att, $pun,
             ['key' => 'vehicles', 'label' => 'Vehicles serviced', 'max' => 1000, 'src' => 'feed', 'rule' => 'min', 'full' => BS_MECH_VEHICLES, 'need' => BS_MECH_VEHICLES . '+ completed job cards',
@@ -525,13 +530,23 @@ function bs_kpi_eval(array $k, array $r, array $c): array {
     // a score worked out by itself that the owner may type instead (the Bike Pharma manager's staff performance, satisfaction)
     if ($k['rule'] === 'score') {
         $t = $r['typed'][$key] ?? null; $o['typed'] = $t;
-        if ($key === 'staff_perf') { $auto = $c['staff_avg']; $what = $auto === null ? 'Nobody else in the Bike Pharma team' : 'The Bike Pharma team earned ' . bs_num($auto) . '% of its incentive'; }
+        if ($key === 'staff_perf') {
+            $tm = (string)($r['team'] ?? ''); $auto = $c['team_avg'][$tm] ?? null;
+            $tl = $tm === 'service' ? 'service team (mechanics and advisors)' : (BS_TEAMS[$tm]['label'] ?? 'Bike Pharma') . ' team';
+            $what = $auto === null ? 'Nobody else in the ' . $tl : 'The ' . $tl . ' earned ' . bs_num($auto) . '% of its incentive';
+        }
         else {
             $rt = $f['rating'] ?? ['rated' => 0, 'five' => 0];
             $auto = (int)$rt['rated'] > 0 ? round(100 * (int)$rt['five'] / (int)$rt['rated'], 1) : null;
             $what = $auto === null ? 'No feedback call answered yet' : (int)$rt['five'] . ' of ' . (int)$rt['rated'] . ' answered feedback calls with 5 stars';
             if (in_array('bs.feedback_calls', $f['missing'] ?? [], true)) { $auto = null; $what = 'Feedback calls not readable now'; }
             elseif (!empty($k['feedback']) && !bs_feedback_real()) { $auto = null; $what = 'The feedback calls are not real calls now: the owner types a score'; }
+            if ($r['scheme'] === 'service_manager') {                   // no repeated complaints: the vehicles back within BS_BACK_DAYS
+                $jc = 0; $bk = 0;
+                foreach ($f['adviser'] ?? [] as $x) $jc += (int)($x['vehicles'] ?? 0);
+                foreach ($f['mechanic'] ?? [] as $x) $bk += (int)($x['back'] ?? 0);
+                $o['hint'] = 'This month: ' . bs_plural($bk, 'vehicle') . ' back for a new job card within ' . BS_BACK_DAYS . ' days, of ' . bs_plural($jc, 'completed job card') . '.';
+            }
         }
         $o['auto'] = $auto;
         $v = $t !== null ? (float)$t['value'] : $auto;
@@ -740,17 +755,18 @@ function bs_kpi_eval(array $k, array $r, array $c): array {
                 $o['text'] = 'Service sales ' . bs_inr($sales) . ' · the owner types the target and the amount in Settings > Incentives';
                 break;
             }
-            $o['target_value'] = $tv; $o['reach'] = min(1, $sales / $tv);
-            $o['text'] = bs_inr($sales) . ' of ' . bs_inr($tv) . ' (' . (int)floor(100 * $sales / $tv) . '%)' . ($o['svc']['reached'] !== '' ? ' · target reached on ' . date('j M', strtotime($o['svc']['reached'])) : '');
-            if ($sales < $tv) $o['hint'] .= ' ' . bs_inr($tv - $sales) . ' more for the target.';
+            $pc = 100 * $sales / $tv; $band = ['rule' => 'band'] + $k;     // the sheet: 100% full, 90-99% half, below 90% ₹0
+            $o['target_value'] = $tv; $o['reach'] = min(1, $pc / 100);
+            $o['text'] = bs_inr($sales) . ' of ' . bs_inr($tv) . ' (' . (int)floor($pc) . '%)' . ($o['svc']['reached'] !== '' ? ' · target reached on ' . date('j M', strtotime($o['svc']['reached'])) : '');
+            if ($pc < 100) $o['hint'] .= ' ' . bs_inr($tv - $sales) . ' more for the full amount' . ($pc < 90 ? ', ' . bs_inr(0.9 * $tv - $sales) . ' more for half.' : '.');
             if ($max <= 0) {                                            // the target is there, the amount is not typed yet
                 $o['status'] = 'type'; $o['by'] = 'owner'; $o['pace_amount'] = 0;
                 $o['text'] .= ' · the owner types the amount in Settings > Incentives';
                 break;
             }
-            $o['amount'] = $sales >= $tv ? $max : 0;
-            if ($closed) { $o['status'] = $fin($sales >= $tv); $o['pace_amount'] = $o['amount']; break; }
-            $p = $proj($sales); $o['pace'] = $p; $o['pace_amount'] = $p !== null ? ($p >= $tv ? $max : 0) : null;
+            $o['amount'] = (int)bs_kpi_amount($band, $pc);
+            if ($closed) { $o['status'] = $fin($pc >= 100, $pc >= 90); $o['pace_amount'] = $o['amount']; break; }
+            $p = $proj($sales); $o['pace'] = $p; $o['pace_amount'] = $p !== null ? (int)bs_kpi_amount($band, 100 * $p / $tv) : null;
             if ($p !== null && $sales < $tv) $o['text'] .= ' · on pace for ' . bs_lakh($p);
             $o['status'] = $sales >= $tv ? 'done' : ($p === null ? 'ok' : ($p >= $tv * 1.1 ? 'ok' : ($p >= $tv ? 'risk' : 'behind')));
             break;
@@ -940,15 +956,22 @@ function bs_incentive_sheet(PDO $db, string $month, ?string $dept = null, ?strin
         $row['state'] = bs_row_state($row, $closed);
         return $row;
     };
-    // the team first: the Bike Pharma manager's staff performance is the share of their incentive his team earned
-    $out = []; $avgStaff = []; $c['staff_avg'] = null;
+    // the teams first: a manager's staff performance is the share of their incentive the own team earned (the Bike Pharma manager;
+    // the service manager, the sheet of 2 Dec 10:23 IST). A part nobody is paid now (the feedback call ratings while the calls are
+    // not real calls) is left out of what a person could earn.
+    $leads = ['pharma_manager' => 1, 'service_manager' => 1];
+    $out = []; $avg = []; $c['team_avg'] = []; $real = bs_feedback_real();
     foreach ($rows as $i => $r) {
-        if ($r['scheme'] === 'pharma_manager') continue;
+        if (isset($leads[$r['scheme']])) continue;
         $out[$i] = $evalRow($r);
-        if ($r['team'] === 'pharma' && $out[$i]['max'] > 0) $avgStaff[] = ($c['pace'] ? $out[$i]['pace_total'] : $out[$i]['total']) / $out[$i]['max'];
+        if ((string)$r['team'] === '' || $out[$i]['max'] <= 0) continue;
+        $mx = 0;
+        foreach ($schemes[$r['scheme']]['kpis'] as $k) if ($real || empty($k['feedback'])) $mx += (int)$k['max'];
+        if ($mx > 0) $avg[$r['team']][] = min(1, ($c['pace'] ? $out[$i]['pace_total'] : $out[$i]['total']) / $mx);
     }
-    if ($avgStaff && $c['feed_ok']) $c['staff_avg'] = round(100 * min(1, array_sum($avgStaff) / count($avgStaff)), 1);
-    foreach ($rows as $i => $r) if ($r['scheme'] === 'pharma_manager') $out[$i] = $evalRow($r);
+    if ($c['feed_ok']) foreach ($avg as $tm => $l) $c['team_avg'][$tm] = round(100 * min(1, array_sum($l) / count($l)), 1);
+    $c['staff_avg'] = $c['team_avg']['pharma'] ?? null;
+    foreach ($rows as $i => $r) if (isset($leads[$r['scheme']])) $out[$i] = $evalRow($r);
     ksort($out);
     $out = array_values($out);
     // comparisons for the details (over everybody)

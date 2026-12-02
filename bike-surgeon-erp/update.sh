@@ -2002,6 +2002,19 @@ if [ -f "$ATTW/lib/boot.php" ] && [ -f "$ATTCFG" ] && [ -f "$CODE/attendance/web
       echo "the service target is Rs ".($v===false||trim((string)$v)===""?"12,00,000":$v);' "$ATTCFG" 2>&1); then
     echo "OK      incentives: $I3"
   else AT=1; echo "FAILED  incentives: the service target could not be set (${I3:0:160})"; fi
+  # Once (svc_5k_2dec, Sam 2 Dec 10:23 IST, the owner's sheet: the service manager's monthly sales target pays Rs 5,000 at 100%,
+  # not valid below 90%): the amount Rs 5,000 when it was saved empty (an unsaved one is Rs 5,000 already); a typed amount stays.
+  if [ -n "$APHP" ] && I4=$("$APHP" -r 'date_default_timezone_set("Asia/Kolkata"); $c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+      $g=$d->prepare("SELECT setting_value FROM system_settings WHERE setting_key=?"); $g->execute(["svc_5k_2dec"]);
+      $g2=$d->prepare("SELECT setting_value FROM system_settings WHERE setting_key=?"); $g2->execute(["inc_svc_amount"]); $v=$g2->fetchColumn();
+      $a=($v===false||trim((string)$v)==="")?"5,000":$v;
+      if ($g->fetchColumn() === "1") { echo "the service manager gets Rs ".$a." at 100% of the target (Admin > Settings changes it)"; exit; }
+      $now=date("Y-m-d H:i:s");
+      if ($v !== false && trim((string)$v) === "") $d->prepare("UPDATE system_settings SET setting_value=?, updated_at=? WHERE setting_key=?")->execute(["5000",$now,"inc_svc_amount"]);
+      $d->prepare("INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (?,?,?)")->execute(["svc_5k_2dec","1",$now]);
+      echo "the service manager gets Rs ".$a." at 100% of the target, half at 90-99%, max Rs ".number_format(($v===false||trim((string)$v)===""?5000:(float)$v)+3000)." a month";' "$ATTCFG" 2>&1); then
+    echo "OK      incentives: $I4"
+  else AT=1; echo "FAILED  incentives: the service manager's amount could not be set (${I4:0:160})"; fi
   # Once (face_2dec, Sam 1 Dec 23:24 IST: "मिसमैच फेस फाउंड आ रहा है ... वो उसी का ही फेस है"): the face strictness 0.60 as in
   # the old app (it was 0.50). A face a little over it is marked with a Face check flag; a sure mark teaches the face.
   if [ -n "$APHP" ] && FS=$("$APHP" -r 'date_default_timezone_set("Asia/Kolkata"); $c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);

@@ -38,6 +38,8 @@ function open(file = env('DB_FILE') || path.join(__dirname, '..', 'data', 'front
     CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, login_id INTEGER NOT NULL, portal TEXT NOT NULL, cookies TEXT NOT NULL DEFAULT '{}',
       expires TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at TEXT NOT NULL, who TEXT, what TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS app_keys (key TEXT PRIMARY KEY, login_id INTEGER NOT NULL, origin TEXT NOT NULL, made TEXT NOT NULL, used TEXT,
+      expires TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS people (portal TEXT NOT NULL, phone TEXT NOT NULL, name TEXT NOT NULL, sample TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (portal, phone));`);
   migrate(); addCols(); sultanToolsOff(); findPartOn(); fpJobCardOnly();
@@ -71,6 +73,7 @@ function addCols() {
   const has = (t, c) => db.prepare(`PRAGMA table_info(${t})`).all().some(x => x.name === c);
   if (!has('logins', 'tools')) db.exec('ALTER TABLE logins ADD COLUMN tools TEXT');
   if (!has('people', 'label')) db.exec("ALTER TABLE people ADD COLUMN label TEXT NOT NULL DEFAULT ''");
+  if (!has('sessions', 'app_key')) db.exec('ALTER TABLE sessions ADD COLUMN app_key TEXT');   // the customer app's key that made it (below)
 }
 // Sam 1 Dec: Sultan (service manager) has no Vehicle number and no Catalogue page: his own login and an older login that opens
 // only his panels. Once: a tick the owner gives him again later in Logins stays.
@@ -180,28 +183,69 @@ function appRef(req) {
   return APP_ORIGINS.has(o) ? o : '';
 }
 const appCookie = o => `bs_app=${encodeURIComponent(o)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${400 * 86400}${env('COOKIE_SECURE') === '1' ? '; Secure' : ''}`;
-async function appLogin(req, res, m) {
+// 2 Dec (Sam: "Rihan ka portal login kiya, app band karke khola to customer app ya Try again"): a phone can lose the cookie of its
+// app screen when the app is closed from the recent apps (written later), so the app also keeps a key of its own (made at the
+// app's staff sign-in, 60 days, longer with each use). On every start the app posts it to /__gate/app-resume and gets a
+// one-time ticket like the sign-in's: its cookie again (the session it still has, else a new one). Signing out there, a new
+// password or a switched-off login ends the key; the app forgets it when it is sent back (?staff=out).
+const KEY_DAYS = 60;
+const keyUntil = () => new Date(Date.now() + KEY_DAYS * 864e5).toISOString();
+function appCors(req, res, m) {
   const origin = String(req.headers.origin || '');
   if (!APP_ORIGINS.has(origin)) throw err(403, 'Cross-site request blocked.');
   res.setHeader('access-control-allow-origin', origin); res.setHeader('vary', 'Origin');
   if (m === 'OPTIONS') {
-    res.writeHead(204, { 'access-control-allow-methods': 'POST', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '600' }); return res.end();
+    res.writeHead(204, { 'access-control-allow-methods': 'POST', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '600' }); res.end(); return '';
   }
   if (m !== 'POST') throw err(405, 'Not allowed.');
+  return origin;
+}
+function ticketFor(v) {
+  const t = crypto.randomBytes(24).toString('base64url');
+  for (const [k, x] of tickets) if (x.until < Date.now()) tickets.delete(k);
+  tickets.set(sha(t), { ...v, until: Date.now() + TICKET_MS });
+  return '/__gate/app-in?t=' + t;
+}
+async function appLogin(req, res, m) {
+  const origin = appCors(req, res, m); if (!origin) return;
   const b = await body(req, 4000);
   const raw = signIn(b.login ?? b.email, b.password); preLogin(raw);
-  const t = crypto.randomBytes(24).toString('base64url');
-  for (const [k, v] of tickets) if (v.until < Date.now()) tickets.delete(k);
-  tickets.set(sha(t), { raw, origin, until: Date.now() + TICKET_MS });
-  return json(res, 200, { ok: true, open: '/__gate/app-in?t=' + t });
+  const key = crypto.randomBytes(32).toString('base64url'), s = one('SELECT login_id FROM sessions WHERE token = ?', sha(raw));
+  run('DELETE FROM app_keys WHERE expires < ?', now());
+  run('INSERT INTO app_keys (key, login_id, origin, made, used, expires) VALUES (?,?,?,?,?,?)', sha(key), s.login_id, origin, now(), now(), keyUntil());
+  run('UPDATE sessions SET app_key = ? WHERE token = ?', sha(key), sha(raw));
+  return json(res, 200, { ok: true, open: ticketFor({ raw, origin }), key });
+}
+async function appResume(req, res, m) {
+  const origin = appCors(req, res, m); if (!origin) return;
+  const b = await body(req, 1000), k = String(b.key || '');
+  const a = /^[\w-]{43}$/.test(k) ? one(`SELECT a.* FROM app_keys a JOIN logins l ON l.id = a.login_id WHERE a.key = ? AND a.expires > ? AND l.active = 1`, sha(k), now()) : null;
+  if (!a || !panelsOf(a.login_id).length) throw err(401, 'Please sign in again.');
+  run('UPDATE app_keys SET used = ?, expires = ? WHERE key = ?', now(), keyUntil(), a.key);
+  return json(res, 200, { ok: true, open: ticketFor({ key: a.key, login: a.login_id, origin: a.origin }) });
 }
 function appIn(req, res, u) {
   const k = sha(u.searchParams.get('t') || ''), v = tickets.get(k); tickets.delete(k);
   if (!v || v.until < Date.now()) return redirect(res, session(req) ? '/' : '/__gate/login');
+  let raw = v.raw;
+  if (!raw) {   // the app's key: the session this phone still has, else a new one of its login
+    const s = session(req);
+    if (s && s.login_id === v.login) {
+      if (s.app_key !== v.key) run('UPDATE sessions SET app_key = ? WHERE token = ?', v.key, s.token);
+      res.setHeader('Set-Cookie', appCookie(v.origin)); return redirect(res, '/');
+    }
+    const first = panelsOf(v.login)[0];
+    if (!first) return redirect(res, '/__gate/login');
+    raw = crypto.randomBytes(32).toString('base64url');
+    run('INSERT INTO sessions (token, login_id, portal, expires, app_key) VALUES (?,?,?,?,?)', sha(raw), v.login, first.portal, new Date(Date.now() + DAYS * 864e5).toISOString(), v.key);
+    run('DELETE FROM sessions WHERE expires < ?', now());
+    preLogin(raw);
+  }
   const sec = env('COOKIE_SECURE') === '1' ? '; Secure' : '';
-  res.setHeader('Set-Cookie', [`${COOKIE}=${v.raw}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${DAYS * 86400}${sec}`, appCookie(v.origin)]);
+  res.setHeader('Set-Cookie', [`${COOKIE}=${raw}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${DAYS * 86400}${sec}`, appCookie(v.origin)]);
   return redirect(res, '/');
 }
+const keyOut = s => { if (s && s.app_key) run('DELETE FROM app_keys WHERE key = ?', s.app_key); };
 function session(req) {
   const raw = cookieOf(req); if (!raw) return null;
   const s = one(`SELECT s.*, l.name, l.email, l.phone, l.owner, l.tools FROM sessions s JOIN logins l ON l.id = s.login_id
@@ -448,6 +492,7 @@ function savePanels(id, panels, keepOld) {
 async function gateRoute(req, res, u) {
   const p = u.pathname, m = req.method;
   if (p === '/__gate/app-login') return await appLogin(req, res, m);   // the customer app's staff sign-in (its own origin check)
+  if (p === '/__gate/app-resume') return await appResume(req, res, m);   // the app opened again: its key (its own origin check)
   if (m === 'GET' && p === '/__gate/app-in') return appIn(req, res, u);
   if (m !== 'GET' && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) throw err(403, 'Cross-site request blocked.');
   if (m === 'GET' && p === '/__gate/login') {
@@ -463,7 +508,7 @@ async function gateRoute(req, res, u) {
   const s = session(req);
   if (!s && m === 'GET' && (p === '/__gate/gaadi' || p === '/__gate/fp')) return req.headers['sec-fetch-dest'] === 'iframe' ? page(res, 'out.html', 200, {}, OUT_CSP) : redirect(res, '/__gate/login');
   if (!s) return m === 'GET' && p === '/__gate/logins' ? redirect(res, '/__gate/login') : json(res, 401, { error: 'Please sign in again.' });
-  if (m === 'POST' && p === '/__gate/logout') { run('DELETE FROM sessions WHERE token = ?', s.token); setCookie(res, '', 0); return json(res, 200, { ok: true }); }
+  if (m === 'POST' && p === '/__gate/logout') { run('DELETE FROM sessions WHERE token = ?', s.token); keyOut(s); setCookie(res, '', 0); return json(res, 200, { ok: true }); }
   if (m === 'GET' && p === '/__gate/me') return json(res, 200, { ...meOf(s), app: appOrigin(req) });   // app: shell.js remembers it (signed out: back to the app)
   if (m === 'POST' && p === '/__gate/switch') {
     const b = await body(req);
@@ -475,7 +520,8 @@ async function gateRoute(req, res, u) {
     if (!passOk(b.old || '', l.pass)) throw err(400, 'The current password is wrong.');
     if (String(b.password || '').length < 8) throw err(400, 'The new password needs at least 8 letters or numbers.');
     run('UPDATE logins SET pass = ? WHERE id = ?', hashPass(b.password), l.id);
-    run('DELETE FROM sessions WHERE login_id = ? AND token <> ?', l.id, s.token); audit(idOf(l), 'changed own password');
+    run('DELETE FROM sessions WHERE login_id = ? AND token <> ?', l.id, s.token); run('DELETE FROM app_keys WHERE login_id = ? AND key IS NOT ?', l.id, s.app_key || null);
+    audit(idOf(l), 'changed own password');
     return json(res, 200, { ok: true });
   }
   // the Vehicle number page: only the logins that have it in their menu (Sam 30 Nov: the counter staff, the managers and the
@@ -534,9 +580,12 @@ async function gateRoute(req, res, u) {
     try {
       run('UPDATE logins SET name = ?, email = ?, phone = ?, active = ?, owner = ? WHERE id = ?', name, email, phone, active, owner, id);
       if (toolsIn(b.tools) != null) run('UPDATE logins SET tools = ? WHERE id = ?', toolsIn(b.tools), id);
-      if (b.password) { run('UPDATE logins SET pass = ? WHERE id = ?', hashPass(b.password), id); run('DELETE FROM sessions WHERE login_id = ? AND token <> ?', id, s.token); }
+      if (b.password) {
+        run('UPDATE logins SET pass = ? WHERE id = ?', hashPass(b.password), id); run('DELETE FROM sessions WHERE login_id = ? AND token <> ?', id, s.token);
+        run('DELETE FROM app_keys WHERE login_id = ? AND key IS NOT ?', id, s.app_key || null);
+      }
       if (b.panels) savePanels(id, b.panels, true);
-      if (!active) run('DELETE FROM sessions WHERE login_id = ?', id);
+      if (!active) { run('DELETE FROM sessions WHERE login_id = ?', id); run('DELETE FROM app_keys WHERE login_id = ?', id); }
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
     if (b.password || (active && !l.active)) for (const k of [l.phone, l.email, phone, email]) if (k) fails.delete(loginKey(k));   // a new password opens a locked login
@@ -595,7 +644,7 @@ async function handle(req, res) {
     }
     // a panel's own "sign out" signs out of the front door
     if (req.method === 'POST' && (r.path === '/api/logout' || r.path === '/api/auth/logout')) {
-      run('DELETE FROM sessions WHERE token = ?', s.token); setCookie(res, '', 0); return json(res, 200, { ok: true });
+      run('DELETE FROM sessions WHERE token = ?', s.token); keyOut(s); setCookie(res, '', 0); return json(res, 200, { ok: true });
     }
     // the one screen (Sam, 5 Nov): every panel of this login in one menu. A frame asking for '/' gets its panel's /p/ page.
     if (req.method === 'GET' && !r.key && (r.path === '/' || r.path === '/index.html')) {

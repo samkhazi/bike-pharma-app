@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Bike Surgeon</title>
 <!-- The app shows this page when the ERP could not open in it (no internet, or the server not answering): staff sign-in,
-     staff.ts. Try again opens the ERP once more; Customer app goes back to the app's own login screen. -->
+     staff.ts. It tries again by itself as soon as the ERP answers (2 Dec, Sam: the app stuck on "Try again" after it was
+     closed from the recent apps); Try again does it at once. Both go through the app's start, so its key signs in again.
+     Customer app goes back to the app's own login screen. -->
 <style>
   :root { color-scheme: light; }
   html, body { margin: 0; height: 100%; background: #fff; color: #1f1f1f; font-family: system-ui, sans-serif; }
@@ -20,15 +22,26 @@
 <body>
 <main>
   <h1>Could not open Bike Surgeon</h1>
-  <p>Check the internet, then try again.</p>
+  <p id="note">Check the internet. It opens by itself when the internet is back.</p>
   <button id="again" type="button">Try again</button>
   <button id="customer" type="button">Customer app</button>
 </main>
 <script>
-  var panel = "https://panel.bikesurgeon.online/";
+  var panel = "https://panel.bikesurgeon.online/", tries = 0, timer = 0, gone = false;
   try { panel = localStorage.getItem("bs.staffPanel") || panel; } catch (e) {}
-  document.getElementById("again").onclick = function () { location.replace(panel); };
-  document.getElementById("customer").onclick = function () { location.replace("/?staff=out"); };
+  function start() { if (gone) return; gone = true; location.replace("/"); }
+  function probe() {
+    clearTimeout(timer);
+    if (gone) return;
+    fetch(panel + "healthz", { mode: "no-cors", cache: "no-store" }).then(start, function () {
+      tries++;
+      if (tries < 60) timer = setTimeout(probe, Math.min(1500 + tries * 500, 8000));
+    });
+  }
+  document.getElementById("again").onclick = start;
+  document.getElementById("customer").onclick = function () { gone = true; location.replace("/?staff=out"); };
+  window.addEventListener("online", function () { setTimeout(probe, 300); });
+  timer = setTimeout(probe, 1200);
 </script>
 </body>
 </html>

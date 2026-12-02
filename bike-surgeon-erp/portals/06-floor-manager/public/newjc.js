@@ -34,6 +34,41 @@ const BRANDS = [['HERO', 'Hero'], ['HONDA', 'Honda'], ['BAJAJ', 'Bajaj'], ['TVS'
 const brand = m => { const u = String(m || '').toUpperCase() + ' '; const b = BRANDS.find(([k]) => u.includes(k)); return b ? b[1] : title(u.trim().split(/\s+/)[0] || ''); };
 const CCK = ['110cc', '125cc', '150cc', '200cc', '300cc', '650cc'];
 const ccGuess = v => { const n = parseFloat(String(v || '').replace(/[^\d.]/g, '')); return !(n > 40) ? '' : n <= 112 ? '110cc' : n <= 140 ? '125cc' : n <= 155 ? '150cc' : n <= 215 ? '200cc' : n <= 300 ? '300cc' : '650cc'; };
+// the CC group of a model by its name, when neither VR Garage nor the last visit tells it (Sam 2 Dec: "Himalayan 450 hai, CC uska
+// mil hi jayega"): the CC in the name (Himalayan 450, Classic 350, Pulsar NS200, Access 125), else the known models without one;
+// never for an electric one (Ather 450X is not 450 cc)
+const EVS = /\b(ATHER|OLA|REVOLT|OKINAWA|AMPERE|IQUBE|CHETAK|VIDA|SIMPLE|ULTRAVIOLETTE|TORK|ELECTRIC|EV)\b/;
+const MODELS = [['650cc', /\b(BULLET|CLASSIC|METEOR|HUNTER|THUNDERBIRD|ELECTRA|HIMALAYAN|INTERCEPTOR|CONTINENTAL|SCRAM|GUERRILLA|SHOTGUN|DOMINAR|YEZDI|PERAK|HNESS)\b/],
+  ['300cc', /\bJAWA\b/], ['200cc', /\b(UNICORN|HORNET|XPULSE|APACHE)\b/], ['150cc', /\b(R ?15|MT ?15|FZ[A-Z0-9]*|FAZER|GIXXER)\b/],
+  ['125cc', /\b(GLAMOUR|SHINE|SUPER ?SPLENDOR|ACCESS|BURGMAN|NTORQ|FASCINO|RAY ?ZR|GRAZIA|DESTINI|RAIDER|AVENIS)\b/],
+  ['110cc', /\b(SPLENDOR|HF ?DELUXE|PASSION|PLATINA|STAR ?CITY|RADEON|ACTIVA|DIO|JUPITER|PLEASURE|MAESTRO|SCOOTY|PEP|ZEST|XOOM|WEGO|LIVO|DREAM)\b/]];
+const ccOfModel = t => {
+  const u = ' ' + String(t || '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ') + ' ';
+  if (!u.trim() || EVS.test(u)) return '';
+  for (const m of u.matchAll(/(?:^|[^0-9])(\d{2,4})(?=[^0-9])/g)) { const n = +m[1]; if (n >= 50 && n <= 1300) return ccGuess(n); }
+  const hit = MODELS.find(([, re]) => re.test(u));
+  return hit ? hit[0] : '';
+};
+// an Indian vehicle number in a text (the app's booking writes "Royal Enfield Himalayan 450, KA17HY5325"; KA 17 HY 5325, KA-17-HY-5325,
+// a BH number 22 BH 1234 AA): [the number as typed in the job card, the text it was found in], else null
+const STATES = new Set('AN AP AR AS BR CH CG CT DD DL DN GA GJ HP HR JH JK KA KL LA LD MH ML MN MP MZ NL OD OR PB PY RJ SK TG TN TR TS UK UA UP WB'.split(' '));
+function plateIn(t) {
+  const u = ' ' + String(t || '').toUpperCase() + ' ';
+  for (const m of u.matchAll(/[^A-Z0-9]([A-Z]{2})[\s.-]*(\d{1,2})[\s.-]*([A-Z]{0,3})[\s.-]*(\d{3,4})(?=[^A-Z0-9])/g)) {
+    if (STATES.has(m[1])) return [m[1] + m[2] + m[3] + m[4], m[0].slice(1)];
+  }
+  const b = /[^A-Z0-9](\d{2})[\s.-]*BH[\s.-]*(\d{4})[\s.-]*([A-Z]{1,2})(?=[^A-Z0-9])/.exec(u);
+  return b ? [b[1] + 'BH' + b[2] + b[3], b[0].slice(1)] : null;
+}
+// "Royal Enfield Himalayan 450" → the make and the model (the make only when the name starts with a known one)
+function bikeOf(t) {
+  const s = String(t || '').replace(/\s+/g, ' ').trim();
+  if (!s) return null;
+  const u = s.toUpperCase() + ' ', hit = BRANDS.find(([k]) => u.startsWith(k));
+  return hit ? { mk: hit[1], mo: s.slice(hit[0].trim().length).replace(/^[\s,.-]+/, '').trim() } : { mk: '', mo: s };
+}
+const sameModel = (a, b) => { const x = String(a || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), y = String(b || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return x.length >= 3 && y.length >= 3 && (x.includes(y) || y.includes(x)); };
 const fuelLabel = v => v <= 5 ? 'Empty' : v <= 30 ? '1/4' : v <= 60 ? 'Half' : v <= 85 ? '3/4' : 'Full';
 const isGs = n => /^\s*general\s+servic/i.test(String(n || ''));
 const localDT = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -68,10 +103,8 @@ B.onNew = param => {
     const n = +bk[1];
     if (S.bk === n && !S.done) { ensureBoot().catch(() => {}); R(); return; }
     S = fresh(); S.key = 'bk' + n; S.bk = n;
-    const D = B.data && B.data(), b = D && D.bookings ? D.bookings.find(x => x.id === n) : null;
-    if (b) { S.bkInfo = { type: b.type, bike: b.bike, note: b.note, sched: b.sched }; S.f.phone = mobile10(b.ph); S.f.name = String(b.n || '').trim().slice(0, 80); }
     ensureBoot().catch(() => {});
-    lookPhone();
+    fromBooking(n);
     R(); return;
   }
   const id = Math.floor(+param) || 0;
@@ -113,6 +146,29 @@ function fromState(d) {
 
 // ---------------- step 1: the customer and the vehicle ----------------------------------------------------------------------
 const setAuto = (k, v) => { v = String(v || '').trim(); if (!v) return; if (!S.f[k] || S.f[k] === S.auto[k]) { S.f[k] = v; S.auto[k] = v; } };
+// a job card of an online booking (Sam 2 Dec: "Make this job card ... vehicle number automatically fetch, Find automatically, CC
+// automatically"): the name and the mobile number of the booking, the vehicle number in its bike (else the customer's only bike, or
+// the one of the booked model, once the mobile number is found), then the Find of that number by itself; the make, the model and
+// the CC of the booked bike until VR Garage or the last visit tell them better. The floor's list can come a moment after the page.
+function fromBooking(n, tries = 0) {
+  if (S.bk !== n || S.bkInfo || S.id) return;
+  const D = B.data && B.data(), b = D && D.bookings ? D.bookings.find(x => x.id === n) : null;
+  if (!b) { if (tries < 25) setTimeout(() => fromBooking(n, tries + 1), 800); return; }
+  S.bkInfo = { type: b.type, bike: b.bike, note: b.note, sched: b.sched };
+  S.f.phone = mobile10(b.ph); S.f.name = String(b.n || '').trim().slice(0, 80);
+  const bikeT = String(b.bike || ''), inBike = plateIn(bikeT), pl = inBike || plateIn(b.note);
+  let name = bikeT;
+  if (inBike) { const at = bikeT.toUpperCase().indexOf(inBike[1]); if (at >= 0) name = bikeT.slice(0, at) + ' ' + bikeT.slice(at + inBike[1].length); }
+  name = name.replace(/\s+/g, ' ').replace(/^[\s,;|·-]+|[\s,;|·-]+$/g, '');
+  const bk = bikeOf(name);
+  if (bk) { setAuto('make', bk.mk); setAuto('model', bk.mo); S.bkModel = bk.mo; }
+  const g = ccOfModel(name);
+  if (g && !S.cc) { S.cc = g; S.ccFrom = 'the booked bike'; }
+  if (pl) S.f.reg = pl[0];
+  lookPhone();
+  if (S.f.reg) lookVehicle();
+  if (tries) R();
+}
 function prefill() {
   const L = S.look || {}, bill = L.bill && !L.bill.err ? L.bill : null, vr = L.vr && !L.vr.err ? L.vr : null;
   const last = bill && bill.cards[0], bike = bill && bill.bikes[0], sv = vr && vr.saved, d = sv && sv.found === 1 ? sv.d || {} : {};
@@ -121,8 +177,8 @@ function prefill() {
   setAuto('make', (last && last.mk) || (bike && bike.mk) || (d.maker ? brand(d.maker) : ''));
   setAuto('model', (last && last.mo) || (bike && bike.mo) || (sv && sv.model) || d.model);
   if (!S.cc || S.ccFrom) {
-    const lp = last && CCK.includes(last.pkg) ? last.pkg : '', g = lp || ccGuess(d.cc);
-    if (g) { S.cc = g; S.ccFrom = lp ? 'the last visit' : 'VR Garage'; }
+    const lp = last && CCK.includes(last.pkg) ? last.pkg : '', vg = ccGuess(d.cc), mg = ccOfModel(S.f.model), g = lp || vg || mg;
+    if (g) { S.cc = g; S.ccFrom = lp ? 'the last visit' : vg ? 'VR Garage' : 'the model ' + S.f.model; }
   }
   if (/^\d{10}$/.test(S.f.phone)) lookPhone();
 }
@@ -144,7 +200,17 @@ function lookPhone() {
   if (!/^\d{10}$/.test(ph) || (S.cust && S.cust.phone === ph)) return;
   const C0 = S.cust = { phone: ph, busy: true };
   B.api('GET', '/newjc/find?phone=' + ph).then(d => { Object.assign(C0, d.customer || { found: false }); if (C0.found) setAuto('name', C0.name); },
-    e => { C0.err = e.message; }).finally(() => { C0.busy = false; if (S.cust === C0) R(); });
+    e => { C0.err = e.message; }).finally(() => {
+    C0.busy = false;
+    if (S.cust !== C0) return;
+    // a booking without a vehicle number: the customer's only bike, else the one of the booked model, then its Find
+    const L = C0.found && Array.isArray(C0.bikes) ? C0.bikes : [];
+    if (S.bk && !S.id && !regKey(S.f.reg) && L.length) {
+      const one = L.length === 1 ? L[0] : (S.bkModel && L.filter(x => sameModel(x.mo, S.bkModel)).length === 1 ? L.find(x => sameModel(x.mo, S.bkModel)) : null);
+      if (one) { S.f.reg = one.p; setAuto('make', one.mk); setAuto('model', one.mo); S.look = null; lookVehicle(); }
+    }
+    R();
+  });
 }
 async function save1() {
   const f = S.f;

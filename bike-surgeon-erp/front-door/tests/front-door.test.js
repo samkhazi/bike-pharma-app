@@ -419,6 +419,49 @@ test('1 Dec: staff sign-in inside the customer app: a one-time ticket, the cooki
   assert.equal(r.status, 429); assert.match((await r.json()).error, /Try again in 10 minutes/);
 });
 
+test('2 Dec: the app opened again after the phone lost the cookie: its key gives the same login back; signing out ends the key', async () => {
+  const D = require('../server/index.js')._db();
+  const A = { origin: 'https://localhost', 'content-type': 'application/json' };
+  const login = () => fetch(base + '/__gate/app-login', { method: 'POST', headers: A, body: JSON.stringify({ login: 'sultan@shop.in', password: 'sultan-new-1' }) });
+  const resume = (key, h = A) => fetch(base + '/__gate/app-resume', { method: 'POST', headers: h, body: JSON.stringify({ key }) });
+  const jarOf = r => r.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
+  let r = await login(); assert.equal(r.status, 200);
+  const { open, key } = await r.json(); assert.match(key, /^[\w-]{43}$/);
+  assert.ok(D.prepare('SELECT COUNT(*) n FROM app_keys').get().n > 0); assert.ok(!D.prepare('SELECT COUNT(*) n FROM app_keys WHERE key = ?').get(key).n);   // kept as its hash only
+  r = await fetch(base + open, { redirect: 'manual' }); const jar1 = jarOf(r);
+  // the phone's own check before the post, and only the app's address
+  r = await fetch(base + '/__gate/app-resume', { method: 'OPTIONS', headers: { origin: 'https://localhost', 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' } });
+  assert.equal(r.status, 204); assert.equal(r.headers.get('access-control-allow-origin'), 'https://localhost');
+  assert.equal((await resume(key, { ...A, origin: 'https://evil.example' })).status, 403);
+  // a made-up key or none: sign in again
+  for (const k of ['', 'x'.repeat(43), key.slice(1), 12]) { r = await resume(k); assert.equal(r.status, 401, String(k)); assert.match((await r.json()).error, /sign in again/); }
+  // the cookie lost (no cookie at all): the key gives a ticket, the ticket a new cookie of the same login
+  r = await resume(key); assert.equal(r.status, 200); assert.equal(r.headers.get('access-control-allow-origin'), 'https://localhost');
+  let o = (await r.json()).open; assert.match(o, /^\/__gate\/app-in\?t=[\w-]{32}$/);
+  const before = D.prepare('SELECT COUNT(*) n FROM sessions').get().n;
+  r = await fetch(base + o, { redirect: 'manual' });
+  assert.equal(r.status, 302); assert.equal(r.headers.get('location'), '/');
+  const sc = r.headers.getSetCookie(); assert.equal(sc.length, 2); assert.match(sc[0], /^bs_gate=[\w-]{43}; Path=\/; HttpOnly; SameSite=Lax; Max-Age=1209600$/);
+  assert.equal(D.prepare('SELECT COUNT(*) n FROM sessions').get().n, before + 1);
+  const jar2 = jarOf(r); assert.notEqual(jar2, jar1);
+  r = await fetch(base + '/__gate/me', { headers: { cookie: jar2 } }); assert.equal(r.status, 200); assert.equal((await r.json()).email, 'sultan@shop.in');
+  // the cookie still there: the same session (no new one), only the app's address set again; a ticket works once
+  o = (await (await resume(key)).json()).open;
+  r = await fetch(base + o, { redirect: 'manual', headers: { cookie: jar2 } });
+  assert.equal(r.status, 302); assert.equal(r.headers.get('location'), '/'); assert.equal(r.headers.getSetCookie().length, 1);
+  assert.match(r.headers.getSetCookie()[0], /^bs_app=/);
+  assert.equal(D.prepare('SELECT COUNT(*) n FROM sessions').get().n, before + 1);
+  r = await fetch(base + o, { redirect: 'manual' }); assert.equal(r.headers.get('location'), '/__gate/login');
+  // signing out inside the app ends the key: the next start goes to the app's login screen
+  assert.equal((await fetch(base + '/__gate/logout', { method: 'POST', headers: { cookie: jar2 } })).status, 200);
+  assert.equal((await resume(key)).status, 401);
+  // a key not used for 60 days ends
+  const { key: k2 } = await (await login()).json();
+  assert.equal((await resume(k2)).status, 200);
+  D.prepare('UPDATE app_keys SET expires = ? WHERE 1').run('2000-01-01T00:00:00.000Z');
+  assert.equal((await resume(k2)).status, 401);
+});
+
 test('1 Dec: Sultan has no Vehicle number and no Catalogue (his login and an older one of only his panels), once; a later tick stays', () => {
   const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { spawnSync } = require('node:child_process');
   const { DatabaseSync } = require('node:sqlite');

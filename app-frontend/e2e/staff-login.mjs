@@ -150,6 +150,14 @@ try {
     await page.locator("#frames").waitFor();
     console.log(`     the ERP opened ${Date.now() - at} ms after the app started`);
   });
+  await step("the phone lost the ERP's cookie (app closed from the recent apps): the next start still opens the same login", async () => {
+    await page.context().clearCookies();
+    await page.goto(APP);
+    await page.waitForURL(`${PANEL}/`, { timeout: 15000 });
+    await page.locator("#frames").waitFor();
+    const me = await page.evaluate(() => fetch("/__gate/me").then((r) => r.json()));
+    if (me.email !== EMAIL) throw new Error(`after the lost cookie: ${JSON.stringify(me)}`);
+  });
   await step("signing out in the ERP comes back to the app's login screen", async () => {
     await page.locator("#burger").click();
     await page.locator("#mebtn").click();
@@ -158,6 +166,7 @@ try {
     await page.locator('input[type="tel"]').waitFor();
     if (page.url().includes("staff=")) throw new Error(`the address still has the staff word: ${page.url()}`);
     if ((await page.evaluate(() => localStorage.getItem("bs.staff"))) !== "") throw new Error("the app still opens the ERP");
+    if (await page.evaluate(() => localStorage.getItem("bs.staffKey"))) throw new Error("the app still keeps its key");
     await page.screenshot({ path: `${SHOTS}/staff-5-signed-out.png` });
     await page.goto(APP);
     await page.waitForTimeout(1500);

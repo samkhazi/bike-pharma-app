@@ -76,8 +76,7 @@
 
 /* Top row */
 .ah-top { position: relative; display: flex; align-items: center; gap: 12px; margin: 4px 0 18px; }
-.ah-mark { width: 32px; height: 31px; color: #3f3f3f; }
-.dark .ah-mark { color: var(--ink); }
+.ah-mark { flex: none; width: 34px; height: 34px; }
 .ah-hello { flex: 1; min-width: 0; }
 .ah-hello small { display: block; color: var(--ah-mu); font-size: 13px; font-weight: 500; }
 .ah-hello b { display: block; font-size: 22px; font-weight: 800; letter-spacing: -0.4px; }

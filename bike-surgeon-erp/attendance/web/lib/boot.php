@@ -85,6 +85,7 @@ const SETTING_DEFAULTS = [
     'offline_hours' => '6',
     'report_email' => '', 'daily_report_time' => '21:00', 'absent_alert_time' => '11:00',
     'weekoff_start' => '2026-11-13',
+    'inc_att_gate' => '90',             // Sam 2 Dec 8:55 IST: attendance is a must: present on fewer than this % of the working days = no incentive that month (0 = off)
 ];
 
 function setting(string $k): string {

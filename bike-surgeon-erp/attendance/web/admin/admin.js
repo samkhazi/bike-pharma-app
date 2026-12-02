@@ -316,7 +316,6 @@ PAGES.salary = async (pg, arg) => {
 /* ---------- Incentives (Sam 1 Dec: every role, who gets how much, what is reached, at this pace) ---------- */
 const inr = n => n === null || n === undefined ? '—' : (n < 0 ? '−' : '') + '₹' + Math.round(Math.abs(n)).toLocaleString('en-IN');
 const INC_CHIPS = [['all', 'All'], ['mechanic', 'Mechanics'], ['advisor', 'Service advisors'], ['pharma_manager', 'Bike Pharma manager'], ['pharma_staff', 'Counter staff'], ['motolab', 'Moto Lab']];
-const INC_NOTE = { pharma: 'manager + counter staff · a counter is its brands: its sales, order lines and target are shared by its staff', motolab: 'sales without GST · the incentive starts at ₹6 lakh' };
 const initials = n => String(n || '').replace(/\(.*?\)/g, ' ').split(/[^A-Za-z]+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || '?';
 const incBad = st => st === 'lost' || st === 'miss';
 function incMonthEnd(m) { return new Date(+m.slice(0, 4), +m.slice(5, 7), 0).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }); }
@@ -352,7 +351,56 @@ function incTarget(x, k) {
 function incPart(x, k) {
   const full = k.max > 0 && k.amount >= k.max;
   return '<div class="ip ' + esc(k.status) + '"><div class="ipl"><span>' + esc(k.label) + '</span><b class="' + (full ? 'g' : incBad(k.status) ? 'r' : '') + '">' + inr(k.amount) + ' <i>of ' + inr(k.max) + '</i></b></div>' +
-    incBar(k) + '<small>' + esc(k.text) + '</small>' + (k.warn ? '<small class="o">' + esc(k.warn) + '</small>' : '') + incTyped(x, k) + incTarget(x, k) + '</div>';
+    incBar(k) + '<small>' + esc(k.text) + '</small>' + (k.warn ? '<small class="o">' + esc(k.warn) + '</small>' : '') +
+    (k.cut ? '<small class="r">Cut by attendance · would be ' + inr(k.cut) + '</small>' : '') + incTyped(x, k) + incTarget(x, k) + '</div>';
+}
+// Sam 2 Dec 8:55 IST: teams, the attendance gate and the PDF
+const pdfUrl = scope => API + '?a=incentive_pdf&month=' + encodeURIComponent(A.inc.month) + '&scope=' + encodeURIComponent(scope);
+const incGate = x => x.gate && (x.gate.state === 'cut' || x.gate.state === 'risk') ? '<div class="igate ' + (x.gate.state === 'cut' ? 'r' : 'o') + '">' + esc(x.gate.text) + '</div>' : '';
+function incTeamHead(tk, list, running) {
+  const sh = A.inc.sheet, t = (sh.teams || []).find(y => y.key === tk) || {}, label = tk ? (A.inc.teams[tk] || tk) + ' team' : 'No team';
+  const pc = (a, b) => b > 0 ? Math.floor(100 * a / b) : 0, T = t.types;
+  let line = '';
+  if (t.sales !== undefined) line = '<div class="iteam"><b class="' + (t.sales >= t.target ? 'g' : t.sales >= 0.9 * t.target ? 'o' : 'r') + '">Sales ' + inr(t.sales) + ' of ' + inr(t.target) + ' (' + pc(t.sales, t.target) + '%)</b>' +
+    (T ? '<span>Counter sale ' + inr((T.regular || {}).sales + (T.mechanic || {}).sales) + ' (customers ' + inr((T.regular || {}).sales) + ', mechanics ' + inr((T.mechanic || {}).sales) + ')</span><span>Wholesale ' +
+      inr((T.wholesale || {}).sales + (T.credit || {}).sales) + ' (paid ' + inr((T.wholesale || {}).sales) + ', on credit ' + inr((T.credit || {}).sales) + ')</span>' : '') +
+    (t.workshop !== null && t.workshop !== undefined ? '<span class="mut">Job card parts ' + inr(t.workshop) + ': the workshop\'s, not counted</span>' : '') + '</div>';
+  else if (t.job_cards !== undefined) line = '<div class="iteam"><span>' + t.job_cards + ' job cards completed</span><span>5-star ' + pc(t.five, t.rated) + '% of ' + t.rated + ' answered calls</span><span>' + t.comebacks + ' comebacks</span>' +
+    (!t.lead_in ? '<span class="o">' + (t.lead ? esc(t.lead) + '\'s' : 'The service manager\'s') + ' own incentive waits for the target sheet</span>' : '') + '</div>';
+  else if (t.ml) line = '<div class="iteam"><b class="' + (t.ml.net >= t.ml.start ? 'g' : 'r') + '">Sales ' + inr(t.ml.net) + ' without GST of ' + inr(t.ml.start) + ' (' + pc(t.ml.net, t.ml.start) + '%)</b><span>' + t.ml.bills + ' bills</span></div>';
+  return '<div class="isec"><h3>' + esc(label) + '</h3><small>' + (t.lead ? 'Manager ' + esc(t.lead) + ' · ' : '') + list.length + ' staff · ' + inr(list.reduce((a, x) => a + x.total, 0)) + (running ? ' so far' : '') +
+    (t.cut ? ' · <b class="r">' + t.cut + ' under ' + sh.gate_pct + '% attendance</b>' : '') + '</small><a class="btn s" href="' + pdfUrl('team:' + (tk || 'none')) + '">PDF</a></div>' + line;
+}
+function incPdfMenu() {
+  const r = A.inc, sh = r.sheet, has = k => sh.rows.some(x => (x.team || '') === k);
+  const teams = (sh.teams || []).filter(t => has(t.key || ''));
+  const roles = [['advisor', 'Service advisors'], ['mechanic', 'Service mechanics'], ['pharma_staff', 'Bike Pharma counter staff'], ['motolab_staff', 'Moto Lab sales executives']].filter(([k]) => sh.rows.some(x => x.scheme === k));
+  modal('<h2>PDF · ' + mL(r.month) + '</h2><p class="mut">Target, what was reached, what was earned, what was not done and how each part is worked out, with charts.</p>' +
+    '<div class="pdfl">' + (r.my_team ? '' : '<a class="btn" href="' + pdfUrl('all') + '"><b>All staff</b></a>') +
+    teams.map(t => '<a class="btn" href="' + pdfUrl('team:' + (t.key || 'none')) + '"><b>' + esc(t.key ? t.label + ' team' : 'No team') + '</b>' + (t.lead ? '<span>' + esc(t.lead) + ' + team</span>' : '') + '</a>').join('') +
+    roles.map(([k, l]) => '<a class="btn" href="' + pdfUrl('scheme:' + k) + '"><b>' + l + '</b></a>').join('') + '</div>' +
+    '<label>One person</label><select id="pdfu"><option value="">Pick a name</option>' + sh.rows.map(x => '<option value="' + x.user_id + '">' + esc(x.name) + ' · ' + esc(x.scheme_label) + '</option>').join('') + '</select>' +
+    '<div class="mbtns"><button class="btn" onclick="closeModal()">Close</button></div>');
+  $('#pdfu').onchange = e => { if (e.target.value) location.href = pdfUrl('user:' + e.target.value); };
+}
+async function incTeams() {
+  let r; try { r = await api('inc_teams'); } catch (e) { return toast(e.message, true); }
+  const T = r.teams, S = r.schemes;
+  const tSel = x => '<select data-tt="' + x.id + '"><option value="auto"' + (x.team_set === '' ? ' selected' : '') + '>Automatic' + (x.team_set === '' ? ': ' + esc(x.team ? T[x.team] : 'no team') : '') + '</option>' +
+    Object.entries(T).map(([k, l]) => '<option value="' + k + '"' + (x.team_set === k ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '<option value="none"' + (x.team_set === 'none' ? ' selected' : '') + '>No team</option></select>';
+  const sSel = x => '<select data-ts="' + x.id + '"><option value=""' + (x.scheme_set === '' ? ' selected' : '') + '>Automatic' + (x.scheme_set === '' ? ': ' + esc(x.scheme_label) : '') + '</option>' +
+    Object.entries(S).map(([k, l]) => '<option value="' + k + '"' + (x.scheme_set === k ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '<option value="none"' + (x.scheme_set === 'none' ? ' selected' : '') + '>No incentive</option></select>';
+  const html = Object.keys(T).concat(['']).map(tk => {
+    const list = r.rows.filter(x => (x.team || '') === tk); if (!list.length) return '';
+    return '<h3>' + esc(tk ? T[tk] + ' team' : 'No team') + ' <span class="mut">· ' + list.length + (tk && r.leads[tk] ? ' · manager login: ' + esc(r.leads[tk]) : '') + '</span></h3>' +
+      table(['Name', 'Department', 'Incentive type', 'Team'], list.map(x => '<tr><td><b>' + esc(x.name) + '</b></td><td>' + esc(x.department) + '</td><td>' + sSel(x) + '</td><td>' + tSel(x) + '</td></tr>'));
+  }).join('');
+  modal('<h2>Teams: who is under whom</h2><p class="mut">Pick each person\'s incentive type and team. The team decides whose page and PDF a person is on; ' +
+    'each manager\'s login sees only that team. "Automatic" = by the department or the incentive type.</p>' + html + '<div class="mbtns"><button class="btn y" id="tdone">Done</button></div>', true);
+  const save = (s, data) => act(s, async () => { toast((await api('inc_team_save', Object.assign({ user_id: +(s.dataset.tt || s.dataset.ts) }, data))).message); A.incTeamsDirty = true; await incTeams(); });
+  $$('[data-tt]').forEach(s => s.onchange = () => save(s, { team: s.value }));
+  $$('[data-ts]').forEach(s => s.onchange = () => save(s, { scheme: s.value }));
+  $('#tdone').onclick = () => { closeModal(); if (A.incTeamsDirty) { A.incTeamsDirty = false; incReload(); } };
 }
 const incCtr = x => x.counter ? ' · Counter ' + x.counter.no + ' (' + esc(x.counter.brands) + ')' : '';
 function incCard(x, sh) {
@@ -361,7 +409,7 @@ function incCard(x, sh) {
     '<div class="ih"><span class="av">' + esc(initials(x.name)) + '</span><div class="nm"><b>' + esc(x.name) + '</b><small>' + esc(x.scheme_label) + incCtr(x) + (x.link ? ' · billing: ' + esc(x.link.name) : '') + '</small></div>' +
     '<span class="chip ' + esc(st.cls) + '">' + esc(st.text) + '</span></div>' +
     '<div class="itot"><b>' + inr(x.total) + '</b><span>of ' + inr(x.max) + (x.group === 'motolab' ? ' at ₹6 L' : '') + '</span>' +
-    (x.pace_total !== null && x.pace_total !== undefined ? '<small>' + inr(x.pace_total) + ' at this pace</small>' : '') + '</div>' +
+    (x.pace_total !== null && x.pace_total !== undefined ? '<small>' + inr(x.pace_total) + ' at this pace</small>' : '') + '</div>' + incGate(x) +
     x.kpis.map(k => incPart(x, k)).join('') +
     '<div class="ift"><small>' + (sh.feed && sh.feed.built ? 'Billing read ' + t12(sh.feed.built.slice(11, 16)) : '') + '</small><button class="lk" data-det="' + x.user_id + '">Details →</button></div></div>';
 }
@@ -377,7 +425,7 @@ PAGES.incentives = async (pg, arg) => {
     : sh.closed ? 'Month closed · ' + (r.can_approve ? 'check the typed parts, then approve' : 'waits for the owner\'s approval')
     : 'Running · live from attendance, job cards and bills · day ' + sh.day + ' of ' + sh.days;
   const acts = monthPicker('im', m) + '<div class="seg" id="iv"><button data-v="cards"' + (view === 'cards' ? ' class="on"' : '') + '>Cards</button><button data-v="table"' + (view === 'table' ? ' class="on"' : '') + '>Table</button></div>' +
-    '<a class="btn" href="' + exportUrl('incentives', { month: m }) + '">Export</a>' +
+    '<a class="btn" href="' + exportUrl('incentives', { month: m }) + '">Excel</a><button class="btn" id="ipdf">PDF</button>' + (r.can_teams ? '<button class="btn" id="iteams">Teams</button>' : '') +
     (r.can_approve ? (approved ? '<button class="btn" id="reo">Reopen</button>' : sh.closed ? '<button class="btn y" id="apr">Approve ' + inr(sh.total) + '</button>'
       : '<button class="btn" disabled title="A month is approved after it ends">Approve after ' + incMonthEnd(m) + '</button>') : '');
   const notLinked = sh.rows.filter(x => x.state && x.state.text === 'Not linked').length;
@@ -396,7 +444,9 @@ PAGES.incentives = async (pg, arg) => {
     '<input id="iq" placeholder="Search a name" value="' + esc(A.incQ || '') + '"></div>';
   pg.innerHTML = pageTop('Incentives · ' + mL(m), sub, acts) + alerts + tiles + chips + '<div id="ibody"></div>' +
     '<p class="ifoot">Bar = how much of the part is reached so far. Green amount = earned in full. "At this pace" = what the month gives if the rest of the month goes like the days so far. ' +
-    'Typed parts: the Bike Pharma manager or the owner types them; everything else updates by itself from attendance, job cards, feedback calls and bills. After the month ends the owner approves it and the month locks.</p>';
+    'Typed parts: the owner types them; everything else updates by itself from attendance, job cards, feedback calls and bills. ' +
+    (sh.gate_pct > 0 ? 'Attendance is a must: present on fewer than ' + sh.gate_pct + '% of the working days = no incentive that month (Settings). ' : '') +
+    'Teams: the owner picks who is under whom. After the month ends the owner approves it and the month locks.</p>';
   const body = () => {
     const rows = incRows(sh);
     if (!rows.length) { $('#ibody').innerHTML = '<p class="mut">' + (sh.rows.length ? 'Nobody matches.' : 'No staff with incentives.') + '</p>'; return; }
@@ -407,10 +457,9 @@ PAGES.incentives = async (pg, arg) => {
         '<td><span class="chip ' + esc(x.state.cls) + '">' + esc(x.state.text) + '</span></td><td class="parts">' +
         x.kpis.map(k => '<span class="' + (k.max > 0 && k.amount >= k.max ? 'g' : incBad(k.status) ? 'r' : '') + '">' + esc(k.label) + ' ' + inr(k.amount) + '</span>').join(' · ') + '</td></tr>'));
     } else {
-      $('#ibody').innerHTML = Object.entries(r.groups).map(([g, label]) => {
-        const list = rows.filter(x => x.group === g); if (!list.length) return '';
-        return '<div class="isec"><h3>' + esc(label) + '</h3><small>' + list.length + ' staff · ' + inr(list.reduce((a, x) => a + x.total, 0)) + (running ? ' so far' : '') + (INC_NOTE[g] ? ' · ' + INC_NOTE[g] : '') + '</small></div>' +
-          '<div class="icards">' + list.map(x => incCard(x, sh)).join('') + '</div>';
+      $('#ibody').innerHTML = Object.keys(r.teams || {}).concat(['']).map(tk => {     // by team (Sam 2 Dec): the manager first
+        const list = rows.filter(x => (x.team || '') === tk); if (!list.length) return '';
+        return incTeamHead(tk, list, running) + '<div class="icards">' + list.map(x => incCard(x, sh)).join('') + '</div>';
       }).join('');
     }
     $$('[data-det]', $('#ibody')).forEach(b => b.onclick = e => { if (e.target.closest('input,select,label')) return; incDetail(+b.dataset.det); });
@@ -418,6 +467,8 @@ PAGES.incentives = async (pg, arg) => {
   };
   body();
   $('#im').onchange = e => go('incentives', { month: e.target.value });
+  $('#ipdf').onclick = incPdfMenu;
+  if ($('#iteams')) $('#iteams').onclick = incTeams;
   $$('#iv button').forEach(b => b.onclick = () => { A.incView = b.dataset.v; $$('#iv button').forEach(x => x.classList.toggle('on', x === b)); body(); });
   $$('[data-ch]').forEach(b => b.onclick = () => { A.incChip = b.dataset.ch; $$('[data-ch]').forEach(x => x.classList.toggle('on', x === b)); body(); });
   $('#iq').oninput = e => { A.incQ = e.target.value; body(); };
@@ -444,7 +495,8 @@ function incDetail(uid) {
   if (!x) return;
   const a = x.attendance, d = x.details || {}, ak = x.kpis.find(k => k.key === 'attendance') || {}, pk = x.kpis.find(k => k.key === 'punctuality') || {};
   const parts = '<div class="tw"><table><thead><tr><th>Part</th><th>This month</th><th class="n">Earned</th><th class="n">Max</th></tr></thead><tbody>' + x.kpis.map(k =>
-    '<tr><td><b>' + esc(k.label) + '</b><div class="mut">' + esc(k.help) + '</div></td><td>' + esc(k.text) + (k.warn ? '<div class="o">' + esc(k.warn) + '</div>' : '') + (k.hint ? '<div class="mut">' + esc(k.hint) + '</div>' : '') +
+    '<tr><td><b>' + esc(k.label) + '</b>' + (k.need ? '<div><small>Needs: ' + esc(k.need) + '</small></div>' : '') + '<div class="mut">' + esc(k.help) + '</div></td><td>' + esc(k.text) + (k.warn ? '<div class="o">' + esc(k.warn) + '</div>' : '') + (k.hint ? '<div class="mut">' + esc(k.hint) + '</div>' : '') +
+    (k.cut ? '<div class="r">Cut by attendance · would be ' + inr(k.cut) + '</div>' : '') +
     (k.typed && k.typed.by ? '<div class="mut">Typed by ' + esc(k.typed.by) + (k.typed.note ? ': ' + esc(k.typed.note) : '') + '</div>' : '') + '</td>' +
     '<td class="n ' + (k.max > 0 && k.amount >= k.max ? 'g' : incBad(k.status) ? 'r' : '') + '"><b>' + inr(k.amount) + '</b>' + (k.pace_amount !== null && k.pace_amount !== undefined && k.pace_amount !== k.amount ? '<div class="mut">' + inr(k.pace_amount) + ' at pace</div>' : '') + '</td><td class="n">' + inr(k.max) + '</td></tr>').join('') + '</tbody></table></div>';
   const att = '<div class="dbox2"><div class="dbox"><h4>Attendance</h4><p>' + a.attended + ' of ' + (a.working_days - a.upcoming) + ' working days so far' + (a.upcoming ? ' · ' + a.upcoming + ' to come' : '') + '<br>Absent ' + a.absent + ' · leave ' + a.leaves + ' · half days ' + a.half_days + '</p>' +
@@ -480,8 +532,8 @@ function incDetail(uid) {
   }
   modal('<div class="dh"><span class="av">' + esc(initials(x.name)) + '</span><div><h2>' + esc(x.name) + '</h2><small>' + esc(x.scheme_label) + incCtr(x) + ' · ' + mL(r.month) + (x.link ? ' · billing: ' + esc(x.link.name) : '') + '</small></div>' +
     '<div class="dt"><b>' + inr(x.total) + '</b><small>of ' + inr(x.max) + (x.pace_total !== null && x.pace_total !== undefined ? ' · ' + inr(x.pace_total) + ' at this pace' : '') + '</small></div></div>' +
-    parts + att + cmp + rep + cb + link +
-    '<div class="mbtns"><a class="btn" href="' + exportUrl('incentives', { month: r.month, user_id: x.user_id }) + '">Export his month</a><button class="btn" onclick="closeModal()">Close</button></div>', true);
+    incGate(x) + parts + att + cmp + rep + cb + link +
+    '<div class="mbtns"><a class="btn" href="' + exportUrl('incentives', { month: r.month, user_id: x.user_id }) + '">Excel</a><a class="btn y" href="' + pdfUrl('user:' + x.user_id) + '">PDF</a><button class="btn" onclick="closeModal()">Close</button></div>', true);
   const linkAct = data => act(null, async () => { toast((await api('incentive_link', Object.assign({ user_id: x.user_id }, data))).message); closeModal(); await incReload(); });
   $$('[data-lk]').forEach(b => b.onclick = () => linkAct({ kind: b.dataset.lk }));
   if ($('#lkset')) $('#lkset').onclick = () => { const v = +$('#lkid').value; if (!v) return toast('Pick a name', true); linkAct({ kind: x.scheme === 'mechanic' ? 'mechanic' : 'adviser', id: v }); };
@@ -562,6 +614,7 @@ PAGES.settings = async pg => {
     F('offline_hours', 'Offline entry allowed (hours)', 'No internet: phone saves and sends later') +
     '<div class="full"><h3>Late rules (from each shift start)</h3></div>' + F('grace_minutes', 'Grace minutes') + F('late_free', 'Free lates a month') +
     F('late_pcts', 'Late fine % (3rd, 4th, ...)', 'After the list = 100% of a day') + '<div class="hint full">After start + 75 min: flat 50%. After start + 3 h 15 min: half day. (Old app: 11:15 and 1:15 for a 10 AM shift.)</div>' +
+    '<div class="full"><h3>Incentives</h3></div>' + F('inc_att_gate', 'No incentive below attendance %', 'Attendance is a must: present on fewer than this % of the working days (of 26) = no incentive that month. 90 = 24 days, 95 = 25 days, 0 = off.') +
     '<div class="full"><h3>Reports</h3></div>' + F('report_email', 'Report email(s)', 'Comma separated') + F('absent_alert_time', 'Absent alert at', '', 'time') + F('daily_report_time', 'Daily report at', '', 'time') +
     '<div class="full mbtns"><button class="btn y">Save settings</button></div></form>';
   $('#addip').onclick = () => { const i = $('[name=shop_ips]'); const l = i.value.split(',').map(x => x.trim()).filter(Boolean); if (!l.includes(r.your_ip)) l.push(r.your_ip); i.value = l.join(', '); };

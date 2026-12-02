@@ -2905,9 +2905,11 @@ function incentiveFeed(S, month) {
       }
     }
     // Bike Pharma: the counter bills (no job card), paid or on dealer credit, at the bill total of the Sales Report; the cost of
-    // a part without a purchase price is its selling price (no profit), so the margin is never shown higher than it is
+    // a part without a purchase price is its selling price (no profit), so the margin is never shown higher than it is. Sam 2 Dec
+    // 8:55 IST: the Bike Pharma manager's ₹5 lakh target shows the counter sale and the wholesale apart (types, as the Sales Report)
     const cost = brCost(S), by = new Map(), names = new Map(), dayOf = memo(S, 'inc:days', () => new Map(S.bsDay));
     let sales = 0, costP = 0, bills = 0, noCost = 0;
+    const types = { regular: [0, 0], mechanic: [0, 0], wholesale: [0, 0], credit: [0, 0] };   // by customer type, as the Sales Report
     const from120 = incAddDays(from, -120);
     for (const id of inRange(S.bsDay, from120 < from ? from120 : from, upto)) {
       const c = S.bs.get(id); if (!c || c.kind === 'service' || (!c.paid && !c.credit)) continue;
@@ -2920,6 +2922,7 @@ function incentiveFeed(S, month) {
         if (u > 0) bc += brP(u * l.qty); else { const t = brP(l.total); bc += t; noCost += t; }
       }
       sales += net; costP += bc; bills++;
+      const ty = types[pharmaType(c)]; ty[0]++; ty[1] += net;
       const x = by.get(k) || { name: who || '(no name)', sales: 0, bills: 0 }; x.sales += net; x.bills++; by.set(k, x);
     }
     // dealer dues whose due date falls in the month (up to today): the share paid by its due date (notes not cancelled)
@@ -2964,6 +2967,8 @@ function incentiveFeed(S, month) {
         staff: [...by.values()].map(x => ({ name: x.name, sales: rup(x.sales), bills: x.bills })).sort((a, b) => b.sales - a.sales),
         names: [...names.values()].sort((a, b) => b.bills - a.bills),
         brands: [...byBrand].filter(([, x]) => x.c + x.w > 0).map(([b, x]) => ({ b, c: rup(x.c), w: rup(x.w) })).sort((a, b) => b.c + b.w - a.c - a.w),
+        types: Object.fromEntries(Object.entries(types).map(([t, [n, v]]) => [t, { bills: n, sales: rup(v) }])),
+        workshop: rup([...byBrand.values()].reduce((a, x) => a + x.w, 0)),
         collection: { bills: dueBills, due: rup(due), on_time: rup(onTime), pct: due > 0 ? rp(onTime / due * 100, 2) : null } },
       motolab: M.success ? { ok: true, sales: M.summary.total_sales, gst: M.summary.gst_total, net: rp(M.summary.total_sales - M.summary.gst_total, 2), bills: M.reconcile.paid_count }
         : { ok: false, error: String(M.error || 'not read') },

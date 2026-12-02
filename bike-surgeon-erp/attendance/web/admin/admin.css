@@ -141,6 +141,16 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--y);border-color:
 .lks{display:flex;flex-wrap:wrap;gap:6px 14px;margin:6px 0 10px}
 .lks label{display:flex;gap:6px;align-items:center;font-size:13px}
 td.parts{font-size:12px;color:#444;min-width:260px}
+/* teams, the attendance gate, the PDF (2 Dec) */
+.isec .btn.s{margin-left:auto}
+.iteam{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;margin:-4px 0 12px;padding:8px 12px;background:var(--soft);border-radius:10px}
+.iteam b.g{color:var(--g)}.iteam b.o,.iteam span.o{color:var(--o)}.iteam b.r{color:var(--r)}
+.igate{font-size:12px;font-weight:600;border-radius:8px;padding:6px 9px}
+.igate.r{background:#fdecea;color:var(--r)}.igate.o{background:var(--o2);color:var(--o)}
+.ip small.r,#modal .r{color:var(--r)}
+.pdfl{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px;margin:12px 0 16px}
+.pdfl .btn{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:10px 12px}
+.pdfl .btn span{font-size:12px;color:var(--mut);font-weight:500}
 @media (max-width:860px){
   .icards{grid-template-columns:1fr}
   .dbox2{grid-template-columns:1fr}

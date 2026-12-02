@@ -7,7 +7,7 @@ require __DIR__ . '/../lib/board.php';
 start_session('bs_admin');
 
 $a = (string)arg('a', '');
-$isExport = in_array($a, ['export', 'slip', 'photo'], true);
+$isExport = in_array($a, ['export', 'slip', 'photo', 'incentive_pdf'], true);
 if (!$isExport) require_app_header();
 
 function admin(): array {
@@ -480,14 +480,15 @@ case 'incentives': {
     $ad = admin();
     $all = full($ad);
     $dept = $all ? null : bs_manager_dept($ad['role']);
-    if (!$all && $dept === null) fail('No access', 403);
+    $team = $all ? null : bs_role_team($ad['role']);     // a team's manager sees the team (Sam 2 Dec 8:55 IST)
+    if (!$all && $dept === null && $team === null) fail('No access', 403);
     $month = (string)arg('month', '');
     if ($month === '') {   // the first days of a month open the month before, until the owner approved it
         $prev = date('Y-m', strtotime(substr(today(), 0, 7) . '-01 -1 month'));
         $month = (int)substr(today(), 8, 2) <= 5 && bs_month_state(db(), $prev)['status'] !== 'approved' ? $prev : substr(today(), 0, 7);
     }
     if (!valid_month($month) || $month > substr(today(), 0, 7)) fail('Pick a month');
-    $sheet = bs_incentive_sheet(db(), $month, $dept, today());
+    $sheet = bs_incentive_sheet(db(), $month, $dept, today(), $team);
     $locked = $sheet['status'] === 'approved';
     foreach ($sheet['rows'] as &$r) {
         $u = user_row((int)$r['user_id']);
@@ -509,8 +510,66 @@ case 'incentives': {
         foreach ($f['work']['people'] ?? [] as $n) { $l = strtolower(trim((string)$n['name'])); if (!isset($links['counter'][$l])) $links['counter'][$l] = ['name' => $n['name'], 'bills' => 0]; }
         $links['counter'] = array_values($links['counter']);
     }
-    ok(['sheet' => $sheet, 'groups' => BS_GROUPS, 'can_approve' => $ad['role'] === 'owner', 'can_link' => boss($ad) && !$locked, 'links' => $links, 'month' => $month,
+    ok(['sheet' => $sheet, 'groups' => BS_GROUPS, 'teams' => array_map(function ($t) { return $t['label']; }, BS_TEAMS), 'can_approve' => $ad['role'] === 'owner',
+        'can_link' => boss($ad) && !$locked, 'can_teams' => boss($ad), 'links' => $links, 'month' => $month, 'my_team' => $team,
         'me' => ['name' => $ad['name'], 'role' => $ad['role']]]);
+}
+
+case 'inc_teams': {   // who is in which team, with the incentive type (the owner picks both)
+    $ad = admin(); need_boss($ad);
+    $ov = bs_team_overrides(); $sc = bs_incentive_schemes(); $out = [];
+    foreach (qall("SELECT * FROM users WHERE status = 'active' ORDER BY name") as $u) {
+        $s = bs_user_scheme($u);
+        $out[] = ['id' => (int)$u['id'], 'name' => $u['name'], 'department' => dept_label($u['department']), 'scheme_set' => (string)($u['incentive_scheme'] ?? ''),
+            'scheme' => $s, 'scheme_label' => $s !== '' ? ($sc[$s]['label'] ?? $s) : 'No incentive', 'team_set' => (string)($ov[(string)$u['id']] ?? ''), 'team' => bs_user_team($u, $ov)];
+    }
+    $leads = [];
+    foreach (BS_TEAMS as $k => $t) $leads[$k] = (string)(qv('SELECT name FROM admin_users WHERE is_active = 1 AND role IN (' . in_list($t['roles']) . ') ORDER BY id LIMIT 1', $t['roles']) ?: '');
+    ok(['rows' => $out, 'teams' => array_map(function ($t) { return $t['label']; }, BS_TEAMS), 'leads' => $leads,
+        'schemes' => array_map(function ($x) { return $x['label']; }, $sc)]);
+}
+
+case 'inc_team_save': {
+    $ad = admin(); need_boss($ad);
+    $u = staff_or_fail($ad, (int)arg('user_id'));
+    $what = [];
+    if (arg('team') !== null) {
+        $t = (string)arg('team');
+        if ($t !== 'auto' && $t !== 'none' && !isset(BS_TEAMS[$t])) fail('Pick a team');
+        $ov = bs_team_overrides();
+        if ($t === 'auto') unset($ov[(string)$u['id']]); else $ov[(string)$u['id']] = $t;
+        setting_save('inc_teams', json_encode((object)$ov, JSON_UNESCAPED_UNICODE));
+        $what[] = 'team ' . $t;
+    }
+    if (arg('scheme') !== null) {
+        $sc = (string)arg('scheme');
+        if ($sc !== '' && $sc !== 'none' && !isset(bs_incentive_schemes()[$sc])) fail('Wrong incentive type');
+        update('users', ['incentive_scheme' => $sc === '' ? null : $sc], 'id = ?', [$u['id']]);
+        $what[] = 'incentive ' . ($sc === '' ? 'automatic' : $sc);
+    }
+    if (!$what) fail('Nothing to save');
+    audit(who($ad), 'incentive team', $u['name'] . ': ' . implode(', ', $what));
+    ok(['message' => 'Saved']);
+}
+
+case 'incentive_pdf': {   // the month as a PDF: everybody, a team, a role or one person (Sam 2 Dec 8:55 IST)
+    $ad = admin();
+    $all = full($ad);
+    $dept = $all ? null : bs_manager_dept($ad['role']);
+    $team = $all ? null : bs_role_team($ad['role']);
+    if (!$all && $dept === null && $team === null) fail('No access', 403);
+    $month = (string)arg('month', '');
+    if (!valid_month($month) || $month > substr(today(), 0, 7)) fail('Pick a month');
+    require_once __DIR__ . '/../lib/incpdf.php';
+    $sheet = bs_incentive_sheet(db(), $month, $dept, today(), $team);
+    [$bytes, $name] = bs_incentive_pdf($sheet, (string)arg('scope', 'all'));
+    audit(who($ad), 'export', $name);
+    header('Content-Type: application/pdf');
+    header('Content-Disposition: ' . (arg('view') ? 'inline' : 'attachment') . '; filename="' . $name . '"');
+    header('Cache-Control: no-store');
+    header('Content-Length: ' . strlen($bytes));
+    echo $bytes;
+    exit;
 }
 
 case 'incentive_save': {
@@ -689,12 +748,13 @@ case 'settings': {
 case 'settings_save': {
     $ad = admin(); need_boss($ad);
     $in = (array)arg('settings', []);
-    $num = ['office_latitude', 'office_longitude', 'office_radius', 'block_distance', 'face_threshold', 'grace_minutes', 'late_free', 'offline_hours'];
+    $num = ['office_latitude', 'office_longitude', 'office_radius', 'block_distance', 'face_threshold', 'grace_minutes', 'late_free', 'offline_hours', 'inc_att_gate'];
     foreach ($in as $k => $v) {
         if (!array_key_exists($k, SETTING_DEFAULTS)) continue;
         $v = trim((string)$v);
         if (in_array($k, $num, true) && !is_numeric($v)) fail("$k must be a number");
         if ($k === 'face_threshold' && ((float)$v < 0.3 || (float)$v > 0.65)) fail('Face strictness must be 0.30 to 0.65');
+        if ($k === 'inc_att_gate' && ((float)$v < 0 || (float)$v > 100)) fail('Incentive attendance must be 0 to 100 %');
         if (in_array($k, ['flat_from', 'flat_to', 'daily_report_time', 'absent_alert_time'], true) && !valid_time($v)) fail("$k must be a time like 11:15");
         if ($k === 'late_pcts' && !preg_match('/^\d+(\.\d+)?(,\s*\d+(\.\d+)?)*$/', $v)) fail('Late % list like 10,20,30');
         if ($k === 'weekoff_start') continue;

@@ -385,7 +385,8 @@ function incPdfMenu() {
   const r = A.inc, sh = r.sheet, has = k => sh.rows.some(x => (x.team || '') === k);
   const teams = (sh.teams || []).filter(t => has(t.key || ''));
   const roles = [['advisor', 'Service advisors'], ['mechanic', 'Service mechanics'], ['pharma_staff', 'Bike Pharma counter staff'], ['motolab_staff', 'Moto Lab sales executives']].filter(([k]) => sh.rows.some(x => x.scheme === k));
-  modal('<h2>PDF · ' + mL(r.month) + '</h2><p class="mut">Target, what was reached, what was earned, what was not done and how each part is worked out, with charts.</p>' +
+  modal('<h2>PDF · ' + mL(r.month) + '</h2><p class="mut">Target, what was reached, what was earned, what was not done and how each part is worked out, with charts.' +
+    (sh.owner ? ' The PDF is the system\'s own working; the owner\'s sheet (what is paid) is in Excel.' : '') + '</p>' +
     '<div class="pdfl">' + (r.my_team ? '' : '<a class="btn" href="' + pdfUrl('all') + '"><b>All staff</b></a>') +
     teams.map(t => '<a class="btn" href="' + pdfUrl('team:' + (t.key || 'none')) + '"><b>' + esc(t.key ? t.label + ' team' : 'No team') + '</b>' + (t.lead ? '<span>' + esc(t.lead) + ' + team</span>' : '') + '</a>').join('') +
     roles.map(([k, l]) => '<a class="btn" href="' + pdfUrl('scheme:' + k) + '"><b>' + l + '</b></a>').join('') + '</div>' +
@@ -430,66 +431,239 @@ function incRows(sh) {
 PAGES.incentives = async (pg, arg) => {
   const r = await api('incentives', arg.month ? { month: arg.month } : {});
   A.inc = r;
-  const m = r.month, sh = r.sheet, approved = sh.status === 'approved', view = A.incView || 'cards', running = !sh.closed;
+  incDraw(pg, r);
+};
+function incDraw(pg, r) {
+  const m = r.month, sh = r.sheet, o = sh.owner || null, approved = sh.status === 'approved', running = !sh.closed;
+  // A month with the owner's sheet opens on it (Sam 2 Dec 16:28 IST: "what is there in excel that much only i need")
+  const view = o ? (A.incView || 'owner') : (!A.incView || A.incView === 'owner' ? 'cards' : A.incView), pay = o ? o.total : sh.total;
   const sub = approved ? 'Approved by ' + esc(sh.approved_by || '') + (sh.approved_at ? ' · ' + dL(sh.approved_at) : '') + ' · locked'
-    : sh.closed ? 'Month closed · ' + (r.can_approve ? 'check the typed parts, then approve' : 'waits for the owner\'s approval')
+    : sh.closed ? 'Month closed · ' + (r.can_approve ? (o ? 'check the owner\'s sheet, then approve' : 'check the typed parts, then approve') : 'waits for the owner\'s approval')
     : 'Running · live from attendance, job cards and bills · day ' + sh.day + ' of ' + sh.days;
-  const acts = monthPicker('im', m) + '<div class="seg" id="iv"><button data-v="cards"' + (view === 'cards' ? ' class="on"' : '') + '>Cards</button><button data-v="table"' + (view === 'table' ? ' class="on"' : '') + '>Table</button></div>' +
+  const vb = (v, l) => '<button data-v="' + v + '"' + (view === v ? ' class="on"' : '') + '>' + l + '</button>';
+  const acts = monthPicker('im', m) + '<div class="seg" id="iv">' + (o ? vb('owner', 'Owner\'s sheet') : '') + vb('cards', 'Cards') + vb('table', 'Table') + '</div>' +
+    (r.can_sheet && !o ? '<button class="btn" id="ishu">Owner\'s sheet</button>' : '') +
     '<a class="btn" href="' + exportUrl('incentives', { month: m }) + '">Excel</a><button class="btn" id="ipdf">PDF</button>' + (r.can_teams ? '<button class="btn" id="iteams">Teams</button>' : '') +
-    (r.can_approve ? (approved ? '<button class="btn" id="reo">Reopen</button>' : sh.closed ? '<button class="btn y" id="apr">Approve ' + inr(sh.total) + '</button>'
+    (r.can_approve ? (approved ? '<button class="btn" id="reo">Reopen</button>' : sh.closed ? '<button class="btn y" id="apr">Approve ' + inr(pay) + '</button>'
       : '<button class="btn" disabled title="A month is approved after it ends">Approve after ' + incMonthEnd(m) + '</button>') : '');
-  const notLinked = sh.rows.filter(x => x.state && x.state.text === 'Not linked').length;
-  const alerts = (!sh.feed.ok && !approved ? '<div class="alert">' + esc(sh.feed.error || 'The billing numbers could not be read.') + ' Job cards, ratings, sales and the Moto Lab show when the billing answers; attendance still counts.</div>' : '') +
-    ((sh.feed.missing || []).includes('bs.feedback_calls') ? '<div class="alert b">The billing login of the admin panel cannot read the feedback calls: ratings and comebacks wait until it can (the manager can type comebacks).</div>' : '') +
-    (notLinked && r.can_link ? '<div class="alert b">' + notLinked + ' staff ' + (notLinked === 1 ? 'is' : 'are') + ' not linked to the billing: open Details → Billing link.</div>' : '');
-  const counts = Object.assign({ all: sh.rows.length }, sh.groups || {});
-  const tt = sh.to_type || { manager: 0, owner: 0 }, tl = sh.tally || {};
-  const TL = running ? [['risk', 'at risk', 'o'], ['behind', 'behind', 'o'], ['lost', 'lost a part', 'r'], ['link', 'not linked', 'o'], ['err', 'billing not read', 'o']]
-    : [['part', 'part earned', 'b'], ['none', 'nothing earned', 'r'], ['type', 'to type', 'o'], ['link', 'not linked', 'o'], ['err', 'billing not read', 'o']];
-  const tiles = '<div class="tiles"><div class="tile"><b>' + inr(sh.total) + '</b><span>' + (running ? 'Earned so far' : 'Earned') + ' · ' + sh.rows.length + ' staff' + (sh.pace_total !== null && sh.pace_total !== undefined ? '<br>' + inr(sh.pace_total) + ' at this pace' : '') + '</span></div>' +
-    '<div class="tile"><b>' + inr(sh.max) + '</b><span>Max this month' + (counts.motolab ? ' (Moto Lab grows with sales)' : '') + '</span></div>' +
-    '<div class="tile"><b class="g">' + (tl[running ? 'on' : 'full'] || 0) + '</b><span>' + (running ? 'on track' : 'full') + TL.filter(([k]) => tl[k]).map(([k, l, c]) => ' · <b class="' + c + '">' + tl[k] + ' ' + l + '</b>').join('') + '</span></div>' +
-    '<div class="tile"><b' + (tt.manager + tt.owner ? ' class="o"' : '') + '>' + (tt.manager + tt.owner) + '</b><span>to type · manager ' + tt.manager + ' · owner ' + tt.owner + '</span></div></div>';
-  const chips = '<div class="ichips">' + INC_CHIPS.filter(([k]) => k === 'all' || counts[k]).map(([k, l]) => '<button data-ch="' + k + '"' + ((A.incChip || 'all') === k ? ' class="on"' : '') + '>' + l + '<i>' + (counts[k] || 0) + '</i></button>').join('') +
-    '<input id="iq" placeholder="Search a name" value="' + esc(A.incQ || '') + '"></div>';
-  pg.innerHTML = pageTop('Incentives · ' + mL(m), sub, acts) + alerts + tiles + chips + '<div id="ibody"></div>' +
-    '<p class="ifoot">Bar = how much of the part is reached so far. Green amount = earned in full. "At this pace" = what the month gives if the rest of the month goes like the days so far. ' +
-    'Typed parts: the owner types them; everything else updates by itself from attendance, job cards, feedback calls and bills. ' +
-    (sh.gate_pct > 0 ? 'Attendance is a must: present on fewer than ' + sh.gate_pct + '% of the working days = no incentive that month (Settings). ' : '') +
-    'Teams: the owner picks who is under whom. After the month ends the owner approves it and the month locks.</p>';
+  if (view === 'owner') {
+    pg.innerHTML = pageTop('Incentives · ' + mL(m), sub, acts) + incOwnerTop(r, o) + '<div class="ichips"><input id="iq" placeholder="Search a name" value="' + esc(A.incQ || '') + '"></div><div id="ibody"></div>' +
+      '<p class="ifoot">Owner\'s sheet = the owner\'s Excel for the month: its names and amounts are what is paid, and Excel gives the same sheet back. ' +
+      'Each name is linked to a staff member by itself ("auto"; "auto · check" = only part of the name matched, check it); a name it is not sure of waits for Link name, and a link you pick is remembered for the next months. ' +
+      '"System worked out" = what the system\'s own rules give that person, only to compare (Cards and Table show how).</p>';
+  } else {
+    const notLinked = sh.rows.filter(x => x.state && x.state.text === 'Not linked').length;
+    const alerts = (!sh.feed.ok && !approved ? '<div class="alert">' + esc(sh.feed.error || 'The billing numbers could not be read.') + ' Job cards, ratings, sales and the Moto Lab show when the billing answers; attendance still counts.</div>' : '') +
+      ((sh.feed.missing || []).includes('bs.feedback_calls') ? '<div class="alert b">The billing login of the admin panel cannot read the feedback calls: ratings and comebacks wait until it can (the manager can type comebacks).</div>' : '') +
+      (notLinked && r.can_link ? '<div class="alert b">' + notLinked + ' staff ' + (notLinked === 1 ? 'is' : 'are') + ' not linked to the billing: open Details → Billing link.</div>' : '') +
+      (o ? '<div class="alert b">This month has the owner\'s sheet (' + inr(o.total) + '): that is what is paid. Here is the system\'s own working.</div>' : '');
+    const counts = Object.assign({ all: sh.rows.length }, sh.groups || {});
+    const tt = sh.to_type || { manager: 0, owner: 0 }, tl = sh.tally || {};
+    const TL = running ? [['risk', 'at risk', 'o'], ['behind', 'behind', 'o'], ['lost', 'lost a part', 'r'], ['link', 'not linked', 'o'], ['err', 'billing not read', 'o']]
+      : [['part', 'part earned', 'b'], ['none', 'nothing earned', 'r'], ['type', 'to type', 'o'], ['link', 'not linked', 'o'], ['err', 'billing not read', 'o']];
+    const tiles = '<div class="tiles"><div class="tile"><b>' + inr(sh.total) + '</b><span>' + (running ? 'Earned so far' : 'Earned') + ' · ' + sh.rows.length + ' staff' + (sh.pace_total !== null && sh.pace_total !== undefined ? '<br>' + inr(sh.pace_total) + ' at this pace' : '') + '</span></div>' +
+      '<div class="tile"><b>' + inr(sh.max) + '</b><span>Max this month' + (counts.motolab ? ' (Moto Lab grows with sales)' : '') + '</span></div>' +
+      '<div class="tile"><b class="g">' + (tl[running ? 'on' : 'full'] || 0) + '</b><span>' + (running ? 'on track' : 'full') + TL.filter(([k]) => tl[k]).map(([k, l, c]) => ' · <b class="' + c + '">' + tl[k] + ' ' + l + '</b>').join('') + '</span></div>' +
+      '<div class="tile"><b' + (tt.manager + tt.owner ? ' class="o"' : '') + '>' + (tt.manager + tt.owner) + '</b><span>to type · manager ' + tt.manager + ' · owner ' + tt.owner + '</span></div></div>';
+    const chips = '<div class="ichips">' + INC_CHIPS.filter(([k]) => k === 'all' || counts[k]).map(([k, l]) => '<button data-ch="' + k + '"' + ((A.incChip || 'all') === k ? ' class="on"' : '') + '>' + l + '<i>' + (counts[k] || 0) + '</i></button>').join('') +
+      '<input id="iq" placeholder="Search a name" value="' + esc(A.incQ || '') + '"></div>';
+    pg.innerHTML = pageTop('Incentives · ' + mL(m), sub, acts) + alerts + tiles + chips + '<div id="ibody"></div>' +
+      '<p class="ifoot">Bar = how much of the part is reached so far. Green amount = earned in full. "At this pace" = what the month gives if the rest of the month goes like the days so far. ' +
+      'Typed parts: the owner types them; everything else updates by itself from attendance, job cards, feedback calls and bills. ' +
+      (sh.gate_pct > 0 ? 'Attendance is a must: present on fewer than ' + sh.gate_pct + '% of the working days = no incentive that month (Settings). ' : '') +
+      'Teams: the owner picks who is under whom. After the month ends the owner approves it and the month locks.</p>';
+  }
   const body = () => {
-    const rows = incRows(sh);
-    if (!rows.length) { $('#ibody').innerHTML = '<p class="mut">' + (sh.rows.length ? 'Nobody matches.' : 'No staff with incentives.') + '</p>'; return; }
-    if ((A.incView || 'cards') === 'table') {
-      $('#ibody').innerHTML = table(['Staff', 'Role', { t: 'Earned', n: 1 }, { t: 'Max', n: 1 }, { t: 'At this pace', n: 1 }, 'Status', 'Parts'], rows.map(x =>
-        '<tr class="click" data-det="' + x.user_id + '"><td><b>' + esc(x.name) + '</b>' + (x.link ? '<div class="mut">billing: ' + esc(x.link.name) + '</div>' : '') + '</td><td>' + esc(x.scheme_label) + incCtr(x) + '</td>' +
-        '<td class="n bold">' + inr(x.total) + '</td><td class="n">' + inr(x.max) + '</td><td class="n">' + (x.pace_total === null || x.pace_total === undefined ? '—' : inr(x.pace_total)) + '</td>' +
-        '<td><span class="chip ' + esc(x.state.cls) + '">' + esc(x.state.text) + '</span></td><td class="parts">' +
-        x.kpis.map(k => '<span class="' + (k.max > 0 && k.amount >= k.max ? 'g' : incBad(k.status) ? 'r' : '') + '">' + esc(k.label) + ' ' + inr(k.amount) + '</span>').join(' · ') + '</td></tr>'));
-    } else {
-      $('#ibody').innerHTML = Object.keys(r.teams || {}).concat(['']).map(tk => {     // by team (Sam 2 Dec): the manager first
-        const list = rows.filter(x => (x.team || '') === tk); if (!list.length) return '';
-        return incTeamHead(tk, list, running) + '<div class="icards">' + list.map(x => incCard(x, sh)).join('') + '</div>';
-      }).join('');
+    const ib = $('#ibody');
+    if (view === 'owner') ib.innerHTML = incOwnerTable(r, o);
+    else {
+      const rows = incRows(sh);
+      if (!rows.length) { ib.innerHTML = '<p class="mut">' + (sh.rows.length ? 'Nobody matches.' : 'No staff with incentives.') + '</p>'; return; }
+      if (view === 'table') {
+        ib.innerHTML = table(['Staff', 'Role', { t: 'Earned', n: 1 }, { t: 'Max', n: 1 }, { t: 'At this pace', n: 1 }, 'Status', 'Parts'], rows.map(x =>
+          '<tr class="click" data-det="' + x.user_id + '"><td><b>' + esc(x.name) + '</b>' + (x.link ? '<div class="mut">billing: ' + esc(x.link.name) + '</div>' : '') + '</td><td>' + esc(x.scheme_label) + incCtr(x) + '</td>' +
+          '<td class="n bold">' + inr(x.total) + '</td><td class="n">' + inr(x.max) + '</td><td class="n">' + (x.pace_total === null || x.pace_total === undefined ? '—' : inr(x.pace_total)) + '</td>' +
+          '<td><span class="chip ' + esc(x.state.cls) + '">' + esc(x.state.text) + '</span></td><td class="parts">' +
+          x.kpis.map(k => '<span class="' + (k.max > 0 && k.amount >= k.max ? 'g' : incBad(k.status) ? 'r' : '') + '">' + esc(k.label) + ' ' + inr(k.amount) + '</span>').join(' · ') + '</td></tr>'));
+      } else {
+        ib.innerHTML = Object.keys(r.teams || {}).concat(['']).map(tk => {     // by team (Sam 2 Dec): the manager first
+          const list = rows.filter(x => (x.team || '') === tk); if (!list.length) return '';
+          return incTeamHead(tk, list, running) + '<div class="icards">' + list.map(x => incCard(x, sh)).join('') + '</div>';
+        }).join('');
+      }
     }
-    $$('[data-det]', $('#ibody')).forEach(b => b.onclick = e => { if (e.target.closest('input,select,label')) return; incDetail(+b.dataset.det); });
-    $$('[data-ik]', $('#ibody')).forEach(i => i.onchange = () => incSave(+i.dataset.iu, i.dataset.ik, i.value));
+    $$('[data-det]', ib).forEach(b => b.onclick = e => { if (e.target.closest('input,select,label')) return; incDetail(+b.dataset.det); });
+    $$('[data-ik]', ib).forEach(i => i.onchange = () => incSave(+i.dataset.iu, i.dataset.ik, i.value));
+    $$('[data-sl]', ib).forEach(s => s.onchange = () => act(s, async () => { toast((await api('inc_sheet_link', { month: m, i: +s.dataset.sl, user_id: +s.value })).message); await incReload(); }));
+    $$('[data-okl]', ib).forEach(b => b.onclick = () => act(b, async () => { toast((await api('inc_sheet_link', { month: m, i: +b.dataset.okl, user_id: +b.dataset.u })).message); await incReload(); }));
   };
   body();
   $('#im').onchange = e => go('incentives', { month: e.target.value });
   $('#ipdf').onclick = incPdfMenu;
   if ($('#iteams')) $('#iteams').onclick = incTeams;
-  $$('#iv button').forEach(b => b.onclick = () => { A.incView = b.dataset.v; $$('#iv button').forEach(x => x.classList.toggle('on', x === b)); body(); });
+  $$('#iv button').forEach(b => b.onclick = () => { A.incView = b.dataset.v; incDraw(pg, r); });
   $$('[data-ch]').forEach(b => b.onclick = () => { A.incChip = b.dataset.ch; $$('[data-ch]').forEach(x => x.classList.toggle('on', x === b)); body(); });
   $('#iq').oninput = e => { A.incQ = e.target.value; body(); };
+  $$('#ishu, #ishr').forEach(b => b.onclick = incSheetUpload);
+  if ($('#ishx')) $('#ishx').onclick = () => {
+    modal('<h2>Remove the owner\'s sheet?</h2><p>' + mL(m) + ': the page then shows the system\'s own amounts again. You can upload the sheet again any time.</p>' +
+      '<div class="mbtns"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn r" id="yes">Remove</button></div>');
+    $('#yes').onclick = ev => act(ev.target, async () => { toast((await api('inc_sheet_remove', { month: m })).message); closeModal(); A.incView = null; await incReload(); });
+  };
   if ($('#apr')) $('#apr').onclick = () => {
     const left = (sh.to_type.manager || 0) + (sh.to_type.owner || 0);
-    modal('<h2>Approve incentives?</h2><p>' + mL(m) + ': total <b>' + inr(sh.total) + '</b> for ' + sh.rows.length + ' staff.' + (left ? ' <b class="o">' + left + ' typed part' + (left > 1 ? 's are' : ' is') + ' still empty and count as ₹0.</b>' : '') +
+    modal('<h2>Approve incentives?</h2><p>' + mL(m) + ': ' + (o ? 'the owner\'s sheet, total <b>' + inr(o.total) + '</b> for ' + o.count + ' names.' + (o.unlinked ? ' <b class="o">' + o.unlinked + (o.unlinked > 1 ? ' names are' : ' name is') + ' not linked to staff yet.</b>' : '')
+      : 'total <b>' + inr(sh.total) + '</b> for ' + sh.rows.length + ' staff.' + (left ? ' <b class="o">' + left + ' typed part' + (left > 1 ? 's are' : ' is') + ' still empty and count as ₹0.</b>' : '')) +
       ' After this the numbers are locked (you can reopen).</p><div class="mbtns"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn y" id="yes">Approve</button></div>');
     $('#yes').onclick = ev => act(ev.target, async () => { toast((await api('incentive_approve', { month: m })).message); closeModal(); incReload(); });
   };
   if ($('#reo')) $('#reo').onclick = e => act(e.target, async () => { toast((await api('incentive_approve', { month: m, reopen: 1 })).message); incReload(); });
-};
+}
+
+/* ---------- the owner's sheet (Sam 2 Dec 16:28 IST: "in system if not then give option name link it") ---------- */
+function incOwnerTop(r, o) {
+  const at = o.at ? dL(o.at) + ', ' + t12(o.at.slice(11, 16)) : '';
+  return '<div class="alert b ishb"><span>Owner\'s sheet <b>' + esc(o.file || 'Excel') + '</b>' + (o.by ? ' · uploaded by ' + esc(o.by) : '') + (at ? ' · ' + at : '') + '. These names and amounts are what is paid.</span>' +
+    (r.can_sheet ? '<span class="acts"><button class="btn s" id="ishr">Upload again</button><button class="btn s r" id="ishx">Remove</button></span>' : '') + '</div>' +
+    '<div class="tiles"><div class="tile"><b>' + inr(o.total) + '</b><span>To pay · ' + o.count + ' names</span></div>' +
+    '<div class="tile"><b class="' + (o.unlinked ? 'o' : 'g') + '">' + o.linked + ' of ' + o.count + '</b><span>linked to staff' + (o.unlinked ? ' · <b class="o">' + o.unlinked + ' to link</b>' : ' · all linked') + (r.can_sheet && o.checks ? ' · <b class="o">' + o.checks + ' to check</b>' : '') + '</span></div>' +
+    '<div class="tile"><b>' + inr(o.sys_total) + '</b><span>System worked out for the linked staff, only to compare</span></div></div>';
+}
+function incOwnerTable(r, o) {
+  const q = (A.incQ || '').trim().toLowerCase(), staff = r.sheet_staff || [], on = {};
+  o.rows.forEach(x => { if (x.user_id) on[x.user_id] = x; });
+  const rows = o.rows.filter(x => !q || (x.name + ' ' + x.user_name + ' ' + x.remarks).toLowerCase().includes(q));
+  const pick = x => '<select data-sl="' + x.i + '" class="isel' + (x.user_id ? '' : ' o') + '"><option value="0">' + (x.user_id ? '— Not linked' : 'Link name…') + '</option>' +
+    staff.map(u => { const t = on[u.id] && u.id !== x.user_id ? on[u.id] : null;
+      return '<option value="' + u.id + '"' + (u.id === x.user_id ? ' selected' : '') + (t ? ' disabled' : '') + '>' + esc(u.name) + ' · ' + esc(u.dept) + (u.left ? ' · left' : '') + (t ? ' · on ' + esc(t.name) : '') + '</option>'; }).join('') + '</select>';
+  const tag = x => x.user_id && x.auto ? (x.check ? ' <span class="chip o" title="Only part of the name matched: check it">auto · check</span> <button class="btn s" data-okl="' + x.i + '" data-u="' + x.user_id + '" title="The right person: keep this link">OK</button>'
+    : ' <span class="chip">auto</span>') : '';
+  const who = x => (r.can_sheet ? pick(x) : x.user_id ? esc(x.user_name) : '<span class="o">Not linked</span>') + (r.can_sheet ? tag(x) : '');
+  return table([{ t: 'SL', n: 1 }, 'Name (Excel)', 'Staff in the system', 'Remarks', { t: 'Incentive', n: 1 }, { t: 'System worked out', n: 1 }, ''],
+    rows.map(x => '<tr' + (x.user_id ? '' : ' class="unl"') + '><td class="n">' + esc(x.sl) + '</td><td><b>' + esc(x.name) + '</b></td><td>' + who(x) + '</td><td>' + esc(x.remarks) + '</td>' +
+      '<td class="n bold">' + inr(x.amount) + '</td><td class="n">' + (x.sys ? inr(x.sys.total) + '<div class="mut">' + esc(x.sys.label) + '</div>' : '<span class="mut">—</span>') + '</td>' +
+      '<td>' + (x.sys ? '<button class="lk" data-det="' + x.user_id + '">Details →</button>' : '') + '</td></tr>')
+      .concat(q || !rows.length ? [] : ['<tr class="itot2"><td></td><td><b>TOTAL</b></td><td class="mut">' + o.linked + ' of ' + o.count + ' linked</td><td></td><td class="n bold">' + inr(o.total) + '</td><td class="n mut">' + inr(o.sys_total) + '</td><td></td></tr>']),
+    { empty: 'Nobody matches.' });
+}
+function incSheetUpload() {
+  const m = A.inc.month, had = A.inc.sheet.owner;
+  modal('<h2>Owner\'s sheet · ' + mL(m) + '</h2><p class="mut">Upload the owner\'s incentive Excel (.xlsx or .csv) with the columns SL NO, Employee Name, Remarks and Incentives. ' +
+    'The month then shows these names and amounts: they are what is paid. Each name is linked to a staff member by itself; you link the rest.' +
+    (had ? ' <b>This replaces the sheet uploaded before.</b>' : '') + '</p>' +
+    '<input type="file" id="shf" accept=".xlsx,.csv"><div id="shp"></div>' +
+    '<div class="mbtns"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn y" id="shs" disabled>Save</button></div>', true);
+  let got = null;
+  $('#shf').onchange = async e => {
+    const f = e.target.files[0], box = $('#shp'); got = null; $('#shs').disabled = true;
+    if (!f) { box.innerHTML = ''; return; }
+    box.innerHTML = '<p class="mut">Reading…</p>';
+    try {
+      if (f.size > 5e6) throw new Error('The file is too big (more than 5 MB).');
+      if (/\.xls$/i.test(f.name)) throw new Error('This is an old .xls file: open it in Excel, save it as .xlsx (or CSV) and upload that.');
+      const p = sheetPick(/\.csv$/i.test(f.name) ? [{ name: f.name, rows: csvRows(await f.text()) }] : await xlsxSheets(await f.arrayBuffer()));
+      const num = v => +String(v ?? '').replace(/[,₹\s]|rs\.?/gi, ''), ok = v => String(v ?? '').trim() === '' || !isNaN(num(v));
+      const sum = p.rows.reduce((a, x) => a + (ok(x.amount) ? num(x.amount) : 0), 0), bad = p.rows.filter(x => !ok(x.amount));
+      const ft = p.total === null || String(p.total).trim() === '' || !ok(p.total) ? null : num(p.total);
+      box.innerHTML = '<div class="alert b">' + esc(p.sheet) + ': <b>' + p.rows.length + ' names</b> · total <b>' + inr(sum) + '</b> · columns ' + p.heads.map(esc).join(', ') +
+        (ft !== null && Math.abs(ft - sum) < 1 ? ' · the file\'s TOTAL is the same ✓' : '') + '</div>' +
+        (ft !== null && Math.abs(ft - sum) >= 1 ? '<div class="alert">The TOTAL row of the file says ' + inr(ft) + ', the names add up to ' + inr(sum) + '. The amounts of the names are used.</div>' : '') +
+        (bad.length ? '<div class="alert">Not a number: ' + bad.slice(0, 5).map(x => esc(x.name) + ' "' + esc(x.amount) + '"').join(', ') + '. Fix these in the Excel and upload again.</div>' : '') +
+        table(['SL', 'Name', 'Remarks', { t: 'Incentive', n: 1 }], p.rows.slice(0, 5).map(x => '<tr><td>' + esc(x.sl) + '</td><td>' + esc(x.name) + '</td><td>' + esc(x.remarks) + '</td><td class="n">' + (ok(x.amount) ? inr(num(x.amount)) : '<b class="r">' + esc(x.amount) + '</b>') + '</td></tr>')) +
+        (p.rows.length > 5 ? '<p class="mut">… and ' + (p.rows.length - 5) + ' more.</p>' : '');
+      if (!bad.length) { got = { file: f.name, rows: p.rows }; $('#shs').disabled = false; }
+    } catch (er) { box.innerHTML = '<div class="alert">' + esc(er.message) + '</div>'; }
+  };
+  $('#shs').onclick = e => act(e.target, async () => {
+    if (!got) return;
+    toast((await api('inc_sheet_save', { month: m, file: got.file, rows: got.rows })).message); closeModal(); A.incView = 'owner'; await incReload();
+  });
+}
+/** The owner's columns in the first sheet that has them: a header row with "Name" and "Incentive" ("Insentives" too), and
+ *  SL NO / Remarks when there; the rows run to the TOTAL row. */
+function sheetPick(sheets) {
+  const TOT = /^(grand\s*)?total$/i;
+  for (const s of sheets) {
+    for (let h = 0; h < Math.min(20, s.rows.length); h++) {
+      const hr = (s.rows[h] || []).map(x => String(x ?? '').trim()), f = re => hr.findIndex(x => re.test(x));
+      const name = f(/name/i), amt = f(/^in[cs]en|incentive/i);
+      if (name < 0 || amt < 0) continue;
+      const sl = f(/^(sl|s\.?\s?no|sr|serial|#)/i), rem = f(/remark|note/i), rows = [];
+      let total = null;
+      for (let i = h + 1; i < s.rows.length; i++) {
+        const c = s.rows[i] || [], v = k => k < 0 ? '' : String(c[k] ?? '').trim(), nm = v(name);
+        if (TOT.test(nm) || TOT.test(v(sl)) || TOT.test(v(0))) { total = v(amt); break; }
+        if (nm) rows.push({ sl: v(sl), name: nm, remarks: v(rem), amount: v(amt) });
+      }
+      if (rows.length) return { sheet: s.name, heads: [sl, name, rem, amt].filter(k => k >= 0).map(k => hr[k]), rows, total };
+    }
+  }
+  throw new Error('No columns "Name" and "Incentive" were found in the file. The header row needs both, like the owner\'s sheet (SL NO, Employee Name, Remarks, Incentives).');
+}
+function csvRows(t) {
+  t = t.replace(/^﻿/, '');
+  const head = t.slice(0, t.search(/\r?\n|$/)), d = [',', ';', '\t'].sort((a, b) => head.split(b).length - head.split(a).length)[0], rows = [];
+  let row = [], f = '', q = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (q) { if (ch !== '"') f += ch; else if (t[i + 1] === '"') { f += '"'; i++; } else q = false; }
+    else if (ch === '"') q = true;
+    else if (ch === d) { row.push(f); f = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && t[i + 1] === '\n') i++; row.push(f); rows.push(row); row = []; f = ''; }
+    else f += ch;
+  }
+  if (f !== '' || row.length) { row.push(f); rows.push(row); }
+  return rows;
+}
+/** An .xlsx read in the browser (no library): its sheets as rows of cell texts, the cached values of formulas. */
+async function xlsxSheets(buf) {
+  if (typeof DecompressionStream === 'undefined') throw new Error('This browser cannot read .xlsx files: save the sheet as CSV in Excel and upload that.');
+  let z;
+  try { z = await unzip(buf, n => /^xl\/(workbook\.xml|_rels\/workbook\.xml\.rels|sharedStrings\.xml|worksheets\/[^/]+\.xml)$/.test(n)); }
+  catch (e) { throw new Error('The file could not be read as an Excel (.xlsx) file. Open it in Excel, save it again (or as CSV) and upload that.'); }
+  const X = s => new DOMParser().parseFromString(s || '<x/>', 'application/xml'), T = (el, n) => Array.from(el.getElementsByTagNameNS('*', n));
+  const tx = el => T(el, 't').filter(t => !t.parentNode || t.parentNode.localName !== 'rPh').map(t => t.textContent).join('');
+  const ss = T(X(z['xl/sharedStrings.xml']), 'si').map(tx), rel = {};
+  T(X(z['xl/_rels/workbook.xml.rels']), 'Relationship').forEach(x => rel[x.getAttribute('Id')] = x.getAttribute('Target'));
+  let list = T(X(z['xl/workbook.xml']), 'sheet').map(s => {
+    const id = s.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') || s.getAttribute('r:id');
+    return { name: s.getAttribute('name'), path: 'xl/' + String(rel[id] || '').replace(/^\/?(xl\/)?/, '') };
+  }).filter(s => z[s.path]);
+  if (!list.length) list = Object.keys(z).filter(n => n.startsWith('xl/worksheets/')).sort().map(path => ({ name: path.split('/').pop(), path }));
+  return list.map(s => {
+    const rows = [];
+    T(X(z[s.path]), 'row').forEach((row, ri) => {
+      const ra = row.getAttribute('r'), cells = [];
+      T(row, 'c').forEach((c, ci) => {
+        const ref = (c.getAttribute('r') || '').replace(/\d+$/, ''), t = c.getAttribute('t'), ve = T(c, 'v')[0], v = ve ? ve.textContent : '';
+        let col = ci;
+        if (ref) { col = 0; for (const ch of ref.toUpperCase()) col = col * 26 + ch.charCodeAt(0) - 64; col--; }
+        cells[col] = t === 's' ? (ss[+v] ?? '') : t === 'inlineStr' ? tx(c) : t === 'b' ? (v === '1' ? 'TRUE' : 'FALSE') : t === 'e' ? '' : v;
+      });
+      rows[ra ? +ra - 1 : ri] = Array.from(cells, x => x ?? '');
+    });
+    return { name: s.name, rows: Array.from(rows, x => x || []) };
+  });
+}
+async function unzip(buf, want) {
+  const v = new DataView(buf), u8 = new Uint8Array(buf), td = new TextDecoder(), out = {};
+  let e = -1;
+  for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--) if (v.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw new Error('not a zip');
+  let p = v.getUint32(e + 16, true);
+  for (let k = v.getUint16(e + 10, true); k > 0; k--) {
+    if (v.getUint32(p, true) !== 0x02014b50) throw new Error('bad zip');
+    const meth = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), nl = v.getUint16(p + 28, true), lo = v.getUint32(p + 42, true);
+    const name = td.decode(u8.subarray(p + 46, p + 46 + nl));
+    p += 46 + nl + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+    if (!want(name)) continue;
+    const s = lo + 30 + v.getUint16(lo + 26, true) + v.getUint16(lo + 28, true), data = u8.subarray(s, s + size);
+    if (meth === 0) out[name] = td.decode(data);
+    else if (meth === 8) out[name] = await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+    else throw new Error('packing ' + meth);
+  }
+  return out;
+}
 async function incReload() {
   const y = window.scrollY, pg = $('#page');
   try { await PAGES.incentives(pg, Object.assign({}, A.arg, { month: A.inc ? A.inc.month : undefined })); window.scrollTo(0, y); } catch (e) { toast(e.message, true); }

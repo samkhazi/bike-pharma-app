@@ -15,6 +15,7 @@
  */
 if (!defined('APP_ACCESS')) { die('Direct access not permitted'); }
 require_once __DIR__ . '/weekoff.php';
+require_once __DIR__ . '/incsheet.php';
 
 const BS_MECH_VEHICLES = 70;                 // Sam 1 Dec 18:29 IST: 70 completed job cards (was 100)
 const BS_ML_START = 500000;                  // The Moto Lab: the sales incentive starts at the ₹5 lakh target (Settings inc_ml_start)
@@ -838,6 +839,7 @@ function bs_incentive_sheet(PDO $db, string $month, ?string $dept = null, ?strin
         $snap['rows'] = array_values(array_filter($snap['rows'] ?? [], $mine));
         if ($dept !== null || $team !== null) $snap['teams'] = bs_teams_of($snap['teams'] ?? [], $snap['rows']);
         $snap = bs_sheet_totals($snap);
+        if ($dept !== null || $team !== null) unset($snap['owner']);      // the owner's sheet: the owner's page only
         $snap['status'] = 'approved'; $snap['approved_by'] = $state['approved_by']; $snap['approved_at'] = $state['approved_at'];
         return $snap;
     }
@@ -1005,7 +1007,12 @@ function bs_incentive_sheet(PDO $db, string $month, ?string $dept = null, ?strin
         'feed' => ['ok' => $c['feed_ok'], 'error' => $c['feed_ok'] ? '' : (string)($feed['error'] ?? ''), 'built' => (string)($feed['built'] ?? ''), 'missing' => $feed['missing'] ?? []],
         'top_advisor_vehicles' => $c['top'], 'compare' => $cmp, 'staff_avg' => $c['staff_avg'], 'branch' => $c['branch'],
         'gate_pct' => (float)setting('inc_att_gate'), 'ml_start' => bs_ml_start(), 'teams' => $teams, 'made' => date('Y-m-d H:i', now_ts()), 'rows' => $out];
-    return bs_sheet_totals($sheet);
+    $sheet = bs_sheet_totals($sheet);
+    if ($dept === null && $team === null) {                            // the owner's own sheet of the month, if uploaded (lib/incsheet.php)
+        $own = bs_sheet_view($db, $month, $sheet['rows']);
+        if ($own) $sheet['owner'] = $own;
+    }
+    return $sheet;
 }
 
 /**

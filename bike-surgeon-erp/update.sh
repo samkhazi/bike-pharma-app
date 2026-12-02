@@ -1941,6 +1941,14 @@ if [ -f "$ATTW/lib/boot.php" ] && [ -f "$ATTCFG" ] && [ -f "$CODE/attendance/web
       $d->exec("ALTER TABLE security_events ADD COLUMN photo_saved varchar(255) DEFAULT NULL AFTER photo"); echo "added";' "$ATTCFG" 2>&1); then
     [ "$SV" != added ] || echo "OK      attendance: GPS security keeps the saved face's photo next to a Register face again"
   else AT=1; echo "FAILED  attendance: the column for the saved face's photo could not be added (${SV:0:160}): Register face again shows the new photo only"; fi
+  # The owner's incentive Excel of a month (Sam 2 Dec: Admin > Incentives > Owner's sheet) is kept in its own table, made once
+  # (the app makes it too the first time; here a failure shows at once)
+  if [ -n "$APHP" ] && OS=$("$APHP" -r '$c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+      $s=$d->prepare("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?"); $s->execute(["incentive_sheets"]);
+      if ((int)$s->fetchColumn() > 0) { echo "there"; exit; }
+      $d->exec("CREATE TABLE IF NOT EXISTS incentive_sheets (month char(7) NOT NULL, file_name varchar(200) DEFAULT NULL, rows_json longtext NOT NULL, total decimal(12,2) NOT NULL DEFAULT 0, uploaded_by varchar(100) DEFAULT NULL, uploaded_at datetime DEFAULT NULL, PRIMARY KEY (month)) DEFAULT CHARSET=utf8mb4"); echo "added";' "$ATTCFG" 2>&1); then
+    [ "$OS" != added ] || echo "OK      attendance: Admin > Incentives can keep the owner's Excel (Owner's sheet)"
+  else AT=1; echo "FAILED  attendance: the table for the owner's incentive Excel could not be made (${OS:0:160}): Owner's sheet cannot save"; fi
   # the staff photos on the shop screen (only counted): the old app's photos are files that came with the 17 Nov zip
   PHC=$([ -n "$APHP" ] && "$APHP" -r '$c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
       $s=$d->prepare("SELECT f.photo FROM face_samples f JOIN users u ON u.id=f.user_id AND u.status=? WHERE f.id IN (SELECT MIN(id) FROM face_samples WHERE photo IS NOT NULL AND photo<>? GROUP BY user_id)");

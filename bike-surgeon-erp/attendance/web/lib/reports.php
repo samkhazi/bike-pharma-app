@@ -132,6 +132,11 @@ function fines_table(array $ad, string $month): array {
 
 function incentive_table(string $month, ?string $dept = null, ?int $userId = null): array {
     $sheet = bs_incentive_sheet(db(), $month, $dept, today());
+    if ($dept === null && !$userId && isset($sheet['owner'])) {    // the owner's sheet is what is paid: the file as the owner made it
+        $out = array_map(function ($r) { return [$r['sl'], $r['name'], $r['remarks'], (float)$r['amount']]; }, $sheet['owner']['rows']);
+        $out[] = ['', 'TOTAL', '', (float)$sheet['owner']['total']];
+        return [['SL NO', 'Employee Name', 'Remarks', 'Incentives'], $out, $sheet['owner']['total']];
+    }
     $out = [];
     foreach ($sheet['rows'] as $r) {
         if ($userId && (int)$r['user_id'] !== $userId) continue;

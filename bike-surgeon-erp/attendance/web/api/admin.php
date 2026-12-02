@@ -510,9 +510,64 @@ case 'incentives': {
         foreach ($f['work']['people'] ?? [] as $n) { $l = strtolower(trim((string)$n['name'])); if (!isset($links['counter'][$l])) $links['counter'][$l] = ['name' => $n['name'], 'bills' => 0]; }
         $links['counter'] = array_values($links['counter']);
     }
+    $canSheet = $all && boss($ad) && !$locked;
+    $sheetStaff = null;
+    if ($canSheet && isset($sheet['owner'])) {                          // whom a name of the owner's sheet can be linked to
+        $sheetStaff = [];
+        foreach (qall("SELECT id, name, department, status FROM users WHERE status = 'active' OR id IN (" . in_list(array_merge([0], array_column($sheet['owner']['rows'], 'user_id'))) . ') ORDER BY name',
+            array_merge([0], array_column($sheet['owner']['rows'], 'user_id'))) as $u)
+            $sheetStaff[] = ['id' => (int)$u['id'], 'name' => $u['name'], 'dept' => dept_label($u['department']), 'left' => $u['status'] !== 'active'];
+    }
     ok(['sheet' => $sheet, 'groups' => BS_GROUPS, 'teams' => array_map(function ($t) { return $t['label']; }, BS_TEAMS), 'can_approve' => $ad['role'] === 'owner',
         'can_link' => boss($ad) && !$locked, 'can_teams' => boss($ad), 'links' => $links, 'month' => $month, 'my_team' => $team,
-        'me' => ['name' => $ad['name'], 'role' => $ad['role']]]);
+        'can_sheet' => $canSheet, 'sheet_staff' => $sheetStaff, 'me' => ['name' => $ad['name'], 'role' => $ad['role']]]);
+}
+
+/* The owner's own incentive Excel for a month (Sam 2 Dec 16:28 IST): the page reads the file, the rows come here; each name
+ * is linked to a staff member by itself or by the owner (Link name). lib/incsheet.php */
+case 'inc_sheet_save': {
+    $ad = admin(); need_boss($ad);
+    $month = (string)arg('month');
+    if (!valid_month($month) || $month > substr(today(), 0, 7)) fail('Pick a month');
+    if (bs_month_state(db(), $month)['status'] === 'approved') fail('This month is approved. The owner can reopen it.');
+    $rows = bs_sheet_match(db(), $month, bs_sheet_clean((array)arg('rows', [])));
+    $file = mb_substr(basename(str_replace('\\', '/', (string)arg('file', ''))), 0, 200);
+    bs_sheet_put(db(), $month, $file, $rows, who($ad));
+    $n = count($rows); $linked = count(array_filter($rows, function ($r) { return $r['user_id'] > 0; }));
+    $tot = array_sum(array_column($rows, 'amount'));
+    audit(who($ad), 'incentive sheet', $month . ': ' . $file . ', ' . $n . ' names, Rs ' . $tot . ', ' . $linked . ' linked');
+    ok(['message' => 'Saved ' . $n . ' names, ' . bs_inr($tot) . ($n - $linked ? ' · ' . ($n - $linked) . ' to link' : ' · all linked')]);
+}
+
+case 'inc_sheet_link': {
+    $ad = admin(); need_boss($ad);
+    $month = (string)arg('month');
+    if (!valid_month($month)) fail('Pick a month');
+    if (bs_month_state(db(), $month)['status'] === 'approved') fail('This month is approved. The owner can reopen it.');
+    $s = bs_sheet_get(db(), $month);
+    if (!$s) fail('No owner\'s sheet for this month');
+    $i = (int)arg('i', -1); $uid = (int)arg('user_id', 0);
+    if (!isset($s['rows'][$i])) fail('That row is not in the sheet');
+    if ($uid > 0) {
+        $u = user_row($uid);
+        if (!$u) fail('Pick a staff member');
+        foreach ($s['rows'] as $j => $r) if ($j !== $i && (int)($r['user_id'] ?? 0) === $uid)
+            fail($u['name'] . ' is already linked to "' . $r['name'] . '"' . ($r['sl'] !== '' ? ' (SL ' . $r['sl'] . ')' : '') . '. Unlink that first.');
+    }
+    $s['rows'][$i]['user_id'] = max(0, $uid); $s['rows'][$i]['auto'] = false; unset($s['rows'][$i]['sure']);
+    bs_sheet_put_rows(db(), $month, $s['rows']);
+    audit(who($ad), 'incentive sheet link', $month . ': ' . $s['rows'][$i]['name'] . ' = ' . ($uid > 0 ? 'user ' . $uid : 'not linked'));
+    ok(['message' => $uid > 0 ? 'Linked' : 'Unlinked']);
+}
+
+case 'inc_sheet_remove': {
+    $ad = admin(); need_boss($ad);
+    $month = (string)arg('month');
+    if (!valid_month($month)) fail('Pick a month');
+    if (bs_month_state(db(), $month)['status'] === 'approved') fail('This month is approved. The owner can reopen it.');
+    bs_sheet_delete(db(), $month);
+    audit(who($ad), 'incentive sheet removed', $month);
+    ok(['message' => 'The owner\'s sheet is removed: the month shows the system\'s own amounts']);
 }
 
 case 'inc_teams': {   // who is in which team, with the incentive type (the owner picks both)
@@ -643,8 +698,9 @@ case 'incentive_approve': {
     if (empty($sheet['feed']['ok'])) fail('The billing numbers are not readable just now, so the month cannot be approved. Try again in a few minutes.');
     $row = ['status' => 'approved', 'approved_by' => who($ad), 'approved_at' => now_dt(), 'snapshot' => json_encode($sheet, JSON_UNESCAPED_UNICODE)];
     if ($exists) update('incentive_months', $row, 'month = ?', [$month]); else insert('incentive_months', ['month' => $month] + $row);
-    audit(who($ad), 'incentives approved', $month . ' Rs ' . $sheet['total']);
-    ok(['message' => 'Approved: ' . bs_inr($sheet['total']) . ' for ' . date('F Y', strtotime($month . '-01'))]);
+    $pay = isset($sheet['owner']) ? $sheet['owner']['total'] : $sheet['total'];     // the owner's sheet, when there is one, is what is paid
+    audit(who($ad), 'incentives approved', $month . ' Rs ' . $pay . (isset($sheet['owner']) ? ' (owner\'s sheet)' : ''));
+    ok(['message' => 'Approved: ' . bs_inr($pay) . ' for ' . date('F Y', strtotime($month . '-01'))]);
 }
 
 /* ---------- security ---------- */

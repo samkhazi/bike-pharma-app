@@ -161,3 +161,8 @@ td.parts{font-size:12px;color:#444;min-width:260px}
 /* GPS & security: Register face again, the new and the saved photo */
 .ph2{display:flex;gap:8px}.ph2 a{position:relative;display:block;width:56px;height:56px;border-radius:8px;overflow:hidden;background:var(--soft)}
 .ph2 img{width:100%;height:100%;object-fit:cover;display:block}.ph2 span{position:absolute;left:0;right:0;bottom:0;padding:1px 0;font-size:11px;font-weight:700;text-align:center;color:#fff;background:rgba(0,0,0,.55)}
+/* Incentives: the owner's sheet (2 Dec) */
+.ishb{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+tr.unl td{background:var(--o2)}
+tr.itot2 td{border-top:2px solid var(--k);background:var(--soft)}
+.isel{max-width:250px;padding:4px 8px}.isel.o{border-color:var(--o);color:var(--o);font-weight:600}

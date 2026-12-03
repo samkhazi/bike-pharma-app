@@ -48,7 +48,7 @@ case 'activate': {
         if (strcasecmp((string)$r['email'], $id) === 0 || (strlen($p) === 10 && phone10($r['phone']) === $p)) { $ad = $r; break; }
     if (!$ad || !pass_ok($pass, $ad['password'])) { login_note($key, false); fail('Wrong login or password.'); }
     login_note($key, true);
-    pass_lock('admin_users', (int)$ad['id'], $pass, $ad['password']);
+    pass_text('admin_users', (int)$ad['id'], $pass, $ad['password']);
     $tok = bin2hex(random_bytes(32));
     $name = mb_substr(trim((string)arg('name', '')) ?: 'Shop screen', 0, 100);
     insert('kiosk_devices', ['token_hash' => hash('sha256', $tok), 'name' => $name, 'created_by' => $ad['name'], 'created_at' => now_dt(), 'is_active' => 1]);

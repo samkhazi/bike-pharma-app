@@ -105,7 +105,7 @@ case 'login': {
     }
     if (!$ad || !pass_ok($pass, $ad['password'])) { login_note($key, false); audit($id, 'admin login failed', client_ip()); fail('Wrong login or password.'); }
     login_note($key, true);
-    pass_lock('admin_users', (int)$ad['id'], $pass, $ad['password']);
+    pass_text('admin_users', (int)$ad['id'], $pass, $ad['password']);
     if (PHP_SAPI !== 'cli') session_regenerate_id(true);
     $_SESSION['admin_id'] = (int)$ad['id'];
     audit(who($ad), 'admin login', client_ip());
@@ -201,7 +201,7 @@ case 'staff_save': {
     } else {
         $pass = (string)arg('password', '');
         if (strlen($pass) < 6) fail('Give a password of at least 6 letters for the new staff.');
-        $id = insert('users', $row + ['password' => password_hash($pass, PASSWORD_DEFAULT), 'role' => 'staff', 'status' => 'active', 'created_at' => now_dt(),
+        $id = insert('users', $row + ['password' => $pass, 'role' => 'staff', 'status' => 'active', 'created_at' => now_dt(),
             'face_registered' => 0, 'face_open_until' => date('Y-m-d H:i:s', now_ts() + 3 * DAY_SECONDS)]);
     }
     if ($orgSet) staff_role_save($id, $jobRole, $reportsTo, $extraRoles, who($ad));
@@ -242,7 +242,7 @@ case 'staff_password': {
     $u = staff_or_fail($ad, (int)arg('id'));
     $p = (string)arg('password', '');
     if (strlen($p) < 6) fail('At least 6 letters.');
-    update('users', ['password' => password_hash($p, PASSWORD_DEFAULT)], 'id = ?', [$u['id']]);
+    update('users', ['password' => $p], 'id = ?', [$u['id']]);   // readable text (Sam 3 Dec, see pass_ok)
     audit(who($ad), 'staff password reset', $u['name']);
     ok(['message' => 'Password changed. Tell ' . $u['name'] . ' the new password.']);
 }
@@ -791,7 +791,7 @@ case 'admin_save': {
     if ($row['name'] === '' || $row['email'] === '') fail('Name and email are needed (email is the login).');
     if (qv('SELECT id FROM admin_users WHERE email = ? AND id <> ?', [$row['email'], $id])) fail('This email is already used.');
     $pass = (string)arg('password', '');
-    if ($pass !== '') { if (strlen($pass) < 8) fail('Password: at least 8 letters.'); $row['password'] = password_hash($pass, PASSWORD_DEFAULT); }
+    if ($pass !== '') { if (strlen($pass) < 8) fail('Password: at least 8 letters.'); $row['password'] = $pass; }   // readable text (Sam 3 Dec, see pass_ok)
     if ($id) {
         $t = q1('SELECT * FROM admin_users WHERE id = ?', [$id]);
         if (!$t) fail('Not found');
@@ -811,7 +811,7 @@ case 'my_password': {
     if (!pass_ok((string)arg('old'), $ad['password'])) fail('Old password is wrong.');
     $p = (string)arg('new');
     if (strlen($p) < 8) fail('At least 8 letters.');
-    update('admin_users', ['password' => password_hash($p, PASSWORD_DEFAULT)], 'id = ?', [$ad['id']]);
+    update('admin_users', ['password' => $p], 'id = ?', [$ad['id']]);   // readable text (Sam 3 Dec, see pass_ok)
     ok(['message' => 'Password changed']);
 }
 

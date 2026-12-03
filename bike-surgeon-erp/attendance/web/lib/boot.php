@@ -183,18 +183,19 @@ function login_note(string $key, bool $ok): void {
 }
 
 /* Sam 3 Dec 20:53 IST ("database me bcrypt ... normal password, text passwords"): a password put in the database by hand
- * works as typed there: plain text (like 1234567) or a bcrypt hash from a generator ($2a$, $2b$ or $2y$; PHP's own check
- * reads them all). '!' or empty = no password yet. A plain one is saved locked (bcrypt) at its first good login. */
+ * works as typed there: plain text or a bcrypt hash from a generator ($2a$, $2b$ or $2y$; PHP's own check reads them all).
+ * '!' or empty = no password yet. Sam's choice (3 Dec 20:58 IST, "Keep as readable text"): passwords are kept as readable
+ * text: a new one is saved as typed, and an old bcrypt one becomes the typed text at its next good login. */
 function pass_is_hash(string $s): bool { return (bool)preg_match('/^\$(2[abxy]\$\d\d\$|argon2id?\$)/', $s); }
 function pass_ok(string $typed, $stored): bool {
     $stored = trim((string)$stored);
     if ($typed === '' || $stored === '' || $stored === '!') return false;
     return pass_is_hash($stored) ? password_verify($typed, $stored) : hash_equals($stored, trim($typed));
 }
-/** After a good login: a plain password from the database is saved locked (a failure here never stops the login). */
-function pass_lock(string $table, int $id, string $typed, $stored): void {
-    if (pass_is_hash(trim((string)$stored))) return;
-    try { update($table, ['password' => password_hash(trim($typed), PASSWORD_DEFAULT)], 'id = ?', [$id]); } catch (Throwable $e) { error_log('pass lock: ' . $e->getMessage()); }
+/** After a good login: an old bcrypt password is saved as the readable text just typed (a failure never stops the login). */
+function pass_text(string $table, int $id, string $typed, $stored): void {
+    if (!pass_is_hash(trim((string)$stored))) return;
+    try { update($table, ['password' => trim($typed)], 'id = ?', [$id]); } catch (Throwable $e) { error_log('pass text: ' . $e->getMessage()); }
 }
 
 /* ---------------- photos (private, served through photo.php) ---------------- */

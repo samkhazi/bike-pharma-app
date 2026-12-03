@@ -94,6 +94,7 @@ const screenDepth: Record<string, number> = {
   "Price estimate": 2,
   Invoices: 1,
   "Shop bills": 1,
+  "Mechanic wallet": 1,
   "Job card closed + pay": 2,
   Wallet: 1,
   "Refer a friend": 1,
@@ -3951,6 +3952,97 @@ type ShopBill = {
 const payWords = { cash: "Cash", upi: "UPI", card: "Card", credit: "On credit" } as const;
 
 /** Shop counter bills on the customer's number (parts bought at the counter), read from the shop's billing. */
+// A mechanic's wallet (3 Dec 2026): the shop's ERP keeps it and sends it to the app. A customer who comes to the counter with a
+// mechanic pays the MRP; the mechanic's discount goes here, for parts at the counter only, never cash. Read only in the app.
+type MechanicWalletData = {
+  active: boolean;
+  name: string;
+  shop: string;
+  status: "none" | "waiting" | "verified" | "blocked";
+  balance: number;
+  entries: { at: string; kind: string; title: string; amount: number; slip: string; bill: string }[];
+  updatedAt: string | null;
+};
+const mechanicStatus: Record<MechanicWalletData["status"], string> = {
+  none: "",
+  waiting: "Waiting for the shop to check",
+  verified: "For parts at the shop counter",
+  blocked: "On hold: please ask the shop",
+};
+let mechanicWalletSeen: { phone: string; data: MechanicWalletData } | null = null;
+
+/** Reads the signed-in mobile's mechanic wallet; the last answer is kept per mobile so Profile does not flicker. */
+function useMechanicWallet(phone: string) {
+  const [data, setData] = useState<MechanicWalletData | null>(mechanicWalletSeen?.phone === phone ? mechanicWalletSeen.data : null);
+  const [failed, setFailed] = useState(false);
+  const load = () => {
+    if (!onServer) return;
+    setFailed(false);
+    api<MechanicWalletData>("/v1/mechanic-wallet")
+      .then((next) => {
+        mechanicWalletSeen = { phone, data: next };
+        setData(next);
+      })
+      .catch(() => setFailed(true));
+  };
+  useEffect(load, [phone]);
+  return { data, failed, load };
+}
+
+function MechanicWalletScreen({ state, open }: AppProps) {
+  const { data, failed, load } = useMechanicWallet(state.profile.phone);
+  return (
+    <PhoneFrame tab="Profile" onTab={open}>
+      <TopBar title="Mechanic wallet" onBack={() => open("Profile")} />
+      {failed ? (
+        <div className="cx-quiet">
+          <h1>The wallet did not load</h1>
+          <p>Check the internet and try again.</p>
+          <button className="cx-btn cx-btn-quiet" onClick={load}>Try again</button>
+        </div>
+      ) : !data ? (
+        <p className="cx-fine">{onServer ? "Loading your wallet…" : "Your mechanic wallet shows here."}</p>
+      ) : !data.active ? (
+        <div className="cx-quiet">
+          <BikeArt />
+          <h1>No mechanic wallet</h1>
+          <p>When the shop adds you as a mechanic on +91 {state.profile.phone}, your wallet shows here.</p>
+        </div>
+      ) : (
+        <>
+          <section className="cx-wallet-card">
+            <Wrench className="cx-wallet-mark" aria-hidden="true" />
+            <span>{data.shop || data.name || "Mechanic wallet"}</span>
+            <b>{inr(data.balance)}</b>
+            <p>For parts at the shop counter only. It cannot be taken as cash.</p>
+          </section>
+          {data.status !== "verified" && <p className="cx-fine">{mechanicStatus[data.status]}</p>}
+          <section className="cx-group">
+            <div className="cx-group-head"><h3>History</h3></div>
+            {data.entries.length === 0 ? (
+              <p className="cx-wallet-empty">Nothing here yet. The discount from a customer you bring to the counter shows up here.</p>
+            ) : (
+              <div className="cx-tx-list">
+                {data.entries.map((entry, index) => {
+                  const credit = entry.amount > 0;
+                  const when = new Date(entry.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+                  return (
+                    <div className="cx-tx" key={`${entry.at}-${index}`}>
+                      <span className={`cx-tx-icon${credit ? " in" : ""}`}>{credit ? <Plus /> : <ShoppingBag />}</span>
+                      <span className="cx-tx-copy"><b>{entry.title}</b><small>{[entry.bill && `Bill ${entry.bill}`, entry.slip, when].filter(Boolean).join(", ")}</small></span>
+                      <span className={credit ? "cx-credit" : "cx-debit"}>{credit ? "+" : "−"} {inr(Math.abs(entry.amount))}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </>
+      )}
+    </PhoneFrame>
+  );
+}
+
 function ShopBills({ state, open }: AppProps) {
   const [data, setData] = useState<{ available: boolean; bills: ShopBill[] } | null>(null);
   const [failed, setFailed] = useState(false);
@@ -5645,6 +5737,7 @@ function Profile({ state, open, firstTime, theme, setTheme }: AppProps) {
   const [advisorOpen, setAdvisorOpen] = useState(false);
   const testTools = useContext(TestToolsContext);
   const dueBills = state.bookings.filter((item) => !item.paid && item.stage >= 5).length;
+  const mech = useMechanicWallet(state.profile.phone);
   return (
     <PhoneFrame tab="Profile" onTab={open}>
       <header className="cx-profile">
@@ -5654,6 +5747,9 @@ function Profile({ state, open, firstTime, theme, setTheme }: AppProps) {
       </header>
       <Group>
         <Row lead={<Wallet />} title="Wallet" detail="Workshop credit" value={inr(state.wallet)} chevron onClick={() => openWallet(open, "Profile")} />
+        {mech.data?.active && (
+          <Row lead={<Wrench />} title="Mechanic wallet" detail={mechanicStatus[mech.data.status]} value={inr(mech.data.balance)} chevron onClick={() => open("Mechanic wallet")} />
+        )}
         <Row lead={<Share2 />} title="Refer a friend" detail="You both get ₹200" chevron onClick={() => open("Refer a friend")} />
         <Row lead={<ReceiptIndianRupee />} title="Payment history" detail={firstTime ? "None yet" : dueBills ? "Ready to pay" : "What you have paid"} value={firstTime ? "None" : dueBills ? String(dueBills) : String(state.payments.length)} chevron onClick={() => openPaymentHistory(open, "Profile")} />
         <Row lead={<ShoppingBag />} title="Shop bills" detail="Parts bought at the counter" chevron onClick={() => open("Shop bills")} />
@@ -7014,6 +7110,7 @@ export function CustomerApp({ screen, open, experience, theme, setTheme }: DemoS
   else if (shown === "Invoices") view = <Fetching key={shown} id="payments" skeleton={<InvoicesSkeleton open={open} />}><Invoices {...app} /></Fetching>;
   else if (shown === "Job card closed + pay") view = <Pay {...app} />;
   else if (shown === "Shop bills") view = <ShopBills {...app} />;
+  else if (shown === "Mechanic wallet") view = <MechanicWalletScreen {...app} />;
   else if (shown === "Wallet") view = <Fetching key={shown} id="wallet" skeleton={<WalletSkeleton open={open} />}><WalletScreen {...app} /></Fetching>;
   else if (shown === "Refer a friend") view = <ReferralScreen {...app} />;
   else if (shown === "Offers") view = <Fetching key={shown} id="offers" skeleton={<OffersSkeleton open={open} />}><OffersScreen {...app} /></Fetching>;

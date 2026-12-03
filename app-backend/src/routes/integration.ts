@@ -14,6 +14,7 @@ import {
   listCustomersUpdatedSince,
   putExternalRef,
 } from "../services/integration.js";
+import { putMechanicWallet } from "../services/mechanic-wallet.js";
 import { notify } from "../services/notifications.js";
 import { addWarranty, getVehicle, upsertDocument, upsertMaintenance } from "../services/vehicles.js";
 import { apiKey, body, errors, json, type App, type Deps } from "./shared.js";
@@ -172,6 +173,15 @@ export function registerIntegrationRoutes(app: App, { db, config }: Deps) {
       await addWalletTransaction(db, { customerId: id, ...c.req.valid("json") });
       return c.json({ ok: true as const }, 201);
     },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "put", path: "/integration/v1/mechanic-wallets/{phone}", tags: tags("Customers"), summary: "Replace a mechanic's wallet (sent by the shop's ERP on every change)", ...secured,
+      description: "The mechanic's discount from customer bills, for parts at the shop counter only (never cash). The app shows it read only to the customer who signs in with this mobile.",
+      request: { params: z.object({ phone: z.string().max(20).openapi({ example: "9876543210" }) }), ...body(S.MechanicWalletPut) }, responses: { 200: json(S.Ok, "Saved"), ...errors },
+    }),
+    async (c) => c.json(await putMechanicWallet(db, c.req.valid("param").phone, c.req.valid("json")), 200),
   );
 
   app.openapi(

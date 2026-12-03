@@ -430,6 +430,35 @@ test("pull sync, ID mapping and walk-in bookings", async () => {
   assert.equal(customer.data.vehicles[0].registrationNumber, "KA17CD5678");
 });
 
+test("a mechanic's wallet from the shop shows read only in the app", async () => {
+  const mech = await signIn("9000000077");
+  const none = await call("GET", "/v1/mechanic-wallet", { token: mech.accessToken });
+  assert.equal(none.status, 200);
+  assert.deepEqual([none.data.active, none.data.status, none.data.balance], [false, "none", 0]);
+
+  assert.equal((await call("PUT", "/integration/v1/mechanic-wallets/9000000077", { key: null, body: { status: "verified", balance: 1 } })).status, 401, "needs the key");
+  const entries = [
+    { at: "2026-12-03T11:20:00+05:30", kind: "use", title: "Parts bought", amount: -100, slip: "", bill: "BP-0042" },
+    { at: "2026-12-03T10:15:00+05:30", kind: "credit", title: "Discount from a customer bill", amount: 177, slip: "MW-0001", bill: "BP-0041" },
+  ];
+  const put = await call("PUT", "/integration/v1/mechanic-wallets/919000000077", { body: { name: "Test Mechanic", shop: "Test Garage", status: "verified", balance: 77, entries } });
+  assert.equal(put.status, 200, JSON.stringify(put.data));
+  let wallet = await call("GET", "/v1/mechanic-wallet", { token: mech.accessToken });
+  assert.deepEqual([wallet.data.active, wallet.data.status, wallet.data.balance, wallet.data.shop], [true, "verified", 77, "Test Garage"]);
+  assert.equal(wallet.data.entries.length, 2);
+  assert.equal(wallet.data.entries[1].slip, "MW-0001");
+  assert.equal(wallet.data.entries[0].amount, -100);
+
+  // every change replaces the whole wallet; another customer never sees it; bad input is refused
+  assert.equal((await call("PUT", "/integration/v1/mechanic-wallets/9000000077", { body: { name: "Test Mechanic", shop: "Test Garage", status: "blocked", balance: 0, entries: [] } })).status, 200);
+  wallet = await call("GET", "/v1/mechanic-wallet", { token: mech.accessToken });
+  assert.deepEqual([wallet.data.status, wallet.data.balance, wallet.data.entries.length], ["blocked", 0, 0]);
+  assert.equal((await call("GET", "/v1/mechanic-wallet", { token: state.token })).data.active, false);
+  assert.equal((await call("PUT", "/integration/v1/mechanic-wallets/12345", { body: { status: "verified", balance: 0 } })).status, 400);
+  assert.equal((await call("PUT", "/integration/v1/mechanic-wallets/9000000077", { body: { status: "rich", balance: 0 } })).status, 400);
+  assert.equal((await call("GET", "/v1/mechanic-wallet")).status, 401);
+});
+
 test("cancelling and deleting an account", async () => {
   const rider = await signIn("9000000004");
   const vehicle = await call("POST", "/v1/vehicles", { token: rider.accessToken, body: { registrationNumber: "KA17EF0001", make: "TVS", model: "Jupiter", bodyType: "scooter" } });

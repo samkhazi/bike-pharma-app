@@ -9,6 +9,7 @@ import { cancelBooking, createBooking, decideExtras, forCustomer, getBooking, li
 import { listOffers, listServices, getWorkshop } from "../services/catalog.js";
 import * as customers from "../services/customers.js";
 import { submitReview } from "../services/integration.js";
+import { getMechanicWallet } from "../services/mechanic-wallet.js";
 import { placeName, searchPlaces } from "../services/geo.js";
 import { slotDays } from "../services/slots.js";
 import { counterBillsDb, counterBillsOf } from "../services/counter-bills.js";
@@ -416,6 +417,15 @@ export function registerCustomerRoutes(app: App, { db, config, providers, shop }
   app.openapi(
     createRoute({ method: "get", path: "/v1/wallet", tags: ["Wallet"], summary: "Workshop credit balance and history", ...secured, responses: { 200: json(S.Wallet, "Wallet"), ...errors } }),
     async (c) => c.json(await customers.getWallet(db, c.get("customerId")), 200),
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get", path: "/v1/mechanic-wallet", tags: ["Wallet"], summary: "The mechanic wallet of this mobile at the shop (read only)", ...secured,
+      description: "For a mechanic: the discount from customer bills, for parts at the shop counter only (never cash). active is false when this mobile has none.",
+      responses: { 200: json(S.MechanicWallet, "Mechanic wallet"), ...errors },
+    }),
+    async (c) => c.json(await getMechanicWallet(db, c.get("customerId")), 200),
   );
 
   app.openapi(

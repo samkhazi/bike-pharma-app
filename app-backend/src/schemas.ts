@@ -489,6 +489,41 @@ export const WalletTransaction = z
 
 export const Wallet = z.object({ balance: amount, transactions: z.array(WalletTransaction) }).openapi("Wallet");
 
+// A mechanic's wallet (3 Dec 2026): kept in the shop's ERP, read only here. For parts at the counter, never cash.
+const mechanicWalletKind = z.enum(["credit", "adjust", "use", "release", "owner"]).openapi({
+  description: "credit: discount from a customer bill · adjust: that bill corrected · use: parts bought · release: given back to the wallet · owner: correction by the shop",
+});
+const MechanicWalletEntry = z
+  .object({
+    at: timestamp,
+    kind: mechanicWalletKind,
+    title: z.string().max(80),
+    amount,
+    slip: z.string().max(30).default("").openapi({ description: "Mechanic slip number (MW-0001), for credits" }),
+    bill: z.string().max(40).default("").openapi({ description: "The shop bill it belongs to" }),
+  })
+  .openapi("MechanicWalletEntry");
+export const MechanicWalletPut = z
+  .object({
+    name: z.string().trim().max(80).default(""),
+    shop: z.string().trim().max(120).default(""),
+    status: z.enum(["waiting", "verified", "blocked"]),
+    balance: amount,
+    entries: z.array(MechanicWalletEntry).max(200).default([]).openapi({ description: "Newest first; the app shows them as sent" }),
+  })
+  .openapi("MechanicWalletPut");
+export const MechanicWallet = z
+  .object({
+    active: z.boolean().openapi({ description: "false: this mobile has no mechanic wallet at the shop" }),
+    name: z.string(),
+    shop: z.string(),
+    status: z.enum(["none", "waiting", "verified", "blocked"]),
+    balance: amount,
+    entries: z.array(MechanicWalletEntry),
+    updatedAt: timestamp.nullable(),
+  })
+  .openapi("MechanicWallet");
+
 export const Referral = z
   .object({
     code: z.string(),

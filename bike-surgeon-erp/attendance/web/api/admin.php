@@ -4,6 +4,7 @@ require __DIR__ . '/../lib/rules.php';
 require __DIR__ . '/../lib/incentives.php';
 require __DIR__ . '/../lib/mail.php';
 require __DIR__ . '/../lib/board.php';
+require __DIR__ . '/../lib/org.php';
 start_session('bs_admin');
 
 $a = (string)arg('a', '');
@@ -135,8 +136,10 @@ case 'staff': {
     $out = [];
     $map = bs_weekoff_map(db());
     $ph = profile_photo_ids();
+    $rowLogin = array_flip(org_login_rows());      // staff id => that person's own login
     foreach (my_staff($ad, (bool)arg('all')) as $u) {
         $uid = (int)$u['id'];
+        $ro = staff_role_of($uid);
         $sh = user_shift($u);
         $hasWo = isset($map[$uid]);
         $sal = $money ? salary_of($uid, today()) : null;
@@ -150,11 +153,12 @@ case 'staff': {
             'manager' => $m ? $m['name'] : 'Owner', 'manager_admin_id' => $u['manager_admin_id'] ? (int)$u['manager_admin_id'] : null,
             'face' => (int)qv('SELECT COUNT(*) FROM face_samples WHERE user_id = ?', [$uid]), 'photo' => $ph[$uid] ?? 0, 'face_open' => !empty($u['face_open_until']) && $u['face_open_until'] > now_dt(),
             'phone' => $dev['device_name'] ?? null, 'incentive_scheme' => $u['incentive_scheme'] ?? null, 'billing_ref' => $u['billing_ref'] ?? null,
-            'sick_free' => $sal ? (int)$sal['sick_leave_free'] : 2];
+            'sick_free' => $sal ? (int)$sal['sick_leave_free'] : 2,
+            'job_role' => $ro['job_role'], 'reports_to' => $ro['reports_to'], 'extra_roles' => $ro['extra_roles'], 'login' => $rowLogin[$uid] ?? null];
     }
     $shifts = qall('SELECT id, name, start_time, end_time, lunch_minutes, is_active FROM shifts ORDER BY start_time');
     $admins = qall('SELECT id, name, role FROM admin_users WHERE is_active = 1 ORDER BY name');
-    ok(['rows' => $out, 'shifts' => $shifts, 'admins' => $admins, 'money' => $money]);
+    ok(['rows' => $out, 'shifts' => $shifts, 'admins' => $admins, 'money' => $money, 'org_roles' => org_roles()]);
 }
 
 case 'staff_save': {
@@ -179,6 +183,12 @@ case 'staff_save': {
         if ($ref !== '' && !preg_match('/^((mechanic|adviser):\d+|none)$/', $ref)) fail('Wrong billing link');
         $row['billing_ref'] = $ref === '' ? null : $ref;
     }
+    $orgSet = arg('job_role') !== null || arg('reports_to') !== null || arg('extra_roles') !== null;
+    if ($orgSet) {
+        $jobRole = org_clean_role(arg('job_role', ''));
+        $reportsTo = org_check_to($id, arg('reports_to', ''));
+        $extraRoles = org_clean_extra(arg('extra_roles', []), $jobRole);
+    }
     if ($id) {
         $u = staff_or_fail($ad, $id);
         if (arg('status') && in_array(arg('status'), ['active', 'inactive'], true)) $row['status'] = arg('status');
@@ -189,6 +199,7 @@ case 'staff_save': {
         $id = insert('users', $row + ['password' => password_hash($pass, PASSWORD_DEFAULT), 'role' => 'staff', 'status' => 'active', 'created_at' => now_dt(),
             'face_registered' => 0, 'face_open_until' => date('Y-m-d H:i:s', now_ts() + 3 * DAY_SECONDS)]);
     }
+    if ($orgSet) staff_role_save($id, $jobRole, $reportsTo, $extraRoles, who($ad));
     // week off (from today, or from the given date)
     $wd = arg('week_off_day');
     if ($wd !== null && $wd !== '') {
@@ -741,13 +752,14 @@ case 'security_review': {
 /* ---------- org chart ---------- */
 case 'org': {
     $ad = admin();
-    $admins = qall('SELECT id, name, role, phone FROM admin_users WHERE is_active = 1 ORDER BY id');
-    $staff = my_staff($ad);
-    $team = [];
-    foreach ($staff as $u) { $m = manager_of($u); $team[$m ? (int)$m['id'] : 0][] = ['id' => (int)$u['id'], 'name' => $u['name'], 'department' => dept_label($u['department'])]; }
-    $out = [];
-    foreach ($admins as $x) $out[] = ['id' => (int)$x['id'], 'name' => $x['name'], 'role' => ROLE_LABELS[$x['role']] ?? $x['role'], 'owner' => $x['role'] === 'owner', 'team' => $team[(int)$x['id']] ?? []];
-    ok(['admins' => $out, 'no_manager' => $team[0] ?? []]);
+    ok(org_tree($ad));
+}
+
+case 'role_add': {   // Staff > Edit > + New role (Sam 3 Dec): one more name in every staff's Role list
+    $ad = admin(); need_full($ad);
+    [$list, $name] = org_role_add((string)arg('name', ''), who($ad));
+    audit(who($ad), 'role added', $name);
+    ok(['roles' => $list, 'role' => $name, 'message' => 'Role added: ' . $name]);
 }
 
 /* ---------- admin users ---------- */

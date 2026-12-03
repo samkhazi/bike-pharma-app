@@ -121,11 +121,12 @@ PAGES.staff = async (pg, arg) => {
   A.cache.staff = r;
   const money = r.money, full = A.me.admin.full;
   const q = (arg.q || '').toLowerCase();
-  const rows = r.rows.filter(x => !q || (x.name + ' ' + x.mobile + ' ' + x.dept_label).toLowerCase().includes(q));
+  const roleTxt = x => x.job_role ? x.job_role + (x.extra_roles && x.extra_roles.length ? ' + ' + x.extra_roles.join(', ') : '') : '';
+  const rows = r.rows.filter(x => !q || (x.name + ' ' + x.mobile + ' ' + x.dept_label + ' ' + roleTxt(x)).toLowerCase().includes(q));
   pg.innerHTML = pageTop('Staff', r.rows.length + (arg.all ? ' staff (with inactive)' : ' active staff'), (full ? '<button class="btn y" id="add">+ New staff</button>' : '')) +
     '<div class="filters"><input id="q" placeholder="Search name, mobile, department" value="' + esc(arg.q || '') + '" style="min-width:260px"><label><input type="checkbox" id="all" ' + (arg.all ? 'checked' : '') + '> Show inactive</label></div>' +
     table(['Name', 'Department', 'Shift', 'Week off', 'Manager', 'Face', 'Phone'].concat(money ? [{ t: 'Salary', n: 1 }] : []).concat(['']), rows.map(x =>
-      '<tr><td><div class="who">' + '<span class="pf">' + esc(x.name.trim().charAt(0).toUpperCase()) + (x.photo ? '<img loading="lazy" src="' + API + '?a=photo&user=' + x.id + '&v=' + x.photo + '" alt="" onerror="this.remove()">' : '') + '</span>' + '<div><b>' + esc(x.name) + '</b><div class="mut">' + esc(x.mobile) + (x.status !== 'active' ? ' · <span class="r">inactive</span>' : '') + '</div></div></div></td><td>' + esc(x.dept_label) + '</td>' +
+      '<tr><td><div class="who">' + '<span class="pf">' + esc(x.name.trim().charAt(0).toUpperCase()) + (x.photo ? '<img loading="lazy" src="' + API + '?a=photo&user=' + x.id + '&v=' + x.photo + '" alt="" onerror="this.remove()">' : '') + '</span>' + '<div><b>' + esc(x.name) + '</b><div class="mut">' + (roleTxt(x) ? '<span class="rl">' + esc(roleTxt(x)) + '</span> · ' : '') + esc(x.mobile) + (x.status !== 'active' ? ' · <span class="r">inactive</span>' : '') + '</div></div></div></td><td>' + esc(x.dept_label) + '</td>' +
       '<td>' + (x.shift ? esc(x.shift) : '<span class="r">Not set</span>') + '</td><td>' + (x.week_off ? esc(x.week_off) : '<span class="o">Not set (Sunday)</span>') + '</td><td>' + esc(x.manager) + '</td>' +
       '<td>' + (x.face ? '<span class="chip g">✓ ' + x.face + '</span>' : x.face_open ? '<span class="chip y">Open</span>' : '<span class="chip r">No</span>') + '</td>' +
       '<td class="mut">' + esc(x.phone ? x.phone.slice(0, 28) : '—') + '</td>' + (money ? '<td class="n">' + (x.salary ? rs(x.salary) : '<span class="r">Not set</span>') + '</td>' : '') +
@@ -136,21 +137,23 @@ PAGES.staff = async (pg, arg) => {
   $$('[data-e]').forEach(b => b.onclick = () => staffForm(r.rows.find(x => x.id === +b.dataset.e)));
   if (arg.q !== undefined) { const i = $('#q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
 };
-function staffForm(x) {
+function staffForm(x, after) {
   const r = A.cache.staff, me = A.me.admin, money = r.money, full = me.full;
+  const back = after || (() => go('staff', A.arg));
   const opt = (list, val) => list.map(([v, l]) => '<option value="' + esc(v) + '"' + (String(v) === String(val ?? '') ? ' selected' : '') + '>' + esc(l) + '</option>').join('');
   const depts = Object.entries(A.me.depts);
   const tools = x ? '<div class="full" style="border-top:1px solid #eee;padding-top:12px"><label>Quick actions</label><div class="acts">' +
     '<button type="button" class="btn s" id="pw">Reset password</button><button type="button" class="btn s" id="fo">Open face registration</button><button type="button" class="btn s" id="dr">Reset phone</button>' +
     '<button type="button" class="btn s" id="wo">Change week off</button><button type="button" class="btn s" id="seeAtt">See attendance</button></div></div>' : '';
   if (!full) {
-    modal('<h2>' + esc(x.name) + '</h2><p class="mut">' + esc(x.dept_label) + ' · ' + esc(x.shift || 'no shift') + ' · week off ' + esc(x.week_off || 'Sunday') + '</p><div class="form">' + tools + '</div><div class="mbtns"><button class="btn" onclick="closeModal()">Close</button></div>');
+    modal('<h2>' + esc(x.name) + '</h2><p class="mut">' + (x.job_role ? esc(x.job_role) + ' · ' : '') + esc(x.dept_label) + ' · ' + esc(x.shift || 'no shift') + ' · week off ' + esc(x.week_off || 'Sunday') + '</p><div class="form">' + tools + '</div><div class="mbtns"><button class="btn" onclick="closeModal()">Close</button></div>');
   } else {
     modal('<h2>' + (x ? 'Edit ' + esc(x.name) : 'New staff') + '</h2><form id="sf" class="form">' +
       '<div><label>Name</label><input name="name" value="' + esc(x?.name) + '" required></div><div><label>Mobile (login)</label><input name="mobile" value="' + esc(x?.mobile) + '" required inputmode="numeric"></div>' +
       (x ? '' : '<div class="full"><label>Password for the staff app (6+ letters)</label><input name="password" required minlength="6"><div class="hint">Face registration opens for 3 days automatically.</div></div>') +
-      '<div><label>Department</label><select name="department">' + opt(depts, x?.department || 'mechanic') + '</select></div>' +
+      '<div><label>Department</label><select name="department">' + opt(depts, x?.department || 'mechanic') + '</select><div class="hint">Incentives and manager rights follow the department (same as now).</div></div>' +
       '<div><label>Shift</label><select name="shift_id"><option value="">— pick —</option>' + opt(r.shifts.map(s => [s.id, s.name + ' (lunch ' + s.lunch_minutes + ' min)']), x?.shift_id) + '</select><div class="hint">New shift times: Week off & shifts page</div></div>' +
+      orgBlock(x, r) +
       '<div><label>Week off</label><select name="week_off_day"><option value="">' + (x?.week_off ? 'keep ' + x.week_off : 'Sunday (default)') + '</option>' + opt(DAYS.slice(1).map((d, i) => [i + 1, d]), '') + '</select></div>' +
       '<div><label>Week off change from</label><input type="date" name="week_off_from" value="' + (A.me.today > '2026-11-13' ? A.me.today : '2026-11-13') + '" min="2026-11-13"></div>' +
       '<div><label>Manager (approves requests)</label><select name="manager_admin_id"><option value="">By department</option>' + opt(r.admins.map(a => [a.id, a.name + ' · ' + (A.me.roles[a.role] || a.role)]), x?.manager_admin_id) + '</select></div>' +
@@ -163,15 +166,69 @@ function staffForm(x) {
         '<div><label>Billing link (optional)</label><input name="billing_ref" placeholder="mechanic:12, adviser:3 or none" value="' + esc(x?.billing_ref) + '"><div class="hint">Empty = matched by phone or name. Easier: Incentives → Details → Billing link</div></div>' : '') +
       (x ? '<div><label>Status</label><select name="status">' + opt([['active', 'Active'], ['inactive', 'Inactive (left)']], x.status) + '</select></div>' : '') +
       tools + '<div class="full mbtns"><button type="button" class="btn" onclick="closeModal()">Cancel</button><button class="btn y">Save</button></div></form>', true);
-    $('#sf').onsubmit = e => { e.preventDefault(); act($('.btn.y', e.target), async () => { const d = formData(e.target); if (x) d.id = x.id; const res = await api('staff_save', d); closeModal(); toast(res.message); go('staff', A.arg); }); };
+    $('#sf').onsubmit = e => { e.preventDefault(); act($('.btn.y', e.target), async () => { const d = formData(e.target); if (x) d.id = x.id; const res = await api('staff_save', d); closeModal(); toast(res.message); A.cache.staff = null; back(); }); };
+    orgBlockBind(x);
   }
   if (!x) return;
   $('#pw').onclick = () => { closeModal(); modal('<h2>New password for ' + esc(x.name) + '</h2><form id="pf" class="form"><div class="full"><input name="password" minlength="6" required placeholder="6+ letters"></div><div class="full mbtns"><button type="button" class="btn" onclick="closeModal()">Cancel</button><button class="btn y">Change</button></div></form>');
     $('#pf').onsubmit = e => { e.preventDefault(); act($('.btn.y', e.target), async () => { const res = await api('staff_password', { id: x.id, password: e.target.password.value }); closeModal(); toast(res.message); }); }; };
-  $('#fo').onclick = e => act(e.target, async () => { toast((await api('face_open', { id: x.id })).message); closeModal(); go('staff', A.arg); });
-  $('#dr').onclick = e => act(e.target, async () => { toast((await api('device_reset', { id: x.id })).message); closeModal(); go('staff', A.arg); });
+  $('#fo').onclick = e => act(e.target, async () => { toast((await api('face_open', { id: x.id })).message); closeModal(); back(); });
+  $('#dr').onclick = e => act(e.target, async () => { toast((await api('device_reset', { id: x.id })).message); closeModal(); back(); });
   $('#wo').onclick = () => { closeModal(); weekOffForm(x.id, x.name); };
   $('#seeAtt').onclick = () => { closeModal(); go('attendance', { user_id: x.id }); };
+}
+/* Staff > Edit, the NEW block (Sam 3 Dec, Figma "Org chart (3 Dec)"): Role, Reports to and Extra roles place the person on the
+ * org chart and show under the name. Department still decides incentives and manager rights. */
+function orgBlock(x, r) {
+  const roles = r.org_roles || [], o1 = (v, l, cur) => '<option value="' + esc(v) + '"' + (String(v) === String(cur ?? '') ? ' selected' : '') + '>' + esc(l) + '</option>';
+  const jr = x?.job_role || '', to = x?.reports_to || '';
+  const lab = a => a.name + ' · ' + (a.role === 'owner' ? 'Director' : (A.me.roles[a.role] || a.role));
+  const logins = r.admins.filter(a => !(x && x.login === +a.id)), mgrs = logins.filter(a => a.role !== 'owner'), dirs = logins.filter(a => a.role === 'owner');
+  const people = r.rows.filter(s => s.status === 'active' && (!x || s.id !== x.id) && !s.login);
+  return '<div class="full nb"><div class="nbh"><span class="new">NEW</span><b>Role and Reports to place the person on the org chart</b></div><div class="nbg">' +
+    '<div><label>Role</label><div class="rowf"><select name="job_role" id="jr">' + o1('', '— No role —', jr) + roles.concat(jr && !roles.includes(jr) ? [jr] : []).map(v => o1(v, v, jr)).join('') + '</select>' +
+    '<button type="button" class="btn" id="nr">+ New role</button></div><div class="hint">Shows under the name on the chart and in the staff list.</div></div>' +
+    '<div><label>Reports to</label><select name="reports_to">' + o1('', '— Manager of the department —', to) +
+    (mgrs.length ? '<optgroup label="Managers and HR">' + mgrs.map(a => o1('a:' + a.id, lab(a), to)).join('') + '</optgroup>' : '') +
+    (people.length ? '<optgroup label="Staff">' + people.map(s => o1('u:' + s.id, s.name + ' · ' + (s.job_role || s.dept_label), to)).join('') + '</optgroup>' : '') +
+    (dirs.length ? '<optgroup label="Directors">' + dirs.map(a => o1('a:' + a.id, lab(a), to)).join('') + '</optgroup>' : '') + '</select>' +
+    '<div class="hint">The chart puts ' + esc(x ? x.name : 'this person') + ' under this name. Empty = the manager of the department.</div></div>' +
+    '<div class="full"><label>Extra roles</label><div class="xr" id="xr"></div><input type="hidden" name="extra_roles" id="xrv">' +
+    '<div class="hint">For people who do more than one job, like a mechanic who is also the electrician.</div></div></div></div>';
+}
+function orgBlockBind(x) {
+  const extra = (x?.extra_roles || []).slice();
+  const roles = () => A.cache.staff.org_roles || [];
+  const drawX = () => {
+    $('#xrv').value = JSON.stringify(extra);
+    $('#xr').innerHTML = extra.map((v, i) => '<span class="xchip">' + esc(v) + '<button type="button" data-xi="' + i + '" title="Remove">×</button></span>').join('') +
+      (extra.length < 6 ? '<button type="button" class="xbtn" id="xadd">+ Add role</button><select id="xsel" hidden><option value="">Pick a role</option>' +
+        roles().filter(v => !extra.includes(v) && v !== $('#jr').value).map(v => '<option value="' + esc(v) + '">' + esc(v) + '</option>').join('') + '</select>' : '');
+    $$('[data-xi]').forEach(b => b.onclick = () => { extra.splice(+b.dataset.xi, 1); drawX(); });
+    if ($('#xadd')) $('#xadd').onclick = () => { $('#xadd').hidden = true; const s = $('#xsel'); s.hidden = false; s.focus(); try { s.showPicker(); } catch (e) {} };
+    if ($('#xsel')) $('#xsel').onchange = e => { if (e.target.value) extra.push(e.target.value); drawX(); };
+  };
+  drawX();
+  $('#jr').onchange = () => { const i = extra.indexOf($('#jr').value); if (i >= 0) extra.splice(i, 1); drawX(); };
+  $('#nr').onclick = () => newRole(res => {
+    A.cache.staff.org_roles = res.roles;
+    const s = $('#jr'), cur = s.value;
+    s.innerHTML = '<option value="">— No role —</option>' + res.roles.map(v => '<option value="' + esc(v) + '">' + esc(v) + '</option>').join('');
+    s.value = res.role || cur; s.onchange();
+  });
+}
+function newRole(done) {
+  const d = document.createElement('div');
+  d.className = 'sub';
+  d.innerHTML = '<div class="box"><h2>New role</h2><form class="form"><div class="full"><label>Role name</label><input required minlength="2" maxlength="40" placeholder="Electrician">' +
+    '<div class="hint">Comes in every staff member\'s Role list. Incentives still follow the department.</div></div>' +
+    '<div class="full mbtns"><button type="button" class="btn" data-c>Cancel</button><button class="btn y">Add role</button></div></form></div>';
+  document.body.appendChild(d);
+  const close = () => d.remove(), inp = $('input', d);
+  d.onclick = e => { if (e.target === d) close(); };
+  $('[data-c]', d).onclick = close;
+  inp.focus();
+  $('form', d).onsubmit = e => { e.preventDefault(); act($('.btn.y', d), async () => { const res = await api('role_add', { name: inp.value }); close(); done(res); toast(res.message); }); };
 }
 function weekOffForm(id, name) {
   const from = A.me.today > '2026-11-13' ? A.me.today : '2026-11-13';
@@ -793,14 +850,306 @@ PAGES.security = async (pg, arg) => {
   $$('[data-rv]').forEach(b => b.onclick = () => act(b, async () => { await api('security_review', { id: +b.dataset.rv }); b.outerHTML = '<span class="mut">seen</span>'; }));
 };
 
-/* ---------- Org chart ---------- */
+/* ---------- Org chart ----------
+ * Sam 3 Dec 16:55 IST: a flow diagram like the old app's org chart, "more professional, more clean" (Figma "Org chart (3 Dec)",
+ * OK'd 17:15 IST). Directors on top, then the managers and HR, then each one's teams; a Supervisor (Staff > Edit > Role) is a
+ * card of their own with their team under them. Click a name: mark today, see attendance, edit. Phone: a list that opens. */
+const OCT = { workshop: ['Workshop', '#EA580C', '#FFF1E7', '#F9CDAE'], pharma: ['Bike Pharma', '#2563EB', '#EEF3FF', '#C7D6FB'], motolab: ['Moto Lab', '#7C3AED', '#F3EEFF', '#DACBFA'],
+  office: ['Office', '#0F766E', '#E6F4F1', '#B4DDD5'], '': ['', '#4B5563', '#F3F4F6', '#E5E7EB'] };
+const OCS = { in: '#16A34A', late: '#F59E0B', absent: '#DC2626', leave: '#DC2626', off: '#3B82F6', wait: '#C4C9D0' };
+const OCM = { W: 176, G: 14, V: 46, P: 24, HB: 40, HR: 42 };   // card width, gap, level gap, padding, box head, box row
+const OCPHONE = '(max-width: 860px)';
+const ocTeam = k => OCT[k] || OCT[''];
+const ocRole = p => p.role + (p.extra && p.extra.length ? ' · ' + p.extra.join(', ') : '');
+const ocT = t => t ? (parseInt(t, 10) >= 12 ? t12(t) : t12(t).replace(/ AM$/, '')) : '—';   // 9:41, but 2:29 PM
+function ocTime(p) {   // right side of a row: [text, colour]
+  return { in: [ocT(p.time), '#6B7280'], late: [ocT(p.time), '#C2410C'], absent: ['Absent', '#DC2626'], leave: ['Leave', '#DC2626'], off: ['Off', '#2563EB'] }[p.st] || ['—', '#9CA3AF'];
+}
+const ocSt = p => ({ in: 'in at ' + t12(p.time), late: 'late, in at ' + t12(p.time), absent: 'absent today', leave: 'on leave today', off: 'week off today' }[p.st] || 'not in yet');
+
 PAGES.org = async pg => {
   const r = await api('org');
-  pg.innerHTML = pageTop('Org chart', 'Who approves whom. Staff go to the manager of their department (or the one set on the staff).') +
-    '<div class="cards">' + r.admins.filter(a => a.owner).map(a => '<div class="card" style="border-color:#111"><h3>' + esc(a.name) + '</h3><span class="chip y">' + esc(a.role) + '</span></div>').join('') + '</div><div style="height:12px"></div>' +
-    '<div class="cards">' + r.admins.filter(a => !a.owner).map(a => '<div class="card"><h3>' + esc(a.name) + '</h3><span class="chip">' + esc(a.role) + '</span><p class="mut">' + (a.team.length ? a.team.length + ' staff: ' + a.team.map(t => esc(t.name)).join(', ') : 'No staff') + '</p></div>').join('') +
-    (r.no_manager.length ? '<div class="card"><h3>Owner decides</h3><p class="mut">' + r.no_manager.map(t => esc(t.name) + ' (' + esc(t.department) + ')').join(', ') + '</p></div>' : '') + '</div>';
+  A.oc = { r, people: {}, hits: [], hi: 0, q: '' };
+  if (!A.ocOpen) { A.ocOpen = new Set(); A.ocMore = new Set(); }
+  const walk = c => { if (c.uid && c.me) A.oc.people[c.uid] = c.me; (c.cards || []).forEach(walk); (c.boxes || []).forEach(b => b.people.forEach(p => A.oc.people[p.uid] = p)); };
+  walk(r);
+  const phone = matchMedia(OCPHONE).matches;
+  const team = Object.entries(OCT).filter(([k]) => k).map(([, t]) => '<span><u style="background:' + t[1] + '"></u>' + t[0] + '</span>').join('');
+  const today = [['in', 'In'], ['late', 'Late'], ['absent', 'Absent / leave'], ['off', 'Week off']].map(([k, l]) => '<span><u style="background:' + OCS[k] + '"></u>' + l + '</span>').join('');
+  pg.innerHTML = pageTop('Org chart', phone ? 'Tap a manager to open the team. Tap a name to mark today.' : 'Who reports to whom. Add staff under a manager and the chart grows by itself.',
+    '<span class="oc-n"><b>' + r.total + '</b> staff</span>' +
+    '<label class="oc-q"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="ocq" placeholder="Find a person" autocomplete="off"></label>' +
+    '<span class="oc-zg"><button id="oczm" title="Smaller">−</button><b id="ocz">100%</b><button id="oczp" title="Bigger">+</button><button id="ocfit">Fit</button></span>' +
+    '<button class="btn" id="ocpng">↓ PNG</button><button class="btn y" id="ocpr">Print</button>') +
+    '<div class="oc-lg">' + (phone ? '' : team + '<i></i><span class="mut">Today</span>') + today + (phone ? '' : '<span class="oc-tip">Click a name: mark today, see attendance, edit</span>') + '</div>' +
+    '<div class="oc-v" id="ocv"></div>';
+  $('#ocpng').onclick = e => act(e.target, ocPng);
+  $('#ocpr').onclick = ocPrint;
+  $('#ocq').oninput = e => { clearTimeout(A.oc.qt); A.oc.qt = setTimeout(() => ocFind(e.target.value), 200); };
+  $('#ocq').onkeydown = e => { if (e.key === 'Enter' && A.oc.hits.length) { A.oc.hi = (A.oc.hi + 1) % A.oc.hits.length; ocShowHit(); } };
+  $('#oczm').onclick = () => ocZoom(A.ocz - 0.1);
+  $('#oczp').onclick = () => ocZoom(A.ocz + 0.1);
+  $('#ocfit').onclick = () => ocZoom(ocFitZ());
+  if (!A.ocMq) { A.ocMq = matchMedia(OCPHONE); A.ocMq.addEventListener('change', () => { if (A.page === 'org' && A.me && !A.ocPrinting && !matchMedia('print').matches) draw(); }); }
+  ocDraw();
 };
+
+function ocDraw() {
+  const v = $('#ocv'), r = A.oc.r;
+  ocMenuClose();
+  if (matchMedia(OCPHONE).matches) { v.className = 'oc-v ph'; v.innerHTML = ocPhone(r); A.oc.L = ocLayout(r); ocBind(v); return; }
+  const L = A.oc.L = ocLayout(r);
+  v.className = 'oc-v';
+  v.innerHTML = '<div class="oc-s" id="ocs">' + ocHtml(L) + '</div>';
+  ocBind(v);
+  if (!A.ocz) A.ocz = ocFitZ();
+  ocZoom(A.ocz);
+  // drag the empty canvas to move around
+  v.onpointerdown = e => {
+    if (e.button !== 0 || e.target.closest('.oc-r,.oc-card.click')) return;
+    const sx = e.clientX, sy = e.clientY, l = v.scrollLeft, t = v.scrollTop;
+    const mv = ev => { v.scrollLeft = l - (ev.clientX - sx); v.scrollTop = t - (ev.clientY - sy); };
+    const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); v.classList.remove('drag'); };
+    addEventListener('pointermove', mv); addEventListener('pointerup', up); v.classList.add('drag');
+  };
+  v.onscroll = ocMenuClose;
+}
+function ocBind(v) {
+  $$('.oc-r[data-ou]', v).forEach(e => e.onclick = ev => { ev.stopPropagation(); ocMenu(+e.dataset.ou, e); });
+  $$('.oc-card.click', v).forEach(e => e.onclick = ev => { ev.stopPropagation(); ocMenu(+e.dataset.ou, e); });
+  $$('[data-tog]', v).forEach(e => e.onclick = () => { const id = e.dataset.tog; A.ocOpen.has(id) ? A.ocOpen.delete(id) : A.ocOpen.add(id); ocDraw(); });
+  $$('[data-more]', v).forEach(e => e.onclick = () => { A.ocMore.add(e.dataset.more); ocDraw(); });
+}
+
+/* the tree, left to right: each card over the middle of its children (cards and team boxes) */
+function ocLayout(r) {
+  const { W, G, V, P, HB, HR } = OCM, nodes = [], links = [];
+  const nd = r.directors.length || 1;
+  r.dw = Math.round(Math.min(240, Math.max(150, 54 + Math.max(5, ...r.directors.map(p => p.name.length)) * 8.4)));
+  const root = { type: 'dir', d: r, kids: [], w: Math.max(220, nd * r.dw + (nd - 1) * 21 + 40), h: 88 };
+  const add = (n, c) => {
+    c.cards.forEach(k => { const m = { type: 'card', d: k, kids: [], w: W, h: k.badge ? 149 : 138 }; n.kids.push(m); add(m, k); });
+    c.boxes.forEach(b => n.kids.push({ type: 'box', d: b, kids: [], w: W, h: HB + b.people.length * HR + 2, key: (c.id || 'dir') + '|' + b.title }));
+  };
+  add(root, r);
+  const span = n => { n.kids.forEach(span); n.ks = n.kids.reduce((s, k) => s + k.sp, 0) + G * Math.max(0, n.kids.length - 1); n.sp = Math.max(n.w, n.ks); };
+  span(root);
+  const place = (n, x0, y) => {
+    n.y = y;
+    let cx = x0 + (n.sp - n.ks) / 2;
+    n.kids.forEach(k => { place(k, cx, y + n.h + V); cx += k.sp + G; });
+    if (n.kids.length) { const a = n.kids[0], b = n.kids[n.kids.length - 1]; n.x = Math.round((a.x + a.w / 2 + b.x + b.w / 2) / 2 - n.w / 2); }
+    else n.x = Math.round(x0 + (n.sp - n.w) / 2);
+    nodes.push(n);
+    n.kids.forEach(k => links.push([n.x + n.w / 2, n.y + n.h, k.x + k.w / 2, k.y]));
+  };
+  place(root, P, P);
+  let H = 0; nodes.forEach(n => { H = Math.max(H, n.y + n.h); });
+  return { nodes: nodes.reverse(), links, W: Math.round(root.sp + 2 * P), H: H + P };
+}
+function ocPath(x1, y1, x2, y2) {
+  if (Math.abs(x2 - x1) < 1) return 'M' + x1 + ' ' + y1 + 'V' + y2;
+  const m = y1 + (y2 - y1) / 2, r = Math.min(8, Math.abs(x2 - x1) / 2), s = x2 > x1 ? 1 : -1;
+  return 'M' + x1 + ' ' + y1 + 'V' + (m - r) + 'Q' + x1 + ' ' + m + ' ' + (x1 + s * r) + ' ' + m + 'H' + (x2 - s * r) + 'Q' + x2 + ' ' + m + ' ' + x2 + ' ' + (m + r) + 'V' + y2;
+}
+const ocAttr = s => esc(String(s || '').toLowerCase());
+const ocDp = (p, w) => '<span class="oc-dp" data-name="' + ocAttr(p.name) + '"' + (w ? ' style="width:' + w + 'px"' : '') + '><i>' + esc(p.ini) + '</i><span><b>' + esc(p.name) + '</b><em>Director</em></span></span>';
+function ocRow(p) {
+  const [tx, tc] = ocTime(p);
+  return '<div class="oc-r" data-ou="' + p.uid + '" data-name="' + ocAttr(p.name) + '"><i class="oc-av s">' + esc(p.ini) + '<s style="background:' + OCS[p.st] + '"></s></i>' +
+    '<span><b>' + esc(p.name) + '</b><small>' + esc(ocRole(p)) + '</small></span><em style="color:' + tc + '">' + esc(tx) + '</em></div>';
+}
+function ocHtml(L) {
+  const pos = n => 'left:' + n.x + 'px;top:' + n.y + 'px;width:' + n.w + 'px;height:' + n.h + 'px';
+  const col = t => ';--c:' + t[1] + ';--t:' + t[2] + ';--b:' + t[3];
+  return '<div class="oc-c" style="width:' + L.W + 'px;height:' + L.H + 'px"><svg class="oc-l" width="' + L.W + '" height="' + L.H + '" aria-hidden="true">' +
+    L.links.map(l => '<path d="' + ocPath.apply(null, l) + '"/>').join('') + L.links.map(l => '<circle cx="' + l[2] + '" cy="' + l[3] + '" r="3.5"/>').join('') + '</svg>' +
+    L.nodes.map(n => {
+      if (n.type === 'dir') {
+        const ds = n.d.directors.length ? n.d.directors : [{ name: 'Owner', ini: 'O' }];
+        return '<div class="oc-dir" style="' + pos(n) + '"><small>DIRECTORS</small><div>' + ds.map(p => ocDp(p, n.d.dw)).join('<u></u>') + '</div></div>';
+      }
+      if (n.type === 'card') {
+        const c = n.d, t = ocTeam(c.team);
+        return '<div class="oc-card' + (c.badge ? ' lead' : '') + (c.uid && c.me ? ' click' : '') + '"' + (c.uid ? ' data-ou="' + c.uid + '"' : '') + ' data-name="' + ocAttr(c.name) + '" style="' + pos(n) + col(t) + '">' +
+          (c.badge ? '<span class="oc-badge">' + esc(c.badge) + '</span>' : '') + '<i class="oc-av">' + esc(c.ini) + '</i><b>' + esc(c.name) + '</b><span class="oc-role">' + esc(c.role) + '</span>' +
+          '<span class="oc-stat"><em>' + c.staff + ' staff</em><span><u></u>' + c.in + ' in today</span></span></div>';
+      }
+      const b = n.d, t = ocTeam(b.team);
+      return '<div class="oc-box" style="' + pos(n) + col(t) + '"><div class="oc-bh"><u></u><b>' + esc(b.title) + '</b><em>' + b.people.length + '</em></div>' + b.people.map(ocRow).join('') + '</div>';
+    }).join('') + '</div>';
+}
+
+/* phone: a list that opens (the Figma's phone frame) */
+function ocPhone(r) {
+  const q = A.oc.q;
+  const hit = s => q.length > 1 && String(s).toLowerCase().includes(q);
+  const has = c => hit(c.name) || c.cards.some(has) || c.boxes.some(b => b.people.some(p => hit(p.name)));
+  const box = (b, many, pid) => {
+    const key = pid + '|' + b.title, all = A.ocMore.has(key) || q.length > 1, list = all ? b.people : b.people.slice(0, 5), t = ocTeam(b.team);
+    return '<div class="ocp-it"><div class="oc-box ocp-box" style="--c:' + t[1] + ';--t:' + t[2] + ';--b:' + t[3] + '">' + (many ? '<div class="oc-bh"><u></u><b>' + esc(b.title) + '</b><em>' + b.people.length + '</em></div>' : '') +
+      list.map(ocRow).join('') + (list.length < b.people.length ? '<button class="ocp-more" data-more="' + esc(key) + '">' + (b.people.length - list.length) + ' more <s></s></button>' : '') + '</div></div>';
+  };
+  const card = c => {
+    const t = ocTeam(c.team), open = A.ocOpen.has(c.id) || (q.length > 1 && has(c)), kids = c.cards.length + c.boxes.length;
+    return '<div class="ocp-it"><div class="ocp-card' + (c.badge ? ' lead' : '') + '"' + (kids ? ' data-tog="' + esc(c.id) + '"' : '') + ' data-name="' + ocAttr(c.name) + '" style="--c:' + t[1] + ';--t:' + t[2] + ';--b:' + t[3] + '">' +
+      '<i class="oc-av">' + esc(c.ini) + '</i><span>' + (c.badge ? '<em class="oc-badge">' + esc(c.badge) + '</em>' : '') + '<b>' + esc(c.name) + '</b><small class="oc-role">' + esc(c.role) + '</small>' +
+      '<small>' + c.staff + ' staff · ' + c.in + ' in today</small></span>' + (kids ? '<s class="ocp-ch' + (open ? ' o' : '') + '"></s>' : '') + '</div>' +
+      (open && kids ? '<div class="ocp-kids">' + c.cards.map(card).join('') + c.boxes.map(b => box(b, c.boxes.length > 1, c.id)).join('') + '</div>' : '') + '</div>';
+  };
+  const ds = r.directors.length ? r.directors : [{ name: 'Owner', ini: 'O' }];
+  return '<div class="oc-dir ocp-dir"><small>DIRECTORS</small><div>' + ds.map(p => ocDp(p)).join('<u></u>') + '</div></div>' +
+    '<div class="ocp-tree">' + r.cards.map(card).join('') + r.boxes.map(b => box(b, true, 'dir')).join('') + '</div>';
+}
+
+function ocFitZ() { const v = $('#ocv'); return v && A.oc.L ? Math.max(0.3, Math.min(1, (v.clientWidth - 4) / A.oc.L.W)) : 1; }
+function ocZoom(z) {
+  A.ocz = Math.max(0.3, Math.min(1.6, Math.round(z * 100) / 100));
+  const s = $('#ocs'), L = A.oc && A.oc.L;
+  if ($('#ocz')) $('#ocz').textContent = Math.round(A.ocz * 100) + '%';
+  if (!s || !L) return;
+  s.style.width = Math.round(L.W * A.ocz) + 'px'; s.style.height = Math.round(L.H * A.ocz) + 'px';
+  $('.oc-c', s).style.transform = 'scale(' + A.ocz + ')';
+}
+function ocFind(q) {
+  A.oc.q = q.trim().toLowerCase(); A.oc.hi = 0;
+  if (matchMedia(OCPHONE).matches) ocDraw();
+  $$('.oc-hit').forEach(e => e.classList.remove('oc-hit'));
+  A.oc.hits = A.oc.q.length > 1 ? $$('#ocv [data-name]').filter(e => e.dataset.name.includes(A.oc.q)) : [];
+  A.oc.hits.forEach(e => e.classList.add('oc-hit'));
+  if (A.oc.q.length > 1 && !A.oc.hits.length) toast('Nobody with "' + q.trim() + '" in the name', true);
+  ocShowHit();
+}
+function ocShowHit() { const e = A.oc.hits[A.oc.hi]; if (e) e.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' }); }
+
+/* click a name: Mark today, See attendance, Edit staff */
+function ocMenu(uid, el) {
+  const p = A.oc.people[uid];
+  ocMenuClose();
+  if (!p) return;
+  const m = document.createElement('div');
+  m.id = 'ocm'; m.className = 'oc-menu';
+  m.innerHTML = '<b>' + esc(p.name) + '</b><small>' + esc(ocRole(p)) + ' · ' + esc(ocSt(p)) + '</small>' +
+    '<button data-m="mark">Mark today</button><button data-m="att">See attendance</button><button data-m="edit">' + (A.me.admin.full ? 'Edit staff' : 'More') + '</button>';
+  document.body.appendChild(m);
+  el.classList.add('sel'); A.oc.sel = el;
+  if (matchMedia(OCPHONE).matches) m.classList.add('sheet');
+  else {
+    const b = el.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+    let x = b.right + 10; if (x + w > innerWidth - 8) x = Math.max(8, b.left - w - 10);
+    m.style.left = x + 'px'; m.style.top = Math.max(8, Math.min(b.top - 6, innerHeight - h - 8)) + 'px';
+  }
+  m.onclick = e => { const b = e.target.closest('[data-m]'); if (!b) return; ocMenuClose(); ocDo(b.dataset.m, p); };
+  setTimeout(() => { document.addEventListener('pointerdown', ocOutside, true); document.addEventListener('keydown', ocEsc); }, 0);
+}
+function ocOutside(e) { if (!e.target.closest('#ocm')) ocMenuClose(); }
+function ocEsc(e) { if (e.key === 'Escape') ocMenuClose(); }
+function ocMenuClose() {
+  const m = $('#ocm'); if (m) m.remove();
+  if (A.oc && A.oc.sel) { A.oc.sel.classList.remove('sel'); A.oc.sel = null; }
+  document.removeEventListener('pointerdown', ocOutside, true); document.removeEventListener('keydown', ocEsc);
+}
+async function ocDo(what, p) {
+  if (what === 'att') return go('attendance', { user_id: p.uid, from: A.me.today.slice(0, 8) + '01', to: A.me.today });
+  try { if (!A.cache.staff || !A.cache.staff.org_roles) A.cache.staff = await api('staff', {}); } catch (e) { return toast(e.message, true); }
+  if (what === 'mark') return dayModal(p.uid, A.me.today, p.att, { name: p.name, status: p.st === 'leave' ? 'leave' : p.st === 'absent' && p.att ? 'absent' : 'present', photo: p.photo, exit_photo: false });
+  const x = A.cache.staff.rows.find(s => s.id === p.uid);
+  if (!x) return toast('This person is not in your staff list', true);
+  staffForm(x, () => go('org'));
+}
+
+/* ↓ PNG: the same chart drawn on a picture (2x sharp) */
+async function ocPng() {
+  const L = A.oc.L || ocLayout(A.oc.r), r = A.oc.r, head = 66;
+  const s = L.W * 2 > 16000 || (L.H + head) * 2 > 16000 ? 1 : 2;
+  const cv = document.createElement('canvas'); cv.width = L.W * s; cv.height = (L.H + head) * s;
+  const c = cv.getContext('2d'); c.scale(s, s);
+  const F = (w, px) => w + ' ' + px + 'px Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif';
+  const rr = (x, y, w, h, rad) => { c.beginPath(); c.moveTo(x + rad, y); c.arcTo(x + w, y, x + w, y + h, rad); c.arcTo(x + w, y + h, x, y + h, rad); c.arcTo(x, y + h, x, y, rad); c.arcTo(x, y, x + w, y, rad); c.closePath(); };
+  const tx = (t, x, y, max, font, col, al) => {
+    c.font = font; c.fillStyle = col; c.textAlign = al || 'left'; t = String(t);
+    if (c.measureText(t).width > max) { while (t.length > 1 && c.measureText(t + '…').width > max) t = t.slice(0, -1); t += '…'; }
+    c.fillText(t, x, y); c.textAlign = 'left';
+  };
+  const dot = (x, y, rad, col) => { c.beginPath(); c.arc(x, y, rad, 0, Math.PI * 2); c.fillStyle = col; c.fill(); };
+  c.fillStyle = '#FAFAFA'; c.fillRect(0, 0, L.W, L.H + head);
+  tx('Bike Surgeon · Org chart', 24, 34, L.W - 48, F(800, 20), '#111');
+  tx(dL(r.date) + ' · ' + r.total + ' staff · ' + r.in_today + ' in today', 24, 54, L.W - 48, F(500, 12), '#6B7280');
+  c.translate(0, head);
+  c.strokeStyle = '#C9CED6'; c.lineWidth = 1.5;
+  L.links.forEach(l => c.stroke(new Path2D(ocPath.apply(null, l))));
+  L.links.forEach(l => { c.beginPath(); c.arc(l[2], l[3], 3.5, 0, Math.PI * 2); c.fillStyle = '#fff'; c.fill(); c.stroke(); });
+  L.nodes.forEach(n => {
+    const { x, y, w, h } = n;
+    if (n.type === 'dir') {
+      rr(x, y, w, h, 12); c.fillStyle = '#111'; c.fill();
+      tx('D I R E C T O R S', x + w / 2, y + 22, w, F(800, 10), '#F9C21A', 'center');
+      const ds = r.directors.length ? r.directors : [{ name: 'Owner', ini: 'O' }], each = (w - 40 - (ds.length - 1) * 21) / ds.length;
+      ds.forEach((p, i) => {
+        const px = x + 20 + i * (each + 21);
+        if (i) { c.fillStyle = '#3A3A3A'; c.fillRect(px - 11, y + 38, 1, 34); }
+        dot(px + 19, y + 55, 19, '#F9C21A'); tx(p.ini, px + 19, y + 60, 34, F(800, 13), '#111', 'center');
+        tx(p.name, px + 46, y + 53, each - 48, F(700, 15), '#fff'); tx('Director', px + 46, y + 70, each - 48, F(500, 12), '#9CA3AF');
+      });
+      return;
+    }
+    const d = n.d, t = ocTeam(d.team);
+    if (n.type === 'card') {
+      const lead = !!d.badge;
+      c.save(); rr(x, y, w, h, 12); c.fillStyle = lead ? t[2] : '#fff'; c.fill(); c.clip();
+      if (!lead) { c.fillStyle = t[1]; c.fillRect(x, y, w, 3); }
+      c.restore(); rr(x + .5, y + .5, w - 1, h - 1, 12); c.strokeStyle = lead ? t[3] : '#E5E7EB'; c.lineWidth = 1; c.stroke();
+      let ay = y + 36;
+      if (lead) { c.font = F(800, 10); const bw = c.measureText(d.badge).width + 16; rr(x + w / 2 - bw / 2, y + 12, bw, 18, 9); c.fillStyle = '#fff'; c.fill(); tx(d.badge, x + w / 2, y + 25, w, F(800, 10), t[1], 'center'); ay = y + 53; }
+      const ar = lead ? 17 : 20;
+      dot(x + w / 2, ay, ar, lead ? '#fff' : t[2]); tx(d.ini, x + w / 2, ay + 5, ar * 2, F(800, 14), t[1], 'center');
+      const ny = lead ? y + 91 : y + 77;
+      tx(d.name, x + w / 2, ny, w - 20, F(700, 15), '#111', 'center');
+      tx(d.role, x + w / 2, ny + 17, w - 16, F(600, 12), t[1], 'center');
+      const a = d.staff + ' staff', b2 = d.in + ' in today';
+      c.font = F(700, 12); const aw = c.measureText(a).width + 16; c.font = F(500, 12); const bw2 = c.measureText(b2).width + 14;
+      const sx = x + w / 2 - (aw + 8 + bw2) / 2, sy = ny + 27;
+      rr(sx, sy, aw, 22, 11); c.fillStyle = lead ? '#fff' : '#F3F4F6'; c.fill(); tx(a, sx + 8, sy + 15, aw, F(700, 12), '#374151');
+      dot(sx + aw + 12, sy + 11, 3.5, '#16A34A'); tx(b2, sx + aw + 19, sy + 15, bw2, F(500, 12), '#6B7280');
+      c.lineWidth = 1.5; c.strokeStyle = '#C9CED6';
+      return;
+    }
+    c.save(); rr(x, y, w, h, 12); c.fillStyle = '#fff'; c.fill(); c.clip(); c.fillStyle = t[2]; c.fillRect(x, y, w, OCM.HB); c.restore();
+    rr(x + .5, y + .5, w - 1, h - 1, 12); c.strokeStyle = '#E5E7EB'; c.lineWidth = 1; c.stroke();
+    dot(x + 16, y + 20, 4, t[1]); tx(d.title, x + 27, y + 25, w - 70, F(700, 13), '#111');
+    const cn = String(d.people.length); c.font = F(700, 11); const cw = Math.max(22, c.measureText(cn).width + 12);
+    rr(x + w - 12 - cw, y + 11, cw, 18, 9); c.fillStyle = '#fff'; c.fill(); tx(cn, x + w - 12 - cw / 2, y + 24, cw, F(700, 11), t[1], 'center');
+    d.people.forEach((p, i) => {
+      const ry = y + OCM.HB + i * OCM.HR;
+      c.fillStyle = '#F0F0F0'; c.fillRect(x + 1, ry, w - 2, 1);
+      dot(x + 25, ry + 21, 13, t[2]); tx(p.ini, x + 25, ry + 25, 24, F(800, 10), t[1], 'center');
+      dot(x + 34, ry + 30, 5.5, '#fff'); dot(x + 34, ry + 30, 4, OCS[p.st]);
+      const [tt, tc] = ocTime(p); c.font = F(600, 12); const tw = c.measureText(tt).width;
+      tx(tt, x + w - 12, ry + 25, 70, F(600, 12), tc, 'right');
+      tx(p.name, x + 46, ry + 19, w - 62 - tw, F(600, 13), '#111');
+      tx(ocRole(p), x + 46, ry + 33, w - 62 - tw, F(500, 11), '#6B7280');
+    });
+    c.lineWidth = 1.5; c.strokeStyle = '#C9CED6';
+  });
+  const blob = await new Promise(res => cv.toBlob(res, 'image/png'));
+  if (!blob) throw new Error('The picture could not be made');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'Org chart ' + r.date + '.png';
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast('Org chart picture saved');
+}
+
+/* Print: the whole chart on one landscape page (big charts get small; below 35% it goes on more pages) */
+function ocPrint() {
+  ocMenuClose();
+  if (matchMedia(OCPHONE).matches || !A.oc.L) return window.print();
+  const L = A.oc.L, old = A.ocz, v = $('#ocv');
+  ocZoom(Math.max(0.35, Math.min(1, 1050 / L.W, 640 / L.H)));
+  document.body.classList.add('oc-print'); A.ocPrinting = true;
+  const done = () => { document.body.classList.remove('oc-print'); A.ocPrinting = false; ocZoom(old); removeEventListener('afterprint', done); };
+  addEventListener('afterprint', done);
+  v.scrollLeft = 0; v.scrollTop = 0;
+  setTimeout(() => window.print(), 60);
+}
 
 /* ---------- Admin users ---------- */
 PAGES.admins = async pg => {

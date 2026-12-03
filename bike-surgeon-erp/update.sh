@@ -2175,6 +2175,17 @@ if [ -f "$ATTW/lib/boot.php" ] && [ -f "$ATTCFG" ] && [ -f "$CODE/attendance/web
       $d->exec("CREATE TABLE IF NOT EXISTS incentive_sheets (month char(7) NOT NULL, file_name varchar(200) DEFAULT NULL, rows_json longtext NOT NULL, total decimal(12,2) NOT NULL DEFAULT 0, uploaded_by varchar(100) DEFAULT NULL, uploaded_at datetime DEFAULT NULL, PRIMARY KEY (month)) DEFAULT CHARSET=utf8mb4"); echo "added";' "$ATTCFG" 2>&1); then
     [ "$OS" != added ] || echo "OK      attendance: Admin > Incentives can keep the owner's Excel (Owner's sheet)"
   else AT=1; echo "FAILED  attendance: the table for the owner's incentive Excel could not be made (${OS:0:160}): Owner's sheet cannot save"; fi
+  # Staff roles for the org chart (Sam 3 Dec: Staff > Edit > Role, Reports to, Extra roles; Nagaraj = Bike Pharma Supervisor)
+  # in their own table, made once (the app makes it too the first time; here a failure shows at once)
+  if [ -n "$APHP" ] && SR=$("$APHP" -r '$c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+      $s=$d->prepare("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?"); $add="there";
+      $s->execute(["staff_roles"]); $n=(int)$s->fetchColumn(); $s->closeCursor(); if ($n === 0) { $add="added";
+        $d->exec("CREATE TABLE IF NOT EXISTS staff_roles (user_id int(11) NOT NULL, job_role varchar(60) DEFAULT NULL, reports_to varchar(20) DEFAULT NULL, extra_roles text DEFAULT NULL, updated_by varchar(120) DEFAULT NULL, updated_at datetime DEFAULT NULL, PRIMARY KEY (user_id)) DEFAULT CHARSET=utf8mb4"); }
+      $s->execute(["org_roles"]); $n=(int)$s->fetchColumn(); $s->closeCursor(); if ($n === 0) { $add="added";
+        $d->exec("CREATE TABLE IF NOT EXISTS org_roles (name varchar(60) NOT NULL, added_by varchar(120) DEFAULT NULL, added_at datetime DEFAULT NULL, PRIMARY KEY (name)) DEFAULT CHARSET=utf8mb4"); }
+      echo $add;' "$ATTCFG" 2>&1); then
+    [ "$SR" != added ] || echo "OK      attendance: staff roles for the org chart (Staff > Edit: Role, Reports to, Extra roles, + New role)"
+  else AT=1; echo "FAILED  attendance: the tables for the staff roles could not be made (${SR:0:160}): Staff > Edit cannot save a role"; fi
   # the staff photos on the shop screen (only counted): the old app's photos are files that came with the 17 Nov zip
   PHC=$([ -n "$APHP" ] && "$APHP" -r '$c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
       $s=$d->prepare("SELECT f.photo FROM face_samples f JOIN users u ON u.id=f.user_id AND u.status=? WHERE f.id IN (SELECT MIN(id) FROM face_samples WHERE photo IS NOT NULL AND photo<>? GROUP BY user_id)");

@@ -43,6 +43,44 @@ function table(head, rows, opt = {}) {
 function monthPicker(id, val) { return '<input type="month" id="' + id + '" value="' + val + '" max="' + thisMonth() + '">'; }
 function exportUrl(kind, p = {}) { return API + '?a=export&kind=' + kind + '&' + new URLSearchParams(p).toString(); }
 
+/* ---------- the Atlas look (Sam 3 Dec 18:17 IST "OK ATLAS DO IT"; Figma "Attendance Atlas look (3 Dec)") ---------- */
+// 24px line icons: the menu (same keys as the pages) and the buttons
+const ICP = {
+  today: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="m9 15 2 2 4-4"/>',
+  staff: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c2 .7 3.2 2.5 3.5 5.2"/>',
+  weekoff: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4M8 14h2M14 14h2M8 17h2"/>',
+  requests: '<path d="M3.5 13.5 6 5.5A2 2 0 0 1 7.9 4h8.2A2 2 0 0 1 18 5.5l2.5 8"/><path d="M3.5 13.5V18a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-4.5h-5l-1.5 2.5h-4l-1.5-2.5z"/>',
+  attendance: '<rect x="5" y="3.5" width="14" height="17" rx="2.5"/><path d="M9 3.5h6v3H9zM8.5 11h7M8.5 14.5h7M8.5 18h4"/>',
+  fines: '<path d="M6 3.5h12v17l-2.5-1.6-2 1.6-1.5-1.6-1.5 1.6-2-1.6L6 20.5z"/><path d="M9 8h6M9 11.5h6M9 15h3"/>',
+  salary: '<rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18M7 3.5h10"/><circle cx="16.5" cy="15" r="1.2"/>',
+  incentives: '<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H4.5v1.5A3 3 0 0 0 8 10.5M16 6h3.5v1.5a3 3 0 0 1-3.5 3M12 13v4M8.5 20.5h7M10 17h4"/>',
+  reports: '<path d="M4 20.5h16M7 17v-5M12 17V7M17 17v-8"/>',
+  security: '<path d="M12 3.5 5 6v5.5c0 4.4 3 7.6 7 9 4-1.4 7-4.6 7-9V6z"/><path d="m9 12 2 2 4-4"/>',
+  org: '<rect x="9" y="3" width="6" height="5" rx="1.5"/><rect x="3" y="16" width="6" height="5" rx="1.5"/><rect x="15" y="16" width="6" height="5" rx="1.5"/><path d="M12 8v4M6 16v-2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2"/>',
+  admins: '<circle cx="8" cy="15" r="4"/><path d="m11 12 8.5-8.5M16 7l2.5 2.5M18.5 4.5 21 7"/>',
+  settings: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9M4 12h5M13 12h7"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/><circle cx="11" cy="12" r="2"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>',
+  moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+  bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>',
+  logout: '<path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4"/><path d="m15 8 4 4-4 4M9 12h10"/>',
+  login: '<path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/><path d="m10 8 4 4-4 4M4 12h10"/>',
+  download: '<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14"/>',
+  print: '<path d="M7 9V3.5h10V9"/><rect x="3.5" y="9" width="17" height="8" rx="2"/><path d="M7 14h10v6.5H7z"/>',
+  send: '<path d="M21 3 10.5 13.5M21 3l-6.5 18-4-7.5-7.5-4z"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  xcircle: '<circle cx="12" cy="12" r="8.5"/><path d="m9 9 6 6M15 9l-6 6"/>',
+  coffee: '<path d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M16 10.5h1.5a2.5 2.5 0 0 1 0 5H16M8 3.5v2.5M12 3.5v2.5"/>',
+  alert: '<path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.5M12 17.2v.3"/>',
+  pin: '<path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/>',
+  cal: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  chev: '<path d="m9 5 7 7-7 7"/>',
+  check: '<circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/>',
+  more: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 8.5-8.5M16 7l2.5 2.5"/>'
+};
+const ic = (n, c) => '<svg class="i' + (c ? ' ' + c : '') + '" viewBox="0 0 24 24" aria-hidden="true">' + (ICP[n] || '') + '</svg>';
+
 /* ---------- menu ---------- */
 function menu() {
   const me = A.me.admin, l = [['today', 'Today'], ['staff', 'Staff'], ['weekoff', 'Week off & shifts'], ['requests', 'Requests'], ['attendance', 'Attendance'], ['fines', 'Fines']];
@@ -53,31 +91,148 @@ function menu() {
   if (me.boss) l.push(['admins', 'Admin users'], ['settings', 'Settings']);
   return l;
 }
+const DOCK = [['today', 'Today'], ['staff', 'Staff'], ['requests', 'Requests'], ['org', 'Org chart']];   // the phone's bottom bar (+ More)
 const PAGES = {};
+const nbadge = k => k === 'requests' && A.waiting ? '<em class="nbadge">' + A.waiting + '</em>' : '';
 function draw() {
   const root = $('#root');
+  popClose(); sheetClose();
   if (!A.me) return drawLogin(root);
-  const items = menu();
+  const items = menu(), me = A.me.admin;
   if (!items.some(i => i[0] === A.page)) A.page = 'today';
-  root.innerHTML = '<div class="shell"><aside id="side"><div class="brand"><img src="../logo.svg" alt="Bike Surgeon"></div>' +
-    items.map(([k, l]) => '<button class="m' + (A.page === k ? ' on' : '') + '" data-p="' + k + '">' + l + (k === 'requests' && A.waiting ? ' <span class="chip y">' + A.waiting + '</span>' : '') + '</button>').join('') +
-    '<div class="me"><b>' + esc(A.me.admin.name) + '</b>' + esc(A.me.admin.role_label) + '<br><button id="mypw">My password</button><button id="out">Logout</button></div></aside>' +
-    '<main><button class="btn menu-btn" id="mb">☰ Menu</button><div id="page"></div></main></div>';
-  $$('[data-p]').forEach(b => b.onclick = () => go(b.dataset.p));
-  $('#mb').onclick = () => $('#side').classList.toggle('open');
-  $('#out').onclick = async () => { try { await api('logout'); } catch (e) {} A.me = null; draw(); };
+  const dock = DOCK.filter(([k]) => items.some(i => i[0] === k));
+  root.innerHTML = '<div class="shell">' +
+    '<header class="tb"><div class="tb-b"><span class="bs">BS</span><span><b>BIKE SURGEON</b><small>Attendance</small></span></div>' +
+    '<div class="tb-s"><i class="orb"></i><input id="gq" placeholder="Search staff, a date or a page…" autocomplete="off" aria-label="Search staff, a date or a page">' + ic('search') + '<div class="gq-r" id="gqr" hidden></div></div>' +
+    '<div class="tb-r"><button class="rb" id="thm" title="Dark or light look">' + ic(A.dark ? 'sun' : 'moon') + '</button>' +
+    '<button class="rb" id="bell" title="Requests waiting">' + ic('bell') + (A.waiting ? '<s></s>' : '') + '</button>' +
+    '<button class="tb-u" id="um"><span class="pf">' + esc(String(me.name || '?').trim().charAt(0).toUpperCase()) + '</span><span><b>' + esc(me.name) + '</b><small>' + esc(me.role_label) + '</small></span></button></div></header>' +
+    '<aside id="side"><small class="nav-h">ATTENDANCE</small><nav>' +
+    items.map(([k, l]) => '<button class="m' + (A.page === k ? ' on' : '') + '" data-p="' + k + '">' + ic(k) + '<span>' + l + '</span>' + nbadge(k) + '</button>').join('') + '</nav>' +
+    '<div class="me"><span class="pf">' + esc(String(me.name || '?').trim().charAt(0).toUpperCase()) + '</span><button id="mypw"><b>' + esc(me.name) + '</b><small>My password</small></button>' +
+    '<button class="rb sm" id="out" title="Logout">' + ic('logout') + '</button></div></aside>' +
+    '<main><div id="page"></div></main>' +
+    '<nav class="dock">' + dock.map(([k, l]) => '<button class="' + (A.page === k ? 'on' : '') + '" data-p="' + k + '"><span class="di">' + ic(k) + '</span><span>' + l + '</span>' + nbadge(k) + '</button>').join('') +
+    '<button id="more" class="' + (dock.some(([k]) => k === A.page) ? '' : 'on') + '"><span class="di">' + ic('more') + '</span><span>More</span></button></nav></div>';
+  $$('[data-p]', root).forEach(b => b.onclick = () => go(b.dataset.p));
+  $('#more').onclick = moreSheet;
+  $('#thm').onclick = () => setTheme(!A.dark);
+  $('#bell').onclick = () => go('requests');
+  $('#um').onclick = e => { e.stopPropagation(); userMenu(e.currentTarget); };
+  $('#out').onclick = logout;
   $('#mypw').onclick = myPassword;
+  gqBind($('#gq'), $('#gqr'));
+  clearInterval(A.tdT);   // Today starts its refresh again
   const pg = $('#page');
   pg.innerHTML = '<p class="mut">Loading…</p>';
   PAGES[A.page](pg, A.arg || {}).catch(e => pg.innerHTML = '<div class="alert">' + esc(e.message) + '</div>');
 }
 function go(p, arg) { A.page = p; A.arg = arg; try { history.replaceState(null, '', '#' + p); } catch (e) {} draw(); window.scrollTo(0, 0); }
 function pageTop(title, sub, acts = '') { return '<div class="top"><div><h1>' + esc(title) + '</h1>' + (sub ? '<small>' + sub + '</small>' : '') + '</div><div class="acts">' + acts + '</div></div>'; }
+async function logout() { popClose(); sheetClose(); try { await api('logout'); } catch (e) {} A.me = null; draw(); }
+/** The requests count on the menu, the bottom bar and the bell. */
+function navBadge() {
+  const w = A.waiting || 0;
+  $$('[data-p=requests]').forEach(b => { let e = $('.nbadge', b); if (!w) { if (e) e.remove(); return; } if (!e) { e = document.createElement('em'); e.className = 'nbadge'; b.appendChild(e); } e.textContent = w; });
+  const bell = $('#bell');
+  if (bell) { const s = $('s', bell); if (w && !s) bell.insertAdjacentHTML('beforeend', '<s></s>'); if (!w && s) s.remove(); bell.title = w ? w + ' requests waiting' : 'Requests'; }
+}
+/** Dark or light look, kept in this browser. */
+function setTheme(dark) {
+  A.dark = !!dark;
+  document.documentElement.dataset.theme = A.dark ? 'dark' : 'light';
+  try { localStorage.setItem('bsatt-theme', A.dark ? 'dark' : 'light'); } catch (e) {}
+  const m = $('meta[name=theme-color]'); if (m) m.content = A.dark ? '#14110E' : '#F5F0E7';
+  const b = $('#thm'); if (b) b.innerHTML = ic(A.dark ? 'sun' : 'moon');
+}
+/* the small menus: the name at the top right, and More on the phone */
+function userMenu(el) {
+  if ($('#pop')) return popClose();
+  const r = el.getBoundingClientRect(), m = document.createElement('div');
+  m.className = 'pop'; m.id = 'pop';
+  m.innerHTML = '<button data-u="pw">' + ic('key') + 'My password</button><button data-u="th">' + ic(A.dark ? 'sun' : 'moon') + (A.dark ? 'Light look' : 'Dark look') + '</button><button data-u="out">' + ic('logout') + 'Logout</button>';
+  m.style.top = Math.round(r.bottom + 8) + 'px'; m.style.right = Math.max(8, Math.round(innerWidth - r.right)) + 'px';
+  document.body.appendChild(m);
+  m.onclick = e => { const b = e.target.closest('[data-u]'); if (!b) return; popClose(); ({ pw: myPassword, th: () => setTheme(!A.dark), out: logout })[b.dataset.u](); };
+  setTimeout(() => document.addEventListener('click', popOut), 0);
+}
+function popOut(e) { if (!e.target.closest('#pop')) popClose(); }
+function popClose() { const p = $('#pop'); if (p) p.remove(); document.removeEventListener('click', popOut); }
+function moreSheet() {
+  sheetClose();
+  const s = document.createElement('div');
+  s.className = 'msheet'; s.id = 'msheet';
+  s.innerHTML = '<div class="msh"><div class="msh-g"></div><div class="tb-s"><i class="orb"></i><input id="gq2" placeholder="Search staff, a date or a page…" autocomplete="off" aria-label="Search">' + ic('search') + '<div class="gq-r" id="gqr2" hidden></div></div>' +
+    '<div class="msh-l">' + menu().map(([k, l]) => '<button data-p="' + k + '" class="' + (A.page === k ? 'on' : '') + '">' + ic(k) + '<span>' + l + '</span>' + nbadge(k) + '</button>').join('') + '</div>' +
+    '<div class="msh-f"><button class="btn" data-u="pw">' + ic('key') + 'My password</button><button class="btn" data-u="th">' + ic(A.dark ? 'sun' : 'moon') + (A.dark ? 'Light look' : 'Dark look') + '</button><button class="btn" data-u="out">' + ic('logout') + 'Logout</button></div></div>';
+  document.body.appendChild(s);
+  s.onclick = e => {
+    if (e.target === s) return sheetClose();
+    const p = e.target.closest('[data-p]'); if (p) { sheetClose(); return go(p.dataset.p); }
+    const u = e.target.closest('[data-u]'); if (u) { sheetClose(); ({ pw: myPassword, th: () => setTheme(!A.dark), out: logout })[u.dataset.u](); }
+  };
+  gqBind($('#gq2'), $('#gqr2'));
+}
+function sheetClose() { const s = $('#msheet'); if (s) s.remove(); }
+
+/* the search at the top: a page, a staff member (their attendance) or a date (that day) */
+const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const dayAdd = (d, n) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return x.getFullYear() + '-' + pad(x.getMonth() + 1) + '-' + pad(x.getDate()); };
+const ymd = (y, mo, d) => { const x = new Date(y, mo - 1, d, 12); return x.getFullYear() === y && x.getMonth() === mo - 1 && x.getDate() === d ? y + '-' + pad(mo) + '-' + pad(d) : null; };
+function gqDate(q) {
+  const T = A.me.today, y0 = +T.slice(0, 4);
+  q = q.trim().toLowerCase().replace(/,/g, ' ').replace(/\s+/g, ' ');
+  if (q === 'today') return T;
+  if (q === 'yesterday') return dayAdd(T, -1);
+  let m, d = null, yearGiven = false;
+  if ((m = q.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/))) { d = ymd(+m[1], +m[2], +m[3]); yearGiven = true; }
+  else if ((m = q.match(/^(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2}|\d{4}))?$/))) { yearGiven = !!m[3]; d = ymd(m[3] ? (m[3].length === 2 ? 2000 + +m[3] : +m[3]) : y0, +m[2], +m[1]); }
+  else if ((m = q.match(/^(\d{1,2}) ?([a-z]{3,})\.?(?: (\d{4}))?$/)) && MON.indexOf(m[2].slice(0, 3)) >= 0) { yearGiven = !!m[3]; d = ymd(m[3] ? +m[3] : y0, MON.indexOf(m[2].slice(0, 3)) + 1, +m[1]); }
+  else if ((m = q.match(/^([a-z]{3,})\.? ?(\d{1,2})(?: (\d{4}))?$/)) && MON.indexOf(m[1].slice(0, 3)) >= 0) { yearGiven = !!m[3]; d = ymd(m[3] ? +m[3] : y0, MON.indexOf(m[1].slice(0, 3)) + 1, +m[2]); }
+  if (d && d > T && !yearGiven) d = ymd(+d.slice(0, 4) - 1, +d.slice(5, 7), +d.slice(8, 10));   // "28 dec" in early December = last year
+  return d && d <= T ? d : null;
+}
+async function gqStaff() {
+  if (!A.gqStaff) { try { A.gqStaff = (await api('staff', {})).rows || []; } catch (e) { A.gqStaff = []; } }
+  return A.gqStaff;
+}
+function gqBind(inp, box) {
+  if (!inp) return;
+  const close = () => { box.hidden = true; box.innerHTML = ''; };
+  const pick = i => { const r = (box._r || [])[i]; if (!r) return; inp.value = ''; close(); sheetClose(); r.go(); };
+  const run = async () => {
+    const q = inp.value.trim(), ql = q.toLowerCase();
+    if (!q) return close();
+    const out = [], d = gqDate(q);
+    if (d) out.push({ ic: 'cal', t: 'Open the day', s: dL(d), go: () => go('today', { date: d }) });
+    menu().filter(([, l]) => l.toLowerCase().includes(ql)).slice(0, 4).forEach(([k, l]) => out.push({ ic: k, t: l, s: 'Page', go: () => go(k) }));
+    const st = await gqStaff();
+    if (inp.value.trim() !== q) return;
+    st.filter(x => String(x.name).toLowerCase().includes(ql)).slice(0, 6).forEach(x => out.push({ ini: initials(x.name), t: x.name, s: (x.job_role || x.dept_label || '') + ' · see attendance',
+      go: () => go('attendance', { user_id: x.id, from: A.me.today.slice(0, 8) + '01', to: A.me.today }) }));
+    box._r = out; box._i = 0;
+    box.innerHTML = out.length ? out.map((r, i) => '<button type="button" data-i="' + i + '" class="' + (i ? '' : 'on') + '">' + (r.ini ? '<span class="gav">' + esc(r.ini) + '</span>' : '<span class="gic">' + ic(r.ic) + '</span>') +
+      '<span><b>' + esc(r.t) + '</b><small>' + esc(r.s) + '</small></span></button>').join('') : '<p class="mut">Nothing found. Try a name, a page or a date like 2 Dec.</p>';
+    box.hidden = false;
+  };
+  inp.oninput = () => { clearTimeout(inp._t); inp._t = setTimeout(run, 120); };
+  inp.onfocus = () => { gqStaff(); if (inp.value.trim()) run(); };
+  inp.onkeydown = e => {
+    const n = (box._r || []).length;
+    if (e.key === 'Escape') { inp.value = ''; close(); inp.blur(); return; }
+    if (box.hidden || !n) { if (e.key === 'Enter') run(); return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); box._i = (box._i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; $$('button', box).forEach((b, i) => b.classList.toggle('on', i === box._i)); }
+    if (e.key === 'Enter') { e.preventDefault(); pick(box._i || 0); }
+  };
+  inp.onblur = () => setTimeout(close, 180);
+  box.onmousedown = e => e.preventDefault();
+  box.onclick = e => { const b = e.target.closest('[data-i]'); if (b) pick(+b.dataset.i); };
+}
 
 function drawLogin(root) {
-  root.innerHTML = '<div class="login"><img src="../logo.svg" alt="Bike Surgeon" style="width:260px;max-width:100%"><h1>Attendance admin</h1><p class="mut">Bike Surgeon · owner, HR and managers</p>' +
+  root.innerHTML = '<div class="login"><div class="lg-c"><div class="lg-logo"><img src="../logo.svg" alt="Bike Surgeon"></div><h1>Attendance admin</h1><p class="mut">Bike Surgeon · owner, HR and managers</p>' +
     '<form id="lf"><label>Mobile or email</label><input name="login" autocomplete="username" required><label>Password</label><input name="password" type="password" autocomplete="current-password" required>' +
-    '<button class="btn y">Login</button></form></div>';
+    '<button class="btn y">Login</button></form></div></div>';
   $('#lf').onsubmit = e => { e.preventDefault(); act($('button', e.target), async () => { await api('login', formData(e.target)); await boot(); }); };
 }
 function myPassword() {
@@ -86,34 +241,189 @@ function myPassword() {
   $('#pf').onsubmit = e => { e.preventDefault(); act($('.btn.y', e.target), async () => { const r = await api('my_password', formData(e.target)); closeModal(); toast(r.message); }); };
 }
 
-/* ---------- Today ---------- */
+/* ---------- Today (the Atlas page: tiles, arrivals, teams, live entries, needs a look; updates by itself) ---------- */
+const TEAM_OF = { mechanic: 'workshop', service_advisor: 'workshop', washing: 'workshop', bs_pharma_warriors: 'pharma', motor_lab: 'motolab' };
+const teamOf = x => TEAM_OF[x.dept] || 'office';
+const tmin = t => { if (!t) return null; const p = String(t).split(':'); return +p[0] * 60 + +p[1]; };
+const mhm = m => ocT(pad(Math.floor(m / 60)) + ':' + pad(m % 60));   // 9:45, but 1:30 PM
+const TDCH = { ok: 'g', late: 'o', absent: 'r', leave: 'b', off: 'b', wait: '' };
+const NEED = { check: ['pin', 'a', 'Entries to check'], exit: ['logout', 'o', 'No exit marked'], req: ['requests', 'b', 'Requests waiting'], setup: ['settings', '', 'Setup to finish'], gps: ['security', 'r', 'Blocked or doubtful tries'] };
 PAGES.today = async (pg, arg) => {
   const d = arg.date || A.me.today;
   const r = await api('today', { date: d });
-  A.waiting = r.waiting;
-  const c = r.counts;
-  const isToday = d === A.me.today;
-  pg.innerHTML = pageTop((isToday ? 'Today · ' : '') + dL(d), c.total + ' staff', '<input type="date" id="dd" value="' + d + '" max="' + A.me.today + '">' +
-    '<a class="btn" href="' + exportUrl('attendance', { from: d, to: d }) + '">Export</a>' + (A.me.admin.full ? '<button class="btn y" id="send">Send report now</button>' : '')) +
-    '<div class="tiles">' + [['present', 'Present', 'g'], ['late', 'Late', 'o'], ['absent', 'Absent', 'r'], ['not_yet', 'Not yet', ''], ['week_off', 'Week off', 'b'], ['leave', 'Leave', ''], ['check', 'Needs check', 'o']]
-      .map(([k, l, cl]) => '<div class="tile click" data-f="' + k + '"><b class="' + cl + '">' + (c[k] || 0) + '</b><span>' + l + '</span></div>').join('') +
-    '<div class="tile click" data-go="requests"><b class="o">' + r.waiting + '</b><span>Waiting approval</span></div></div>' +
-    (r.alerts.length ? '<div class="alert">' + r.alerts.map(a => '<div data-go="' + a.go + '">' + esc(a.text) + ' →</div>').join('') + '</div>' : '') +
-    '<div id="tb"></div>';
-  const show = f => {
-    const list = r.list.filter(x => !f || (f === 'present' ? x.entry : f === 'not_yet' ? x.kind === 'wait' : f === 'week_off' ? x.kind === 'off' : f === 'check' ? x.needs_check : x.kind === f));
-    $('#tb').innerHTML = table(['Name', 'Department', 'Shift', 'Entry', 'Lunch', 'Exit', 'Place', 'Status'], list.map(x =>
-      '<tr class="click" data-u="' + x.user_id + '"><td class="bold">' + esc(x.name) + '</td><td>' + esc(x.department) + '</td><td>' + esc(x.shift) + '</td><td>' + t12(x.entry) + '</td><td>' +
-      (x.lunch_out ? t12(x.lunch_out) + '–' + (x.lunch_in ? t12(x.lunch_in) : '…') : '—') + '</td><td>' + t12(x.exit) + '</td><td' + (x.needs_check ? ' class="o bold"' : '') + '>' + esc(x.place || '—') + (x.needs_check ? ' ⚠' : '') + '</td>' +
-      '<td><span class="chip ' + (KCHIP[x.kind] || '') + '">' + esc(x.status) + '</span></td></tr>'));
-    $$('tr[data-u]').forEach(t => t.onclick = () => go('attendance', { user_id: t.dataset.u, from: d.slice(0, 8) + '01', to: d }));
+  A.waiting = r.waiting; navBadge();
+  const keep = A.td && A.td.d === d;
+  A.td = { r, d, f: keep ? A.td.f : '', team: keep ? A.td.team : '', q: '' };
+  const isToday = d === A.me.today, me = A.me.admin;
+  const long = new Date(d + 'T12:00:00').toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
+  const teams = ['workshop', 'pharma', 'motolab', 'office'].filter(k => r.list.some(x => teamOf(x) === k));
+  pg.innerHTML = pageTop(isToday ? 'Today' : dL(d), esc(long) + ' · ' + r.counts.total + ' staff' + (isToday ? ' · updates by itself' : ''),
+    '<div class="seg" id="tdr"><button class="on">' + (isToday ? 'Today' : 'Day') + '</button><button data-r="week">Week</button><button data-r="month">Month</button></div>' +
+    '<label class="datep" title="Pick a day">' + ic('cal') + '<input type="date" id="dd" value="' + d + '" max="' + A.me.today + '"></label>' +
+    '<a class="btn" title="Export (Excel)" href="' + exportUrl('attendance', { from: d, to: d }) + '">' + ic('download') + '<span class="bl">Export</span></a>' +
+    (me.full ? '<button class="btn y" id="send" title="Send report">' + ic('send') + '<span class="bl">Send report</span></button>' : '')) +
+    '<div class="tdt" id="tdt"></div><div class="tdg">' +
+    '<section class="pn tda"><div class="pnh"><div><h3>Arrivals ' + (isToday ? 'today' : 'that day') + '</h3><small id="tdas"></small></div><div class="lgd"><span><u></u>On time</span><span><u class="l"></u>Late</span></div></div><div id="tdc"></div></section>' +
+    '<section class="pn tdm"><div class="pnh"><div><h3>Teams in ' + (isToday ? 'today' : 'that day') + '</h3><small>In / staff in the team · tap a team to see it</small></div></div><div id="tdteam"></div></section>' +
+    '<section class="pn tdl"><div class="pnh"><div><h3>' + (isToday ? 'Live entries' : 'Entries') + '</h3><small>Newest first · tap a row for the month</small></div>' +
+    '<div class="pnf"><label class="qx">' + ic('search') + '<input id="tdq" placeholder="Search a name" autocomplete="off"></label>' +
+    (teams.length > 1 ? '<select id="tdtm"><option value="">All teams</option>' + teams.map(k => '<option value="' + k + '"' + (A.td.team === k ? ' selected' : '') + '>' + OCT[k][0] + '</option>').join('') + '</select>' : '') + '</div></div><div id="tdlist"></div></section>' +
+    '<section class="pn tdn"><div class="pnh"><div><h3>Needs a look</h3><small id="tdns"></small></div></div><div id="tdneed"></div></section></div>';
+  $('#tdr').onclick = e => {
+    const b = e.target.closest('[data-r]'); if (!b) return;
+    const T = A.me.today;
+    go('attendance', b.dataset.r === 'week' ? { from: dayAdd(T, -((new Date(T + 'T12:00:00').getDay() + 6) % 7)), to: T } : { from: T.slice(0, 8) + '01', to: T });
   };
-  show('');
-  $$('[data-f]').forEach(t => t.onclick = () => { const on = t.classList.toggle('sel'); $$('[data-f]').forEach(x => x !== t && x.classList.remove('sel')); $$('[data-f]').forEach(x => x.style.borderColor = x.classList.contains('sel') ? '#111' : ''); show(on ? t.dataset.f : ''); });
-  $$('[data-go]').forEach(t => t.onclick = () => go(t.dataset.go, t.dataset.go === 'attendance' ? { status: 'check' } : {}));
-  $('#dd').onchange = e => go('today', { date: e.target.value });
-  if ($('#send')) $('#send').onclick = e => act(e.target, async () => toast((await api('send_report', { kind: 'daily', date: d })).message));
+  $('#dd').onchange = e => { if (e.target.value) go('today', { date: e.target.value }); };
+  if ($('#send')) $('#send').onclick = e => act(e.currentTarget, async () => toast((await api('send_report', { kind: 'daily', date: d })).message));
+  $('#tdq').oninput = e => { A.td.q = e.target.value; tdList(); };
+  if ($('#tdtm')) $('#tdtm').onchange = e => { A.td.team = e.target.value; tdTeams(); tdList(); };
+  $('#tdt').onclick = e => {
+    const t = e.target.closest('[data-tf]'); if (!t) return;
+    if (t.dataset.tf === 'req') return go('requests');
+    A.td.f = A.td.f === t.dataset.tf ? '' : t.dataset.tf;
+    $$('[data-tf]').forEach(x => x.classList.toggle('sel', x.dataset.tf === A.td.f));
+    tdList();
+  };
+  if (!A.tdMq) { A.tdMq = matchMedia(OCPHONE); A.tdMq.addEventListener('change', () => { if (A.page === 'today' && A.td && $('#tdlist')) tdList(); }); }
+  tdFill(true);
+  tdAuto();
 };
+function tdFill(first) { tdTiles(first); tdChart(); tdTeams(); tdList(); tdNeed(); }
+function tdAuto() {
+  clearInterval(A.tdT);
+  if (A.td.d !== A.me.today) return;
+  A.tdT = setInterval(async () => {
+    if (A.page !== 'today' || !A.td || A.td.d !== A.me.today || !$('#tdt')) return clearInterval(A.tdT);
+    if (document.hidden || !$('#modal').hidden || $('#pop') || $('#msheet') || document.activeElement === $('#tdq')) return;
+    try {
+      const r = await api('today', { date: A.td.d });
+      if (A.page !== 'today' || !$('#tdt')) return;
+      A.td.r = r; A.waiting = r.waiting; navBadge(); tdFill(false);
+    } catch (e) { /* the next minute tries again */ }
+  }, 60000);
+}
+function countUp(root) {
+  const els = $$('[data-n]', root);
+  const end = () => els.forEach(e => { e.textContent = e.dataset.n; });
+  if (!els.length) return;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return end();
+  const t0 = performance.now(), D = 700;
+  const step = t => { const k = Math.min(1, (t - t0) / D), e = 1 - Math.pow(1 - k, 3); els.forEach(x => { x.textContent = Math.round(e * +x.dataset.n); }); if (k < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+  setTimeout(end, D + 400);
+}
+function tdTiles(first) {
+  const { r, d } = A.td, c = r.counts, p = r.prev || {}, isToday = d === A.me.today;
+  const than = isToday ? 'yesterday' : 'the day before';
+  const delta = k => { const v = (c[k] || 0) - (p[k] || 0); return v ? '<em class="' + (v > 0 ? 'bad' : 'good') + '">' + (v > 0 ? '+' : '−') + Math.abs(v) + '</em> than ' + than : 'same as ' + than; };
+  const pct = c.total ? Math.round(100 * (c.present || 0) / c.total) : 0;
+  const wk = Object.entries(r.waiting_kinds || {}).map(([k, n]) => n + ' ' + (REQ[k] || k).toLowerCase()).join(', ');
+  const T = [['present', isToday ? 'In today' : 'In', 'login', c.present, '<em>' + pct + '%</em> of ' + c.total + ' staff' + (c.not_yet ? ' · ' + c.not_yet + ' not yet' : ''), 'hero'],
+    ['late', 'Late', 'clock', c.late, delta('late')], ['absent', 'Absent', 'xcircle', c.absent, delta('absent')],
+    ['off', 'Week off · leave', 'coffee', (c.week_off || 0) + (c.leave || 0), (c.week_off || 0) + ' week off, ' + (c.leave || 0) + ' leave'],
+    ['req', 'Waiting<span class="tl"> approval</span>', 'requests', r.waiting, wk || 'nothing waiting']];
+  $('#tdt').innerHTML = T.map(([k, l, i, n, s, cl]) => '<button class="tt' + (cl ? ' ' + cl : '') + (A.td.f === k ? ' sel' : '') + '" data-tf="' + k + '"><span class="tth">' + l + '<i>' + ic(i) + '</i></span>' +
+    '<b data-n="' + (n || 0) + '">' + (first ? 0 : n || 0) + '</b><small>' + s + '</small></button>').join('');
+  if (first) countUp($('#tdt'));
+}
+function tdChart() {
+  const { r, d } = A.td, isToday = d === A.me.today, box = $('#tdc');
+  const ins = r.list.filter(x => x.entry).map(x => ({ m: tmin(x.entry), late: x.kind === 'late' }));
+  if (!ins.length) {
+    $('#tdas').textContent = isToday ? 'Nobody is in yet' : 'No entries that day';
+    box.innerHTML = '<div class="tde">' + ic('clock') + '<span>' + (isToday ? 'The bars fill as staff come in.' : 'Nothing to show.') + '</span></div>';
+    return;
+  }
+  const cnt = {};
+  r.list.forEach(x => { if (x.shift_start) cnt[x.shift_start] = (cnt[x.shift_start] || 0) + 1; });
+  const top1 = Object.entries(cnt).sort((a, b) => b[1] - a[1])[0], sm = top1 ? tmin(top1[0]) : null;
+  let lo = Math.min(...ins.map(x => x.m)), hi = Math.max(...ins.map(x => x.m));
+  if (sm !== null) { lo = Math.min(lo, sm - 15); hi = Math.max(hi, sm); }
+  let B = 15;
+  while (Math.floor(hi / B) - Math.floor(lo / B) + 1 > 14 && B < 120) B *= 2;
+  const b0 = Math.floor(lo / B) * B, n = Math.floor(hi / B) - Math.floor(lo / B) + 1;
+  const bars = Array.from({ length: n }, (_, i) => ({ t: b0 + i * B, on: 0, late: 0 }));
+  ins.forEach(x => { const b = bars[Math.floor((x.m - b0) / B)]; if (b) b[x.late ? 'late' : 'on']++; });
+  const tot = b => b.on + b.late, most = Math.max(...bars.map(tot));
+  const step = [1, 2, 4, 5, 10, 20, 25, 50, 100].find(s => most / s <= 4) || 100, ymax = Math.max(step, Math.ceil(most / step) * step);
+  const peak = bars.reduce((a, b) => (tot(b) > tot(a) ? b : a));
+  $('#tdas').textContent = 'Every ' + (B < 60 ? B + ' minutes' : B / 60 + (B > 60 ? ' hours' : ' hour')) + ' · peak ' + mhm(peak.t) + ' with ' + tot(peak) + (tot(peak) === 1 ? ' person' : ' people');
+  const ticks = []; for (let v = 0; v <= ymax; v += step) ticks.push(v);
+  box.innerHTML = '<div class="ch' + (n > 8 ? ' many' : '') + '"><div class="ch-p">' +
+    ticks.map(v => '<i class="ch-g" style="bottom:' + (100 * v / ymax) + '%"><span>' + v + '</span></i>').join('') +
+    (sm !== null ? '<i class="ch-s' + ((sm - b0) / (n * B) > 0.55 ? ' lft' : '') + '" style="left:' + (100 * (sm - b0) / (n * B)).toFixed(2) + '%"><span>Most shifts start ' + mhm(sm) + '</span></i>' : '') +
+    '<div class="ch-bs">' + bars.map((b, i) => '<div class="ch-b" tabindex="0" data-i="' + i + '" aria-label="' + mhm(b.t) + ': ' + tot(b) + ' in, ' + b.late + ' late">' + (b === peak ? '<em>' + tot(b) + '</em>' : '') +
+      (tot(b) ? '<div class="ch-st" style="height:' + (100 * tot(b) / ymax).toFixed(2) + '%">' + (b.late ? '<u class="l" style="flex:' + b.late + '"></u>' : '') + (b.on ? '<u style="flex:' + b.on + '"></u>' : '') + '</div>' : '') + '</div>').join('') +
+    '</div></div><div class="ch-x">' + bars.map(b => '<span>' + mhm(b.t) + '</span>').join('') + '</div><div class="ch-tip" id="chtip" hidden></div></div>';
+  const tip = $('#chtip'), wrap = $('.ch', box);
+  $$('.ch-b', box).forEach(el => {
+    const b = bars[+el.dataset.i];
+    const show = () => {
+      tip.innerHTML = '<b>' + mhm(b.t) + ' – ' + mhm(b.t + B) + '</b>' + tot(b) + (tot(b) === 1 ? ' person' : ' people') + ' came in<br><u></u>' + b.on + ' on time · <u class="l"></u>' + b.late + ' late';
+      tip.hidden = false;
+      const pr = wrap.getBoundingClientRect(), er = el.getBoundingClientRect();
+      tip.style.left = Math.round(Math.min(pr.width - tip.offsetWidth, Math.max(0, er.left - pr.left + er.width / 2 - tip.offsetWidth / 2))) + 'px';
+    };
+    el.onmouseenter = show; el.onfocus = show; el.onclick = show;
+    el.onmouseleave = () => { tip.hidden = true; }; el.onblur = () => { tip.hidden = true; };
+  });
+}
+function tdTeams() {
+  const t = {};
+  A.td.r.list.forEach(x => { const k = teamOf(x); t[k] = t[k] || { n: 0, in: 0 }; t[k].n++; if (x.entry) t[k].in++; });
+  const el = $('#tdteam');
+  el.innerHTML = ['workshop', 'pharma', 'motolab', 'office'].filter(k => t[k]).map(k => {
+    const o = OCT[k], v = t[k], pc = Math.round(100 * v.in / v.n);
+    return '<button class="tmr' + (A.td.team === k ? ' sel' : '') + '" data-tm="' + k + '" style="--c:' + o[1] + '"><span><u></u>' + o[0] + '</span><b>' + v.in + ' / ' + v.n + '</b><small>' + pc + '%</small><i><s style="width:' + pc + '%"></s></i></button>';
+  }).join('') || '<p class="mut">No staff.</p>';
+  el.onclick = e => {
+    const b = e.target.closest('[data-tm]'); if (!b) return;
+    A.td.team = A.td.team === b.dataset.tm ? '' : b.dataset.tm;
+    if ($('#tdtm')) $('#tdtm').value = A.td.team;
+    tdTeams(); tdList();
+  };
+}
+function tdRows() {
+  const { r, f, team } = A.td, q = (A.td.q || '').trim().toLowerCase();
+  const ord = { ok: 0, late: 0, wait: 1, absent: 2, leave: 3, off: 4 };
+  return r.list.filter(x => (!team || teamOf(x) === team) && (!q || String(x.name).toLowerCase().includes(q)) &&
+      (!f || (f === 'present' ? !!x.entry : f === 'off' ? (x.kind === 'off' || x.kind === 'leave') : x.kind === f)))
+    .sort((a, b) => a.entry && b.entry ? (a.entry < b.entry ? 1 : a.entry > b.entry ? -1 : 0) : a.entry ? -1 : b.entry ? 1 : (ord[a.kind] - ord[b.kind]) || String(a.name).localeCompare(String(b.name)));
+}
+const tdChip = x => x.needs_check ? '<span class="chip a" title="' + esc(x.status) + '">Check</span>' : '<span class="chip ' + (TDCH[x.kind] || '') + '">' + esc(x.status === 'On time' ? 'In' : x.status) + '</span>';
+function tdList() {
+  const rows = tdRows(), d = A.td.d, el = $('#tdlist');
+  const empty = A.td.q || A.td.f || A.td.team ? 'Nobody matches. Clear the search or the filter.' : 'No staff.';
+  if (matchMedia(OCPHONE).matches) {
+    el.innerHTML = rows.length ? rows.map(x => '<button class="tdr" data-u="' + x.user_id + '"><span class="gav">' + esc(initials(x.name)) + '</span><span><b>' + esc(x.name) + '</b><small>' +
+      esc(OCT[teamOf(x)][0]) + ' · ' + (x.entry ? ocT(x.entry) + (x.exit ? ' – ' + ocT(x.exit) : '') : esc(x.shift)) + '</small></span>' + tdChip(x) + '</button>').join('') : '<p class="mut">' + empty + '</p>';
+  } else {
+    el.innerHTML = table(['Name', 'Team', 'Shift', 'In', 'Out', 'Place', 'Status'], rows.map(x => {
+      const tm = OCT[teamOf(x)][0];
+      return '<tr class="click" data-u="' + x.user_id + '"><td><span class="tnm"><span class="gav">' + esc(initials(x.name)) + '</span><b>' + esc(x.name) + '</b></span></td>' +
+        '<td>' + esc(tm) + (x.department && x.department !== tm ? '<small class="mut">' + esc(x.department) + '</small>' : '') + '</td><td class="mut">' + esc(String(x.shift || '').replace(/ ?(AM|PM)/g, '').replace('–', ' – ')) + '</td>' +
+        '<td class="tin' + (x.kind === 'late' ? ' o' : '') + '">' + (x.entry ? ocT(x.entry) : '—') + '</td>' +
+        '<td>' + (x.exit ? ocT(x.exit) : '—') + (x.lunch_out ? '<small class="mut">lunch ' + ocT(x.lunch_out) + ' – ' + (x.lunch_in ? ocT(x.lunch_in) : '…') + '</small>' : '') + '</td>' +
+        '<td' + (x.needs_check ? ' class="o bold"' : '') + '>' + esc(x.place || '—') + '</td><td>' + tdChip(x) + '</td></tr>';
+    }), { empty });
+  }
+  el.onclick = e => { const t = e.target.closest('[data-u]'); if (t) go('attendance', { user_id: t.dataset.u, from: d.slice(0, 8) + '01', to: d }); };
+}
+function tdNeed() {
+  const al = A.td.r.alerts || [];
+  $('#tdns').textContent = al.length ? al.length + (al.length === 1 ? ' thing waits' : ' things wait') + ' for you' : 'All clear';
+  $('#tdneed').innerHTML = al.length ? al.map((a, i) => {
+    const n = NEED[a.kind] || ['alert', 'o', 'Look'];
+    return '<button class="nd" data-a="' + i + '"><i class="ndi ' + n[1] + '">' + ic(n[0]) + '</i><span><b>' + n[2] + '</b><small>' + esc(a.text) + '</small></span>' + ic('chev') + '</button>';
+  }).join('') : '<div class="tde">' + ic('check') + '<span>Nothing needs a look right now.</span></div>';
+  $('#tdneed').onclick = e => {
+    const b = e.target.closest('[data-a]'); if (!b) return;
+    const a = al[+b.dataset.a], T = A.me.today;
+    if (a.go === 'attendance') go('attendance', { status: a.kind === 'exit' ? 'no_exit' : 'check', from: dayAdd(T, -7), to: a.kind === 'exit' ? dayAdd(T, -1) : T });
+    else go(a.go);
+  };
+}
 
 /* ---------- Staff ---------- */
 PAGES.staff = async (pg, arg) => {
@@ -142,7 +452,7 @@ function staffForm(x, after) {
   const back = after || (() => go('staff', A.arg));
   const opt = (list, val) => list.map(([v, l]) => '<option value="' + esc(v) + '"' + (String(v) === String(val ?? '') ? ' selected' : '') + '>' + esc(l) + '</option>').join('');
   const depts = Object.entries(A.me.depts);
-  const tools = x ? '<div class="full" style="border-top:1px solid #eee;padding-top:12px"><label>Quick actions</label><div class="acts">' +
+  const tools = x ? '<div class="full" style="border-top:1px solid var(--line);padding-top:12px"><label>Quick actions</label><div class="acts">' +
     '<button type="button" class="btn s" id="pw">Reset password</button><button type="button" class="btn s" id="fo">Open face registration</button><button type="button" class="btn s" id="dr">Reset phone</button>' +
     '<button type="button" class="btn s" id="wo">Change week off</button><button type="button" class="btn s" id="seeAtt">See attendance</button></div></div>' : '';
   if (!full) {
@@ -876,14 +1186,13 @@ PAGES.org = async pg => {
   const phone = matchMedia(OCPHONE).matches;
   const team = Object.entries(OCT).filter(([k]) => k).map(([, t]) => '<span><u style="background:' + t[1] + '"></u>' + t[0] + '</span>').join('');
   const today = [['in', 'In'], ['late', 'Late'], ['absent', 'Absent / leave'], ['off', 'Week off']].map(([k, l]) => '<span><u style="background:' + OCS[k] + '"></u>' + l + '</span>').join('');
-  pg.innerHTML = pageTop('Org chart', phone ? 'Tap a manager to open the team. Tap a name to mark today.' : 'Who reports to whom. Add staff under a manager and the chart grows by itself.',
-    '<span class="oc-n"><b>' + r.total + '</b> staff</span>' +
+  pg.innerHTML = pageTop('Org chart', phone ? r.total + ' staff · tap a manager to open the team, a name to mark today' : 'Who reports to whom · ' + r.total + ' staff · click a name to mark today',
     '<label class="oc-q"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="ocq" placeholder="Find a person" autocomplete="off"></label>' +
     '<span class="oc-zg"><button id="oczm" title="Smaller">−</button><b id="ocz">100%</b><button id="oczp" title="Bigger">+</button><button id="ocfit">Fit</button></span>' +
-    '<button class="btn" id="ocpng">↓ PNG</button><button class="btn y" id="ocpr">Print</button>') +
+    '<button class="btn" id="ocpng">' + ic('download') + 'PNG</button><button class="btn y" id="ocpr">' + ic('print') + 'Print</button>') +
     '<div class="oc-lg">' + (phone ? '' : team + '<i></i><span class="mut">Today</span>') + today + (phone ? '' : '<span class="oc-tip">Click a name: mark today, see attendance, edit</span>') + '</div>' +
     '<div class="oc-v" id="ocv"></div>';
-  $('#ocpng').onclick = e => act(e.target, ocPng);
+  $('#ocpng').onclick = e => act(e.currentTarget, ocPng);
   $('#ocpr').onclick = ocPrint;
   $('#ocq').oninput = e => { clearTimeout(A.oc.qt); A.oc.qt = setTimeout(() => ocFind(e.target.value), 200); };
   $('#ocq').onkeydown = e => { if (e.key === 'Enter' && A.oc.hits.length) { A.oc.hi = (A.oc.hi + 1) % A.oc.hits.length; ocShowHit(); } };
@@ -1145,7 +1454,8 @@ function ocPrint() {
   const L = A.oc.L, old = A.ocz, v = $('#ocv');
   ocZoom(Math.max(0.35, Math.min(1, 1050 / L.W, 640 / L.H)));
   document.body.classList.add('oc-print'); A.ocPrinting = true;
-  const done = () => { document.body.classList.remove('oc-print'); A.ocPrinting = false; ocZoom(old); removeEventListener('afterprint', done); };
+  if (A.dark) document.documentElement.dataset.theme = 'light';
+  const done = () => { document.body.classList.remove('oc-print'); A.ocPrinting = false; if (A.dark) document.documentElement.dataset.theme = 'dark'; ocZoom(old); removeEventListener('afterprint', done); };
   addEventListener('afterprint', done);
   v.scrollLeft = 0; v.scrollTop = 0;
   setTimeout(() => window.print(), 60);
@@ -1198,10 +1508,11 @@ PAGES.settings = async pg => {
 };
 
 async function boot() {
+  A.dark = document.documentElement.dataset.theme === 'dark';
   try { A.me = await api('me'); } catch (e) { A.me = null; }
   const h = location.hash.slice(1);
   if (h && PAGES[h]) A.page = h;
-  if (A.me) api('today', {}).then(r => { A.waiting = r.waiting; const b = $('[data-p=requests]'); if (b && r.waiting) b.innerHTML = 'Requests <span class="chip y">' + r.waiting + '</span>'; }).catch(() => {});
+  if (A.me) api('today', {}).then(r => { A.waiting = r.waiting; navBadge(); }).catch(() => {});
   draw();
 }
 boot();

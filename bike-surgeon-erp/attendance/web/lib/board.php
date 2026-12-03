@@ -42,7 +42,7 @@ function day_board(array $ad, string $date): array {
         else { $st = 'Absent'; $c['absent']++; $k = 'absent'; }
         if ($r && (int)$r['needs_check']) $c['check']++;
         $list[] = ['user_id' => $uid, 'name' => $u['name'], 'department' => dept_label($u['department']), 'dept' => $u['department'],
-            'shift' => time12($sh['start']) . '–' . time12($sh['end']), 'entry' => $r['entry_time'] ?? null, 'lunch_out' => $r['lunch_out_time'] ?? null,
+            'shift' => time12($sh['start']) . '–' . time12($sh['end']), 'shift_start' => substr((string)$sh['start'], 0, 5), 'entry' => $r['entry_time'] ?? null, 'lunch_out' => $r['lunch_out_time'] ?? null,
             'lunch_in' => $r['lunch_in_time'] ?? null, 'exit' => $r['exit_time'] ?? null, 'place' => $r['entry_place'] ?? null,
             'status' => $st, 'kind' => $k, 'needs_check' => (int)($r['needs_check'] ?? 0), 'flags' => $r['flags'] ?? '', 'att_id' => $r['id'] ?? null,
             'entry_photo' => !empty($r['entry_photo']) ? (int)$r['id'] : null];

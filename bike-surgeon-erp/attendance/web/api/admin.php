@@ -126,7 +126,11 @@ case 'today': {
     $ad = admin();
     $d = (string)arg('date', today());
     if (!valid_date($d)) fail('Bad date');
-    ok(day_board($ad, $d) + ['alerts' => alerts($ad), 'waiting' => (int)qv("SELECT COUNT(*) FROM requests WHERE status = 'pending'")]);
+    // Atlas Today (Sam 3 Dec): the day before for "+2 than yesterday", and what the waiting requests are
+    $prev = day_board($ad, date('Y-m-d', strtotime($d . ' -1 day')))['counts'];
+    $kinds = [];
+    foreach (qall("SELECT type, COUNT(*) AS n FROM requests WHERE status = 'pending' GROUP BY type") as $k) $kinds[(string)$k['type']] = (int)$k['n'];
+    ok(day_board($ad, $d) + ['alerts' => alerts($ad), 'waiting' => array_sum($kinds), 'waiting_kinds' => $kinds, 'prev' => $prev]);
 }
 
 /* ---------- staff ---------- */

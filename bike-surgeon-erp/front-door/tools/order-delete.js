@@ -50,7 +50,9 @@ if (mode !== 'delete') { console.log('Use: list or delete'); process.exit(1); }
 
 const [bk, ...words] = rest;
 const all = words.length === 1 && /^all$/i.test(words[0]);
-const want = all ? null : [...new Set(words.map(w => String(w).toUpperCase().replace(/[^A-Z0-9-]/g, '')).filter(Boolean))];
+// typed forms: PO-0001, po-1, PO1, and P0-0001 (a zero for the O) are all PO-0001; MA the same
+const norm = w => { const m = /^(P[O0]|MA)-?0*(\d{1,6})$/.exec(w); return m ? `${m[1] === 'MA' ? 'MA' : 'PO'}-${m[2].padStart(4, '0')}` : w; };
+const want = all ? null : [...new Set(words.map(w => norm(String(w).toUpperCase().replace(/[^A-Z0-9-]/g, ''))).filter(Boolean))];
 if (!all && !want.length) { console.log('No order number typed. Nothing changed.'); process.exit(3); }
 if (want) for (const w of want) if (!PO.some(p => p.no === w) && !ML.some(x => x.no === w)) { console.log(`FAILED  ${w} is not in the lists above. Nothing changed.`); process.exit(1); }
 const P = PO.filter(p => (all ? !p.block : want.includes(p.no))), Q = ML.filter(x => (all ? !x.block : want.includes(x.no)));

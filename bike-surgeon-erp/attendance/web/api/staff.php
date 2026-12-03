@@ -50,8 +50,9 @@ case 'login': {
     if (login_blocked($key)) fail('Too many wrong tries. Wait 15 minutes.', 429);
     $u = null;
     foreach (qall('SELECT * FROM users WHERE mobile LIKE ?', ['%' . $mobile]) as $r) if (phone10($r['mobile']) === $mobile) $u = $r;
-    if (!$u || !password_verify($pass, $u['password'])) { login_note($key, false); fail('Wrong mobile number or password.'); }
+    if (!$u || !pass_ok($pass, $u['password'])) { login_note($key, false); fail('Wrong mobile number or password.'); }
     if ($u['status'] !== 'active') fail('Your login is off. Ask the office.');
+    pass_lock('users', (int)$u['id'], $pass, $u['password']);
     // no phone lock here: this link is only for leave, history and profile; attendance is marked on the shop screen
     login_note($key, true);
     if (PHP_SAPI !== 'cli') session_regenerate_id(true);

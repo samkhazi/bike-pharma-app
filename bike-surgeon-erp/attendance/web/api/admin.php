@@ -103,8 +103,9 @@ case 'login': {
     foreach (qall('SELECT * FROM admin_users WHERE is_active = 1') as $r) {
         if (strcasecmp($r['email'], $id) === 0 || (strlen($p) === 10 && phone10($r['phone']) === $p)) { $ad = $r; break; }
     }
-    if (!$ad || !password_verify($pass, $ad['password'])) { login_note($key, false); audit($id, 'admin login failed', client_ip()); fail('Wrong login or password.'); }
+    if (!$ad || !pass_ok($pass, $ad['password'])) { login_note($key, false); audit($id, 'admin login failed', client_ip()); fail('Wrong login or password.'); }
     login_note($key, true);
+    pass_lock('admin_users', (int)$ad['id'], $pass, $ad['password']);
     if (PHP_SAPI !== 'cli') session_regenerate_id(true);
     $_SESSION['admin_id'] = (int)$ad['id'];
     audit(who($ad), 'admin login', client_ip());
@@ -807,7 +808,7 @@ case 'admin_save': {
 
 case 'my_password': {
     $ad = admin();
-    if (!password_verify((string)arg('old'), $ad['password'])) fail('Old password is wrong.');
+    if (!pass_ok((string)arg('old'), $ad['password'])) fail('Old password is wrong.');
     $p = (string)arg('new');
     if (strlen($p) < 8) fail('At least 8 letters.');
     update('admin_users', ['password' => password_hash($p, PASSWORD_DEFAULT)], 'id = ?', [$ad['id']]);

@@ -185,3 +185,170 @@ function bs_sheet_clean(array $in): array {
     if (!$rows) fail('No names were found in the file');
     return $rows;
 }
+
+/* ---------------- the owner's amounts on the cards (Sam 3 Dec 15:56 IST) ---------------- */
+/**
+ * Sam 3 Dec 15:56 IST, November with the owner's Excel: "सुल्तान भाई का 8,000 ही था, तो वो कार्ड्स में भी 8,000 दिखाना है, वो टारगेट रीच
+ * हो गया है उनका ... टारगेट वाइज ... ना कि ... अलग से मैच करके एक्स्ट्रा इंसेंटिव", and the page must not say that a sheet was
+ * uploaded. So a month with the owner's amounts shows each person's amount as the incentive, worked into the parts: what the
+ * system gives stays where it can, the difference is taken up by whole parts (the typed parts first, then the scored ones, the
+ * parts part-earned, the other targets, attendance and on time last), so at most one part ends part-earned. A person with an
+ * incentive type who is not on the sheet gets ₹0 (the sheet is what is paid); a person on the sheet with no incentive type gets
+ * a card of one part; a name not linked to staff yet still gets its card, so the month's total is the sheet's.
+ * $m: from, to, today, closed, shut (the shop's holidays), ov (the owner's teams).
+ */
+function bs_sheet_fit(PDO $db, array $rows, array $own, array $m): array {
+    $pay = []; $note = []; $loose = []; $nameOf = [];
+    foreach ($own as $r) {
+        $uid = (int)($r['user_id'] ?? 0); $amt = max(0, (int)round((float)($r['amount'] ?? 0)));
+        $n = trim((string)($r['remarks'] ?? ''));
+        if ($uid > 0) { $pay[$uid] = ($pay[$uid] ?? 0) + $amt; $nameOf[$uid] = (string)($r['name'] ?? ''); if ($n !== '') $note[$uid] = $n; }
+        elseif ($amt > 0) $loose[] = ['name' => (string)($r['name'] ?? ''), 'pay' => $amt, 'note' => $n];
+    }
+    $have = [];
+    foreach ($rows as $r) $have[(int)$r['user_id']] = true;
+    $add = [];
+    foreach ($pay as $uid => $amt) if ($amt > 0 && !isset($have[$uid])) $add[] = $uid;
+    if ($add) {
+        $users = qall('SELECT * FROM users WHERE id IN (' . in_list($add) . ')', $add);
+        $ids = array_map(function ($u) { return (int)$u['id']; }, $users);
+        $map = bs_weekoff_map($db, $ids);
+        $att = bs_attendance_rows($db, $ids, $m['from'], $m['to']);
+        usort($users, function ($a, $b) { return strtolower((string)$a['name']) <=> strtolower((string)$b['name']); });
+        foreach ($users as $u) {
+            $sum = bs_inc_summary($u, $m['from'], $m['to'], $att[(int)$u['id']] ?? [], $map, $m['today'], $m['shut']);
+            $rows[] = bs_staff_row((int)$u['id'], (string)$u['name'], (string)$u['department'], bs_user_team($u, $m['ov']), $sum);
+        }
+        foreach (array_diff($add, $ids) as $uid) {                         // a staff member no longer in the list: by the sheet's name
+            $loose[] = ['name' => $nameOf[$uid], 'pay' => $pay[$uid], 'note' => $note[$uid] ?? ''];
+            unset($pay[$uid]);
+        }
+    }
+    foreach ($loose as $x) $rows[] = bs_staff_row(0, $x['name'], '', '', []) + ['pay' => $x['pay'], 'note' => $x['note']];
+    foreach ($rows as $i => $r) {
+        $uid = (int)$r['user_id'];
+        $rows[$i] = bs_fit_row($r, $uid > 0 ? ($pay[$uid] ?? 0) : (int)($r['pay'] ?? 0), (bool)$m['closed']);
+        $n = $uid > 0 ? ($note[$uid] ?? '') : (string)($r['note'] ?? '');
+        unset($rows[$i]['pay']);
+        if ($n !== '') $rows[$i]['note'] = mb_substr($n, 0, 120); else unset($rows[$i]['note']);
+    }
+    return $rows;
+}
+
+/** The card of a person with no incentive type (or a name of the sheet not linked to staff yet): one part, the month's amount. */
+function bs_staff_row(int $uid, string $name, string $dept, string $team, array $sum): array {
+    $label = $dept !== '' ? (function_exists('dept_label') ? dept_label($dept) : ucwords(str_replace('_', ' ', $dept))) : 'Staff';
+    return ['user_id' => $uid, 'name' => $name, 'department' => $dept, 'scheme' => 'staff', 'scheme_label' => $label, 'group' => 'other', 'chip' => 'other',
+        'team' => $team, 'link' => null, 'counter' => null, 'targets' => [],
+        'kpis' => [['key' => 'month', 'label' => 'Monthly incentive', 'max' => 0, 'help' => 'This role\'s incentive for the month.', 'src' => 'sheet', 'rule' => 'sheet',
+            'input' => null, 'by' => null, 'value' => null, 'amount' => 0, 'pace' => null, 'pace_amount' => null, 'reach' => 0.0, 'status' => 'done', 'text' => '',
+            'warn' => '', 'hint' => '', 'typed' => null, 'fixable' => false, 'need' => '']],
+        'max' => 0, 'total' => 0, 'pace_total' => null, 'to_type' => ['manager' => 0, 'owner' => 0],
+        'counts' => ['lost' => 0, 'behind' => 0, 'risk' => 0, 'link' => 0, 'miss' => 0, 'err' => 0], 'gate' => ['state' => 'off', 'text' => ''],
+        'attendance' => bs_att_out($sum),
+        'details' => ['repeat' => [], 'comebacks' => [], 'vehicles' => 0, 'rated' => 0, 'five' => 0, 'jobs' => [], 'back' => [], 'back_days' => BS_BACK_DAYS, 'feedback_real' => bs_feedback_real()]];
+}
+
+/** One person's parts made to add up to $S (whole rupees), as bs_sheet_fit() says. */
+function bs_fit_row(array $r, int $S, bool $closed): array {
+    $K = $r['kpis'] ?? []; $T = 0;
+    foreach ($K as $i => $k) {
+        $K[$i]['amount'] = (int)round((float)$k['amount']); $K[$i]['max'] = (int)round((float)$k['max']); $T += $K[$i]['amount'];
+        unset($K[$i]['cut']);
+    }
+    // the order the difference goes: 0 typed, 1 scored, 2 part earned, 3 the other targets, 4 attendance and on time; a part
+    // nobody is paid now (the feedback call ratings while the calls are not real) takes nothing
+    $P = [];
+    foreach ($K as $i => $k) $P[$i] = !empty($k['off']) ? 9 : (($k['src'] === 'attendance' || $k['src'] === 'punctuality') ? 4
+        : (($k['status'] ?? '') === 'type' || $k['src'] === 'typed' ? 0 : ((($k['input'] ?? '') === 'score' || ($k['rule'] ?? '') === 'score') ? 1
+        : ($k['amount'] > 0 && $k['amount'] < $k['max'] ? 2 : 3))));
+    // a part whose rule pays a share (₹ each, a score, a share of the top) can be part-earned; a target part is all or nothing,
+    // so the one part left part-earned is one of these when it can be
+    $soft = function (array $k): bool { return in_array($k['rule'] ?? '', ['each', 'score', 'share', 'top', 'sheet', 'ml'], true); };
+    $touched = [];
+    foreach ($K as $i => $k) if (in_array($k['status'] ?? '', ['type', 'link', 'err', 'wait'], true)) $touched[$i] = true;   // nothing left to type or link
+    // the part that takes the rest ($D) once the whole parts are set: a share part first, then this group's, then any other
+    $rest = function (array $cand, int $p, bool $up) use (&$K, $P, $soft) {
+        $best = null; $bestKey = null;
+        foreach ($cand as $i => $v) {
+            $key = [$soft($K[$i]) ? 0 : 1, $P[$i] === $p ? 0 : 1, $P[$i] >= 4 ? 1 : 0, $up ? $v : -$v];
+            if ($best === null || $key < $bestKey) { $best = $i; $bestKey = $key; }
+        }
+        return $best;
+    };
+    $D = $S - $T;
+    if ($D > 0) {
+        for ($p = 0; $p <= 4 && $D > 0; $p++) {
+            $room = [];
+            foreach ($K as $i => $k) if ($P[$i] === $p && $k['max'] > $k['amount']) $room[$i] = $k['max'] - $k['amount'];
+            if (!$room) continue;
+            $pick = array_sum($room) <= $D ? array_keys($room) : bs_fit_pick($room, $D);
+            foreach ($pick as $i) { $K[$i]['amount'] += $room[$i]; $D -= $room[$i]; $touched[$i] = true; }
+            if ($D > 0 && count($pick) < count($room)) {
+                $cand = [];
+                foreach ($K as $i => $k) if ($P[$i] <= 4 && $k['max'] - $k['amount'] > $D) $cand[$i] = $k['max'] - $k['amount'];
+                $j = $rest($cand, $p, true);
+                if ($j !== null) { $K[$j]['amount'] += $D; $D = 0; $touched[$j] = true; }
+            }
+        }
+        if ($D > 0 && $K) {                                                  // above the parts' max: the biggest part carries it
+            $j = null;
+            foreach ($K as $i => $k) if ($P[$i] < 4 && ($j === null || $k['max'] > $K[$j]['max'])) $j = $i;
+            if ($j === null) $j = array_key_first($K);
+            $K[$j]['max'] += $D; $K[$j]['amount'] += $D; $D = 0; $touched[$j] = true;
+        }
+    } elseif ($D < 0) {
+        $D = -$D;
+        for ($p = 0; $p <= 9 && $D > 0; $p++) {
+            $got = [];
+            foreach ($K as $i => $k) if ($P[$i] === $p && $k['amount'] > 0) $got[$i] = $k['amount'];
+            if (!$got) continue;
+            $pick = array_sum($got) <= $D ? array_keys($got) : bs_fit_pick($got, $D);
+            foreach ($pick as $i) { $K[$i]['amount'] = 0; $D -= $got[$i]; $touched[$i] = true; }
+            if ($D > 0 && count($pick) < count($got)) {
+                $cand = [];
+                foreach ($K as $i => $k) if ($k['amount'] > $D) $cand[$i] = $k['amount'];
+                $j = $rest($cand, $p, false);
+                if ($j !== null) { $K[$j]['amount'] -= $D; $D = 0; $touched[$j] = true; }
+            }
+        }
+    }
+    foreach ($K as $i => $k) {
+        if (array_key_exists('pace_amount', $k) && $k['pace_amount'] !== null) $K[$i]['pace_amount'] = $k['amount'];
+        if ($S <= 0) $touched[$i] = true;
+        if (empty($touched[$i])) continue;
+        $full = $k['max'] > 0 && $k['amount'] >= $k['max']; $pc = $k['max'] > 0 ? (int)round(100 * $k['amount'] / $k['max']) : 0;
+        $K[$i]['status'] = $full || ($k['src'] === 'sheet' && $k['amount'] > 0) ? 'done' : ($k['amount'] > 0 ? 'part' : ($closed ? 'miss' : 'lost'));
+        $K[$i]['reach'] = $k['max'] > 0 ? min(1, $k['amount'] / $k['max']) : 0;
+        $K[$i]['text'] = $S <= 0 ? 'Not paid this month' : ($k['src'] === 'sheet' ? '' : ((($k['input'] ?? '') === 'score' || ($k['rule'] ?? '') === 'score') ? 'Score ' . $pc . '%'
+            : ($full ? 'Reached' : ($k['amount'] > 0 ? $pc . '% earned' : 'Not reached'))));
+        $K[$i]['warn'] = ''; $K[$i]['hint'] = ''; $K[$i]['typed'] = null; $K[$i]['value'] = null;
+        if (!$full) unset($K[$i]['free']);
+    }
+    $r['kpis'] = array_values($K);
+    $r['total'] = array_sum(array_column($r['kpis'], 'amount'));
+    $r['max'] = array_sum(array_column($r['kpis'], 'max'));
+    if (($r['pace_total'] ?? null) !== null) $r['pace_total'] = $r['total'];
+    $r['to_type'] = ['manager' => 0, 'owner' => 0];
+    $n = ['lost' => 0, 'behind' => 0, 'risk' => 0, 'link' => 0, 'miss' => 0, 'err' => 0];
+    foreach ($r['kpis'] as $k) if (isset($n[$k['status']])) $n[$k['status']]++;
+    $r['counts'] = $n;
+    $r['gate'] = ['state' => 'off', 'text' => ''] + ($r['gate'] ?? []);
+    $r['gate']['state'] = 'off'; $r['gate']['text'] = '';
+    $r['fit'] = true;
+    $r['state'] = bs_row_state($r, $closed);
+    return $r;
+}
+
+/** The keys of $val whose values add up closest to $D without going over (fewest parts on a tie). */
+function bs_fit_pick(array $val, int $D): array {
+    $keys = array_slice(array_keys($val), 0, 12); $n = count($keys);
+    $best = []; $bestSum = -1;
+    for ($mask = 1; $mask < (1 << $n); $mask++) {
+        $sum = 0; $pick = [];
+        for ($b = 0; $b < $n; $b++) if ($mask & (1 << $b)) { $sum += $val[$keys[$b]]; $pick[] = $keys[$b]; }
+        if ($sum > $D) continue;
+        if ($sum > $bestSum || ($sum === $bestSum && count($pick) < count($best))) { $bestSum = $sum; $best = $pick; }
+    }
+    return $best;
+}

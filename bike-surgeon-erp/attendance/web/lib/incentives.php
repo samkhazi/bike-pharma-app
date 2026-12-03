@@ -477,6 +477,7 @@ function bs_kpi_eval(array $k, array $r, array $c): array {
     $o = ['key' => $k['key'], 'label' => $k['label'], 'max' => $max, 'help' => $k['help'] ?? '', 'src' => $k['src'], 'rule' => $k['rule'],
         'input' => $k['input'] ?? null, 'by' => $k['by'] ?? ($k['fix'] ?? null), 'value' => null, 'amount' => 0, 'pace' => null, 'pace_amount' => null,
         'reach' => 0.0, 'status' => '', 'text' => '', 'warn' => '', 'hint' => '', 'typed' => null, 'fixable' => !empty($k['fix'])];
+    if (($k['rule'] ?? '') === 'share' && !empty($k['feedback']) && !bs_feedback_real()) $o['off'] = true;   // nobody is paid it now (Sam 2 Dec 9:46 IST)
     $closed = $c['closed']; $frac = $c['frac']; $usePace = $c['pace'];
     $s = $r['summary'];
     $fin = function (bool $full, bool $some = false) use ($closed) { return $full ? 'done' : ($some ? 'part' : ($closed ? 'miss' : 'lost')); };
@@ -818,6 +819,54 @@ function bs_kpi_eval(array $k, array $r, array $c): array {
     return $o;
 }
 
+/**
+ * The shop's holidays of a month so far (Sam 2 Dec 9:35-9:49 IST: "वीक ऑफ भी है, हॉलीडेज भी है", attendance 95% "छुट्टी छोड़ के"):
+ * a past day on which nobody marked at all (10 Nov) is not a working day for anyone; on every other day a working day with no
+ * mark is absent, before BS_WEEKOFF_START too (the old app's days: counting them as no day at all made 95% too easy).
+ */
+function bs_shut_days(PDO $db, string $from, string $to, string $today): array {
+    $shut = [];
+    $last = min($to, date('Y-m-d', strtotime($today . ' -1 day')));
+    if ($last < $from) return $shut;
+    $st = $db->prepare('SELECT DISTINCT attendance_date FROM attendance WHERE attendance_date BETWEEN ? AND ?');
+    $st->execute([$from, $last]);
+    $marked = [];
+    foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $d) $marked[substr((string)$d, 0, 10)] = true;
+    for ($d = $from; $d <= $last; $d = date('Y-m-d', strtotime($d . ' +1 day'))) if (!isset($marked[$d])) $shut[$d] = true;
+    return $shut;
+}
+/** A person's month for the incentives: the attendance summary without the shop's holidays, each late day with its entry time
+ *  and each day off (Sam 2 Dec 9:55 IST: "कब कब लेट हुई है वो भी दिखाना है, टाइमिंग"). */
+function bs_inc_summary(array $u, string $from, string $to, array $rows, array $map, string $today, array $shut): array {
+    $per = bs_period_summary($u, $from, $to, $rows, $map, $today);
+    $sum = $per['summary'];
+    $sum['holiday'] = 0; $sum['holiday_days'] = []; $sum['no_mark'] = 0; $sum['late_days'] = []; $sum['off_days'] = [];
+    foreach ($per['days'] as $ds => $x) {
+        $rec = $x['record'] ?? null;
+        if (isset($shut[$ds]) && empty($rec) && ($x['status'] === 'no_record' || $x['status'] === 'absent')) {
+            $sum['working_days']--; $sum['holiday']++; $sum['holiday_days'][] = $ds;
+            if ($x['status'] === 'absent') { $sum['absent']--; $sum['absent_no_entry']--; }
+            continue;
+        }
+        if ($x['status'] === 'no_record') { $sum['absent']++; $sum['absent_no_entry']++; $sum['no_mark']++; $x['status'] = 'absent'; }
+        if ($rec && !empty($rec['is_late'])) {
+            $et = (string)($rec['entry_time'] ?? ''); $et = preg_match('/(\d{1,2}):(\d{2})/', substr($et, -8), $m) ? sprintf('%02d:%s', (int)$m[1], $m[2]) : '';
+            $sum['late_days'][] = ['date' => $ds, 'in' => $et, 'min' => (int)($rec['minutes_late'] ?? 0)];
+        }
+        if (in_array($x['status'], ['absent', 'leave', 'half_day'], true)) $sum['off_days'][] = ['date' => $ds, 'kind' => $x['status'] === 'absent' && empty($rec) ? 'no mark' : str_replace('_', ' ', $x['status'])];
+    }
+    return $sum;
+}
+/** The attendance numbers a row carries (the page's details and the PDF). */
+function bs_att_out(array $s): array {
+    $wd = (int)($s['working_days'] ?? 0); $up = (int)($s['upcoming_days'] ?? 0); $got = (float)($s['attended'] ?? 0);
+    return ['working_days' => $wd, 'attended' => $got, 'late' => (int)($s['late'] ?? 0), 'absent' => (int)($s['absent'] ?? 0),
+        'leaves' => (int)($s['leaves'] ?? 0), 'half_days' => (int)($s['half_days'] ?? 0), 'upcoming' => $up, 'holiday' => (int)($s['holiday'] ?? 0),
+        'holiday_days' => $s['holiday_days'] ?? [], 'week_offs' => (int)($s['week_off_days'] ?? 0), 'week_off_worked' => (float)($s['week_off_worked'] ?? 0),
+        'extra_off' => max(0.0, min(BS_WORK_DAYS, $wd - $up) - $got),
+        'late_days' => $s['late_days'] ?? [], 'off_days' => $s['off_days'] ?? []];
+}
+
 /* ---------------- the month ---------------- */
 /**
  * The month's sheet: ['month', 'status', 'closed', 'day', 'days', 'feed' => [ok, error, built, missing], 'rows' => [...],
@@ -836,6 +885,11 @@ function bs_incentive_sheet(PDO $db, string $month, ?string $dept = null, ?strin
     if ($state['status'] === 'approved' && $state['snapshot']) {
         $snap = json_decode($state['snapshot'], true) ?: [];
         foreach ($snap['rows'] ?? [] as $i => $r) if (!isset($r['team'])) $snap['rows'][$i]['team'] = bs_scheme_team((string)$r['scheme']);
+        if (!empty($snap['owner']['rows']) && empty($snap['fitted'])) {   // approved with the owner's amounts before 3 Dec: fitted the same way
+            $snap['rows'] = bs_sheet_fit($db, $snap['rows'] ?? [], $snap['owner']['rows'],
+                ['from' => $from, 'to' => $to, 'today' => $today, 'closed' => true, 'shut' => bs_shut_days($db, $from, $to, $today), 'ov' => bs_team_overrides()]);
+            $snap['fitted'] = true;
+        }
         $snap['rows'] = array_values(array_filter($snap['rows'] ?? [], $mine));
         if ($dept !== null || $team !== null) $snap['teams'] = bs_teams_of($snap['teams'] ?? [], $snap['rows']);
         $snap = bs_sheet_totals($snap);
@@ -864,41 +918,13 @@ function bs_incentive_sheet(PDO $db, string $month, ?string $dept = null, ?strin
     $carry = bs_incentive_carry($db, $month);
     $links = bs_counter_links();
     $ov = bs_team_overrides();
-    // the shop's holidays (Sam 2 Dec 9:35-9:49 IST: "वीक ऑफ भी है, हॉलीडेज भी है", attendance 95% "छुट्टी छोड़ के"): a past day on
-    // which nobody marked at all (10 Nov) is not a working day for anyone; on every other day a working day with no mark is
-    // absent, before BS_WEEKOFF_START too (the old app's days: counting them as no day at all made 95% too easy)
-    $shut = [];
-    $last = min($to, date('Y-m-d', strtotime($today . ' -1 day')));
-    if ($last >= $from) {
-        $st = $db->prepare('SELECT DISTINCT attendance_date FROM attendance WHERE attendance_date BETWEEN ? AND ?');
-        $st->execute([$from, $last]);
-        $marked = [];
-        foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $d) $marked[substr((string)$d, 0, 10)] = true;
-        for ($d = $from; $d <= $last; $d = date('Y-m-d', strtotime($d . ' +1 day'))) if (!isset($marked[$d])) $shut[$d] = true;
-    }
+    $shut = bs_shut_days($db, $from, $to, $today);
 
     $rows = [];
     foreach ($users as $u) {
         $uid = (int)$u['id'];
         $scheme = bs_user_scheme($u);
-        $per = bs_period_summary($u, $from, $to, $att[$uid] ?? [], $map, $today);
-        $sum = $per['summary'];
-        // Sam 2 Dec 9:55 IST ("कब कब लेट हुई है वो भी दिखाना है, टाइमिंग"): each late day with its entry time, and each day off
-        $sum['holiday'] = 0; $sum['holiday_days'] = []; $sum['no_mark'] = 0; $sum['late_days'] = []; $sum['off_days'] = [];
-        foreach ($per['days'] as $ds => $x) {
-            $rec = $x['record'] ?? null;
-            if (isset($shut[$ds]) && empty($rec) && ($x['status'] === 'no_record' || $x['status'] === 'absent')) {
-                $sum['working_days']--; $sum['holiday']++; $sum['holiday_days'][] = $ds;
-                if ($x['status'] === 'absent') { $sum['absent']--; $sum['absent_no_entry']--; }
-                continue;
-            }
-            if ($x['status'] === 'no_record') { $sum['absent']++; $sum['absent_no_entry']++; $sum['no_mark']++; $x['status'] = 'absent'; }
-            if ($rec && !empty($rec['is_late'])) {
-                $et = (string)($rec['entry_time'] ?? ''); $et = preg_match('/(\d{1,2}):(\d{2})/', substr($et, -8), $m) ? sprintf('%02d:%s', (int)$m[1], $m[2]) : '';
-                $sum['late_days'][] = ['date' => $ds, 'in' => $et, 'min' => (int)($rec['minutes_late'] ?? 0)];
-            }
-            if (in_array($x['status'], ['absent', 'leave', 'half_day'], true)) $sum['off_days'][] = ['date' => $ds, 'kind' => $x['status'] === 'absent' && empty($rec) ? 'no mark' : str_replace('_', ' ', $x['status'])];
-        }
+        $sum = bs_inc_summary($u, $from, $to, $att[$uid] ?? [], $map, $today, $shut);
         $link = $c['feed_ok'] ? bs_billing_link($u, $scheme, $feed, $links) : null;
         $stats = [];
         if ($link && ($link['kind'] === 'mechanic' || $link['kind'] === 'adviser')) $stats = $feed[$link['kind']][(string)$link['id']] ?? [];
@@ -963,11 +989,7 @@ function bs_incentive_sheet(PDO $db, string $month, ?string $dept = null, ?strin
         $row = ['user_id' => $r['user_id'], 'name' => $r['name'], 'department' => $r['department'], 'scheme' => $r['scheme'], 'scheme_label' => $r['scheme_label'],
             'group' => $r['group'], 'chip' => $r['chip'], 'team' => $r['team'], 'link' => $r['link'], 'counter' => $r['counter'] ?? null, 'targets' => $r['target'], 'kpis' => $kpis, 'max' => $max, 'total' => $total,
             'pace_total' => $c['pace'] ? $pace : null, 'to_type' => $type, 'counts' => $n, 'gate' => $gate,
-            'attendance' => ['working_days' => (int)$s['working_days'], 'attended' => (float)$s['attended'], 'late' => (int)$s['late'], 'absent' => (int)$s['absent'],
-                'leaves' => (int)$s['leaves'], 'half_days' => (int)$s['half_days'], 'upcoming' => (int)$s['upcoming_days'], 'holiday' => (int)($s['holiday'] ?? 0),
-                'holiday_days' => $s['holiday_days'] ?? [], 'week_offs' => (int)$s['week_off_days'], 'week_off_worked' => (float)$s['week_off_worked'],
-                'extra_off' => max(0.0, min(BS_WORK_DAYS, (int)$s['working_days'] - (int)$s['upcoming_days']) - (float)$s['attended']),
-                'late_days' => $s['late_days'] ?? [], 'off_days' => $s['off_days'] ?? []],
+            'attendance' => bs_att_out($s),
             // Sam 2 Dec 9:46 IST: the details show the work (each job card), the vehicles back within BS_BACK_DAYS and the repeat
             // customers; the Bike Pharma manager's, the parts in stock still pending (no purchase price or no margin)
             'details' => ['repeat' => $r['stats']['rep'] ?? [], 'comebacks' => bs_feedback_real() ? ($r['stats']['cb'] ?? []) : [], 'vehicles' => (int)($r['stats']['vehicles'] ?? 0),
@@ -995,6 +1017,13 @@ function bs_incentive_sheet(PDO $db, string $month, ?string $dept = null, ?strin
     foreach ($rows as $i => $r) if (isset($leads[$r['scheme']])) $out[$i] = $evalRow($r);
     ksort($out);
     $out = array_values($out);
+    // Sam 3 Dec 15:56 IST: a month with the owner's amounts (his Excel) shows them as each person's incentive, part by part
+    // (lib/incsheet.php); the owner's own list of the file keeps the system's amounts beside each name
+    $own = bs_sheet_get($db, $month); $ownView = null;
+    if ($own) {
+        if ($dept === null && $team === null) $ownView = bs_sheet_view($db, $month, $out);
+        $out = bs_sheet_fit($db, $out, $own['rows'], ['from' => $from, 'to' => $to, 'today' => $today, 'closed' => $closed, 'shut' => $shut, 'ov' => $ov]);
+    }
     // comparisons for the details (over everybody)
     $cmp = ['mechanic' => [], 'advisor' => []];
     foreach ($out as $r) if (isset($cmp[$r['scheme']]) && $r['link']) $cmp[$r['scheme']][] = ['name' => $r['name'], 'v' => $r['details']['vehicles']];
@@ -1008,10 +1037,8 @@ function bs_incentive_sheet(PDO $db, string $month, ?string $dept = null, ?strin
         'top_advisor_vehicles' => $c['top'], 'compare' => $cmp, 'staff_avg' => $c['staff_avg'], 'branch' => $c['branch'],
         'gate_pct' => (float)setting('inc_att_gate'), 'ml_start' => bs_ml_start(), 'teams' => $teams, 'made' => date('Y-m-d H:i', now_ts()), 'rows' => $out];
     $sheet = bs_sheet_totals($sheet);
-    if ($dept === null && $team === null) {                            // the owner's own sheet of the month, if uploaded (lib/incsheet.php)
-        $own = bs_sheet_view($db, $month, $sheet['rows']);
-        if ($own) $sheet['owner'] = $own;
-    }
+    if ($own) $sheet['fitted'] = true;
+    if ($ownView) $sheet['owner'] = $ownView;                           // the owner's own list of the file (the owner's page only)
     return $sheet;
 }
 

@@ -495,9 +495,10 @@ case 'incentives': {
         $mine = $u && is_self($ad, $u);
         $canMgr = !$locked && $u && ($all ? !($mine && $ad['role'] !== 'owner') : !$mine);
         $r['can_edit'] = $canMgr;
-        foreach ($r['kpis'] as &$k) $k['can_type'] = ($k['src'] === 'typed' || !empty($k['fixable'])) && ($k['by'] === 'owner' ? !$locked && boss($ad) : $canMgr);
+        $fit = !empty($r['fit']);           // the owner's amount of the month: nothing to type (Sam 3 Dec 15:56 IST)
+        foreach ($r['kpis'] as &$k) $k['can_type'] = !$fit && ($k['src'] === 'typed' || !empty($k['fixable'])) && ($k['by'] === 'owner' ? !$locked && boss($ad) : $canMgr);
         unset($k);
-        $r['can_target'] = !$locked && boss($ad);
+        $r['can_target'] = !$fit && !$locked && boss($ad);
     }
     unset($r);
     $links = null;
@@ -511,6 +512,7 @@ case 'incentives': {
         $links['counter'] = array_values($links['counter']);
     }
     $canSheet = $all && boss($ad) && !$locked;
+    if (!$canSheet) unset($sheet['owner']);                             // the owner's list of the file: the owner and admin only
     $sheetStaff = null;
     if ($canSheet && isset($sheet['owner'])) {                          // whom a name of the owner's sheet can be linked to
         $sheetStaff = [];

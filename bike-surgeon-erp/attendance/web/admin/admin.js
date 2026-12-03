@@ -315,7 +315,7 @@ PAGES.salary = async (pg, arg) => {
 
 /* ---------- Incentives (Sam 1 Dec: every role, who gets how much, what is reached, at this pace) ---------- */
 const inr = n => n === null || n === undefined ? '—' : (n < 0 ? '−' : '') + '₹' + Math.round(Math.abs(n)).toLocaleString('en-IN');
-const INC_CHIPS = [['all', 'All'], ['mechanic', 'Mechanics'], ['advisor', 'Service advisors'], ['pharma_manager', 'Bike Pharma manager'], ['pharma_staff', 'Counter staff'], ['motolab', 'Moto Lab']];
+const INC_CHIPS = [['all', 'All'], ['mechanic', 'Mechanics'], ['advisor', 'Service advisors'], ['pharma_manager', 'Bike Pharma manager'], ['pharma_staff', 'Counter staff'], ['motolab', 'Moto Lab'], ['other', 'Other staff']];
 const initials = n => String(n || '').replace(/\(.*?\)/g, ' ').split(/[^A-Za-z]+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || '?';
 const incBad = st => st === 'lost' || st === 'miss';
 const mlL = v => '₹' + (v / 100000).toFixed(1).replace(/\.0$/, '') + ' L';
@@ -364,7 +364,7 @@ function incPart(x, k) {
 const pdfUrl = scope => API + '?a=incentive_pdf&month=' + encodeURIComponent(A.inc.month) + '&scope=' + encodeURIComponent(scope);
 const incGate = x => x.gate && (x.gate.state === 'cut' || x.gate.state === 'risk') ? '<div class="igate ' + (x.gate.state === 'cut' ? 'r' : 'o') + '">' + esc(x.gate.text) + '</div>' : '';
 function incTeamHead(tk, list, running) {
-  const sh = A.inc.sheet, t = (sh.teams || []).find(y => y.key === tk) || {}, label = tk ? (A.inc.teams[tk] || tk) + ' team' : 'No team';
+  const sh = A.inc.sheet, t = (sh.teams || []).find(y => y.key === tk) || {}, label = tk ? (A.inc.teams[tk] || tk) + ' team' : 'Other staff';
   const pc = (a, b) => b > 0 ? Math.floor(100 * a / b) : 0, T = t.types;
   let line = '';
   if (t.sales !== undefined) line = '<div class="iteam"><b class="' + (t.sales >= t.target ? 'g' : t.sales >= 0.9 * t.target ? 'o' : 'r') + '">Sales ' + inr(t.sales) + ' of ' + inr(t.target) + ' (' + pc(t.sales, t.target) + '%)</b>' +
@@ -385,12 +385,11 @@ function incPdfMenu() {
   const r = A.inc, sh = r.sheet, has = k => sh.rows.some(x => (x.team || '') === k);
   const teams = (sh.teams || []).filter(t => has(t.key || ''));
   const roles = [['advisor', 'Service advisors'], ['mechanic', 'Service mechanics'], ['pharma_staff', 'Bike Pharma counter staff'], ['motolab_staff', 'Moto Lab sales executives']].filter(([k]) => sh.rows.some(x => x.scheme === k));
-  modal('<h2>PDF · ' + mL(r.month) + '</h2><p class="mut">Target, what was reached, what was earned, what was not done and how each part is worked out, with charts.' +
-    (sh.owner ? ' The PDF is the system\'s own working; the owner\'s sheet (what is paid) is in Excel.' : '') + '</p>' +
+  modal('<h2>PDF · ' + mL(r.month) + '</h2><p class="mut">Target, what was reached, what was earned, what was not done and how each part is worked out, with charts.</p>' +
     '<div class="pdfl">' + (r.my_team ? '' : '<a class="btn" href="' + pdfUrl('all') + '"><b>All staff</b></a>') +
     teams.map(t => '<a class="btn" href="' + pdfUrl('team:' + (t.key || 'none')) + '"><b>' + esc(t.key ? t.label + ' team' : 'No team') + '</b>' + (t.lead ? '<span>' + esc(t.lead) + ' + team</span>' : '') + '</a>').join('') +
     roles.map(([k, l]) => '<a class="btn" href="' + pdfUrl('scheme:' + k) + '"><b>' + l + '</b></a>').join('') + '</div>' +
-    '<label>One person</label><select id="pdfu"><option value="">Pick a name</option>' + sh.rows.map(x => '<option value="' + x.user_id + '">' + esc(x.name) + ' · ' + esc(x.scheme_label) + '</option>').join('') + '</select>' +
+    '<label>One person</label><select id="pdfu"><option value="">Pick a name</option>' + sh.rows.filter(x => x.user_id > 0).map(x => '<option value="' + x.user_id + '">' + esc(x.name) + ' · ' + esc(x.scheme_label) + '</option>').join('') + '</select>' +
     '<div class="mbtns"><button class="btn" onclick="closeModal()">Close</button></div>');
   $('#pdfu').onchange = e => { if (e.target.value) location.href = pdfUrl('user:' + e.target.value); };
 }
@@ -420,9 +419,9 @@ function incCard(x, sh) {
     '<div class="ih"><span class="av">' + esc(initials(x.name)) + '</span><div class="nm"><b>' + esc(x.name) + '</b><small>' + esc(x.scheme_label) + incCtr(x) + (x.link ? ' · billing: ' + esc(x.link.name) : '') + '</small></div>' +
     '<span class="chip ' + esc(st.cls) + '">' + esc(st.text) + '</span></div>' +
     '<div class="itot"><b>' + inr(x.total) + '</b><span>of ' + inr(x.max) + (x.group === 'motolab' ? ' at ' + mlL(sh.ml_start || 600000) : '') + '</span>' +
-    (x.pace_total !== null && x.pace_total !== undefined ? '<small>' + inr(x.pace_total) + ' at this pace</small>' : '') + '</div>' + incGate(x) +
+    (x.pace_total !== null && x.pace_total !== undefined ? '<small>' + inr(x.pace_total) + ' at this pace</small>' : '') + '</div>' + incGate(x) + (x.note ? '<div class="inote">' + esc(x.note) + '</div>' : '') +
     x.kpis.map(k => incPart(x, k)).join('') +
-    '<div class="ift"><small>' + (sh.feed && sh.feed.built ? 'Billing read ' + t12(sh.feed.built.slice(11, 16)) : '') + '</small><button class="lk" data-det="' + x.user_id + '">Details →</button></div></div>';
+    '<div class="ift"><small>' + (sh.feed && sh.feed.built ? 'Billing read ' + t12(sh.feed.built.slice(11, 16)) : '') + '</small>' + (x.user_id > 0 ? '<button class="lk" data-det="' + x.user_id + '">Details →</button>' : '') + '</div></div>';
 }
 function incRows(sh) {
   const chip = A.incChip || 'all', q = (A.incQ || '').trim().toLowerCase();
@@ -435,28 +434,23 @@ PAGES.incentives = async (pg, arg) => {
 };
 function incDraw(pg, r) {
   const m = r.month, sh = r.sheet, o = sh.owner || null, approved = sh.status === 'approved', running = !sh.closed;
-  // A month with the owner's sheet opens on it (Sam 2 Dec 16:28 IST: "what is there in excel that much only i need")
-  const view = o ? (A.incView || 'owner') : (!A.incView || A.incView === 'owner' ? 'cards' : A.incView), pay = o ? o.total : sh.total;
+  // Sam 3 Dec 15:56 IST: a month with the owner's amounts shows them on the cards as the incentive, part by part, and the page
+  // does not say that a sheet was uploaded (the owner's list of the file is behind the Owner's sheet button)
+  const view = A.incView === 'table' ? 'table' : 'cards', pay = sh.total;
   const sub = approved ? 'Approved by ' + esc(sh.approved_by || '') + (sh.approved_at ? ' · ' + dL(sh.approved_at) : '') + ' · locked'
-    : sh.closed ? 'Month closed · ' + (r.can_approve ? (o ? 'check the owner\'s sheet, then approve' : 'check the typed parts, then approve') : 'waits for the owner\'s approval')
+    : sh.closed ? 'Month closed · ' + (r.can_approve ? (sh.fitted ? 'check the cards, then approve' : 'check the typed parts, then approve') : 'waits for the owner\'s approval')
     : 'Running · live from attendance, job cards and bills · day ' + sh.day + ' of ' + sh.days;
   const vb = (v, l) => '<button data-v="' + v + '"' + (view === v ? ' class="on"' : '') + '>' + l + '</button>';
-  const acts = monthPicker('im', m) + '<div class="seg" id="iv">' + (o ? vb('owner', 'Owner\'s sheet') : '') + vb('cards', 'Cards') + vb('table', 'Table') + '</div>' +
-    (r.can_sheet && !o ? '<button class="btn" id="ishu">Owner\'s sheet</button>' : '') +
+  const acts = monthPicker('im', m) + '<div class="seg" id="iv">' + vb('cards', 'Cards') + vb('table', 'Table') + '</div>' +
+    (r.can_sheet ? '<button class="btn" id="ishu">Owner\'s sheet</button>' : '') +
     '<a class="btn" href="' + exportUrl('incentives', { month: m }) + '">Excel</a><button class="btn" id="ipdf">PDF</button>' + (r.can_teams ? '<button class="btn" id="iteams">Teams</button>' : '') +
     (r.can_approve ? (approved ? '<button class="btn" id="reo">Reopen</button>' : sh.closed ? '<button class="btn y" id="apr">Approve ' + inr(pay) + '</button>'
       : '<button class="btn" disabled title="A month is approved after it ends">Approve after ' + incMonthEnd(m) + '</button>') : '');
-  if (view === 'owner') {
-    pg.innerHTML = pageTop('Incentives · ' + mL(m), sub, acts) + incOwnerTop(r, o) + '<div class="ichips"><input id="iq" placeholder="Search a name" value="' + esc(A.incQ || '') + '"></div><div id="ibody"></div>' +
-      '<p class="ifoot">Owner\'s sheet = the owner\'s Excel for the month: its names and amounts are what is paid, and Excel gives the same sheet back. ' +
-      'Each name is linked to a staff member by itself ("auto"; "auto · check" = only part of the name matched, check it); a name it is not sure of waits for Link name, and a link you pick is remembered for the next months. ' +
-      '"System worked out" = what the system\'s own rules give that person, only to compare (Cards and Table show how).</p>';
-  } else {
+  {
     const notLinked = sh.rows.filter(x => x.state && x.state.text === 'Not linked').length;
     const alerts = (!sh.feed.ok && !approved ? '<div class="alert">' + esc(sh.feed.error || 'The billing numbers could not be read.') + ' Job cards, ratings, sales and the Moto Lab show when the billing answers; attendance still counts.</div>' : '') +
       ((sh.feed.missing || []).includes('bs.feedback_calls') ? '<div class="alert b">The billing login of the admin panel cannot read the feedback calls: ratings and comebacks wait until it can (the manager can type comebacks).</div>' : '') +
-      (notLinked && r.can_link ? '<div class="alert b">' + notLinked + ' staff ' + (notLinked === 1 ? 'is' : 'are') + ' not linked to the billing: open Details → Billing link.</div>' : '') +
-      (o ? '<div class="alert b">This month has the owner\'s sheet (' + inr(o.total) + '): that is what is paid. Here is the system\'s own working.</div>' : '');
+      (notLinked && r.can_link ? '<div class="alert b">' + notLinked + ' staff ' + (notLinked === 1 ? 'is' : 'are') + ' not linked to the billing: open Details → Billing link.</div>' : '');
     const counts = Object.assign({ all: sh.rows.length }, sh.groups || {});
     const tt = sh.to_type || { manager: 0, owner: 0 }, tl = sh.tally || {};
     const TL = running ? [['risk', 'at risk', 'o'], ['behind', 'behind', 'o'], ['lost', 'lost a part', 'r'], ['link', 'not linked', 'o'], ['err', 'billing not read', 'o']]
@@ -475,13 +469,12 @@ function incDraw(pg, r) {
   }
   const body = () => {
     const ib = $('#ibody');
-    if (view === 'owner') ib.innerHTML = incOwnerTable(r, o);
-    else {
+    {
       const rows = incRows(sh);
       if (!rows.length) { ib.innerHTML = '<p class="mut">' + (sh.rows.length ? 'Nobody matches.' : 'No staff with incentives.') + '</p>'; return; }
       if (view === 'table') {
         ib.innerHTML = table(['Staff', 'Role', { t: 'Earned', n: 1 }, { t: 'Max', n: 1 }, { t: 'At this pace', n: 1 }, 'Status', 'Parts'], rows.map(x =>
-          '<tr class="click" data-det="' + x.user_id + '"><td><b>' + esc(x.name) + '</b>' + (x.link ? '<div class="mut">billing: ' + esc(x.link.name) + '</div>' : '') + '</td><td>' + esc(x.scheme_label) + incCtr(x) + '</td>' +
+          '<tr' + (x.user_id > 0 ? ' class="click" data-det="' + x.user_id + '"' : '') + '><td><b>' + esc(x.name) + '</b>' + (x.link ? '<div class="mut">billing: ' + esc(x.link.name) + '</div>' : '') + (x.note ? '<div class="mut">' + esc(x.note) + '</div>' : '') + '</td><td>' + esc(x.scheme_label) + incCtr(x) + '</td>' +
           '<td class="n bold">' + inr(x.total) + '</td><td class="n">' + inr(x.max) + '</td><td class="n">' + (x.pace_total === null || x.pace_total === undefined ? '—' : inr(x.pace_total)) + '</td>' +
           '<td><span class="chip ' + esc(x.state.cls) + '">' + esc(x.state.text) + '</span></td><td class="parts">' +
           x.kpis.map(k => '<span class="' + (k.max > 0 && k.amount >= k.max ? 'g' : incBad(k.status) ? 'r' : '') + '">' + esc(k.label) + ' ' + inr(k.amount) + '</span>').join(' · ') + '</td></tr>'));
@@ -494,8 +487,6 @@ function incDraw(pg, r) {
     }
     $$('[data-det]', ib).forEach(b => b.onclick = e => { if (e.target.closest('input,select,label')) return; incDetail(+b.dataset.det); });
     $$('[data-ik]', ib).forEach(i => i.onchange = () => incSave(+i.dataset.iu, i.dataset.ik, i.value));
-    $$('[data-sl]', ib).forEach(s => s.onchange = () => act(s, async () => { toast((await api('inc_sheet_link', { month: m, i: +s.dataset.sl, user_id: +s.value })).message); await incReload(); }));
-    $$('[data-okl]', ib).forEach(b => b.onclick = () => act(b, async () => { toast((await api('inc_sheet_link', { month: m, i: +b.dataset.okl, user_id: +b.dataset.u })).message); await incReload(); }));
   };
   body();
   $('#im').onchange = e => go('incentives', { month: e.target.value });
@@ -504,16 +495,11 @@ function incDraw(pg, r) {
   $$('#iv button').forEach(b => b.onclick = () => { A.incView = b.dataset.v; incDraw(pg, r); });
   $$('[data-ch]').forEach(b => b.onclick = () => { A.incChip = b.dataset.ch; $$('[data-ch]').forEach(x => x.classList.toggle('on', x === b)); body(); });
   $('#iq').oninput = e => { A.incQ = e.target.value; body(); };
-  $$('#ishu, #ishr').forEach(b => b.onclick = incSheetUpload);
-  if ($('#ishx')) $('#ishx').onclick = () => {
-    modal('<h2>Remove the owner\'s sheet?</h2><p>' + mL(m) + ': the page then shows the system\'s own amounts again. You can upload the sheet again any time.</p>' +
-      '<div class="mbtns"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn r" id="yes">Remove</button></div>');
-    $('#yes').onclick = ev => act(ev.target, async () => { toast((await api('inc_sheet_remove', { month: m })).message); closeModal(); A.incView = null; await incReload(); });
-  };
+  if ($('#ishu')) $('#ishu').onclick = incSheetBox;
   if ($('#apr')) $('#apr').onclick = () => {
     const left = (sh.to_type.manager || 0) + (sh.to_type.owner || 0);
-    modal('<h2>Approve incentives?</h2><p>' + mL(m) + ': ' + (o ? 'the owner\'s sheet, total <b>' + inr(o.total) + '</b> for ' + o.count + ' names.' + (o.unlinked ? ' <b class="o">' + o.unlinked + (o.unlinked > 1 ? ' names are' : ' name is') + ' not linked to staff yet.</b>' : '')
-      : 'total <b>' + inr(sh.total) + '</b> for ' + sh.rows.length + ' staff.' + (left ? ' <b class="o">' + left + ' typed part' + (left > 1 ? 's are' : ' is') + ' still empty and count as ₹0.</b>' : '')) +
+    modal('<h2>Approve incentives?</h2><p>' + mL(m) + ': total <b>' + inr(sh.total) + '</b> for ' + sh.rows.length + ' staff.' + (o && o.unlinked ? ' <b class="o">' + o.unlinked + (o.unlinked > 1 ? ' names' : ' name') + ' of the owner\'s sheet ' + (o.unlinked > 1 ? 'are' : 'is') + ' not linked to staff yet.</b>' : '') +
+      (left ? ' <b class="o">' + left + ' typed part' + (left > 1 ? 's are' : ' is') + ' still empty and count as ₹0.</b>' : '') +
       ' After this the numbers are locked (you can reopen).</p><div class="mbtns"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn y" id="yes">Approve</button></div>');
     $('#yes').onclick = ev => act(ev.target, async () => { toast((await api('incentive_approve', { month: m })).message); closeModal(); incReload(); });
   };
@@ -521,6 +507,30 @@ function incDraw(pg, r) {
 }
 
 /* ---------- the owner's sheet (Sam 2 Dec 16:28 IST: "in system if not then give option name link it") ---------- */
+/** Sam 3 Dec 15:56 IST: the page does not show the sheet; its list (links, upload again, remove) opens from the Owner's sheet button. */
+function incSheetBox() {
+  const r = A.inc, o = r.sheet.owner, m = r.month;
+  if (!o) return incSheetUpload();
+  modal('<h2>Owner\'s sheet · ' + mL(m) + '</h2>' + incOwnerTop(r, o) + '<div class="ichips"><input id="iqo" placeholder="Search a name" value="' + esc(A.incQ || '') + '"></div><div id="iob"></div>' +
+    '<p class="ifoot">The owner\'s Excel for the month: the cards show each person\'s amount from it, part by part, and Excel gives the same sheet back. ' +
+    'Each name is linked to a staff member by itself ("auto"; "auto · check" = only part of the name matched, check it); a name it is not sure of waits for Link name, and a link you pick is remembered for the next months. ' +
+    '"System worked out" = what the system\'s own rules gave that person, only for you to compare.</p><div class="mbtns"><button class="btn" onclick="closeModal()">Close</button></div>', true);
+  const again = async () => { await incReload(); incSheetBox(); };
+  const draw = () => {
+    const ob = $('#iob'); ob.innerHTML = incOwnerTable(r, o);
+    $$('[data-sl]', ob).forEach(s => s.onchange = () => act(s, async () => { toast((await api('inc_sheet_link', { month: m, i: +s.dataset.sl, user_id: +s.value })).message); await again(); }));
+    $$('[data-okl]', ob).forEach(b => b.onclick = () => act(b, async () => { toast((await api('inc_sheet_link', { month: m, i: +b.dataset.okl, user_id: +b.dataset.u })).message); await again(); }));
+    $$('[data-det]', ob).forEach(b => b.onclick = () => incDetail(+b.dataset.det));
+  };
+  draw();
+  $('#iqo').oninput = e => { A.incQ = e.target.value; draw(); };
+  if ($('#ishr')) $('#ishr').onclick = incSheetUpload;
+  if ($('#ishx')) $('#ishx').onclick = () => {
+    modal('<h2>Remove the owner\'s sheet?</h2><p>' + mL(m) + ': the cards then show the system\'s own amounts again. You can upload the sheet again any time.</p>' +
+      '<div class="mbtns"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn r" id="yes">Remove</button></div>');
+    $('#yes').onclick = ev => act(ev.target, async () => { toast((await api('inc_sheet_remove', { month: m })).message); closeModal(); await incReload(); });
+  };
+}
 function incOwnerTop(r, o) {
   const at = o.at ? dL(o.at) + ', ' + t12(o.at.slice(11, 16)) : '';
   return '<div class="alert b ishb"><span>Owner\'s sheet <b>' + esc(o.file || 'Excel') + '</b>' + (o.by ? ' · uploaded by ' + esc(o.by) : '') + (at ? ' · ' + at : '') + '. These names and amounts are what is paid.</span>' +
@@ -549,7 +559,7 @@ function incOwnerTable(r, o) {
 function incSheetUpload() {
   const m = A.inc.month, had = A.inc.sheet.owner;
   modal('<h2>Owner\'s sheet · ' + mL(m) + '</h2><p class="mut">Upload the owner\'s incentive Excel (.xlsx or .csv) with the columns SL NO, Employee Name, Remarks and Incentives. ' +
-    'The month then shows these names and amounts: they are what is paid. Each name is linked to a staff member by itself; you link the rest.' +
+    'The cards then show these amounts, part by part: they are what is paid. Each name is linked to a staff member by itself; you link the rest.' +
     (had ? ' <b>This replaces the sheet uploaded before.</b>' : '') + '</p>' +
     '<input type="file" id="shf" accept=".xlsx,.csv"><div id="shp"></div>' +
     '<div class="mbtns"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn y" id="shs" disabled>Save</button></div>', true);
@@ -576,7 +586,7 @@ function incSheetUpload() {
   };
   $('#shs').onclick = e => act(e.target, async () => {
     if (!got) return;
-    toast((await api('inc_sheet_save', { month: m, file: got.file, rows: got.rows })).message); closeModal(); A.incView = 'owner'; await incReload();
+    toast((await api('inc_sheet_save', { month: m, file: got.file, rows: got.rows })).message); closeModal(); await incReload(); incSheetBox();
   });
 }
 /** The owner's columns in the first sheet that has them: a header row with "Name" and "Incentive" ("Insentives" too), and
@@ -740,7 +750,7 @@ function incDetail(uid) {
         '<button class="btn y s" id="lkset">Link</button><button class="btn s" data-lk="auto">Match by phone or name</button><button class="btn s" data-lk="none">Not in the billing</button></div>';
     }
   }
-  modal('<div class="dh"><span class="av">' + esc(initials(x.name)) + '</span><div><h2>' + esc(x.name) + '</h2><small>' + esc(x.scheme_label) + incCtr(x) + ' · ' + mL(r.month) + (x.link ? ' · billing: ' + esc(x.link.name) : '') + '</small></div>' +
+  modal('<div class="dh"><span class="av">' + esc(initials(x.name)) + '</span><div><h2>' + esc(x.name) + '</h2><small>' + esc(x.scheme_label) + incCtr(x) + ' · ' + mL(r.month) + (x.link ? ' · billing: ' + esc(x.link.name) : '') + (x.note ? ' · ' + esc(x.note) : '') + '</small></div>' +
     '<div class="dt"><b>' + inr(x.total) + '</b><small>of ' + inr(x.max) + (x.pace_total !== null && x.pace_total !== undefined ? ' · ' + inr(x.pace_total) + ' at this pace' : '') + '</small></div></div>' +
     incGate(x) + parts + att + svc + stock + cmp + back + rep + jobs + cb + link +
     '<div class="mbtns"><a class="btn" href="' + exportUrl('incentives', { month: r.month, user_id: x.user_id }) + '">Excel</a><a class="btn y" href="' + pdfUrl('user:' + x.user_id) + '">PDF</a><button class="btn" onclick="closeModal()">Close</button></div>', true);

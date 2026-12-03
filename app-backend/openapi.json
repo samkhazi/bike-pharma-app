@@ -2438,6 +2438,106 @@
           "createdAt"
         ]
       },
+      "MechanicWallet": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "false: this mobile has no mechanic wallet at the shop"
+          },
+          "name": {
+            "type": "string"
+          },
+          "shop": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "none",
+              "waiting",
+              "verified",
+              "blocked"
+            ]
+          },
+          "balance": {
+            "type": "number",
+            "description": "Indian rupees",
+            "example": 1499
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MechanicWalletEntry"
+            }
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "example": "2026-11-19T13:00:00.000Z"
+          }
+        },
+        "required": [
+          "active",
+          "name",
+          "shop",
+          "status",
+          "balance",
+          "entries",
+          "updatedAt"
+        ]
+      },
+      "MechanicWalletEntry": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-19T13:00:00.000Z"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "credit",
+              "adjust",
+              "use",
+              "release",
+              "owner"
+            ],
+            "description": "credit: discount from a customer bill · adjust: that bill corrected · use: parts bought · release: given back to the wallet · owner: correction by the shop"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "amount": {
+            "type": "number",
+            "description": "Indian rupees",
+            "example": 1499
+          },
+          "slip": {
+            "type": "string",
+            "maxLength": 30,
+            "default": "",
+            "description": "Mechanic slip number (MW-0001), for credits"
+          },
+          "bill": {
+            "type": "string",
+            "maxLength": 40,
+            "default": "",
+            "description": "The shop bill it belongs to"
+          }
+        },
+        "required": [
+          "at",
+          "kind",
+          "title",
+          "amount"
+        ]
+      },
       "Referral": {
         "type": "object",
         "properties": {
@@ -3075,6 +3175,47 @@
           "amount",
           "kind",
           "title"
+        ]
+      },
+      "MechanicWalletPut": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "default": ""
+          },
+          "shop": {
+            "type": "string",
+            "maxLength": 120,
+            "default": ""
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "verified",
+              "blocked"
+            ]
+          },
+          "balance": {
+            "type": "number",
+            "description": "Indian rupees",
+            "example": 1499
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MechanicWalletEntry"
+            },
+            "maxItems": 200,
+            "default": [],
+            "description": "Newest first; the app shows them as sent"
+          }
+        },
+        "required": [
+          "status",
+          "balance"
         ]
       },
       "NotificationCreate": {
@@ -6849,6 +6990,72 @@
         }
       }
     },
+    "/v1/mechanic-wallet": {
+      "get": {
+        "tags": [
+          "Wallet"
+        ],
+        "summary": "The mechanic wallet of this mobile at the shop (read only)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "For a mechanic: the discount from customer bills, for parts at the shop counter only (never cash). active is false when this mobile has none.",
+        "responses": {
+          "200": {
+            "description": "Mechanic wallet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MechanicWallet"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (code: validation_failed or a specific code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state of the record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/referral": {
       "get": {
         "tags": [
@@ -8323,6 +8530,94 @@
         "responses": {
           "201": {
             "description": "Recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (code: validation_failed or a specific code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state of the record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/integration/v1/mechanic-wallets/{phone}": {
+      "put": {
+        "tags": [
+          "Integration: Customers"
+        ],
+        "summary": "Replace a mechanic's wallet (sent by the shop's ERP on every change)",
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "description": "The mechanic's discount from customer bills, for parts at the shop counter only (never cash). The app shows it read only to the customer who signs in with this mobile.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 20,
+              "example": "9876543210"
+            },
+            "required": true,
+            "name": "phone",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MechanicWalletPut"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
             "content": {
               "application/json": {
                 "schema": {

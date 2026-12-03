@@ -19,11 +19,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { execFile } = require('node:child_process');
 const db = require('./db');
 const C = require('./clock');
 const B = require('./billing');
 const BW = require('./billwrite');
+const IMG = require('./rcptimg');
 
 const X = BW._;
 const { fl, iv } = B;
@@ -223,7 +223,7 @@ function poList(me, qy) {
   if (st === 'open') L = L.filter(p => ['open', 'ordered', 'arrived'].includes(p.status));
   else if (PO_ST.includes(st)) L = L.filter(p => p.status === st);
   if (s) L = L.filter(p => p.no.toLowerCase().includes(s) || p.cust.toLowerCase().includes(s) || (dig.length >= 3 && p.phone.includes(dig)) || p.vehicle.toLowerCase().replace(/\s/g, '').includes(s.replace(/\s/g, '')));
-  return { list: L.slice(0, 300).map(p => poOut(p)), count, wa: { ...X.waReady(), on: X.waOn(), tpl: tplMap() } };
+  return { list: L.slice(0, 300).map(p => poOut(p)), count, wa: { ...waOk(), on: X.waOn(), tpl: tplMap() } };
 }
 function poGet(id) { tables(); const p = db.one('SELECT * FROM preorders WHERE id = ?', iv(id)); if (!p) throw fail(404, 'No such pre-order.'); return p; }
 const canCreate = me => !!me && me.business !== 'ml' && me.role !== 'accountant';
@@ -261,7 +261,7 @@ async function poCreate(me, b) {
   bump();
   const p = poGet(id);
   waPo(p, 'booked').catch(e => console.error('pre-order WhatsApp', no, e.message));
-  return { id, no, msg: `${no} saved. Advance ${rs(advance)} by ${MODES[mode]}.${X.waOn() && X.waReady().ok ? ' The receipt goes on WhatsApp.' : ''}` };
+  return { id, no, msg: `${no} saved. Advance ${rs(advance)} by ${MODES[mode]}.${X.waOn() && waOk().ok ? ' The receipt goes on WhatsApp.' : ''}` };
 }
 async function poAct(me, id, act, b) {
   tables();
@@ -278,7 +278,7 @@ async function poAct(me, id, act, b) {
     db.run("UPDATE preorders SET status = 'arrived', arr_at = ?, arr_by = ? WHERE id = ?", t.ymdHis, meName(me), p.id);
     X.audit(me, 'pre-order arrived', p.no); bump();
     waPo(poGet(p.id), 'ready').catch(e => console.error('pre-order WhatsApp', p.no, e.message));
-    return { msg: `${p.no}: arrived.${X.waOn() && X.waReady().ok ? ` ${p.cust} gets a WhatsApp.` : ` Tell ${p.cust} it is here.`}` };
+    return { msg: `${p.no}: arrived.${X.waOn() && waOk().ok ? ` ${p.cust} gets a WhatsApp.` : ` Tell ${p.cust} it is here.`}` };
   }
   if (act === 'cancel') {
     if (!['owner', 'manager'].includes(me.role)) throw fail(403, 'Only the owner or a manager cancels a pre-order.');
@@ -428,6 +428,46 @@ function pubMl(token) {
   const r = db.one("SELECT j FROM ml_orders WHERE token = ? AND token <> ''", token);
   try { return r ? mlHtml(JSON.parse(r.j)) : null; } catch { return null; }
 }
+// the same receipts as WhatsApp pictures (rcptimg.js draws them; the billing's picture maker does not run for this panel)
+const SHOP_BP = ['BIKE PHARMA', 'Parts counter of BikeSurgeon · SDRM AUTOMOTIVE PRIVATE LIMITED'], SHOP_ML = ['THE MOTO LAB', 'SDRM AUTOMOTIVE PRIVATE LIMITED'];
+const headImg = s => [{ k: 'c', t: s[0], v: 'shop', ls: 1 }, ...[s[1], '432 1ST MAIN RD, PB ROAD, DAVANAGERE-577006', 'GSTIN: 29ABPCS9793M1ZW'].map(t => ({ k: 'c', t, v: 'sub', c: '#333333' }))];
+const noteImg = t => ({ k: 'p', runs: [{ t }] });
+function poImg(p) {
+  const o = poOut(p);
+  return [...headImg(SHOP_BP), { k: 'hr' }, { k: 'c', t: 'PRE-ORDER RECEIPT', v: 't' },
+    { k: 'row', l: 'Pre-order', r: o.no }, { k: 'row', l: 'Date', r: `${dmyOf(o.day)} ${o.at.slice(11, 16)}` }, { k: 'row', l: 'Customer', r: o.cust }, { k: 'row', l: 'Mobile', r: o.phone },
+    ...(o.gstin ? [{ k: 'row', l: 'GSTIN', r: o.gstin }] : []), ...(o.vehicle ? [{ k: 'row', l: 'Vehicle', r: o.vehicle }] : []),
+    { k: 'hr' }, { k: 'table', cols: [{ h: 'Part' }, { h: 'Qty', w: 70, r: 1 }, { h: 'MRP', w: 150, r: 1 }], rows: o.items.map(x => [[x.name, x.part || ''], String(x.qty), x.mrp ? rs(x.mrp * x.qty) : '—']) }, { k: 'hr' },
+    ...(o.total ? [{ k: 'row', l: 'Parts (MRP)', r: rs(o.total) }] : []), { k: 'row', l: `Advance paid (${MODES[o.mode] || o.mode})`, r: rs(o.advance) },
+    ...(o.total ? [{ k: 'row', l: 'Balance at pickup', r: rs(o.balance), big: 1 }] : []),
+    { k: 'hr' }, { k: 'stamp', t: ST_LABEL[o.status] || o.status.toUpperCase() },
+    ...(o.status === 'cancelled' && o.cancel ? [noteImg(`Cancelled ${dmyOf(o.cancel.at.slice(0, 10))}${o.cancel.refund ? ` · ${rs(o.cancel.refund)} given back by ${MODES[o.cancel.mode] || o.cancel.mode}` : ''}`)]
+      : o.status === 'billed' && o.bill ? [noteImg(`Billed on ${o.bill.no}: the advance came off the bill.`)]
+      : o.status === 'arrived' ? [{ k: 'yel', runs: [{ t: 'Your part has arrived.', b: 1 }, { t: ' Please come with this receipt.' }] }]
+      : [{ k: 'yel', runs: [{ t: `Expected within ${o.days} day${o.days === 1 ? '' : 's'}`, b: 1 }, { t: ` (by ${dmyOf(o.due)}). We will message you when it arrives.` }] }]),
+    noteImg('Show this receipt (or its WhatsApp) at pickup. The advance comes off the final bill.' + (o.note ? ' Note: ' + o.note : '')), noteImg(`Made by ${o.by}`)];
+}
+function mwImg(w, m) {
+  const lines = (() => { try { return JSON.parse(w.lines || '[]'); } catch { return []; } })();
+  const bal = R2((db.one('SELECT SUM(amount) AS s FROM mech_wallet WHERE mech_id = ? AND id <= ?', w.mech_id, w.id) || {}).s || 0);
+  return [...headImg(SHOP_BP), { k: 'hr' }, { k: 'c', t: 'MECHANIC WALLET SLIP', v: 't' }, { k: 'c', t: 'Mechanic copy · not a tax invoice, not a second sale', v: 'sub', c: '#333333' }, { k: 'hr' },
+    { k: 'row', l: 'Slip', r: w.slip }, { k: 'row', l: 'Date', r: `${dmyOf(w.at.slice(0, 10))} ${w.at.slice(11, 16)}` }, { k: 'row', l: 'Mechanic', r: m.name },
+    ...(m.shop ? [{ k: 'row', l: 'Shop', r: m.shop }] : []), { k: 'row', l: 'Customer bill', r: w.bill_no }, { k: 'hr' },
+    { k: 'table', cols: [{ h: 'Part' }, { h: 'Qty', w: 56, r: 1 }, { h: 'MRP', w: 118, r: 1 }, { h: 'Disc.', w: 74, r: 1 }, { h: 'Wallet', w: 118, r: 1 }],
+      rows: lines.map(x => [x.name, String(x.qty), rs(x.mrp), x.pct ? x.pct + '%' : '—', rs(x.credit)]) }, { k: 'hr' },
+    { k: 'row', l: 'Added to the wallet', r: rs(w.amount), big: 1 }, { k: 'row', l: 'Wallet balance', r: rs(bal) },
+    noteImg('The customer paid MRP. Your discount on these parts is in your wallet, to buy parts at our counter. It cannot be taken as cash.')];
+}
+function mlImg(o) {
+  const bal = R2(Math.max(0, (o.total || 0) - (o.adv || 0))), adv = o.mode === 'Split' ? `cash ${rs(o.cash)} + UPI ${rs(R2(o.adv - o.cash))}` : o.mode;
+  return [...headImg(SHOP_ML), { k: 'hr' }, { k: 'c', t: 'CUSTOMER ORDER RECEIPT', v: 't' },
+    { k: 'row', l: 'Order', r: o.no }, { k: 'row', l: 'Date', r: `${o.date || ''} ${o.at || ''}` }, { k: 'row', l: 'Customer', r: o.cust }, { k: 'row', l: 'Mobile', r: o.ph }, { k: 'hr' },
+    { k: 'row', l: 'Item', r: `${o.what || ''}${o.qty > 1 ? ' × ' + o.qty : ''}` }, { k: 'row', l: 'Price', r: rs(o.total) }, { k: 'row', l: `Advance paid (${adv || ''})`, r: rs(o.adv) },
+    { k: 'row', l: 'Balance at pickup', r: rs(bal), big: 1 }, { k: 'hr' }, { k: 'stamp', t: ML_ST[o.st] || String(o.st || '').toUpperCase() },
+    ...(o.st === 'arrived' ? [{ k: 'yel', runs: [{ t: 'Your item has arrived.', b: 1 }, { t: ' Please come with this receipt.' }] }]
+      : o.st === 'ordered' ? [{ k: 'yel', runs: [{ t: `Expected by ${o.eta || ''}`, b: 1 }, { t: '. We will message you when it arrives.' }] }] : []),
+    noteImg('Show this receipt at pickup. The advance comes off the final bill.'), noteImg(`Made by ${o.by || ''}`)];
+}
 const poPrint = (id, nonce) => poHtml(poGet(id), nonce || 'x');
 function mwPrint(id, nonce) {
   tables();
@@ -448,29 +488,41 @@ function saveTpl(me, b) {
   db.setSetting('wa_tpl', JSON.stringify(m)); X.audit(me, 'WhatsApp templates', JSON.stringify(m));
   return { tpl: m };
 }
-const PORT = () => String(process.env.PORT || '3040');
-async function picture(url, base) {
-  const c = X.WAC(), file = `${base}_${nowT().unix}.jpg`, out = path.join(c.dir, file);
-  await new Promise(resolve => execFile(c.node, [c.script, url, out], { timeout: 90000 }, () => resolve()));
-  if (!fs.existsSync(out)) throw new Error('the receipt picture was not made');
+// the receipt picture: drawn here (rcptimg.js) and kept in the billing's public bills folder, where SmartPing fetches it;
+// the name has a random part, so one customer's receipt cannot be guessed from another's
+function picture(blocks, base) {
+  const c = X.WAC(), file = `${base}_${nowT().unix}_${crypto.randomBytes(5).toString('hex')}.png`, out = path.join(c.dir, file);
+  let png;
+  try { png = IMG.render(blocks); } catch (e) { throw new Error('the receipt picture was not made: ' + String(e.message).slice(0, 80)); }
+  try { fs.writeFileSync(out, png, { mode: 0o644 }); fs.chmodSync(out, 0o644); }
+  catch (e) { throw new Error(`the receipt picture could not be saved in the bills folder (${e.code || e.message})`); }
   return { url: `${c.pub}/${file}`, filename: file };
 }
+// ready to send: the SmartPing key and the bills folder (the billing's picture maker is not needed for these)
+function waOk() {
+  const c = X.WAC(), why = [];
+  if (X.waKey().length < 16) why.push('no SmartPing key in the panel .env');
+  try { fs.accessSync(c.dir, fs.constants.W_OK); } catch { why.push('the bills folder cannot be written'); }
+  return { ok: !why.length, why: why.join('; ') };
+}
+// SmartPing's own words when it says no (long codes hidden), so the owner sees why
+const spWhy = r => { const t = String(r.text || '').replace(/[A-Za-z0-9_-]{24,}/g, '…').replace(/\s+/g, ' ').trim().slice(0, 140); return `SmartPing answered ${r.code}${t ? ': ' + t : ''}`; };
 async function waSend(o) {
   if (!X.waOn()) return { ok: false, why: 'WhatsApp is switched off in Settings > Bills in the ERP' };
-  const ok = X.waReady(); if (!ok.ok) return { ok: false, why: ok.why };
+  const ok = waOk(); if (!ok.ok) return { ok: false, why: ok.why };
   const tpl = tplMap()[o.kind], c = X.WAC();
-  const media = !tpl || o.kind === 'booked' ? await picture(o.page, o.base) : null;
+  const media = !tpl || o.kind === 'booked' ? picture(o.img(), o.base) : null;
   const body = { apiKey: X.waKey(), campaignName: tpl || 'bill_receipt_live', destination: '+91' + PH(o.phone), userName: o.name, source: 'erp-' + o.kind,
     templateParams: (tpl ? o.params : o.fallback).map(String), ...(media ? { media } : {}) };
   const r = await X.postJson(c.url, body);
   const good = r.code >= 200 && r.code < 300;
-  return { ok: good, why: good ? '' : `SmartPing answered ${r.code}`, tpl: tpl || 'bill_receipt_live' };
+  return { ok: good, why: good ? '' : spWhy(r), tpl: tpl || 'bill_receipt_live' };
 }
 async function waPo(p, kind) {
-  const o = poOut(p), base = `http://127.0.0.1:${PORT()}/api/pub/po/${p.token}`;
+  const o = poOut(p);
   const params = kind === 'ready' ? [o.cust, o.no, 'Bike Pharma', B.nf(o.balance, 2)] : [o.cust, o.no, 'Bike Pharma', B.nf(o.advance, 2), B.nf(o.balance, 2), String(o.days)];
   let r;
-  try { r = await waSend({ kind, phone: o.phone, name: o.cust, page: base, base: `po_${p.id}_${kind}`, params, fallback: [o.cust, B.nf(kind === 'ready' ? o.balance : o.advance, 2), o.no] }); }
+  try { r = await waSend({ kind, phone: o.phone, name: o.cust, img: () => poImg(poGet(p.id)), base: `po_${p.id}_${kind}`, params, fallback: [o.cust, B.nf(kind === 'ready' ? o.balance : o.advance, 2), o.no] }); }
   catch (e) { r = { ok: false, why: String(e.message).slice(0, 160) }; }
   const log = (() => { try { return JSON.parse(poGet(p.id).wa || '[]'); } catch { return []; } })();
   log.push({ at: nowT().ymdHis, kind, ok: !!r.ok, why: r.why || '' });
@@ -487,7 +539,7 @@ async function waMl(no, kind) {
   const o = JSON.parse(row.j), bal = R2(Math.max(0, (o.total || 0) - (o.adv || 0)));
   const params = kind === 'ready' ? [o.cust, o.no, 'The Moto Lab', B.nf(bal, 2)] : [o.cust, o.no, 'The Moto Lab', B.nf(o.adv, 2), B.nf(bal, 2), String(dDays(o.date, o.eta))];
   let r;
-  try { r = await waSend({ kind, phone: o.ph, name: o.cust, page: `http://127.0.0.1:${PORT()}/api/pub/ml/${row.token}`, base: `ml_${o.no}_${kind}`, params, fallback: [o.cust, B.nf(kind === 'ready' ? bal : o.adv, 2), o.no] }); }
+  try { r = await waSend({ kind, phone: o.ph, name: o.cust, img: () => mlImg(o), base: `ml_${o.no}_${kind}`, params, fallback: [o.cust, B.nf(kind === 'ready' ? bal : o.adv, 2), o.no] }); }
   catch (e) { r = { ok: false, why: String(e.message).slice(0, 160) }; }
   const log = (() => { try { return JSON.parse(row.wa || '[]'); } catch { return []; } })();
   log.push({ at: nowT().ymdHis, kind, ok: !!r.ok, why: r.why || '' });
@@ -733,7 +785,7 @@ async function cmPaid(me, st, id, inv) {
 async function waWallet(w, m) {
   const bal = balance(m.id);
   let r;
-  try { r = await waSend({ kind: 'wallet', phone: m.phone, name: m.name, page: `http://127.0.0.1:${PORT()}/api/pub/mw/${w.token}`, base: `mw_${w.id}`,
+  try { r = await waSend({ kind: 'wallet', phone: m.phone, name: m.name, img: () => mwImg(w, m), base: `mw_${w.id}`,
     params: [m.name, B.nf(w.amount, 2), w.bill_no, B.nf(bal, 2)], fallback: [m.name, B.nf(w.amount, 2), w.slip] }); }
   catch (e) { r = { ok: false, why: String(e.message).slice(0, 160) }; }
   db.run('UPDATE mech_wallet SET wa = ? WHERE id = ?', r.ok ? 'sent ' + nowT().ymdHis.slice(11, 16) : 'not sent: ' + (r.why || ''), w.id);

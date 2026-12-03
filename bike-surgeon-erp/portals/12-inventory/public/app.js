@@ -65,6 +65,7 @@ I.list='<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>';
 const BOOTED=BOOT;let S=BOOT;const ME_U=S.me;
 const ROLE=ME_U.role,BOSS=ROLE==='owner'||ROLE==='manager',STAFF=BOSS||ROLE==='store',COST=BOSS||ROLE==='accountant',OWNER=ROLE==='owner',PAYS=BOSS||ROLE==='accountant';
 const CASH=ROLE==='cashier',SUP=ROLE==='supervisor',CTR=ROLE==='counter',NEWROLE=CASH||SUP||CTR,UPL=PAYS||CASH;   // Inventory 2.0 roles see only their own pages
+const LOOK=CTR;   // counter staff also look parts up (Sam 3 Dec): the parts list and a part's page, search, stock, rack, MRP; read only, no cost
 const UI={route:'dash',param:null,store:'BS',menu:false,nt:false,q:'',f:'',brand:'',sort:'name',page:1,sel:new Set(),tab:''};
 let OV=null,DATA=null,BUSY=false,ALERTS=null,LASTERR=null;
 const root=document.getElementById('root');
@@ -141,7 +142,7 @@ function sidebar(){
 function storeSeg(){return `<div class="seg" role="group" aria-label="Store">${Object.entries(STORES()).filter(([k])=>!(k==='BP'&&LV().on)).map(([k,l])=>`<button class="${UI.store===k?'on':''}" data-act="store" data-s="${k}">${esc(l)}</button>`).join('')}</div>`;}
 function topbar(title,sub,right=''){
  return `<div class="top"><div><h1>${title}</h1><p>${sub}</p></div><div class="tools" style="position:relative">
- ${NEWROLE?'':`<form class="search" data-form="scan" style="cursor:text" role="search">${ic('scan')}<input id="scanq" class="" style="border:0;background:none;outline:none;flex:1;min-width:0" placeholder="Scan barcode or type part no. / name" autocomplete="off"><span class="kbd">Enter</span></form>`}
+ ${NEWROLE&&!LOOK?'':`<form class="search" data-form="scan" style="cursor:text" role="search">${ic('scan')}<input id="scanq" class="" style="border:0;background:none;outline:none;flex:1;min-width:0" placeholder="Scan barcode or type part no. / name" autocomplete="off"><span class="kbd">Enter</span></form>`}
  <button class="iconbtn" data-act="nt" aria-label="Alerts">${ic('bell')}${S.unseen?'<span class="dot"></span>':''}</button>${right}
  ${UI.nt?`<div class="notif">${ALERTS===null?'<div class="empty">Loading…</div>':ALERTS.length?ALERTS.slice(0,30).map(a=>`<button data-act="alert" data-k="${esc(a.kind)}" data-ref="${esc(a.ref)}"><b style="font-size:13px">${a.seen?'':'● '}${esc(dmy(a.at))}</b><br><small class="muted">${esc(a.text)}</small></button>`).join(''):'<div class="empty">No alerts</div>'}</div>`:''}</div></div>`;}
 function shell(page){
@@ -191,7 +192,7 @@ function partsView(d,title){d=d||{rows:[],total:0,page:1,pages:1};
  <section class="card"><form class="row" data-form="pfilter" style="flex-wrap:wrap"><input class="inp" id="pq" value="${esc(UI.q)}" placeholder="Name, part no., model, brand, rack, barcode" style="flex:1;min-width:220px">
  <select class="sel" id="pb"><option value="">All brands</option>${brands.map(b=>`<option ${b.brand===UI.brand?'selected':''}>${esc(b.brand)}</option>`).join('')}</select>
  <select class="sel" id="ps">${[['name','Name A-Z'],['pno','Part no.'],['stock','Most stock'],['low','Lowest vs alert'],['rack','Rack'],['mrp','Highest MRP'],['new','Newest']].map(([k,l])=>`<option value="${k}" ${UI.sort===k?'selected':''}>${l}</option>`).join('')}</select>
- <button class="btn pri">${ic('search')} Search</button>${exportBtn('parts',{store:UI.store,q:UI.q,f:UI.f,brand:UI.brand})}</form>
+ <button class="btn pri">${ic('search')} Search</button>${NEWROLE?'':exportBtn('parts',{store:UI.store,q:UI.q,f:UI.f,brand:UI.brand})}</form>
  ${title==='Parts list'&&routeOk('newstock')?(n=>`<button class="nsbar ${n?'blink':''}" data-go="newstock">${ic('box')} New stock <b>${n}</b><small>${n?'bills waiting for the Supervisor':'nothing waiting'}</small></button>`)((S.flow||{badges:{}}).badges.newStock||0):''}
  <div class="chips">${FILTERS.map(([k,l])=>`<button class="chip ${UI.f===k?'on':''}" data-act="pf" data-f="${k}">${l}</button>`).join('')}</div>
  ${sel?`<div class="demo between"><b>${sel} picked</b><span class="row"><button class="btn" data-act="stickers">${ic('printer')} Print stickers</button>${BOSS&&!lockedS(UI.store)?`<button class="btn" data-act="bulk">${ic('sliders')} Change together</button>`:''}<button class="btn" data-act="sel-none">Clear</button></span></div>`:''}
@@ -367,7 +368,7 @@ const ctrOfB=b=>{const k=String(b||'').toUpperCase().replace(/[^A-Z]/g,'').repla
 const ctrLabel=c=>`${c} · ${(FB().counters[c]||[]).join(' + ')}`;
 const addDays=(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+(Number(n)||0));return d.toISOString().slice(0,10);};
 const FLOW_OK={upload:UPL,myup:UPL,dues:PAYS,paycal:PAYS,newstock:BOSS||SUP,fbill:true,pricing:BOSS,counter:BOSS||SUP||CTR,tracker:BOSS};
-const routeOk=r=>(r==='add'||r==='stockin')&&LV().on&&!freeStores().length?false:r in FLOW_OK?!!FLOW_OK[r]:(!NEWROLE||r==='settings');
+const routeOk=r=>(r==='add'||r==='stockin')&&LV().on&&!freeStores().length?false:r in FLOW_OK?!!FLOW_OK[r]:(!NEWROLE||r==='settings'||(LOOK&&(r==='parts'||r==='part')));
 const HOME=CASH?'upload':SUP?'newstock':CTR?'counter':'dash';
 const subnav=(items,on,act)=>`<div class="subnav" role="tablist">${items.map(([k,l,n,cls])=>`<button class="${on===k?'on':''}" data-act="${act}" data-t="${esc(k)}" role="tab">${esc(l)}${n!=null?`<span class="sb ${cls||''}">${n}</span>`:''}</button>`).join('')}</div>`;
 

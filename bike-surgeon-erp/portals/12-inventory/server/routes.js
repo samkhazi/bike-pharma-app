@@ -120,7 +120,8 @@ router.post('/import/parts-csv', express.json({ limit: '30mb' }), change(BOSS, (
 // ---- vendors, stock in, payments -----------------------------------------------------------------------------------
 router.get('/vendors', can(ALL, m => ({ vendors: inv.vendorsList(m) })));
 router.get('/vendors/:id', can(ALL, (m, req) => inv.vendorPage(m, req.params.id)));
-router.post('/vendors', change([...STAFF, 'accountant'], (m, b) => inv.saveVendor(m, null, b)));
+// the cashier (Misba) adds a new vendor right on Upload vendor bill (Sam 3 Dec); changing a vendor stays with the others
+router.post('/vendors', change([...STAFF, 'accountant', 'cashier'], (m, b) => inv.saveVendor(m, null, b)));
 router.patch('/vendors/:id', change([...STAFF, 'accountant'], (m, b, req) => inv.saveVendor(m, req.params.id, b)));
 router.get('/bills', can(ALL, (m, req) => ({ bills: inv.listBills(m, req.query) })));
 router.get('/bills/:id', can(ALL, (m, req) => inv.billPage(m, req.params.id)));
@@ -141,7 +142,7 @@ router.post('/flow/read', express.json({ limit: '60mb' }), can(UPLOAD, async (m,
   const r = await reader.readBill((req.body || {}).files);
   if (!r.ok) return { ok: false, reason: r.reason };
   const lines = flow.lookLines(r.lines, (req.body || {}).store);
-  return { ok: true, readId: flow.keepRead(r.lines, { no: r.no, date: r.date, total: r.total }), no: r.no, date: r.date, gstin: r.gstin, total: r.total, tax: r.tax || null, lines };
+  return { ok: true, readId: flow.keepRead(r.lines, { no: r.no, date: r.date, total: r.total }), vendor: r.vendor || null, no: r.no, date: r.date, gstin: r.gstin, total: r.total, tax: r.tax || null, lines };
 }));
 router.post('/flow/look', can(UPLOAD, (m, req) => ({ lines: flow.lookLines((req.body || {}).lines, (req.body || {}).store) })));
 router.post('/flow/upload', change(UPLOAD, (m, b) => flow.uploadBill(m, b)));

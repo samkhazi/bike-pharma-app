@@ -49,6 +49,9 @@
 #                                                       and a login that may only add a part and change its stock, prices, GST,
 #                                                       alert, rack and HSN; then the Manager's Approve in Inventory 2.0 writes;
 #                                                       once)
+#               bash /root/bs-erp-update.sh aikey      (the AI bill reader of Upload vendor bill: says if its key is there and tests
+#                                                       it with one small call; a new key can be pasted, nothing shows on the
+#                                                       screen, it goes only into Inventory 2.0's .env; the key is never printed)
 # 3 Dec update 34 (Sam 8:41 AM; "HAA START ALL PHASE NOW IN ONESHOT" 9:02 AM): pre-orders at the Bike Pharma counter and The
 # Moto Lab (advance by cash or UPI, receipt PO-0001, WhatsApp, the list, the advance in the day's sales, taken off the final
 # bill); the service advance on the invoice; "Customer with Mechanic" bills (MRP for the customer, the mechanic's discount into
@@ -285,7 +288,7 @@ if [ "${BS_ERP_FRESH:-}" != 1 ]; then
   fi
 fi
 # the word is checked after the download: a word this copy does not know yet may be one the newest copy (which took over above) knows
-case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|order|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|orderdelete|attpull|stock) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, order, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete, orderdelete, attpull or stock). Nothing changed."; exit 1;; esac
+case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|order|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|orderdelete|attpull|stock|aikey) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, order, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete, orderdelete, attpull, stock or aikey). Nothing changed."; exit 1;; esac
 CODE=$SRC/bike-surgeon-erp
 case "$MODE" in ""|names) echo "Code from GitHub: $(TZ=Asia/Kolkata git -C "$SRC" log -1 --format='%h, %cd' --date=format-local:'%d %b %H:%M IST' 2>/dev/null)";; esac
 
@@ -1365,6 +1368,37 @@ if [ "$MODE" = stock ]; then
     echo "        New parts are added. Every change is on the bill (who, when, old and new). The owner can switch it off in Settings."
     echo "All done."; exit 0; fi
   echo "FAILED  Inventory 2.0 did not come back after its restart. Send me a screenshot of this."; exit 1
+fi
+if [ "$MODE" = aikey ]; then
+  # The AI bill reader of Upload vendor bill (Inventory 2.0, Sam 3 Dec 9:32 PM): is its key there, and does it answer? One
+  # small test call (the same request as a bill, with a line of text and no picture). Then a new key can be pasted (nothing
+  # shows on the screen; Enter keeps the one there): it goes only into Inventory 2.0's .env (ANTHROPIC_API_KEY), Inventory
+  # restarts and the test runs again. The key is never printed.
+  echo "== AI bill reader (Inventory 2.0 > Upload vendor bill)"
+  INVD=$(dirof 3021 "$INV"); IU=bikesurgeon-inventory; IB=$(ls -d /home/$IU/.nvm/versions/node/v22*/bin 2>/dev/null | sort -V | tail -1)
+  [ -n "$INVD" ] && [ -f "$INVD/.env" ] && [ -n "$IB" ] && grep -q 'async function ping' "$INVD/server/reader.js" 2>/dev/null \
+    || { echo "Run the update first:  bash $ME   then this line again. Nothing changed."; exit 1; }
+  IE=$INVD/.env
+  aitest() { su - "$IU" -c "export PATH=$IB:\$PATH; cd $INVD && node --env-file=.env -e 'require(\"./server/reader\").ping().then(x => console.log((x.ok ? \"OK      \" : \"FAILED  \") + \"the AI reader \" + x.msg))'" 2>&1 | tail -1; }
+  if grep -q '^ANTHROPIC_API_KEY=.' "$IE"; then echo "Key: there (not shown). Testing it..."; aitest; else echo "Key: not there yet."; fi
+  printf 'Paste a new key and press Enter (nothing shows on the screen), or just press Enter to keep it as it is: '
+  read -rs NK; echo
+  NK=$(printf '%s' "$NK" | tr -d '[:space:]')
+  [ -n "$NK" ] || { echo "Nothing changed."; exit 0; }
+  case "$NK" in sk-ant-*) ;; *) unset NK; echo "That does not look like a key (a key starts with sk-ant-). Nothing changed."; exit 1;; esac
+  case "$NK" in *[!A-Za-z0-9_-]*) unset NK; echo "The key has a sign a key never has. Copy it again. Nothing changed."; exit 1;; esac
+  VT=$(mktemp); chmod 600 "$VT"
+  { grep -v '^ANTHROPIC_API_KEY=' "$IE" || true; echo "ANTHROPIC_API_KEY=$NK"; } > "$VT" && cat "$VT" > "$IE"
+  : > "$VT"; unlink "$VT"; unset NK
+  [ "$(stat -c %U "$IE")" = "$IU" ] && chmod 600 "$IE"
+  OLDPID=$(pidof_port 3021)
+  n=$(su - "$IU" -c "export PATH=$IB:\$PATH; cd $INVD && npx pm2 jlist 2>/dev/null" | "$B/node" "$CODE/front-door/tools/pm2-name.js" "$INVD" "${OLDPID:-0}")
+  su - "$IU" -c "export PATH=$IB:\$PATH; cd $INVD && npx pm2 restart '${n:-inventory}' >/dev/null" || echo "FAILED  restart of Inventory 2.0"
+  UP=0; for i in $(seq 1 40); do sleep 2; NEWPID=$(pidof_port 3021)
+    [ -n "$NEWPID" ] && [ "$NEWPID" != "$OLDPID" ] && curl -s -m 3 http://127.0.0.1:3021/healthz | grep -q '"ok":true' && { UP=1; break; }; done
+  [ $UP = 1 ] || { echo "FAILED  Inventory 2.0 did not come back after its restart. Send me a screenshot of this."; exit 1; }
+  echo "Key saved (only in Inventory 2.0). Testing the new key..."; aitest
+  echo "All done."; exit 0
 fi
 if [ "$MODE" = order ]; then
   # Order on the Parts requests page (Sam 1 Dec, Saniya): the bill login (bs_billing, made by  bash $ME billing) may also add

@@ -297,7 +297,7 @@ function saveVendor(me, id, b) {
   }
   if (!PAYERS.includes(me.role) && id) for (const k of BANK_KEYS) delete f[k];   // the store keeper cannot see or change them
   if (f.gstin && !GSTIN.test(f.gstin)) fail(400, 'GSTIN does not look right (15 letters and digits, like 29ABCDE1234F1Z5).');
-  if (b.opening != null && me.role !== 'store') f.opening = r2(b.opening);
+  if (b.opening != null && !['store', 'cashier'].includes(me.role)) f.opening = r2(b.opening);
   return db.tx(() => {
     const same = db.one('SELECT id FROM vendors WHERE lower(name) = lower(?) AND id != ?', f.name, Number(id) || 0);
     if (same) fail(409, 'A vendor with this name is already there.');

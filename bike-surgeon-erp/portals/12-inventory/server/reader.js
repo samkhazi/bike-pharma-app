@@ -24,9 +24,10 @@ const LINE = { type: 'object', additionalProperties: false, required: ['pno', 'n
   properties: { pno: { type: 'string' }, name: { type: 'string' }, brand: { type: 'string' }, hsn: { type: 'string' }, qty: { type: 'number' },
     rate: { type: 'number' }, mrp: { type: 'number' }, rate_incl: { type: 'number' }, gst: { type: 'number' }, amt: { type: 'number' },
     unsure: { type: 'array', items: { type: 'string', enum: FIELDS } } } };
-const SCHEMA = { type: 'object', additionalProperties: false, required: ['no', 'date', 'gstin', 'total', 'tax', 'lines'],
-  properties: { no: { type: 'string' }, date: { type: 'string' }, gstin: { type: 'string' }, total: { type: 'number' }, tax: { type: 'number' }, lines: { type: 'array', items: LINE } } };
+const SCHEMA = { type: 'object', additionalProperties: false, required: ['vendor', 'no', 'date', 'gstin', 'total', 'tax', 'lines'],
+  properties: { vendor: { type: 'string' }, no: { type: 'string' }, date: { type: 'string' }, gstin: { type: 'string' }, total: { type: 'number' }, tax: { type: 'number' }, lines: { type: 'array', items: LINE } } };
 const ASK = `These are the pages of one vendor bill (purchase invoice) of an Indian motorcycle spare parts shop. Read it and fill the JSON.
+vendor: the VENDOR's (seller's) business name as printed at the top of the bill, not the buyer's (Bike Surgeon, Bike Pharma, The Moto Lab).
 no: the vendor's bill / invoice number. date: the bill date as YYYY-MM-DD. gstin: the VENDOR's (seller's) GSTIN, not the buyer's. total: the grand total payable in rupees.
 tax: the bill's total GST amount in rupees (CGST + SGST, or IGST, of all pages together), 0 if not printed.
 lines: every item line on every page, in order, once each (a line repeated at a page break counts once). pno: part number exactly as printed (a code that wraps onto a second line is one part number). name: the description. If the bill gives only the code and no words, write a short clear item name: maker + what the item is (from the HSN, e.g. 8507 battery, 4011 tyre, 4013 tube, 2710 oil, 8511 spark plug, 8512 light or horn, 7318 nut / bolt) + the model, e.g. "Exide battery XLTZ4A". Never give a name that is only the part number.
@@ -41,19 +42,36 @@ async function readWithClaude(list) {
     ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: f.buf.toString('base64') } }
     : { type: 'image', source: { type: 'base64', media_type: f.mime, data: f.buf.toString('base64') } });
   content.push({ type: 'text', text: ASK });
+  return askClaude(content);
+}
+// the error text the API gives (never the key), for the root word aikey
+const why = t => { try { const e = JSON.parse(t).error; return e ? `${e.type || ''}: ${e.message || ''}`.slice(0, 240) : ''; } catch { return String(t || '').slice(0, 120); } };
+async function askClaude(content) {
   const r = await fetch(`${process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com'}/v1/messages`, { method: 'POST', signal: AbortSignal.timeout(180000),
     headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2026-10-21', 'anthropic-beta': 'server-side-fallback-2026-07-01' },
     body: JSON.stringify({ model: process.env.READER_MODEL || 'claude-opus-5-5', max_tokens: 16000, fallbacks: 'default', output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } },
       messages: [{ role: 'user', content }] }) });
   if (!r.ok) {
-    console.error('bill reader: Claude answered', r.status, (await r.text().catch(() => '')).slice(0, 300));
-    return { fail: r.status === 401 || r.status === 403 ? 'The AI reader key is not accepted. Ask the owner, and type the lines for now.' : `The AI reader answered ${r.status}. Try again or type the lines.` };
+    const t = (await r.text().catch(() => '')).slice(0, 600);
+    console.error('bill reader: Claude answered', r.status, t.slice(0, 300));
+    return { status: r.status, why: why(t), fail: r.status === 401 || r.status === 403 ? 'The AI reader key is not accepted. Ask the owner, and type the lines for now.' : `The AI reader answered ${r.status}. Try again or type the lines.` };
   }
   const d = await r.json();
   if (d.stop_reason === 'refusal') return { fail: 'The AI reader could not read this bill. Type the lines.' };
   if (d.stop_reason === 'max_tokens') return { fail: 'The bill is too long to read at once. Read fewer pages at a time.' };
   const t = (d.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
   try { return { data: JSON.parse(t) }; } catch { return { fail: 'The AI reader gave an unreadable answer. Try again or type the lines.' }; }
+}
+// The root word aikey (Sam 3 Dec): the same request as a bill (key, model, headers, JSON answer) with one line of text and no
+// picture, so a key can be tested without a bill. Answers { ok, msg } in plain words; never prints the key.
+async function ping() {
+  if (process.env.INVOICE_READER_URL) return { ok: true, msg: 'INVOICE_READER_URL is set, so bills are read there and not with the key.' };
+  if (!process.env.ANTHROPIC_API_KEY) return { ok: false, msg: 'No key in the Inventory .env yet.' };
+  try {
+    const x = await askClaude([{ type: 'text', text: 'This is a test call with no bill attached. Answer with empty text, 0 for numbers and no lines.' }]);
+    if (x.fail) return { ok: false, msg: `${x.status ? `answered ${x.status}` : x.fail}${x.why ? ` (${x.why})` : ''}` };
+    return { ok: true, msg: `answered, model ${process.env.READER_MODEL || 'claude-opus-5-5'}` };
+  } catch (e) { return { ok: false, msg: `no answer (${String(e.message || e).slice(0, 120)})` }; }
 }
 
 // a name that is only the part number gets maker + item type from the HSN (Sam 6 Nov: Exide bills print only the code)
@@ -76,21 +94,21 @@ async function readBill(files) {
     try {
       const x = await readWithClaude(list);
       if (x.fail) return { ok: false, reason: x.fail };
-      const d = x.data, out = { ok: true, lines: [], no: d.no ? s(d.no, 40) : null, date: /^\d{4}-\d{2}-\d{2}$/.test(d.date || '') ? d.date : null, gstin: d.gstin ? s(d.gstin, 15).toUpperCase() : null, total: num(d.total) || null, tax: num(d.tax) || null };
+      const d = x.data, out = { ok: true, lines: [], vendor: d.vendor ? s(d.vendor, 100) : null, no: d.no ? s(d.no, 40) : null, date: /^\d{4}-\d{2}-\d{2}$/.test(d.date || '') ? d.date : null, gstin: d.gstin ? s(d.gstin, 15).toUpperCase() : null, total: num(d.total) || null, tax: num(d.tax) || null };
       for (const l of (Array.isArray(d.lines) ? d.lines : []).slice(0, 300)) { const line = clean(l); if (line.pno || line.name) out.lines.push(line); }
       return out;
     } catch (e) { console.error('bill reader:', e.message); return { ok: false, reason: 'The AI reader did not answer. Try again or type the lines.' }; }
     finally { list.length = 0; }
   }
   if (!url) return { ok: false, reason: 'The AI bill reader is not set up on this server yet. Type the lines.' };
-  const out = { ok: true, lines: [], no: null, date: null, gstin: null, total: null, tax: null };
+  const out = { ok: true, lines: [], vendor: null, no: null, date: null, gstin: null, total: null, tax: null };
   try {
     for (const f of list) {
       const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(process.env.INVOICE_READER_KEY ? { Authorization: `Bearer ${process.env.INVOICE_READER_KEY}` } : {}) },
         body: JSON.stringify({ image: f.buf.toString('base64'), mime: f.mime }), signal: AbortSignal.timeout(60000) });
       if (!r.ok) return { ok: false, reason: `The AI reader answered ${r.status}. Type the lines.` };
       const d = await r.json();
-      out.no ||= d.no ? s(d.no, 40) : null; out.date ||= d.date ? s(d.date, 10) : null; out.gstin ||= d.gstin ? s(d.gstin, 15) : null;
+      out.vendor ||= d.vendor ? s(d.vendor, 100) : null; out.no ||= d.no ? s(d.no, 40) : null; out.date ||= d.date ? s(d.date, 10) : null; out.gstin ||= d.gstin ? s(d.gstin, 15) : null;
       if (d.total != null) out.total = num(d.total);
       if (num(d.tax) > 0) out.tax = num((out.tax || 0) + num(d.tax));   // one answer per page: the pages' GST adds up
       for (const l of (Array.isArray(d.lines) ? d.lines : []).slice(0, 300)) {
@@ -105,4 +123,4 @@ async function readBill(files) {
   } finally { list.length = 0; }
 }
 
-module.exports = { readBill, decode };
+module.exports = { readBill, decode, ping };

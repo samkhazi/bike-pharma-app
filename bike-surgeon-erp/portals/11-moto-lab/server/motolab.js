@@ -48,6 +48,9 @@ const cashOf = b => (b.mode === 'Cash' ? recv(b) : b.mode === 'Split' ? b.cash :
 const upiOf = b => (b.mode === 'UPI' ? recv(b) : b.mode === 'Split' ? recv(b) - b.cash : 0);
 const advCash = o => (o.mode === 'Cash' ? o.adv : o.mode === 'Split' ? o.cash : 0);
 const advUpi = o => (o.mode === 'UPI' ? o.adv : o.mode === 'Split' ? o.adv - o.cash : 0);
+// the part of an order's advance used on its bill (A): its cash first, the rest UPI (update 26)
+const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
+const advUsed = (o, A) => { const c = r2(Math.min(o.mode === 'Cash' ? A : o.mode === 'Split' ? (o.cash || 0) : 0, A)); return { cash: c, upi: r2(A - c) }; };
 
 // Sold in the last 30 days and the last sale, from the bills (+ what the old billing site gave at the start: base30/baseAt)
 function salesOf(items, bills) {
@@ -80,12 +83,14 @@ function totals(d = today()) {
   const orders = store.read('orders');
   const O = orders.filter(o => o.date === d);
   const OR = orders.filter(o => o.ret && o.ret.date === d);
+  const OB = orders.filter(o => o.back && o.back.date === d);   // an advance above its bill, given back at the bill (update 26)
   const R = store.read('rets').filter(r => r.date === d && r.kind === 'refund');
   const t = {
     n: B.length, sale: sum(B, saleOf) - sum(R, r => r.amt), fit: sum(B, b => b.fit || 0),
     cash: sum(B, cashOf), upi: sum(B, upiOf), card: sum(B, b => b.mode === 'Card' ? recv(b) : 0), pend: sum(B, b => b.mode === 'Pending' ? recv(b) : 0), advN: O.length, advC: sum(O, advCash), advU: sum(O, advUpi),
     refC: sum(R.filter(r => r.mode === 'Cash'), r => r.amt), refU: sum(R.filter(r => r.mode === 'UPI'), r => r.amt),
-    advR: sum(OR.filter(o => o.ret.mode === 'Cash'), o => o.ret.amt), advRU: sum(OR.filter(o => o.ret.mode === 'UPI'), o => o.ret.amt),
+    advR: sum(OR.filter(o => o.ret.mode === 'Cash'), o => o.ret.amt) + sum(OB.filter(o => o.back.mode === 'Cash'), o => o.back.amt),
+    advRU: sum(OR.filter(o => o.ret.mode === 'UPI'), o => o.ret.amt) + sum(OB.filter(o => o.back.mode === 'UPI'), o => o.back.amt),
   };
   t.open = OPEN_FLOAT();
   t.drawer = t.open + t.cash + t.advC - t.refC - t.advR;
@@ -343,6 +348,7 @@ function orderBilled(me, p, body) {
   const orders = store.read('orders'), o = orders.find(x => x.no === p.no);
   if (!o) throw httpError(404, 'No such order.');
   if (o.st !== 'ordered' && o.st !== 'arrived') throw httpError(409, `${o.no} is ${o.st}.`);
+  if (o.link) throw httpError(409, `${o.no} is on bill ${o.link.no} (New bill): it is given when that bill is paid.`);
   const no = text(body.bill, 40).toUpperCase().replace(/\s+/g, '');
   if (!no) bad('Type the bill number from the billing site.');
   const bills = store.read('bills'), b = bills.find(x => x.no.toUpperCase() === no);
@@ -362,8 +368,11 @@ function applyAdvances(bills, orders) {
   for (const o of orders) {
     if (o.st !== 'given' || !o.bill) continue;
     const b = byNo.get(o.bill);
-    if (!b || b.advNo || amtOf(b) < 0.9 * o.total) continue;
+    if (!b || b.advNo || (!o.linked && amtOf(b) < 0.9 * o.total)) continue;
     b.adv = Math.min(o.adv, amtOf(b)); b.advNo = o.no; changed = true;
+    // used on the bill page (update 26): the billing saved the whole payment (advance + balance), so a split bill's cash
+    // is the balance's cash only (the advance's cash was counted on its own day)
+    if (o.linked && b.mode === 'Split') b.cash = Math.max(0, r2((b.cash || 0) - advUsed(o, b.adv).cash));
   }
   return changed;
 }
@@ -372,12 +381,41 @@ function orderCancel(me, p, body) {
   return upd('orders', L => {
     const o = L.find(x => x.no === p.no); if (!o) throw httpError(404, 'No such order.');
     if (o.st !== 'ordered' && o.st !== 'arrived') throw httpError(409, `${o.no} is ${o.st}.`);
+    if (o.link) throw httpError(409, `${o.no} is on bill ${o.link.no}: remove it from that bill first.`);
     const mode = body.mode === 'UPI' ? 'UPI' : 'Cash';
     if (mode === 'Cash' && dayLocked()) throw httpError(403, 'The day is handed over. Give the advance back by UPI, or tomorrow.');
     o.st = 'cancelled'; o.ret = { amt: o.adv, mode, why, date: today(), at: nowT(), by: me.name };
     wa(o.ph, `The Moto Lab: order ${o.no} cancelled. Advance ${inr(o.adv)} given back by ${mode}.`, o.no);
     return { msg: `${inr(o.adv)} returned by ${mode}.` };
   });
+}
+
+// The order receipt (update 26, Sam 3 Dec: "a pre-order receipt with an ID"): 80 mm, printed from the order
+const RX = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ORST = { ordered: 'ORDERED', arrived: 'READY TO COLLECT', given: 'BILLED', cancelled: 'CANCELLED' };
+function orderReceipt(no, nonce) {
+  const o = store.read('orders').find(x => x.no === String(no || '').toUpperCase());
+  if (!o) throw httpError(404, 'No such order.');
+  const rs = n => '₹' + (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('en-IN');
+  const row = (a, b, big) => `<div class="row${big ? ' big' : ''}"><span>${a}</span><span>${b}</span></div>`;
+  const advTxt = o.mode === 'Split' ? `cash ${rs(o.cash)} + UPI ${rs(o.adv - (o.cash || 0))}` : o.mode;
+  const foot = o.st === 'cancelled' && o.ret ? `<div class="c note">Cancelled ${RX(o.ret.date)} · ${rs(o.ret.amt)} given back by ${RX(o.ret.mode)}</div>`
+    : o.st === 'given' ? `<div class="c note">Billed${o.bill ? ' on ' + RX(o.bill) : ''}: the advance came off the bill.</div>`
+    : o.st === 'arrived' ? '<div class="c yel"><b>Your item has arrived.</b> Please come with this receipt.</div>'
+    : `<div class="c yel"><b>Expected by ${RX(o.eta)}</b>. We will message you when it arrives.</div>`;
+  const body = `<div class="r"><div class="c"><div class="shop">THE MOTO LAB</div><div class="sub">SDRM AUTOMOTIVE PRIVATE LIMITED</div><div class="sub">432 1ST MAIN RD, PB ROAD, DAVANAGERE-577006</div><div class="sub">GSTIN: 29ABPCS9793M1ZW</div></div>
+<div class="hr"></div><div class="t">CUSTOMER ORDER RECEIPT</div>
+${row('Order', RX(o.no))}${row('Date', `${RX(o.date)} ${RX(o.at || '')}`)}${row('Customer', RX(o.cust))}${row('Mobile', RX(o.ph))}
+<div class="hr"></div>${row('Item', `${RX(o.what)}${o.qty > 1 ? ' × ' + o.qty : ''}`)}${row('Price', rs(o.total))}${row(`Advance paid (${RX(advTxt)})`, rs(o.adv))}${row('Balance at pickup', rs(Math.max(0, o.total - o.adv)), 1)}
+<div class="hr"></div><div class="c"><span class="stamp">${ORST[o.st] || RX(String(o.st).toUpperCase())}</span></div>${foot}
+<p class="c note">Show this receipt at pickup. The advance comes off the final bill.</p><p class="c note">Made by ${RX(o.by)}</p>
+<p class="c noprint"><button id="pb">Print</button></p></div>`;
+  const css = `*{box-sizing:border-box}body{margin:0;background:#fff;color:#111;font:13px/1.45 Arial,Helvetica,sans-serif}.r{width:340px;margin:0 auto;padding:16px 14px}.c{text-align:center}
+.shop{font-size:22px;font-weight:800;letter-spacing:.5px}.sub{font-size:11px;color:#333}.hr{border-top:1px dashed #111;margin:9px 0}.t{font-size:15px;font-weight:800;text-align:center;margin:2px 0}
+.row{display:flex;justify-content:space-between;gap:10px}.row span:last-child{text-align:right;font-weight:700}.big{font-size:17px;font-weight:800}.stamp{margin:8px auto;display:inline-block;padding:4px 12px;border:2px solid #111;border-radius:6px;font-weight:800;letter-spacing:1px}
+.note{font-size:11px;color:#333}.yel{background:#FFD400;border-radius:8px;padding:6px 8px}button{font:inherit;padding:8px 18px;border-radius:8px;border:1px solid #111;background:#111;color:#fff;cursor:pointer}@media print{.noprint{display:none}}`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Order ${RX(o.no)}</title><style>${css}</style></head><body>${body}
+<script nonce="${nonce}">document.getElementById('pb').addEventListener('click',function(){window.print();});window.addEventListener('load',function(){setTimeout(function(){window.print();},250);});</script></body></html>`;
 }
 
 // ---- stock -----------------------------------------------------------------------------------------------
@@ -516,5 +554,5 @@ function reopenDay(me) {
 }
 
 module.exports = { saleOf, SIZES, szKind, addMon, saveSizes, newClaim, claimStep, OPEN_FLOAT, DISC_MAX, DIFF_LIMIT, RETURN_DAYS, DEAD_DAYS, NOTES, CATS, today, nowT, sum, inr, phone, daysAgo, subOf, amtOf, recv, cashOf, upiOf, advCash, advUpi,
-  itemsView, lowLevel, isDead, totals, month, committed, dayLocked, nameOf, makeBill, returnBill, newOrder, orderArrived, orderCancel, orderBilled, applyAdvances, live,
+  itemsView, lowLevel, isDead, totals, month, committed, dayLocked, nameOf, makeBill, returnBill, newOrder, orderArrived, orderCancel, orderBilled, applyAdvances, live, advUsed, orderReceipt,
   newItem, editItem, countItem, stockIn, newPlan, planStep, planDecide, setBudget, setTarget, closing, reopenDay, cleanFits };

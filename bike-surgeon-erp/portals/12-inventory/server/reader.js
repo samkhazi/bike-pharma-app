@@ -1,8 +1,9 @@
 // Reads a vendor bill (photos or a PDF) with the AI reader and gives back the lines. The file is only held in memory
 // while it is read; it is never written to disk or the database (Sam: bill photos are never kept).
 // INVOICE_READER_URL: POST { image: <base64>, mime } (one page each) and answers
-//   { no, date, gstin, total, lines: [{ pno, name, brand, hsn, qty, rate, mrp, gst, amt }] }
-// Same contract as the cashier panel's reader, with part no., MRP and GST added.
+//   { no, date, gstin, total, tax, lines: [{ pno, name, brand, hsn, qty, rate, mrp, gst, amt, unsure }] }
+// Same contract as the cashier panel's reader, with part no., MRP and GST added. tax (the bill's GST amount) and unsure (the
+// fields of a line the reader could not read clearly: shown red for the cashier to check) are optional (update 26, 3 Dec).
 // Or ANTHROPIC_API_KEY (no INVOICE_READER_URL): the server sends all pages in one request to Claude and gets the same
 // fields back as JSON (READER_MODEL, default claude-opus-5-5). Plain fetch: this portal has no npm packages but express.
 // Without either the cashier types the lines.
@@ -18,17 +19,21 @@ function decode(dataUrl) {
   return buf.length && buf.length <= MAX ? { mime: m[1], buf } : null;
 }
 
-const LINE = { type: 'object', additionalProperties: false, required: ['pno', 'name', 'brand', 'hsn', 'qty', 'rate', 'mrp', 'rate_incl', 'gst', 'amt'],
+const FIELDS = ['pno', 'name', 'hsn', 'qty', 'rate', 'mrp', 'gst'];
+const LINE = { type: 'object', additionalProperties: false, required: ['pno', 'name', 'brand', 'hsn', 'qty', 'rate', 'mrp', 'rate_incl', 'gst', 'amt', 'unsure'],
   properties: { pno: { type: 'string' }, name: { type: 'string' }, brand: { type: 'string' }, hsn: { type: 'string' }, qty: { type: 'number' },
-    rate: { type: 'number' }, mrp: { type: 'number' }, rate_incl: { type: 'number' }, gst: { type: 'number' }, amt: { type: 'number' } } };
-const SCHEMA = { type: 'object', additionalProperties: false, required: ['no', 'date', 'gstin', 'total', 'lines'],
-  properties: { no: { type: 'string' }, date: { type: 'string' }, gstin: { type: 'string' }, total: { type: 'number' }, lines: { type: 'array', items: LINE } } };
+    rate: { type: 'number' }, mrp: { type: 'number' }, rate_incl: { type: 'number' }, gst: { type: 'number' }, amt: { type: 'number' },
+    unsure: { type: 'array', items: { type: 'string', enum: FIELDS } } } };
+const SCHEMA = { type: 'object', additionalProperties: false, required: ['no', 'date', 'gstin', 'total', 'tax', 'lines'],
+  properties: { no: { type: 'string' }, date: { type: 'string' }, gstin: { type: 'string' }, total: { type: 'number' }, tax: { type: 'number' }, lines: { type: 'array', items: LINE } } };
 const ASK = `These are the pages of one vendor bill (purchase invoice) of an Indian motorcycle spare parts shop. Read it and fill the JSON.
 no: the vendor's bill / invoice number. date: the bill date as YYYY-MM-DD. gstin: the VENDOR's (seller's) GSTIN, not the buyer's. total: the grand total payable in rupees.
+tax: the bill's total GST amount in rupees (CGST + SGST, or IGST, of all pages together), 0 if not printed.
 lines: every item line on every page, in order, once each (a line repeated at a page break counts once). pno: part number exactly as printed (a code that wraps onto a second line is one part number). name: the description. If the bill gives only the code and no words, write a short clear item name: maker + what the item is (from the HSN, e.g. 8507 battery, 4011 tyre, 4013 tube, 2710 oil, 8511 spark plug, 8512 light or horn, 7318 nut / bolt) + the model, e.g. "Exide battery XLTZ4A". Never give a name that is only the part number.
 brand: the bike brand or part maker if printed or clear from the part (Hero, Honda, Bajaj, TVS, Yamaha, Suzuki, Royal Enfield, KTM...), else "".
 hsn: HSN code or "". qty: quantity. rate: the net price of ONE unit before GST, after any trade discount on the line. mrp: MRP of one unit. Use the MRP / M.R.P. / list price column if there is one. If there is no MRP column but the bill shows a tax-inclusive price of one unit before the line discount (e.g. a column "Rate (Incl. of Tax)" next to the rate without tax, then a Disc. % column), that inclusive price is the MRP. Else 0. rate_incl: a printed tax-inclusive price of one unit before discount (a column like "Rate (Incl. of Tax)"), else 0.
 gst: GST % of the line (CGST + SGST, or IGST), e.g. 18 or 28. amt: line amount as printed.
+unsure: the fields of this line you could not read clearly (smudged, cut off, handwritten over, or not sure which column), from pno, name, hsn, qty, rate, mrp, gst; [] when all are clear.
 Use "" or 0 for anything not printed. Never guess numbers. Do not include totals, freight or round-off as item lines.`;
 
 async function readWithClaude(list) {
@@ -60,7 +65,8 @@ function nameOf(l) {
   const item = (HSN_ITEM.find(([h]) => String(l.hsn || '').startsWith(h)) || [])[1];
   return item ? s(`${s(l.brand, 40) ? s(l.brand, 40) + ' ' : ''}${item} ${pno}`, 120) : name;
 }
-const clean = l => ({ pno: s(l.pno, 40), name: nameOf(l), brand: s(l.brand, 40), hsn: s(l.hsn, 12), qty: num(l.qty) || 1, rate: num(l.rate) ?? 0, mrp: num(l.mrp) > 0 ? num(l.mrp) : num(l.rate_incl) > 0 ? num(l.rate_incl) : 0, gst: num(l.gst), amt: num(l.amt) ?? 0 });
+const clean = l => ({ pno: s(l.pno, 40), name: nameOf(l), brand: s(l.brand, 40), hsn: s(l.hsn, 12), qty: num(l.qty) || 1, rate: num(l.rate) ?? 0, mrp: num(l.mrp) > 0 ? num(l.mrp) : num(l.rate_incl) > 0 ? num(l.rate_incl) : 0, gst: num(l.gst), amt: num(l.amt) ?? 0,
+  unsure: [...new Set((Array.isArray(l.unsure) ? l.unsure : []).map(String).filter(k => FIELDS.includes(k)))] });
 
 async function readBill(files) {
   const url = process.env.INVOICE_READER_URL;
@@ -70,14 +76,14 @@ async function readBill(files) {
     try {
       const x = await readWithClaude(list);
       if (x.fail) return { ok: false, reason: x.fail };
-      const d = x.data, out = { ok: true, lines: [], no: d.no ? s(d.no, 40) : null, date: /^\d{4}-\d{2}-\d{2}$/.test(d.date || '') ? d.date : null, gstin: d.gstin ? s(d.gstin, 15).toUpperCase() : null, total: num(d.total) || null };
+      const d = x.data, out = { ok: true, lines: [], no: d.no ? s(d.no, 40) : null, date: /^\d{4}-\d{2}-\d{2}$/.test(d.date || '') ? d.date : null, gstin: d.gstin ? s(d.gstin, 15).toUpperCase() : null, total: num(d.total) || null, tax: num(d.tax) || null };
       for (const l of (Array.isArray(d.lines) ? d.lines : []).slice(0, 300)) { const line = clean(l); if (line.pno || line.name) out.lines.push(line); }
       return out;
     } catch (e) { console.error('bill reader:', e.message); return { ok: false, reason: 'The AI reader did not answer. Try again or type the lines.' }; }
     finally { list.length = 0; }
   }
   if (!url) return { ok: false, reason: 'The AI bill reader is not set up on this server yet. Type the lines.' };
-  const out = { ok: true, lines: [], no: null, date: null, gstin: null, total: null };
+  const out = { ok: true, lines: [], no: null, date: null, gstin: null, total: null, tax: null };
   try {
     for (const f of list) {
       const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(process.env.INVOICE_READER_KEY ? { Authorization: `Bearer ${process.env.INVOICE_READER_KEY}` } : {}) },
@@ -86,6 +92,7 @@ async function readBill(files) {
       const d = await r.json();
       out.no ||= d.no ? s(d.no, 40) : null; out.date ||= d.date ? s(d.date, 10) : null; out.gstin ||= d.gstin ? s(d.gstin, 15) : null;
       if (d.total != null) out.total = num(d.total);
+      if (num(d.tax) > 0) out.tax = num((out.tax || 0) + num(d.tax));   // one answer per page: the pages' GST adds up
       for (const l of (Array.isArray(d.lines) ? d.lines : []).slice(0, 300)) {
         const line = clean(l);
         // a line printed at the end of one page and the start of the next counts once

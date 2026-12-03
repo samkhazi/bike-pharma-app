@@ -136,6 +136,21 @@ router.post('/orders', act(STAFF, 'new order', (me, b) => K.newOrder(me, b)));
 router.post('/orders/:no/arrived', act(STAFF, 'order arrived', (me, b, p) => K.orderArrived(me, p)));
 router.post('/orders/:no/cancel', act(STAFF, 'order cancelled', (me, b, p) => K.orderCancel(me, p, b)));
 router.post('/orders/:no/billed', act(STAFF, 'order billed in the billing site', (me, b, p) => K.orderBilled(me, p, b)));
+// the order receipt (update 26): 80 mm, prints by itself; its own page rules with one inline script (this answer's nonce)
+router.get('/orders/:no/receipt', (req, res) => {
+  let me = null;
+  try { me = actor(req); } catch { /* answered below */ }
+  if (!me || me.via) return res.status(401).type('text/plain').send('Please sign in.');
+  if (![...STAFF, 'accountant'].includes(me.role)) return res.status(403).type('text/plain').send('Your login cannot print receipts.');
+  try {
+    const nonce = require('node:crypto').randomBytes(12).toString('base64');
+    const html = K.orderReceipt(String(req.params.no || '').slice(0, 20), nonce);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`);
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.type('html').send(html);
+  } catch (e) { res.status(e.status && e.status < 500 ? e.status : 500).type('text/plain').send(String(e.message || 'The receipt could not be made.').slice(0, 200)); }
+});
 
 // ---- stock -------------------------------------------------------------------
 router.post('/items', act(STAFF, 'new item', (me, b) => K.newItem(me, b)));
@@ -246,6 +261,7 @@ router.post('/mlbill/settings', mwRun(['owner'], (req, me, b) => mw.saveSettings
 router.get('/mlbill/pending', mwRun(STAFF, (req, me) => mw.pending(me)));
 router.get('/mlbill/search', mwRun(STAFF, (req, me) => mw.search(me, String(req.query.q || '').slice(0, 80))));
 router.get('/mlbill/name', mwRun(STAFF, (req, me) => mw.nameOf(me, String(req.query.phone || '').slice(0, 20))));
+router.get('/mlbill/orders', mwRun(STAFF, (req, me) => mw.findOrders(me, String(req.query.q || '').slice(0, 60))));
 router.post('/mlbill/new', mwRun(STAFF, (req, me, b) => mw.create(me, String(b.type || ''))));
 // the A4 tax invoice (print_invoice.php): its own page rules, one inline script with this answer's nonce
 router.get('/mlbill/print', async (req, res) => {

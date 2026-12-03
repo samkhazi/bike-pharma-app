@@ -405,29 +405,44 @@ ROUTES.paycal={data:()=>api('GET',`/flow/calendar?${qs({month:UI.cm||''})}`),vie
  ${d.late.length?card('Late (due date passed)',rows(d.late),'',`${d.late.length} bills · ${inr(d.late.reduce((s,b)=>s+b.balance,0))}`):''}`;}};
 
 // ---- 2 · cashier: upload the vendor bill
-const FU={gstin:'',vendor:'',invNo:'',invDate:'',amount:'',notes:'',lines:[],readId:null,readMsg:'',reading:false,dup:false,files:0};
-function keepFu(){if(!document.getElementById('fuv'))return;FU.vendor=val('fuv');FU.invNo=val('funo');FU.invDate=val('fudate');FU.amount=val('fuamt');FU.notes=val('funote');}
+const FU={gstin:'',vendor:'',invNo:'',invDate:'',amount:'',notes:'',lines:[],readId:null,readMsg:'',reading:false,dup:false,files:0,store:'',tax:''};
+const FU0={gstin:'',vendor:'',invNo:'',invDate:'',amount:'',notes:'',lines:[],readId:null,readMsg:'',dup:false,files:0,tax:''};
+function keepFu(){if(!document.getElementById('fuv'))return;FU.vendor=val('fuv');FU.invNo=val('funo');FU.invDate=val('fudate');FU.amount=val('fuamt');FU.notes=val('funote');FU.tax=val('fugst');if(document.getElementById('fustore'))FU.store=val('fustore');}
 const fuTotal=()=>R2(FU.lines.reduce((s,l)=>s+num(l.qty)*num(l.rate)*(1+num(l.gst)/100),0));
+const fuGst=()=>R2(FU.lines.reduce((s,l)=>s+num(l.qty)*num(l.rate)*num(l.gst)/100,0));
+const fuStore=()=>{const st=FB().stores||[];return st.some(x=>x.id===FU.store)?FU.store:(st[0]||{}).id||'';};
+// update 26: a cell the AI reader was not sure of, or one that does not add up, is red until Misba checks it
+const FUL={pno:'Part no.',name:'Description',hsn:'HSN',qty:'Qty',rate:'Rate',mrp:'MRP',gst:'GST'};
+function fuBad(l){const b={};for(const k of (l.unsure||[]))b[k]='the AI was not sure';
+ const q=num(l.qty),r=num(l.rate),g=num(l.gst),m=num(l.mrp),a=num(l.amt);
+ if(!(q>0)||!Number.isInteger(q))b.qty='whole pieces, above 0';
+ if(!(r>0))b.rate=b.rate||'needed';
+ if(!S.lists.gst.includes(g))b.gst='not a GST rate';
+ if(a>0&&q>0&&r>0&&Math.abs(q*r*(1+g/100)-a)>Math.max(1,a*0.01)){b.rate=b.rate||`the bill says ${inr(a,2)} for this line`;b.qty=b.qty||'check with the rate';}
+ if(m>0&&r>0&&r*(1+g/100)>m+0.5)b.mrp=b.mrp||'the rate with GST is above it';
+ return b;}
 ROUTES.upload={view:()=>{const v=S.lists.vendors.find(x=>String(x.id)===String(FU.vendor));const day=FU.invDate||S.clock.today;
  const lockMrp=l=>CASH&&(l.mrpFrom==='bill'||l.mrpFrom==='list');
  // Sam 6 Nov: a box the cashier must fill is orange, with what to type (MRP not on the bill, no real item name)
  const fuNeed=l=>{const k=x=>String(x||'').toUpperCase().replace(/[^A-Z0-9]/g,'');return {name:!!l.pno&&(!String(l.name||'').trim()||k(l.name)===k(l.pno)),mrp:!!l.pno&&!(num(l.mrp)>0)&&!lockMrp(l)};};
  const fuMark=i=>{const l=FU.lines[i];if(!l)return;const n=fuNeed(l);for(const k of ['name','mrp']){const el=document.getElementById(`fu-${i}-${k}`),w=document.getElementById(`fuw-${i}-${k}`);if(el)el.classList.toggle('need',n[k]);if(w)w.hidden=!n[k];}};
- const line=(l,i)=>{const nd=fuNeed(l);return `<div class="frow"><div class="fcell fwide"><span class="fl">Part no. · description</span><input class="inp mono" value="${esc(l.pno)}" id="fu-${i}-pno" data-act="fu-l" data-i="${i}" data-k="pno" placeholder="Part no." aria-label="Part no."><input class="inp ${nd.name?'need':''}" value="${esc(l.name)}" id="fu-${i}-name" data-act="fu-l" data-i="${i}" data-k="name" placeholder="Description" aria-label="Description"><small class="fneed" id="fuw-${i}-name" ${nd.name?'':'hidden'}>Type the item name, e.g. Exide battery XLTZ4A</small>${l.pno?`<small class="muted">${l.inList?'In the parts list':'New part (added with stock 0)'}</small>`:''}</div>
+ const live=!!fuStore();
+ const line=(l,i)=>{const nd=fuNeed(l),bd=fuBad(l),rd=k=>bd[k]?'bad':'';return `<div class="frow"><div class="fcell fwide"><span class="fl">Part no. · description</span><input class="inp mono ${rd('pno')}" value="${esc(l.pno)}" id="fu-${i}-pno" data-act="fu-l" data-i="${i}" data-k="pno" placeholder="Part no." aria-label="Part no."><input class="inp ${nd.name?'need':''} ${rd('name')}" value="${esc(l.name)}" id="fu-${i}-name" data-act="fu-l" data-i="${i}" data-k="name" placeholder="Description" aria-label="Description"><small class="fneed" id="fuw-${i}-name" ${nd.name?'':'hidden'}>Type the item name, e.g. Exide battery XLTZ4A</small>${l.pno?`<small class="muted">${live?(l.inList?`In the parts list${l.stock!=null?` · stock ${l.stock}`:''}`:'New part: added to the parts list when the manager approves'):(l.inList?'In the parts list':'New part (added with stock 0)')}</small>`:''}</div>
   <label class="fcell"><span class="fl">Brand</span><input class="inp" list="dlbr" value="${esc(l.brand)}" id="fu-${i}-brand" data-act="fu-l" data-i="${i}" data-k="brand"></label>
-  <label class="fcell"><span class="fl">Qty</span><input class="inp num" inputmode="numeric" value="${esc(l.qty)}" id="fu-${i}-qty" data-act="fu-l" data-i="${i}" data-k="qty"></label>
-  <label class="fcell"><span class="fl">Rate (₹, no GST)</span><input class="inp num" inputmode="decimal" value="${esc(l.rate)}" id="fu-${i}-rate" data-act="fu-l" data-i="${i}" data-k="rate"></label>
-  <label class="fcell"><span class="fl">GST %</span><select class="sel" id="fu-${i}-gst" data-act="fu-l" data-i="${i}" data-k="gst">${S.lists.gst.map(g=>`<option ${Number(l.gst)===g?'selected':''}>${g}</option>`).join('')}</select></label>
-  <label class="fcell"><span class="fl">MRP (₹) ${lockMrp(l)?ic('lock','i sm'):''}</span><input class="inp num ${nd.mrp?'need':''}" inputmode="decimal" value="${esc(l.mrp||'')}" id="fu-${i}-mrp" data-act="fu-l" data-i="${i}" data-k="mrp" ${lockMrp(l)?'readonly title="MRP comes from the bill / parts list and cannot be changed"':''}><small class="fneed" id="fuw-${i}-mrp" ${nd.mrp?'':'hidden'}>MRP not on the bill. Type it.</small></label>
-  <div class="fcell"><span class="fl">Amount</span><b class="num">${inr(num(l.qty)*num(l.rate)*(1+num(l.gst)/100),2)}</b></div>
-  <button type="button" class="btn sm" data-act="fu-del" data-i="${i}" aria-label="Remove line">${ic('x')}</button></div>`;};
+  <label class="fcell"><span class="fl">Qty</span><input class="inp num ${rd('qty')}" inputmode="numeric" value="${esc(l.qty)}" id="fu-${i}-qty" data-act="fu-l" data-i="${i}" data-k="qty"></label>
+  <label class="fcell"><span class="fl">Rate (₹, no GST)</span><input class="inp num ${rd('rate')}" inputmode="decimal" value="${esc(l.rate)}" id="fu-${i}-rate" data-act="fu-l" data-i="${i}" data-k="rate"></label>
+  <label class="fcell"><span class="fl">GST %</span><select class="sel ${rd('gst')}" id="fu-${i}-gst" data-act="fu-l" data-i="${i}" data-k="gst">${S.lists.gst.map(g=>`<option ${Number(l.gst)===g?'selected':''}>${g}</option>`).join('')}</select></label>
+  <label class="fcell"><span class="fl">MRP (₹) ${lockMrp(l)?ic('lock','i sm'):''}</span><input class="inp num ${nd.mrp?'need':''} ${rd('mrp')}" inputmode="decimal" value="${esc(l.mrp||'')}" id="fu-${i}-mrp" data-act="fu-l" data-i="${i}" data-k="mrp" ${lockMrp(l)?'readonly title="MRP comes from the bill / parts list and cannot be changed"':''}><small class="fneed" id="fuw-${i}-mrp" ${nd.mrp?'':'hidden'}>MRP not on the bill. Type it.</small></label>
+  <div class="fcell"><span class="fl">Amount</span><b class="num">${inr(num(l.qty)*num(l.rate)*(1+num(l.gst)/100),2)}</b>${num(l.amt)>0?`<small class="muted">bill ${inr(l.amt,2)}</small>`:''}</div>
+  <button type="button" class="btn sm" data-act="fu-del" data-i="${i}" aria-label="Remove line">${ic('x')}</button>${Object.keys(bd).length?`<small class="fbad">Check: ${Object.entries(bd).map(([k,t])=>`${FUL[k]} (${esc(t)})`).join(' · ')}</small>`:''}</div>`;};
+ const badN=FU.lines.reduce((s,l)=>s+Object.keys(fuBad(l)).length,0),gl=fuGst(),gb=num(FU.tax);
  return `${topbar('Upload vendor bill','Stage 2 · Billing · the bill goes to the Supervisor (New stock)')}
  ${card('1 · Bill photo or PDF',`<label class="newinv" style="cursor:pointer">${ic('upload')}<span>${FU.reading?'Reading the bill…':FU.files?`${FU.files} file${FU.files>1?'s':''} read · pick again to read another bill`:'Take a photo or pick the PDF (up to 6 pages)'}</span><input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple data-act="fu-file" hidden ${FU.reading?'disabled':''}></label>
   <small class="muted">The photo is only read, never saved. Check every line after reading: you can change part no., description, qty, rate and GST. MRP from the bill cannot be changed.</small>${FU.readMsg?`<b style="color:var(--orangeT)">${esc(FU.readMsg)}</b>`:''}`)}
- ${card('2 · Vendor and bill',`${grid(200,[field('fuv','Vendor *',FU.vendor,{type:'select',opts:[['','Pick the vendor'],...S.lists.vendors.filter(x=>x.active).map(x=>[x.id,x.name])]}),field('funo','Vendor bill no. *',FU.invNo),field('fudate','Bill date *',day,{type:'date'}),field('fuamt','Bill total (₹)',FU.amount,{num:1,ph:String(Math.round(fuTotal())||'')})].join(''))}
+ ${card('2 · Vendor and bill',`${grid(200,[...(live?[field('fustore','For *',fuStore(),{type:'select',opts:(FB().stores||[]).map(x=>[x.id,x.name])})]:[]),field('fuv','Vendor *',FU.vendor,{type:'select',opts:[['','Pick the vendor'],...S.lists.vendors.filter(x=>x.active).map(x=>[x.id,x.name])]}),field('funo','Vendor bill no. *',FU.invNo),field('fudate','Bill date *',day,{type:'date'}),field('fuamt','Bill total (₹)',FU.amount,{num:1,ph:String(Math.round(fuTotal())||'')}),field('fugst','Bill GST (₹)',FU.tax,{num:1,ph:String(Math.round(gl)||'')})].join(''))}
   <div class="row" style="gap:18px;flex-wrap:wrap"><span class="cell2"><small class="muted">Credit days</small><b>${v?v.days:'—'}</b></span><span class="cell2"><small class="muted">Due date (bill date + credit days)</small><b>${v?esc(dmy(addDays(day,v.days))):'—'}</b>${v?'':'<small class="muted">shown after you pick the vendor</small>'}</span>${v?`<span class="cell2"><small class="muted">Vendor GSTIN · phone</small><b class="mono">${esc(v.gstin||'—')} · ${esc(v.phone||'—')}</b></span>`:''}</div>${v&&FU.gstin&&v.gstin&&FU.gstin!==v.gstin?`<b style="color:var(--orangeT)">The bill's GSTIN ${esc(FU.gstin)} is not this vendor's GSTIN. Check the vendor.</b>`:''}${field('funote','Note','',{ph:'Anything the accountant should know'})}`)}
- ${card(`3 · Items · ${FU.lines.length}`,`<datalist id="dlbr">${FB().brands.map(b=>`<option value="${esc(b)}">`).join('')}</datalist>${FU.lines.map(line).join('')||'<div class="empty">Read the bill above, or add the lines by hand.</div>'}
-  <div class="between" style="flex-wrap:wrap;gap:10px"><button type="button" class="btn" data-act="fu-add">${ic('plus')} Add line</button><span>Lines total <b class="num">${inr(fuTotal(),2)}</b></span></div>${num(FU.amount)&&FU.lines.length&&Math.abs(num(FU.amount)-fuTotal())>1?`<b style="color:var(--orangeT)">Bill total ${inr(num(FU.amount),2)} and lines total ${inr(fuTotal(),2)} differ by ${inr(Math.abs(num(FU.amount)-fuTotal()),2)}. Check the lines.</b>`:''}`)}
+ ${card(`3 · Items · ${FU.lines.length}`,`<datalist id="dlbr">${FB().brands.map(b=>`<option value="${esc(b)}">`).join('')}</datalist>${badN?`<b class="fbadtop">${badN} red cell${badN>1?'s':''} to check against the bill photo</b>`:''}${FU.lines.map(line).join('')||'<div class="empty">Read the bill above, or add the lines by hand.</div>'}
+  <div class="between" style="flex-wrap:wrap;gap:10px"><button type="button" class="btn" data-act="fu-add">${ic('plus')} Add line</button><span>GST on the lines <b class="num">${inr(gl,2)}</b> · Lines total <b class="num">${inr(fuTotal(),2)}</b></span></div>${num(FU.amount)&&FU.lines.length&&Math.abs(num(FU.amount)-fuTotal())>1?`<b style="color:var(--orangeT)">Bill total ${inr(num(FU.amount),2)} and lines total ${inr(fuTotal(),2)} differ by ${inr(Math.abs(num(FU.amount)-fuTotal()),2)}. Check the lines.</b>`:''}${gb&&FU.lines.length&&Math.abs(gb-gl)>1?`<b style="color:var(--orangeT)">The bill's GST ${inr(gb,2)} and the lines' GST ${inr(gl,2)} differ by ${inr(Math.abs(gb-gl),2)}. Check the GST % and rates.</b>`:''}`)}
  ${FU.dup?`<label class="row" style="font-weight:600"><input type="checkbox" id="fudup"> This is a different bill with the same number</label>`:''}
  <div class="row"><button class="btn pri" data-act="fu-send" style="padding:12px 22px">${ic('check')} Send to Supervisor</button><button class="btn" data-act="fu-clear">Clear</button></div>`;}};
 async function fuFiles(input){const files=[...input.files];if(!files.length)return;keepFu();
@@ -435,22 +450,26 @@ async function fuFiles(input){const files=[...input.files];if(!files.length)retu
  for(const f of files)if(f.size>8*1024*1024){toast(`${f.name} is bigger than 8 MB`);return;}
  FU.reading=true;FU.readMsg='';render();
  const data=await Promise.all(files.map(f=>new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.readAsDataURL(f);})));
- const d=await api('POST','/flow/read',{files:data});FU.reading=false;
+ const d=await api('POST','/flow/read',{files:data,store:fuStore()||undefined});FU.reading=false;
  if(!d){render();return;}
  if(!d.ok){FU.readMsg=d.reason;if(!FU.lines.length)FU.lines.push({pno:'',name:'',brand:'',qty:1,rate:'',gst:18,mrp:''});render();return;}
  FU.files=files.length;FU.readId=d.readId;FU.lines=d.lines;FU.readMsg=d.lines.length?'':'No lines found on the bill. Type them.';
- FU.gstin=d.gstin||'';if(d.gstin&&!FU.vendor){const m=S.lists.vendors.find(x=>x.active&&x.gstin===d.gstin);if(m)FU.vendor=String(m.id);}if(d.no)FU.invNo=d.no;if(/^\d{4}-\d{2}-\d{2}$/.test(d.date||''))FU.invDate=d.date;if(d.total)FU.amount=d.total;
- toast(`${d.lines.length} lines read. Check them.`);render();}
-async function fuLook(i){const l=FU.lines[i];const d=await api('POST','/flow/look',{lines:[{pno:l.pno,name:l.name,brand:l.brand,qty:l.qty,rate:l.rate,gst:l.gst,mrp:l.mrpFrom==='bill'?l.mrp:0}]});
- if(!d||!d.lines[0])return;const x=d.lines[0];Object.assign(l,{part:x.part,inList:x.inList,name:l.name||x.name,brand:l.brand||x.brand,hsn:x.hsn,mrp:l.mrpFrom==='bill'?l.mrp:x.mrp||l.mrp,mrpFrom:l.mrpFrom==='bill'?'bill':x.mrpFrom});render();}
+ FU.gstin=d.gstin||'';if(d.gstin&&!FU.vendor){const m=S.lists.vendors.find(x=>x.active&&x.gstin===d.gstin);if(m)FU.vendor=String(m.id);}if(d.no)FU.invNo=d.no;if(/^\d{4}-\d{2}-\d{2}$/.test(d.date||''))FU.invDate=d.date;if(d.total)FU.amount=d.total;if(d.tax)FU.tax=d.tax;
+ const bn=d.lines.reduce((s,l)=>s+Object.keys(fuBad(l)).length,0);toast(`${d.lines.length} lines read.${bn?` ${bn} red cells to check.`:' Check them.'}`);render();}
+async function fuLook(i){const l=FU.lines[i];const d=await api('POST','/flow/look',{store:fuStore()||undefined,lines:[{pno:l.pno,name:l.name,brand:l.brand,qty:l.qty,rate:l.rate,gst:l.gst,mrp:l.mrpFrom==='bill'?l.mrp:0}]});
+ if(!d||!d.lines[0])return;const x=d.lines[0];Object.assign(l,{part:x.part,inList:x.inList,stock:x.stock,name:l.name||x.name,brand:l.brand||x.brand,hsn:x.hsn,mrp:l.mrpFrom==='bill'?l.mrp:x.mrp||l.mrp,mrpFrom:l.mrpFrom==='bill'?'bill':x.mrpFrom});render();}
+// update 26: another billing picked: every line is looked up in its parts again
+async function fuLookAll(){if(!FU.lines.length){render();return;}const d=await api('POST','/flow/look',{store:fuStore()||undefined,lines:FU.lines.map(l=>({pno:l.pno,name:l.name,brand:l.brand,qty:l.qty,rate:l.rate,gst:l.gst,mrp:l.mrpFrom==='bill'?l.mrp:0}))});
+ if(d)d.lines.forEach((x,i)=>{const l=FU.lines[i];if(!l)return;Object.assign(l,{part:x.part,inList:x.inList,stock:x.stock,hsn:l.hsn||x.hsn,mrp:l.mrpFrom==='bill'?l.mrp:x.mrp||(l.mrpFrom==='list'?'':l.mrp),mrpFrom:l.mrpFrom==='bill'?'bill':x.mrpFrom||(l.mrpFrom==='list'?'':l.mrpFrom)});});render();}
 async function fuSend(){keepFu();
  if(!FU.vendor){toast('Pick the vendor');return;}if(!FU.invNo){toast("Type the vendor's bill number");return;}if(!FU.lines.length){toast('Add the items of the bill');return;}
  {const diff=Math.abs(num(FU.amount)-fuTotal());if(num(FU.amount)&&diff>1&&!confirmBox(`Bill total and lines total differ by ${inr(diff,2)}. Send anyway?`))return;}
- const body={vendor:+FU.vendor,invNo:FU.invNo,invDate:FU.invDate||S.clock.today,amount:num(FU.amount)||undefined,notes:FU.notes,readId:FU.readId||undefined,dupOk:!!val('fudup'),
+ {const bn=FU.lines.reduce((s,l)=>s+Object.keys(fuBad(l)).length,0);if(bn&&!confirmBox(`${bn} red cell${bn>1?'s':''} not checked yet. Send anyway?`))return;}
+ const body={vendor:+FU.vendor,invNo:FU.invNo,invDate:FU.invDate||S.clock.today,amount:num(FU.amount)||undefined,tax:num(FU.tax)||undefined,store:fuStore()||undefined,notes:FU.notes,readId:FU.readId||undefined,dupOk:!!val('fudup'),
   lines:FU.lines.map(l=>({part:l.part||undefined,pno:l.pno,name:l.name,brand:l.brand,hsn:l.hsn,qty:num(l.qty),rate:num(l.rate),gst:num(l.gst),mrp:num(l.mrp)}))};
  const d=await api('POST','/flow/upload',body);
  if(!d){if(LASTERR&&LASTERR.dup){FU.dup=true;render();}return;}
- toast(d.msg);Object.assign(FU,{gstin:'',vendor:'',invNo:'',invDate:'',amount:'',notes:'',lines:[],readId:null,readMsg:'',dup:false,files:0});await refreshState();go('myup');}
+ toast(d.msg);Object.assign(FU,FU0);await refreshState();go('myup');}
 
 ROUTES.myup={data:()=>api('GET','/flow/uploads'),view:d=>{const rows=(d||{}).rows||[];
  return `${topbar(CASH?'My uploads':'Uploaded vendor bills','Bike Pharma bills and where each one is now',`<button class="btn pri" data-go="upload">${ic('upload')} Upload bill</button>`)}
@@ -464,35 +483,56 @@ ROUTES.newstock={data:()=>api('GET',`/flow/new-stock?${qs({tab:UI.nst||'Pending'
   <td><small>${[b.pending&&`${b.pending} pending`,b.assigned&&`${b.assigned} assigned`,b.priced&&`${b.priced} priced`,b.stocked&&`${b.stocked} in stock`].filter(Boolean).join(' · ')}</small></td><td>${b.status==='Inventory updated'?pill('Done','green'):tatTag(b.tat)}</td><td>${ic('chev')}</td></tr>`),d.tab==='Pending'?'No new stock waiting':'Nothing here'))}`;}};
 
 // ---- the bill of the flow: supervisor assigns here; others see where it is
+// update 26: the parts list a bill is for (words on screen), the item's part in it (or NEW), and where the write is
+const SWN={BS:'Bike Surgeon parts list',ML:'The Moto Lab parts list'};
+const isLiveSt=s=>s==='BS'||s==='ML';
+const bwPill=l=>!l.bw?'':l.bw==='done'?pill('In the parts list','green'):l.bw==='err'?pill('Not in the parts list','red'):l.bw==='unsure'?pill('Check the parts list','orange'):pill('Writing…','blue');
+const pcsNote=l=>l.rcv<l.qty||l.dmg?`<small class="fwarn">${[l.rcv<l.qty&&`${l.qty-l.rcv} short`,l.dmg&&`${l.dmg} damaged`].filter(Boolean).join(', ')} · ${l.good} go in</small>`:'';
+const mInfo=(m,store)=>!isLiveSt(store)?'':m?`<small class="fmatch">${ic('check','i sm')} In the list: ${esc(m.name)} · <span class="mono">${esc(m.pno)}</span> · stock ${m.stock} · MRP ${inr(m.mrp,2)}${m.rack?` · rack ${esc(m.rack)}`:''}</small>`:`<small>${pill('NEW part','orange')} <span class="muted">added to the ${esc(SWN[store])} at the approval</span></small>`;
+// the supervisor's typed values survive a re-render (part picker)
+function keepAsg(){const A=UI.asg||(UI.asg={});document.querySelectorAll('[data-asel]').forEach(c=>{const i=c.dataset.asel,g=k=>{const e=document.getElementById(`${k}-${i}`);return e?e.value:undefined;};
+ A[i]={ck:c.checked,brand:g('ab'),ctr:g('ac'),disc:g('ad'),mrp:g('am'),rcv:g('ar'),dmg:g('ag')};});}
 ROUTES.fbill={data:()=>api('GET',`/flow/bills/${UI.param}`),view:d=>{if(!d)return topbar('Vendor bill','Not found');const b=d.bill;const canAsg=(BOSS||SUP)&&b.stage!=='done';
- const ctrs=Object.keys(d.counters);
- const ro=l=>`<div class="frow"><div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${esc(l.pno)}</small></div><div class="fcell"><span class="fl">Brand</span>${esc(l.brand||'—')}</div><div class="fcell"><span class="fl">Counter</span>${esc(l.ctr||'—')}</div><div class="fcell"><span class="fl">Qty</span><b class="num">${l.qty}</b></div><div class="fcell"><span class="fl">MRP</span>${inr(l.mrp,2)}</div>
-  ${l.disc!=null?`<div class="fcell"><span class="fl">Purchase disc.</span>${l.disc} %</div>`:''}${l.rate!=null?`<div class="fcell"><span class="fl">Rate</span>${inr(l.rate,2)}</div>`:''}${l.sell?`<div class="fcell"><span class="fl">Selling</span>${inr(l.sell,2)}</div>`:''}<div class="fcell"><span class="fl">Status</span>${lstPill(l.st)}${l.shelf?`<small>Shelf ${esc(l.shelf)}</small>`:''}</div></div>`;
- const ed=l=>l.st==='stocked'?ro(l):`<div class="frow"><label class="fcell fck"><input type="checkbox" data-asel="${l.id}" ${l.st==='pending'?'checked':''} aria-label="Pick ${esc(l.name)}"></label><div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${esc(l.pno)} · qty ${l.qty} · MRP ${inr(l.mrp,2)}</small></div>
-  <label class="fcell"><span class="fl">Brand</span><select class="sel" id="ab-${l.id}" data-act="ab" data-id="${l.id}"><option value="">Pick</option>${[...new Set([...d.brands,...(l.brand?[l.brand]:[])])].map(x=>`<option ${x===l.brand?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
-  <label class="fcell"><span class="fl">Counter</span><select class="sel" id="ac-${l.id}"><option value="">Pick</option>${ctrs.map(c=>`<option value="${c}" ${c===l.ctr?'selected':''}>${esc(c)}</option>`).join('')}</select></label>
-  <label class="fcell"><span class="fl">Purchase disc. %</span><input class="inp num" id="ad-${l.id}" inputmode="decimal" value="${l.disc??''}">${l.discBill!=null&&l.discBill!==l.disc?`<small class="muted">bill says ${l.discBill} %</small>`:''}</label>
-  ${BOSS?`<div class="fcell"><span class="fl">Cost (with GST)</span>${inr(l.cost,2)}</div>`:''}<div class="fcell"><span class="fl">Status</span>${lstPill(l.st)}</div></div>`;
- return `${topbar(`${esc(b.vendor)} · ${esc(b.invNo)}`,`${esc(b.no)} · bill date ${esc(dmy(b.invDate))} · uploaded by ${esc(b.by)} · ${esc(b.readNote||'')}`,`${stagePill(b.stage)} ${tatTag(d.tat)}`)}
- ${b.amount!=null?`<div class="kpis">${kpi('Bill amount',inr(b.amount,2))}${kpi('Due date',esc(dmy(b.due)))}${kpi('Items',d.lines.length)}</div>`:''}
- ${canAsg?card('Check and assign',`<small class="muted">Discount is % off MRP (never in ₹). Changing it tells the accountant. The counter comes from the brand.</small>${d.lines.map(ed).join('')}
-  <div class="row"><button class="btn pri" data-act="asg" data-id="${b.id}">${ic('check')} Assign picked items</button><span class="muted">The Manager sees a popup and adds the selling price.</span></div>`):card('Items',d.lines.map(ro).join('')||'<div class="empty">No items for you on this bill</div>')}
- ${BOSS&&b.stage==='ganesh'?`<div class="row"><button class="btn pri" data-go="pricing">${ic('tag')} Set selling price</button></div>`:''}`;}};
+ const ctrs=Object.keys(d.counters),live=isLiveSt(b.store),ml=b.store==='ML',AS=UI.asg||{},AL=UI.alink||{};
+ const v=(l,k,x)=>AS[l.id]&&AS[l.id][k]!=null?AS[l.id][k]:x;
+ const mOf=l=>l.id in AL?AL[l.id]:l.match;
+ const ro=l=>`<div class="frow"><div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${esc(l.pno)}</small>${CTR?'':mInfo(mOf(l),b.store)}</div><div class="fcell"><span class="fl">Brand</span>${esc(l.brand||'—')}</div>${ml?'':`<div class="fcell"><span class="fl">Counter</span>${esc(l.ctr||'—')}</div>`}<div class="fcell"><span class="fl">Qty</span><b class="num">${l.qty}</b>${pcsNote(l)}</div><div class="fcell"><span class="fl">MRP</span>${inr(l.mrp,2)}</div>
+  ${l.disc!=null?`<div class="fcell"><span class="fl">Purchase disc.</span>${l.disc} %</div>`:''}${l.rate!=null?`<div class="fcell"><span class="fl">Rate</span>${inr(l.rate,2)}</div>`:''}${l.sell?`<div class="fcell"><span class="fl">Selling</span>${inr(l.sell,2)}</div>`:''}<div class="fcell"><span class="fl">Status</span>${lstPill(l.st)}${bwPill(l)}${l.shelf?`<small>Shelf ${esc(l.shelf)}</small>`:''}${(l.bw==='err'||l.bw==='unsure')&&l.bwErr?`<small class="fwarn">${esc(l.bwErr)}</small>`:''}</div></div>`;
+ const ed=l=>{if(l.st==='stocked'||['done','sending','unsure'].includes(l.bw))return ro(l);const m=mOf(l),mrp=num(v(l,'mrp',l.mrp)),br=v(l,'brand',l.brand),ct=v(l,'ctr',l.ctr);
+  return `<div class="frow"><label class="fcell fck"><input type="checkbox" data-asel="${l.id}" ${v(l,'ck',l.st==='pending')?'checked':''} aria-label="Pick ${esc(l.name)}"></label><div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${esc(l.pno)} · qty ${l.qty}${l.hsn?` · HSN ${esc(l.hsn)}`:''}</small>${mInfo(m,b.store)}${live?`<button type="button" class="btn sm" data-act="alink" data-id="${l.id}" style="align-self:flex-start">${ic('search')} ${m?'Another part?':'Same as a part in the list?'}</button>`:''}</div>
+  <label class="fcell"><span class="fl">Brand</span><select class="sel" id="ab-${l.id}" data-act="ab" data-id="${l.id}"><option value="">Pick</option>${[...new Set([...d.brands,...(br?[br]:[])])].map(x=>`<option ${x===br?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
+  ${ml?'':`<label class="fcell"><span class="fl">Counter</span><select class="sel" id="ac-${l.id}"><option value="">Pick</option>${ctrs.map(c=>`<option value="${c}" ${c===ct?'selected':''}>${esc(c)}</option>`).join('')}</select></label>`}
+  <label class="fcell"><span class="fl">MRP (₹)</span><input class="inp num" id="am-${l.id}" inputmode="decimal" value="${esc(v(l,'mrp',l.mrp))}">${live&&m&&Math.abs(num(m.mrp)-mrp)>0.004?`<small class="fneed">List has ${inr(m.mrp,2)}</small>`:''}${l.mrpBill&&Math.abs(l.mrpBill-mrp)>0.004?`<small class="muted">bill ${inr(l.mrpBill,2)}</small>`:''}</label>
+  <label class="fcell"><span class="fl">Received</span><input class="inp num" id="ar-${l.id}" inputmode="numeric" value="${esc(v(l,'rcv',l.rcv))}"><small class="muted">of ${l.qty}</small></label>
+  <label class="fcell"><span class="fl">Damaged</span><input class="inp num" id="ag-${l.id}" inputmode="numeric" value="${esc(v(l,'dmg',l.dmg))}"></label>
+  <label class="fcell"><span class="fl">Purchase disc. %</span><input class="inp num" id="ad-${l.id}" inputmode="decimal" value="${esc(v(l,'disc',l.disc??''))}">${l.discBill!=null&&l.discBill!==l.disc?`<small class="muted">bill says ${l.discBill} %</small>`:''}</label>
+  ${BOSS?`<div class="fcell"><span class="fl">Cost (with GST)</span>${inr(l.cost,2)}</div>`:''}<div class="fcell"><span class="fl">Status</span>${lstPill(l.st)}${bwPill(l)}${l.bw==='err'&&l.bwErr?`<small class="fwarn">${esc(l.bwErr)}</small>`:''}</div></div>`;};
+ return `${topbar(`${esc(b.vendor)} · ${esc(b.invNo)}`,`${esc(b.no)} · bill date ${esc(dmy(b.invDate))} · uploaded by ${esc(b.by)}${live?` · for ${esc(b.storeName)}`:''} · ${esc(b.readNote||'')}`,`${stagePill(b.stage)} ${tatTag(d.tat)}`)}
+ ${b.amount!=null?`<div class="kpis">${kpi('Bill amount',inr(b.amount,2))}${b.gstBill!=null?kpi('Bill GST',inr(b.gstBill,2)):''}${kpi('Due date',esc(dmy(b.due)))}${kpi('Items',d.lines.length)}</div>`:''}
+ ${canAsg?card('Check and assign',`<small class="muted">Check each item: its part in the list (or NEW), the MRP and the pieces received. Short or damaged pieces tell the accountant (credit note). Discount is % off MRP (never in ₹); changing it tells the accountant.${ml?'':' The counter comes from the brand.'}</small>${d.lines.map(ed).join('')}
+  <div class="row"><button class="btn pri" data-act="asg" data-id="${b.id}">${ic('check')} ${ml?'Send picked items to the Manager':'Assign picked items'}</button><span class="muted">The Manager sees a popup and adds the selling price.</span></div>`):card('Items',d.lines.map(ro).join('')||'<div class="empty">No items for you on this bill</div>')}
+ ${BOSS&&b.stage==='ganesh'?`<div class="row"><button class="btn pri" data-go="pricing">${ic('tag')} Set selling price</button></div>`:''}
+ ${(d.writes||[]).length?card('Changes in the parts list',table(['When','Who','Part','What','Old','New'],d.writes.map(w=>`<tr><td class="mono" style="white-space:nowrap"><small>${esc(w.at)}</small></td><td>${esc(w.who)}</td><td><div class="cell2"><b>${esc(w.name)}</b><small class="mono">${esc(w.pno)}</small></div></td><td>${esc(w.what)}</td><td class="num">${esc(w.old??'—')}</td><td class="num">${esc(w.new??'—')}</td></tr>`)),'',`${esc(SWN[b.store]||'')} · who, when, old → new`):''}`;}};
 
 // ---- 4 · manager: selling price
-ROUTES.pricing={data:()=>api('GET',`/flow/pricing?${qs({tab:UI.pt||''})}`),view:d=>{d=d||{tab:'waiting',rows:[],waiting:0,doneToday:0};const wait=d.tab==='waiting';
+ROUTES.pricing={data:()=>api('GET',`/flow/pricing?${qs({tab:UI.pt||''})}`),view:d=>{d=d||{tab:'waiting',rows:[],waiting:0,doneToday:0,notIn:0};const wait=d.tab==='waiting';
+ const writes=d.rows.some(l=>l.write),handOnly=d.rows.some(l=>isLiveSt(l.store)&&!l.write);
  const row=l=>{const max=l.cost>0?Math.floor((l.mrp/l.cost-1)*10000)/100:0;return `<div class="frow" data-prow="${l.id}"><label class="fcell fck">${wait?`<input type="checkbox" data-psel="${l.id}" aria-label="Pick ${esc(l.name)}">`:''}</label>
-  <div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${esc(l.pno)} · ${esc(l.brand)} · ${esc(l.ctr)} · qty ${l.qty}</small><small>${esc(l.vendor)} ${esc(l.invNo)}</small></div>
+  <div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${esc(l.pno)} · ${esc(l.brand||'—')}${l.store==='ML'?'':` · ${esc(l.ctr)}`} · qty ${l.qty}</small><small>${esc(l.vendor)} ${esc(l.invNo)}${isLiveSt(l.store)?` · ${esc(l.storeName)}`:''}</small>${mInfo(l.match,l.store)}${pcsNote(l)}</div>
   <div class="fcell"><span class="fl">MRP</span><b class="num">${inr(l.mrp,2)}</b></div><div class="fcell"><span class="fl">Purchase</span><b class="num">${inr(l.cost,2)}</b><small class="muted">${l.disc} % off MRP</small></div>
   <label class="fcell"><span class="fl">Selling % on purchase</span><input class="inp num" id="pp-${l.id}" data-pr="${l.id}" data-cost="${l.cost}" data-mrp="${l.mrp}" inputmode="decimal" value="${l.sellPct??''}" placeholder="max ${max}" ${wait?'':'readonly'}></label>
   <div class="fcell"><span class="fl">Selling ₹ · margin</span><b class="num" id="ps-${l.id}">${l.sell?inr(l.sell,2):'—'}</b><small id="pm-${l.id}" class="muted">${l.sell?`+${inr(l.sell-l.cost,2)}`:''}</small></div>
-  ${[['pu','Customer %','dUser'],['pmc','Mechanic %','dMech'],['pw','Wholesaler %','dWhole']].map(([k,t,f])=>`<label class="fcell"><span class="fl">${t}</span><input class="inp num" id="${k}-${l.id}" data-pr="${l.id}" inputmode="decimal" value="${l[f]??''}" placeholder="0" ${wait?'':'readonly'}></label>`).join('')}
+  ${l.store==='ML'?'<div class="fcell"><small class="muted">The Moto Lab sells at the selling price (no discounts)</small></div>':[['pu','Customer %','dUser'],['pmc','Mechanic %','dMech'],['pw','Wholesaler %','dWhole']].map(([k,t,f])=>`<label class="fcell"><span class="fl">${t}</span><input class="inp num" id="${k}-${l.id}" data-pr="${l.id}" inputmode="decimal" value="${l[f]??''}" placeholder="0" ${wait?'':'readonly'}></label>`).join('')}
+  <label class="fcell"><span class="fl">GST %</span><select class="sel" id="pg-${l.id}" ${wait?'':'disabled'}>${[...new Set([...S.lists.gst,Number(l.gst)])].map(g=>`<option ${Number(l.gst)===g?'selected':''}>${g}</option>`).join('')}</select></label>
+  <label class="fcell"><span class="fl">Alert at</span><input class="inp num" id="pa-${l.id}" inputmode="numeric" value="${esc(l.alert??l.alertNow??'')}" ${wait?'':'readonly'}><small class="muted">low stock</small></label>
   <div class="fcell"><span class="fl">${wait?'Time':'Priced'}</span>${wait?tatTag(l.tat):`<small>${esc(l.prBy||'')} ${esc((l.prAt||'').slice(11,16))}</small>`}<label class="row" style="font-size:11.5px;font-weight:600" ${wait?'':'hidden'}><input type="checkbox" id="pl-${l.id}"> Sell below cost</label></div>
-  <small class="fwarn" id="pwn-${l.id}"></small></div>`;};
+  ${wait?'':`<div class="fcell">${bwPill(l)}${(l.bw==='err'||l.bw==='unsure')?`<button class="btn sm pri" data-act="bwagain" data-id="${l.id}" data-again="${l.bw==='unsure'?1:''}">Write again</button><button class="btn sm" data-act="bwdone" data-id="${l.id}">Already in</button>`:''}</div>`}
+  <small class="fwarn" id="pwn-${l.id}">${!wait&&(l.bw==='err'||l.bw==='unsure')&&l.bwErr?esc(l.bwErr):''}</small></div>`;};
  return `${topbar('New stock · selling price','Stage 4 · Manager · selling price = purchase + selling %, never above MRP · discounts are % off the selling price')}
- ${subnav([['waiting','Waiting',d.waiting,d.waiting?'blink':''],['done','Priced today',d.doneToday]],d.tab,'pt')}
+ ${subnav([['waiting','Waiting',d.waiting,d.waiting?'blink':''],['done',d.notIn?'Priced · not in the list yet':'Priced today',d.notIn||d.doneToday,d.notIn?'blink':'']],d.tab,'pt')}
+ ${d.notIn&&wait?`<b style="color:var(--redT)">${d.notIn} approved item${d.notIn>1?'s are':' is'} not in the parts list yet. Open "Priced" to write again.</b>`:''}
  ${card(wait?'Waiting for price':'Priced today',d.rows.map(row).join('')||`<div class="empty">${wait?'Nothing waiting for a price':'Nothing priced today'}</div>`)}
- ${wait&&d.rows.length?`<div class="row"><button class="btn pri" data-act="price" style="padding:12px 22px">${ic('check')} Update picked items</button><span class="muted">Counters can put them into stock after this.</span></div>`:''}`;}};
+ ${wait&&d.rows.length?`<div class="row"><button class="btn pri" data-act="price" style="padding:12px 22px">${ic('check')} ${writes?'Approve: stock + prices into the parts list':'Update picked items'}</button><span class="muted">${writes?'Picked items go into the parts list with stock, prices, GST and alert. New parts are added. Every change is logged.':'Counters can put them into stock after this.'}${handOnly?' Writing is off for some items: their pieces are added to the stock by hand.':''}</span></div>`:''}`;}};
 function priceLive(id){const p=document.getElementById('pp-'+id);if(!p)return;const cost=+p.dataset.cost,mrp=+p.dataset.mrp,pct=p.value.trim()===''?null:num(p.value);
  const out=document.getElementById('ps-'+id),mg=document.getElementById('pm-'+id),wn=document.getElementById('pwn-'+id);const ck=document.querySelector(`[data-psel="${id}"]`);
  if(pct==null){out.textContent='—';mg.textContent='';wn.textContent='';return;}
@@ -506,8 +546,8 @@ ROUTES.counter={data:()=>api('GET',`/flow/counter?${qs({ctr:CTR?'':UI.ctr||'C1',
  const row=l=>`<div class="frow ${l.st==='stocked'?'fdone':''}"><div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${esc(l.pno)} · ${esc(l.brand)}</small><small>${esc(l.vendor)} ${esc(l.invNo)}</small></div>
   <div class="fcell"><span class="fl">Qty</span><b class="num">${l.qty}</b></div><div class="fcell"><span class="fl">MRP</span>${inr(l.mrp,2)}</div><div class="fcell"><span class="fl">Selling</span>${l.sell?inr(l.sell,2):pill('No price yet','orange')}</div>
   ${l.st==='stocked'?`<div class="fcell"><span class="fl">Shelf</span><b>${esc(l.shelf)}</b></div><div class="fcell">${lstPill('stocked')}<small>${esc(l.skBy||'')}</small></div>`:
-  `<label class="fcell"><span class="fl">Shelf no.</span><input class="inp mono" id="sh-${l.id}" value="${esc(l.shelf||l.rack||'')}" placeholder="A-12" autocapitalize="characters"></label><div class="fcell">${can?`<button class="btn ${l.st==='priced'?'pri':''}" data-act="stk" data-id="${l.id}" data-st="${l.st}" data-n="${esc(l.name)}">${l.st==='priced'?ic('check')+' Submit':ic('lock')+' Submit'}</button>`:lstPill(l.st)}</div>`}</div>`;
- return `${topbar(CTR?`My counter · ${esc(d.ctr)}`:'Counters',`Stage 5 · Counter · ${esc((d.brands||[]).join(' + '))} · check the item, type the shelf no., submit to stock`,CTR?'':`<div class="seg" role="group" aria-label="Counter">${Object.keys(FB().counters).map(c=>`<button class="${d.ctr===c?'on':''}" data-act="ctr" data-c="${c}">${c}</button>`).join('')}</div>`)}
+  `<label class="fcell"><span class="fl">Shelf no.</span><input class="inp mono" id="sh-${l.id}" value="${esc(l.shelf||l.rack||'')}" placeholder="A-12" autocapitalize="characters"></label><div class="fcell">${can&&l.wait?pill('Waiting for the parts list','orange'):can?`<button class="btn ${l.st==='priced'?'pri':''}" data-act="stk" data-id="${l.id}" data-st="${l.st}" data-n="${esc(l.name)}">${l.st==='priced'?ic('check')+' Submit':ic('lock')+' Submit'}</button>`:lstPill(l.st)}</div>`}</div>`;
+ return `${topbar(CTR?`My counter · ${esc(d.ctr)}`:'Counters',`Stage 5 · Counter · ${esc((d.brands||[]).join(' + '))} · check the item, type the shelf no., submit to stock`,CTR?'':`<div class="seg" role="group" aria-label="Counter">${[...Object.keys(FB().counters),...((FB().stores||[]).some(x=>x.id==='ML')?['ML']:[])].map(c=>`<button class="${d.ctr===c?'on':''}" data-act="ctr" data-c="${c}">${c==='ML'?'Moto Lab':c}</button>`).join('')}</div>`)}
  <div class="row" style="flex-wrap:wrap;gap:6px"><button class="chip ${!UI.cb?'on':''}" data-act="cb" data-b="">All brands</button>${(d.brands||[]).map(b=>`<button class="chip ${UI.cb===b?'on':''}" data-act="cb" data-b="${esc(b)}">${esc(b)}</button>`).join('')}</div>
  ${card(`Items · ${waitN} ready`,d.rows.map(row).join('')||'<div class="empty">No new items for this counter</div>','','items without a selling price cannot go into stock')}`;}};
 
@@ -534,18 +574,28 @@ async function flowClick(a,t,id){
   case 'fu-add':keepFu();FU.lines.push({pno:'',name:'',brand:'',qty:1,rate:'',gst:18,mrp:''});render();return true;
   case 'fu-del':keepFu();FU.lines.splice(+t.dataset.i,1);render();return true;
   case 'fu-send':fuSend();return true;
-  case 'fu-clear':if(confirmBox('Clear this bill and start again?')){Object.assign(FU,{gstin:'',vendor:'',invNo:'',invDate:'',amount:'',notes:'',lines:[],readId:null,readMsg:'',dup:false,files:0});render();}return true;
+  case 'fu-clear':if(confirmBox('Clear this bill and start again?')){Object.assign(FU,FU0);render();}return true;
   case 'fbill':go('fbill',id);return true;
   case 'nst':UI.nst=t.dataset.t;await load();return true;
   case 'asg':{const ids=[...document.querySelectorAll('[data-asel]:checked')].map(x=>+x.dataset.asel);if(!ids.length){toast('Tick the items to assign');return true;}
-   const lines=ids.map(i=>({id:i,brand:val('ab-'+i),ctr:val('ac-'+i),disc:val('ad-'+i)===''?undefined:num(val('ad-'+i))}));
-   const miss=lines.find(l=>!l.brand||!l.ctr);if(miss){toast('Every picked item needs a brand and a counter');return true;}
-   act('POST',`/flow/bills/${id}/assign`,{lines});return true;}
+   const ml=((DATA||{}).bill||{}).store==='ML',AL=UI.alink||{},o=k=>val(k)===''?undefined:num(val(k));
+   const lines=ids.map(i=>{const x={id:i,brand:val('ab-'+i),ctr:ml?undefined:val('ac-'+i),disc:o('ad-'+i),mrp:o('am-'+i),rcv:o('ar-'+i),dmg:o('ag-'+i)};if(i in AL)x.part=AL[i]?AL[i].id:null;return x;});
+   if(!ml&&lines.find(l=>!l.brand||!l.ctr)){toast('Every picked item needs a brand and a counter');return true;}
+   if(lines.find(l=>!(l.mrp>0))){toast('Type the MRP of every picked item');return true;}
+   const keepA=UI.asg,keepL=UI.alink;UI.asg={};UI.alink={};if(!await act('POST',`/flow/bills/${id}/assign`,{lines})){UI.asg=keepA;UI.alink=keepL;}return true;}
+  case 'alink':{keepAsg();const l=((DATA||{}).lines||[]).find(x=>x.id===+id);if(!l)return true;const store=DATA.bill.store;
+   OV={t:'pick',q:l.pno,rows:[],store,then:p=>{(UI.alink||(UI.alink={}))[l.id]={id:p.id,name:p.name,pno:p.pno,stock:p.stock,mrp:p.mrp,rack:p.rack||''};const A=UI.asg||(UI.asg={});A[l.id]={...(A[l.id]||{}),ck:true};OV=null;render();}};render();
+   const r=l.pno?await api('GET',`/parts?${qs({q:l.pno,store,size:30})}`):null;if(r&&OV&&OV.t==='pick'&&OV.q===l.pno){OV.rows=r.rows;render();}return true;}
   case 'pt':UI.pt=t.dataset.t==='done'?'done':'';await load();return true;
   case 'price':{const ids=[...document.querySelectorAll('[data-psel]:checked')].map(x=>+x.dataset.psel);if(!ids.length){toast('Tick the items to update');return true;}
-   const lines=ids.map(i=>({id:i,sellPct:val('pp-'+i),dUser:num(val('pu-'+i)),dMech:num(val('pmc-'+i)),dWhole:num(val('pw-'+i)),lossOk:!!val('pl-'+i)}));
+   const lines=ids.map(i=>({id:i,sellPct:val('pp-'+i),dUser:num(val('pu-'+i)),dMech:num(val('pmc-'+i)),dWhole:num(val('pw-'+i)),lossOk:!!val('pl-'+i),gst:num(val('pg-'+i)),alert:val('pa-'+i)===''?undefined:num(val('pa-'+i))}));
    if(lines.some(l=>l.sellPct==='')){toast('Type the selling % of every picked item');return true;}
+   const w=((DATA||{}).rows||[]).filter(l=>ids.includes(l.id)&&l.write).length;
+   if(w&&!confirmBox(`${w} item${w>1?'s go':' goes'} into the parts list now: stock, selling price, discounts, GST and alert. Approve?`))return true;
    lines.forEach(l=>l.sellPct=num(l.sellPct));act('POST','/flow/price',{lines});return true;}
+  case 'bwagain':{if(t.dataset.again&&!confirmBox('Open the part in the parts list first. Write again only if the new pieces are NOT there yet (else press Already in). Write again?'))return true;
+   act('POST','/flow/lines/write',{ids:[+id],again:!!t.dataset.again});return true;}
+  case 'bwdone':{if(!confirmBox('Mark as already in the parts list? Do this only after you see the new stock and prices there.'))return true;act('POST','/flow/lines/written',{ids:[+id]});return true;}
   case 'ctr':UI.ctr=t.dataset.c;UI.cb='';await load();return true;
   case 'cb':UI.cb=t.dataset.b;await load();return true;
   case 'stk':{if(t.dataset.st!=='priced'){OV={t:'cmgr',name:t.dataset.n};render();return true;}
@@ -555,8 +605,10 @@ async function flowClick(a,t,id){
  return false;}
 function flowChange(t,a){
  if(a==='fu-file'){fuFiles(t);return true;}
- if(t.id==='fuv'||t.id==='fudate'){keepFu();render();return true;}   // Sam 6 Nov live test: credit days + due date show as soon as the vendor / date is picked
- if(a==='fu-l'){keepFu();const l=FU.lines[+t.dataset.i];if(!l)return true;const k=t.dataset.k;l[k]=t.value;if(['pno','name','mrp'].includes(k))fuMark(+t.dataset.i);if(k==='mrp'&&l.mrpFrom!=='bill'&&l.mrpFrom!=='list')l.mrpFrom='';
+ if(t.id==='fwon'){act('POST','/flow/write-switch',{on:t.checked});return true;}
+ if(t.id==='fuv'||t.id==='fudate'||t.id==='fugst'||t.id==='fuamt'){keepFu();render();return true;}   // Sam 6 Nov live test: credit days + due date show as soon as the vendor / date is picked
+ if(t.id==='fustore'){keepFu();fuLookAll();return true;}
+ if(a==='fu-l'){keepFu();const l=FU.lines[+t.dataset.i];if(!l)return true;const k=t.dataset.k;l[k]=t.value;l.unsure=(l.unsure||[]).filter(x=>x!==k);if(['pno','name','mrp'].includes(k))fuMark(+t.dataset.i);if(k==='mrp'&&l.mrpFrom!=='bill'&&l.mrpFrom!=='list')l.mrpFrom='';
   if(k==='pno'&&t.value.trim())fuLook(+t.dataset.i);else setTimeout(render,0);return true;}
  if(a==='dv'){UI.dv=t.value;load();return true;}
  if(a==='ab'){const c=ctrOfB(t.value);const s=document.getElementById('ac-'+t.dataset.id);if(c&&s)s.value=c;const ck=document.querySelector(`[data-asel="${t.dataset.id}"]`);if(ck)ck.checked=true;return true;}
@@ -568,7 +620,12 @@ async function flowSubmit(f){
  if(f==='fmail'){act('POST','/flow/price-mail',{to:val('fmto')});return true;}
  return false;}
 const flowSettings=()=>OWNER?card('Bike Pharma restock',`<form class="grid" data-form="fctr" novalidate><b>Counters and their brands</b>${Object.entries(FB().counters).concat([[`C${Object.keys(FB().counters).length+1}`,[]]]).slice(0,9).map(([c,l])=>field('fc-'+c,c,l.join(', '),{ph:'Brand, Brand'})).join('').replace(/id="fc-(C\d)"/g,'id="fc-$1" data-fctr="$1"')}<button class="btn pri" style="align-self:flex-start">Save counters</button></form>
-`):'';
+`)+flowWriteCard():'';
+// update 26: approved purchase bills straight into the parts list (owner's switch; the login is made once on the server)
+const flowWriteCard=()=>{const w=FB().write;if(!w)return '';const st=(FB().stores||[]);
+ return card('Purchase bills into the parts list',`<small class="muted">When the Manager approves a purchase bill, its stock, selling price, discounts, GST and alert go straight into the parts list. New parts are added with all their details. Every change is logged with who, when, old and new.</small>
+  ${w.login?`<label class="row" style="font-weight:600"><input type="checkbox" id="fwon" ${w.on?'checked':''}> Write approved bills into the parts list</label><small class="muted">${['BS','ML'].map(s=>`${SWN[s]}: ${w.stores[s].on?'on':w.stores[s].live?'off':'not connected'}`).join(' · ')}</small>`
+  :`<b style="color:var(--orangeT)">Not set up yet</b><small class="muted">On the server, as root, once: <span class="mono">bash /root/bs-erp-update.sh stock</span>${st.length?'':' (after the parts link is on)'}</small>`}`);};
 
 // ---------------- overlays (forms in a box)
 function overlay(){if(!OV)return '';const p=OV.part;

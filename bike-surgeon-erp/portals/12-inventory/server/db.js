@@ -41,7 +41,12 @@ function migrate() {
   add('vendor_bills', [['flow', 'INTEGER NOT NULL DEFAULT 0'], ['stage', "TEXT NOT NULL DEFAULT ''"], ['sent_at', 'TEXT'], ['asg_at', 'TEXT'], ['priced_at', 'TEXT'], ['done_at', 'TEXT'], ['read_note', "TEXT NOT NULL DEFAULT ''"]]);
   add('vendor_bill_lines', [['brand', "TEXT NOT NULL DEFAULT ''"], ['cost', 'REAL'], ['disc', 'REAL'], ['disc_bill', 'REAL'], ['mrp_by', "TEXT NOT NULL DEFAULT ''"], ['ctr', "TEXT NOT NULL DEFAULT ''"], ['st', "TEXT NOT NULL DEFAULT ''"],
     ['sell_pct', 'REAL'], ['sell', 'REAL'], ['d_user', 'REAL'], ['d_mech', 'REAL'], ['d_whole', 'REAL'], ['shelf', "TEXT NOT NULL DEFAULT ''"],
-    ['asg_by', 'TEXT'], ['asg_at', 'TEXT'], ['pr_by', 'TEXT'], ['pr_at', 'TEXT'], ['sk_by', 'TEXT'], ['sk_at', 'TEXT']]);
+    ['asg_by', 'TEXT'], ['asg_at', 'TEXT'], ['pr_by', 'TEXT'], ['pr_at', 'TEXT'], ['sk_by', 'TEXT'], ['sk_at', 'TEXT'],
+    // update 26 (3 Dec): the supervisor's check (MRP as on the bill, pieces received and damaged), the manager's alert level,
+    // and the line's write into the billing (bw: '' | done | err | unsure, the billing's product id)
+    ['mrp_bill', 'REAL'], ['rcv', 'INTEGER'], ['dmg', 'INTEGER NOT NULL DEFAULT 0'], ['alert', 'INTEGER'],
+    ['bw', "TEXT NOT NULL DEFAULT ''"], ['bw_id', 'INTEGER'], ['bw_at', 'TEXT'], ['bw_by', 'TEXT'], ['bw_err', 'TEXT']]);
+  add('vendor_bills', [['gst_bill', 'REAL']]);   // update 26: the GST amount printed on the bill (read or typed)
   db.exec('CREATE INDEX IF NOT EXISTS vbills_stage ON vendor_bills(flow, stage)');
   // Sam 6 Nov: bills with no due date (old imported bills) get bill date + the vendor's credit days
   db.exec(`UPDATE vendor_bills SET due = date(inv_date, '+' || coalesce((SELECT days FROM vendors v WHERE v.id = vendor_bills.vendor), 0) || ' days')

@@ -49,7 +49,8 @@ const OST = { ordered: 'ordered', arrived: 'arrived', given: 'given', cancelled:
 const advOut = o => ({ no: o.no, date: o.date, at: o.at, counter: 'ml', customer: o.cust, phone: o.ph, for: `${o.what}${o.qty > 1 ? ' x' + o.qty : ''}, to order`,
   total: o.total, amount: o.adv, mode: o.mode, ...(o.mode === 'Split' ? { cash: o.cash } : {}), by: o.by, who: 'Customer', order: o.no, ost: OST[o.st], eta: o.eta,
   st: o.st === 'given' ? 'adjusted' : o.st === 'cancelled' ? 'returned' : 'open', ...(o.bill ? { bill: o.bill, adj: o.adj } : {}),
-  ...(o.ret ? { ret: { amt: o.ret.amt, mode: o.ret.mode, date: o.ret.date, at: o.ret.at, by: o.ret.by, why: o.ret.why } } : {}) });
+  ...(o.ret ? { ret: { amt: o.ret.amt, mode: o.ret.mode, date: o.ret.date, at: o.ret.at, by: o.ret.by, why: o.ret.why } } : {}),
+  ...(o.back ? { back: { amt: o.back.amt, mode: o.back.mode, date: o.back.date, at: o.back.at, by: o.back.by } } : {}) });
 function closingOut(h, bills, orders) {
   const day = bills.filter(b => b.date === h.date), sp = day.filter(b => b.mode === 'Split');
   const A = orders.filter(o => o.date === h.date);
@@ -59,6 +60,11 @@ function closingOut(h, bills, orders) {
     split: { n: sp.length, amt: sp.reduce((t, b) => t + M.recv(b), 0), cash: sp.reduce((t, b) => t + b.cash, 0), upi: sp.reduce((t, b) => t + M.recv(b) - b.cash, 0) },
     diff: h.diff, bills: day.length, at: h.at, by: h.by, note };
 }
+// update 26 (Sam 3 Dec): every customer order also goes to the admin panel (its Customer advances list and the WhatsApp)
+const admOrd = o => ({ no: o.no, date: o.date, at: o.at, cust: o.cust, ph: o.ph, what: o.what, qty: o.qty, total: o.total, adv: o.adv, mode: o.mode, cash: o.cash || 0, eta: o.eta || '',
+  st: o.st, by: o.by, bill: o.bill || (o.link ? o.link.no : ''), linked: !!o.linked, used: o.used != null ? o.used : null, ret: o.ret || null, back: o.back || null });
+// all orders once at the start (only the ones not sent like this before go out)
+function syncOrders() { db.tx(() => { for (const o of require('./store').read('orders')) put('/api/feed/motolab-orders', `ADM-O-${o.no}`, { orders: [admOrd(o)] }); }); }
 const planOut = p => ({ ext: `ML-P-${p.id}`, sec: 'The Moto Lab', vendor: p.vendor, what: p.what, amt: p.amt, on: p.on, st: p.st, by: p.by });
 
 // ---- shapes the admin panel takes (its own invoice and inventory rows, b 'ml') ----------------------
@@ -118,7 +124,7 @@ function queue(before, after) {
     put('/api/import/bills', `ACC-B-${r.no}`, { bills: [refundOut(r)] });
     put('/api/import/motolab', `ADM-I-${r.no}`, { invoices: [retInvOut(r)] });
   }
-  for (const o of changed('orders', 'no')) put('/api/import/advances', `ACC-A-${o.no}`, { advances: [advOut(o)] });
+  for (const o of changed('orders', 'no')) { put('/api/import/advances', `ACC-A-${o.no}`, { advances: [advOut(o)] }); put('/api/feed/motolab-orders', `ADM-O-${o.no}`, { orders: [admOrd(o)] }); }
   for (const h of changed('handovers', 'date')) put('/api/import/closings', `ACC-CL-ml-${h.date}`, { closings: [closingOut(h, after.bills, after.orders)] });
   const B = after.budget || {};
   for (const p of changed('plans', 'id')) put('/api/import/plans', `ACC-P-${p.id}`, { plans: [planOut(p)] });
@@ -184,4 +190,4 @@ async function flush() {
 
 const status = () => db.all('SELECT path, ext_id, created_at, sent_at, tries, last_error FROM links_out ORDER BY id DESC LIMIT 200');
 
-module.exports = { put, queue, putSummary, flush, status, billOut, refundOut, advOut, closingOut, planOut, invOut, retInvOut, stockOut, summaryOut };
+module.exports = { put, queue, putSummary, flush, status, syncOrders, admOrd, billOut, refundOut, advOut, closingOut, planOut, invOut, retInvOut, stockOut, summaryOut };

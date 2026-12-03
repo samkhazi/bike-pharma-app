@@ -179,6 +179,86 @@ async function need(me, what) {
 }
 const link = st => (st ? { n: st.n, r: st.r, pay: RECEPTION.includes(st.r) } : null);
 
+/* ============================== customer orders (MA-…) used on a bill (update 26, Sam 3 Dec) ============================== */
+// Sam (3 Dec): the advance of a customer order comes off its final bill by itself. The bill page lists the open orders of the
+// bill's mobile (or one found by name, mobile or MA number); "Use on this bill" links one, the advance comes off and only the
+// balance is collected. The billing's tables know no advance, so the bill is saved paid in full with its real cash and UPI
+// parts (advance + balance); this panel counts the advance on the day it was taken and only the balance on the bill's day.
+let STORE = null, MOTO = null;
+const store = () => STORE || (STORE = require('./store'));
+const moto = () => MOTO || (MOTO = require('./motolab'));
+const ordersOf = () => { try { return store().read('orders') || []; } catch { return []; } };
+const openOrder = o => !!o && (o.st === 'ordered' || o.st === 'arrived');
+const linkedOf = (id, L = ordersOf()) => L.find(o => o.link && o.link.id === id && openOrder(o)) || null;
+const usedOn = (no, L = ordersOf()) => L.find(o => o.linked && o.bill === no) || null;
+const ordOut = o => ({ no: o.no, date: o.date, at: o.at || '', cust: o.cust, ph4: String(o.ph || '').slice(-4), what: o.what, qty: o.qty, total: o.total, adv: o.adv, mode: o.mode,
+  cash: o.cash || 0, st: o.st, eta: o.eta || '', bill: o.link ? o.link.no : o.bill || '' });
+// one change of the orders list, sent on like the portal's own changes (links.js: the accountant and the admin panel)
+function saveOrders(me, L, before, after) {
+  const S = store();
+  db.tx(() => { S.write('orders', L, me.name || ''); S.bump(); try { require('./links').queue({ orders: before }, { orders: after }); } catch (e) { console.error('orders link', e.message); } });
+  try { require('./links').flush().catch(() => {}); } catch { /* sent with the next round */ }
+}
+async function findOrders(me, text) {
+  await need(me, 'see');
+  const t = String(text ?? '').trim().toLowerCase(), d = t.replace(/\D/g, '');
+  if (t.length < 2) return { list: [] };
+  const list = ordersOf().filter(openOrder).filter(o => o.no.toLowerCase() === t || o.no.toLowerCase().endsWith('-' + t.replace(/^ma-?/, '').padStart(4, '0'))
+    || (d.length >= 4 && String(o.ph || '').includes(d)) || String(o.cust || '').toLowerCase().includes(t));
+  return { list: list.slice(0, 12).map(ordOut) };
+}
+async function useOrder(me, id, b) {
+  const st = await need(me, 'pay');
+  const inv = await invRow(id); guard(inv);
+  const no = String(b.no ?? '').trim().toUpperCase();
+  const L = ordersOf(), o = L.find(x => x.no === no);
+  if (!o) throw fail(404, 'No such customer order.');
+  if (!openOrder(o)) throw fail(409, `${o.no} is ${o.st}: only an open order can be used on a bill.`);
+  if (o.link && o.link.id !== id) throw fail(409, `${o.no} is already on bill ${o.link.no}. Remove it there first.`);
+  const other = linkedOf(id, L); if (other && other.no !== o.no) throw fail(409, `This bill already has ${other.no}. Remove it first.`);
+  const ph = String(inv.customer_phone ?? '').trim();
+  if (/^\d{10}$/.test(ph) && o.ph && ph !== o.ph && !b.force) throw fail(409, `${o.no} is for mobile ending ${o.ph.slice(-4)}, this bill is for ${ph.slice(-4)}. Use it anyway?`);
+  const notes = [];
+  // a bill without its customer yet takes the order's customer
+  if (!/^\d{10}$/.test(ph) && /^\d{10}$/.test(String(o.ph || ''))) {
+    try { await customer(me, id, { name: o.cust, phone: o.ph, gst: String(inv.customer_gst ?? ''), disc: inv.special_discount == null ? '' : String(inv.special_discount) }); notes.push('customer filled'); }
+    catch (e) { notes.push('save the customer yourself (' + e.message + ')'); }
+  }
+  // the ordered item, when it is a billing item and not on the bill yet
+  if (o.item != null && iv(o.item) > 0) {
+    const have = await one(`SELECT JSON_OBJECT('q', CAST(COALESCE(SUM(quantity), 0) AS CHAR)) FROM invoice_items WHERE invoice_id = ${id} AND product_id = ${iv(o.item)};`);
+    if (!(iv(have && have.q) > 0)) {
+      let n = 0;
+      try { for (let i = 0; i < Math.min(20, Math.max(1, iv(o.qty))); i++) { await addItem(me, id, iv(o.item)); n++; } }
+      catch (e) { notes.push(`add the item yourself (${e.message === 'Out of stock' ? 'its stock is 0: add its stock first' : e.message})`); }
+      if (n) notes.push(`${n} × item added`);
+    }
+  }
+  // read again (the steps above took a moment): the order may have changed meanwhile
+  const L2 = ordersOf(), o2 = L2.find(x => x.no === no);
+  if (!openOrder(o2)) throw fail(409, `${no} changed meanwhile: open the bill again.`);
+  if (o2.link && o2.link.id !== id) throw fail(409, `${no} is already on bill ${o2.link.no}.`);
+  const before = [JSON.parse(JSON.stringify(o2))];
+  o2.link = { id, no: mlNo(inv), at: C.stamp(C.now()), by: st.n };
+  saveOrders(me, L2, before, [o2]);
+  audit(me, 'Moto Lab order on a bill', `${o.no} on ${mlNo(inv)} as ${st.n}`);
+  soon();
+  return { msg: `${o.no}: the advance ₹${nf(o.adv, 0)} comes off this bill${notes.length ? ' · ' + notes.join(' · ') : ''}.` };
+}
+async function dropOrder(me, id) {
+  const st = await need(me, 'pay');
+  const inv = await invRow(id); guard(inv);
+  const L = ordersOf(), o = linkedOf(id, L);
+  if (!o) return { msg: 'No order on this bill.' };
+  const before = [JSON.parse(JSON.stringify(o))];
+  delete o.link;
+  saveOrders(me, L, before, [o]);
+  audit(me, 'Moto Lab order off a bill', `${o.no} off ${mlNo(inv)} as ${st.n}`);
+  return { msg: `${o.no} removed from this bill. The order stays open.` };
+}
+// the advance used on a bill and what is left: A (comes off), due (collected now), back (an advance above the bill, given back)
+const advOn = (o, net) => { const A = rp(Math.min(fl(o.adv), Math.max(0, net)), 2); return { A, due: rp(Math.max(0, net - A), 2), back: rp(Math.max(0, fl(o.adv) - net), 2) }; };
+
 /* ============================== one bill (includes/ml-invoice-calc.php) ============================== */
 const TYPE = { U: 'Regular User', M: 'Mechanic', W: 'Wholeseller' };
 const IT_COLS = ['id', 'invoice_id', 'product_id', 'product_name', 'description', 'quantity', 'rate', 'amount'];
@@ -262,7 +342,22 @@ async function view(id, me) {
     by: String(inv.created_by_name ?? ''),
     can: { edit: can, pay: can && RECEPTION.includes(st.r), gst: !!st && paid && RECEPTION.includes(st.r) },
     me: link(st),
+    ...orderPart(id, inv, c),
   };
+}
+// the customer order on this bill (and the customer's other open orders), with the money after its advance
+function orderPart(id, inv, c) {
+  const L = ordersOf(), no = mlNo(inv);
+  if (c.paid) {
+    const u = usedOn(no, L); if (!u) return {};
+    const A = u.used != null ? fl(u.used) : Math.min(fl(u.adv), c.net);
+    return { order: ordOut(u), adv: { amt: A, due: rp(Math.max(0, c.net - A), 2), back: u.back ? fl(u.back.amt) : 0, backMode: u.back ? u.back.mode : '' } };
+  }
+  const o = linkedOf(id, L), ph = String(inv.customer_phone ?? '').trim();
+  const orders = /^\d{10}$/.test(ph) ? L.filter(x => openOrder(x) && x.ph === ph && !(x.link && x.link.id !== id) && (!o || x.no !== o.no)).slice(0, 8).map(ordOut) : [];
+  if (!o) return { orders };
+  const a = advOn(o, c.net);
+  return { orders, order: ordOut(o), adv: { amt: a.A, due: a.due, back: a.back, backMode: '' } };
 }
 
 /* ============================== create-invoice.php + add-invoice-process.php ============================== */
@@ -444,19 +539,36 @@ async function pay(me, id, b) {
   if (ptrim(name) === '') throw fail(400, 'Save the customer name first.');
   const before = await calcOne(id, inv);
   if (!before.parts.length && !(before.ls.total > 0)) throw fail(400, 'Add an item or labour first.');
+  // a customer order on this bill (update 26): its advance comes off, only the rest is collected now
+  const o = linkedOf(id), a0 = o ? advOn(o, before.net) : null, due0 = o ? a0.due : before.net;
   const raw = String(b.cash ?? '').trim();             // split: the cash typed on the bill page, the rest by UPI
-  if (type === 'split' && (!/^\d{1,7}(\.\d{1,2})?$/.test(raw) || !(fl(raw) > 0))) throw fail(400, 'Please enter the cash amount.');
-  if (type === 'split' && rp(fl(raw), 2) > before.net) throw fail(400, `The cash part cannot be more than the bill (₹${nf(before.net, 2)}).`);
+  if (type === 'split' && due0 > 0 && (!/^\d{1,7}(\.\d{1,2})?$/.test(raw) || !(fl(raw) > 0))) throw fail(400, 'Please enter the cash amount.');
+  if (type === 'split' && due0 > 0 && rp(fl(raw), 2) > due0) throw fail(400, `The cash part cannot be more than ${o ? 'the balance' : 'the bill'} (₹${nf(due0, 2)}).`);
+  if (o && type === 'card' && due0 > 0) throw fail(400, `With the advance of ${o.no}, take the balance by cash, UPI or split (the bill cannot show an advance and a card together).`);
+  let backMode = String(b.back ?? '').toLowerCase() === 'upi' ? 'UPI' : String(b.back ?? '').toLowerCase() === 'cash' ? 'Cash' : '';
+  if (o && a0.back > 0) {
+    if (!backMode) throw fail(400, `The advance of ${o.no} is ₹${nf(a0.back, 2)} more than the bill: pick how that is given back (cash or UPI).`);
+    if (backMode === 'Cash' && moto().dayLocked()) throw fail(403, 'The day is handed over: give the extra advance back by UPI.');
+  }
   // today's prices are locked on the bill (what the customer was just shown), then the amount is worked out
   await mysql(`UPDATE invoice_items ii JOIN cms_products p ON p.id = ii.product_id
     SET ii.rate = ROUND(p.net_cost_price, 2), ii.amount = ROUND(p.net_cost_price * ii.quantity, 2)
     WHERE ii.invoice_id = ${id} AND p.net_cost_price + 0 > 0;`);
   const net = (await calcOne(id, inv)).net;
-  let sc = 0, su = 0;
-  if (type === 'split') { sc = Math.min(rp(fl(raw), 2), net); su = rp(net - sc, 2); }
+  let sc = 0, su = 0, method = type, ox = null;
+  if (o) {
+    // the bill is saved paid in full: the advance's cash and UPI parts + the balance's, so the billing's own reports add up
+    const a = advOn(o, net), u = moto().advUsed(o, a.A);
+    let bc = 0, bu = 0;
+    if (a.due > 0) { if (type === 'cash') bc = a.due; else if (type === 'upi') bu = a.due; else { bc = Math.min(rp(fl(raw), 2), a.due); bu = rp(a.due - bc, 2); } }
+    const tc = rp(u.cash + bc, 2), tu = rp(u.upi + bu, 2);
+    method = tc > 0 && tu > 0 ? 'split' : tu > 0 ? 'upi' : 'cash';
+    if (method === 'split') { sc = tc; su = tu; }
+    ox = { ...a, bc, bu, backMode: a.back > 0 ? backMode || (o.mode === 'UPI' ? 'UPI' : 'Cash') : '' };
+  } else if (type === 'split') { sc = Math.min(rp(fl(raw), 2), net); su = rp(net - sc, 2); }
   const have = await cols('invoice');
   const ce = !empty(inv.created_by_email) ? String(inv.created_by_email) : st.e, cn = !empty(inv.created_by_name) ? String(inv.created_by_name) : st.n;
-  const set = [`payment_status='PAID'`, `payment_method=${q(type)}`, type === 'split' ? `split_cash=${q(pstr(sc))}` : 'split_cash=0', type === 'split' ? `split_upi=${q(pstr(su))}` : 'split_upi=0',
+  const set = [`payment_status='PAID'`, `payment_method=${q(method)}`, method === 'split' ? `split_cash=${q(pstr(sc))}` : 'split_cash=0', method === 'split' ? `split_upi=${q(pstr(su))}` : 'split_upi=0',
     `customer_phone=${q(phone)}`, `customer_name=${q(name)}`, `created_by_email=${q(ce)}`, `created_by_name=${q(cn)}`];
   if (have.includes('net_payable')) set.push(`net_payable=${q(nf(net, 2, '.', ''))}`);
   if (have.includes('paid_at')) set.push(`paid_at=${q(now().ymdHis)}`);
@@ -472,9 +584,27 @@ ${has ? `UPDATE \`user\` SET username=${q(name)} WHERE userphone=${q(phone)};`
 COMMIT;`);
   const changed = iv(cells(out.split('\n').filter(x => x !== '').slice(0, 1).join('\n'))[0]);
   if (changed < 1) return { msg: 'This bill is already paid.' };
-  audit(me, 'Moto Lab bill paid', `${mlNo(inv)}: ${type} ₹${nf(net, 2)} as ${st.n}`);
+  const how = m => (m === 'upi' ? 'UPI' : m);
+  if (!o) {
+    audit(me, 'Moto Lab bill paid', `${mlNo(inv)}: ${type} ₹${nf(net, 2)} as ${st.n}`);
+    soon();
+    return { msg: `Paid by ${how(type)}: ₹${nf(net, 2)}.` };
+  }
+  orderGiven(me, st, o.no, inv, ox);
+  const took = ox.due > 0 ? (type === 'split' ? `₹${nf(ox.bc, 2)} cash + ₹${nf(ox.bu, 2)} UPI` : `₹${nf(ox.due, 2)} by ${how(type)}`) : 'nothing more';
+  audit(me, 'Moto Lab bill paid', `${mlNo(inv)}: ₹${nf(net, 2)} = advance ${o.no} ₹${nf(ox.A, 2)} + ${took} as ${st.n}${ox.back > 0 ? `; ₹${nf(ox.back, 2)} given back by ${ox.backMode}` : ''}`);
   soon();
-  return { msg: `Paid by ${type === 'upi' ? 'UPI' : type}: ₹${nf(net, 2)}.` };
+  return { msg: `Paid: advance ${o.no} ₹${nf(ox.A, 2)} + ${took} collected now.${ox.back > 0 ? ` Give back ₹${nf(ox.back, 2)} by ${ox.backMode}.` : ''}` };
+}
+// the order is given with this bill: its advance came off (used), an advance above the bill was given back (back)
+function orderGiven(me, st, no, inv, x) {
+  try {
+    const L = ordersOf(), o = L.find(y => y.no === no); if (!o) return;
+    const before = [JSON.parse(JSON.stringify(o))], M = moto();
+    o.st = 'given'; o.bill = mlNo(inv); o.adj = M.today(); o.billedBy = st.n; o.linked = true; o.used = x.A; delete o.link;
+    if (x.back > 0) o.back = { amt: x.back, mode: x.backMode, date: M.today(), at: M.nowT(), by: st.n };
+    saveOrders(me, L, before, [o]);
+  } catch (e) { console.error('Moto Lab order given', no, e.message); }
 }
 
 /* ============================== print_invoice.php ============================== */
@@ -520,6 +650,9 @@ async function print(idRaw, auto) {
     return `<tr><td class="center">${i + 1}</td><td>${E(p.name)}</td><td class="center">${E(p.hsn || '87141090')}</td><td class="num">${n2(p.mrp)}</td><td class="center">${p.qty}</td><td class="num">${n2(p.mrp)}</td><td class="num">${n2(p.disc)}</td><td class="num">${n2(p.taxable)}</td><td class="num">${n2(p.cgst)}</td><td class="num">${n2(p.sgst)}</td><td class="num"><strong>${n2(p.total)}</strong></td></tr>`;
   }).join('');
   const gstTxt = ptrim(inv.customer_gst ?? ''), method = inv.payment_method == null ? 'CASH' : upA(String(inv.payment_method));
+  // a customer order's advance on this bill (update 26): shown under the net payable
+  const op = orderPart(id, inv, c);
+  const advRows = op.order && op.adv ? `<tr><td>Advance paid (${E(op.order.no)}, ${E(op.order.date)}):</td><td class="amt">- ₹${n2(op.adv.amt)}</td></tr><tr class="net-row"><td>${c.paid ? 'BALANCE PAID:' : 'BALANCE TO PAY:'}</td><td class="amt">₹${n2(op.adv.due)}</td></tr>${op.adv.back > 0 ? `<tr><td>Advance given back${op.adv.backMode ? ' (' + E(op.adv.backMode) + ')' : ''}:</td><td class="amt">₹${n2(op.adv.back)}</td></tr>` : ''}` : '';
   const nonce = crypto.randomBytes(12).toString('base64');
   const lg = logo();
   const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Tax Invoice - MotoLab #${E(no)}</title><style>${CSS}</style></head><body>
@@ -539,7 +672,7 @@ ${c.sd > 0 ? `<tr><td>Special Discount (${nf(c.sdPct, 1)}%):</td><td class="amt"
 ${c.wallet > 0 ? `<tr><td>Old Credits Used:</td><td class="amt">- ₹${n2(c.wallet)}</td></tr>` : ''}
 ${c.ls.total > 0 ? `<tr class="positive"><td>Labour Charges:</td><td class="amt">+ ₹${n2(c.ls.total)}</td></tr>` : ''}
 <tr class="net-row"><td>NET PAYABLE:</td><td class="amt">₹${n2(c.net)}</td></tr>
-<tr><td>Paid via:</td><td class="amt">${E(method)}</td></tr></table></div>
+<tr><td>Paid via:</td><td class="amt">${E(method)}</td></tr>${advRows}</table></div>
 <div class="terms-box"><div class="terms-title">TERMS AND CONDITIONS:</div><ul>${TERMS.map(x => `<li>${E(x)}</li>`).join('')}</ul></div>
 </div></div>
 <button class="print-btn no-print" id="pb">🖨️ Print</button>
@@ -598,7 +731,9 @@ async function act(me, id, what, b) {
   if (what === 'labour') return labour(me, id, b.rows);
   if (what === 'customer') return customer(me, id, b);
   if (what === 'pay') return pay(me, id, b);
+  if (what === 'order') return useOrder(me, id, b);
+  if (what === 'unorder') return dropOrder(me, id);
   throw fail(404, 'No such action.');
 }
 
-module.exports = { ready, isOn, state, settings, saveSettings, create, pending, view, search, scan, addItem, removeItem, labour, nameOf, customer, pay, print, act, idOf, build };
+module.exports = { ready, isOn, state, settings, saveSettings, create, pending, view, search, scan, addItem, removeItem, labour, nameOf, customer, pay, print, act, idOf, build, findOrders };

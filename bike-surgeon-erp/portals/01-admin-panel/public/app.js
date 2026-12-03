@@ -137,13 +137,15 @@ function go(route,param=''){UI.route=route;UI.param=param;UI.menu=false;OV=null;
 function nextNo(b){const pre=b==='bs'?'BS-':'ML-';const n=Math.max(0,...S.invoices.filter(v=>v.b===b).map(v=>+v.no.split('-')[1]||0))+1;return pre+n;}
 
 // ---------------- navigation: every option of the old panel has a home
+// update 26 (Sam 3 Dec): the menu counts of the pre-orders and the mechanics, asked every minute (ctCount, below)
+let CT={po:{open:0,arrived:0,late:0},mech:{waiting:0},canCheck:false};
 const NAV_ALL=[
  ['Today',[['today','Today','home']]],
- ['Sales',[['invoices','All invoices','receipt',()=>todays().filter(v=>v.st==='pending'||v.st==='draft').length],['ongoing','Ongoing invoices','clock'],['invoice-new','New invoice','plus'],['finalize','Finalize job card','check'],['quotations','Quotations','doc'],['returns','Returns','undo'],['coupons','Coupons','tag'],['closing','Daily closing','wallet',()=>S.closings.some(x=>x.date===TODAY)?0:1]],'receipt'],
+ ['Sales',[['invoices','All invoices','receipt',()=>todays().filter(v=>v.st==='pending'||v.st==='draft').length],['ongoing','Ongoing invoices','clock'],['invoice-new','New invoice','plus'],['preorders','Pre-orders','cart',()=>CT.po.arrived+CT.po.late],['finalize','Finalize job card','check'],['quotations','Quotations','doc'],['returns','Returns','undo'],['coupons','Coupons','tag'],['closing','Daily closing','wallet',()=>S.closings.some(x=>x.date===TODAY)?0:1]],'receipt'],
  ['Workshop',[['service','Service floor','wrench',()=>S.jobs.filter(j=>j.st==='delayed').length],['live-floor','Live floor','cam'],['mechanics','Mechanics','users'],['delivery','Delivery','check',()=>S.jobs.filter(j=>j.st==='done'&&!jx(j.jc).del).length],['spares-wait','Waiting for spares','clock',()=>S.spareWait.filter(s=>s.overdue).length],['parts-requests','Parts requests','bell',()=>bwOn()?BWN.n:S.partsReq.filter(p=>p.st==='overdue').length],['to-arrange','To arrange','truck',()=>bwOn()?BWN.nag||0:0],['part-approvals','Customer approvals','user',()=>bwOn()&&BWN.ap?BWN.ap.yes||0:0],['parts-overview','Parts overview','chart'],['free-service','Free service','star'],['calls','Feedback calls','phone',()=>S.feedback.filter(f=>f.st==='pending').length],['whatsapp','WhatsApp','msg']],'wrench'],
- ['Customers',[['customers','Customers','users'],['mechanic-sales','Mechanic sales','wallet'],['credit','Credit','wallet',()=>LIVE?dlBadge():S.credit.filter(c=>credDue(c)>0.5&&credOld(c)>30).length]],'users'],
+ ['Customers',[['customers','Customers','users'],['mechanic-sales','Mechanic sales','wallet'],['mech-wallet','Mechanic wallets','wallet',()=>CT.canCheck?CT.mech.waiting:0],['credit','Credit','wallet',()=>LIVE?dlBadge():S.credit.filter(c=>credDue(c)>0.5&&credOld(c)>30).length]],'users'],
  ['Stock',[['inventory','Inventory','box'],['low-stock','Low stock','alert',()=>lowStock().length],['dead-stock','Dead stock','clock'],['item-new','Add item','plus'],['order-sheet','Order sheet','cart'],['vendors','Vendors','truck'],['transfer','Transfer','swap'],['pending-images','Photos','page'],['catalogue','Catalogue','search'],['export','Export','download'],['gst','GST rates','shield']],'box'],
- ['Reports',[['sales','Sales report','chart'],['targets','Manager targets','target',()=>tgtAll().filter(t=>t.status[1]!=='green').length],['daily-report','Daily meeting','cal'],['expenses','Profit & loss','chart'],['ca-export','Export for CA','download'],['counter-reports','Bike Pharma counter','box',()=>ctrOpen()+offWait().length],['history','Change history','clock']],'chart'],
+ ['Reports',[['sales','Sales report','chart'],['cust-adv','Customer advances','wallet'],['targets','Manager targets','target',()=>tgtAll().filter(t=>t.status[1]!=='green').length],['daily-report','Daily meeting','cal'],['expenses','Profit & loss','chart'],['ca-export','Export for CA','download'],['counter-reports','Bike Pharma counter','box',()=>ctrOpen()+offWait().length],['history','Change history','clock']],'chart'],
  ['The Moto Lab',[['motolab','The Moto Lab','tag',()=>mlLate()]],'tag'],
  ['Staff',[['attendance','Attendance','cal'],['salary','Salary report','receipt'],['advances','Advances','wallet'],['commission','Mechanic commission','star'],['staff-report','Staff report','user']],'user'],
  ['Settings',[['alerts','Counter alerts','alert',()=>openAl().length],['bill-settings','Bills in the ERP','receipt'],['part-info','Part names import','upload'],['approvals','Approvals','shield',()=>pendAp().length+pendRq()],['users','Users and roles','lock'],['all-options','All options','menu']],'gear']];
@@ -152,16 +154,21 @@ const NAV_ALL=[
 // the accountant; gadbad alerts and users for the owner
 const NAV_ROLES={'part-info':['owner'],'to-arrange':['owner'],'part-approvals':['owner'],'parts-overview':['owner'],transfer:['owner','manager'],salary:['owner','accountant'],advances:['owner','accountant'],commission:['owner','accountant'],vendors:['owner','accountant'],vendor:['owner','accountant'],credit:['owner','accountant','manager','reception'],dealers:['owner','accountant','manager','reception'],dealer:['owner','accountant','manager','reception'],expenses:['owner','accountant','manager'],'ca-export':['owner','accountant'],alerts:['owner'],users:['owner'],'bill-settings':['owner'],
  // The Moto Lab report (its own page, Sam 16 Oct): the logins that see sales; not the service manager
- motolab:['owner','accountant','manager']};
+ motolab:['owner','accountant','manager'],
+ // update 26 (Sam 3 Dec): the advances by day and the mechanics' wallets for the logins that see the money
+ 'cust-adv':['owner','accountant','manager'],'mech-wallet':['owner','accountant','manager']};
 // The service manager (Sultan Yattina Halli) has the workshop pages only: no Stock section, transfers or Bike Pharma counter reports (Sam, 16 Oct)
-const NO_SVC=new Set(['inventory','low-stock','dead-stock','item-new','order-sheet','vendors','vendor','transfer','pending-images','catalogue','export','gst','counter-reports','mechanic-sales']);
+const NO_SVC=new Set(['inventory','low-stock','dead-stock','item-new','order-sheet','vendors','vendor','transfer','pending-images','catalogue','export','gst','counter-reports','mechanic-sales','preorders','mech-wallet']);
 // A bill desk login (Saniya and the counter staff, Sam 29 Nov) has only the bills and the parts requests; the server sends it empty lists
-const DESK=new Set(['invoice-new','bill','jc','finalize','parts-requests','invoices','ongoing','to-arrange','part-approvals']);
+const DESK=new Set(['invoice-new','bill','jc','finalize','parts-requests','invoices','ongoing','to-arrange','part-approvals','preorders']);   // + Pre-orders (Sam 3 Dec)
 // the managers' reports (Ganesh and Sultan, Sam 30 Nov): the Sales report, and All invoices + Ongoing invoices to look at;
 // Sultan (the service manager) also the Live floor: every bay with its camera and job card (Sam 1 Dec)
 const REP_LF=ME.role==='service'?['live-floor']:[];
-const REP=new Set(['sales','invoices','ongoing',...REP_LF]);
-const navOk=r=>ME.desk?DESK.has(r):ME.rep?REP.has(r):(!NAV_ROLES[r]||NAV_ROLES[r].includes(ME.role))&&!(ME.role==='service'&&NO_SVC.has(r));
+// + Customer advances, the pre-orders to look at, and Ganesh's check of the mechanics (Sam 3 Dec); Sultan the advances only
+const REP_CT=ME.role==='service'?['cust-adv']:['cust-adv','preorders','mech-wallet'];
+const REP=new Set(['sales','invoices','ongoing',...REP_LF,...REP_CT]);
+const CTR_P=new Set(['preorders','mech-wallet','cust-adv']);   // not for a Moto Lab login (its orders are in its own panel)
+const navOk=r=>!(ME.business==='ml'&&CTR_P.has(r))&&(ME.desk?DESK.has(r):ME.rep?REP.has(r):(!NAV_ROLES[r]||NAV_ROLES[r].includes(ME.role))&&!(ME.role==='service'&&NO_SVC.has(r)));
 // cost prices are not shown to reception (round 4; the server leaves them out of its data too). Reception may still type a cost on a new item.
 const CP=()=>ME.role!=='reception';
 const NAV0=NAV_ALL.map(g=>[g[0],g[1].filter(i=>navOk(i[0])),...g.slice(2)]).filter(g=>g[1].length);
@@ -169,7 +176,7 @@ const NAV0=NAV_ALL.map(g=>[g[0],g[1].filter(i=>navOk(i[0])),...g.slice(2)]).filt
 // (Sam 30 Nov: All invoices and Ongoing invoices must be seen at once, not behind "Sales")
 // Nagaraj (the supervisor, Sam 2 Dec) also has To arrange: the parts the counters sent
 const PF_SUP=/^nagaraja?\b/i.test(String(ME.name||''));
-const FLAT=ME.desk?['invoice-new','invoices','ongoing','finalize','parts-requests',...(PF_SUP?['to-arrange','part-approvals']:[])]:ME.rep?['invoices','ongoing','sales',...REP_LF]:null;
+const FLAT=ME.desk?['invoice-new','preorders','invoices','ongoing','finalize','parts-requests',...(PF_SUP?['to-arrange','part-approvals']:[])]:ME.rep?['invoices','ongoing','sales',...REP_CT,...REP_LF]:null;
 const NAV=FLAT?FLAT.map(r=>NAV0.flatMap(g=>g[1]).find(i=>i[0]===r)).filter(Boolean).map(i=>[i[1],[i]]):NAV0;
 const ACTIVE={bill:'invoice-new',invoice:'invoices',customer:'customers',quote:'quotations',vendor:'vendors',dealers:'credit',dealer:'credit'};
 const secOf=r=>NAV.find(([,items])=>items.some(x=>x[0]===r))||NAV[0];
@@ -1298,7 +1305,7 @@ function pSalesLive(){const staff=UI.tab.srs||'';const st=bget('sales',bq({...br
   (D.bills_count?`<div class="between" style="border-top:1px solid var(--line);padding-top:10px"><b>Grand total <small class="muted" style="font-weight:400">(Bike Surgeon ${R2(D.bills_bs)} + Moto Lab ${R2(D.bills_ml)})</small></b><b class="mono" style="font-size:18px">${R2(D.bills_total)}</b></div>`:'')+(D.bills_count>(D.bills||[]).length?`<small class="muted">${D.bills_count} bills in these dates; the first ${(D.bills||[]).length} are listed. Pick fewer days to see the rest.</small>`:''));
  return head+bar+bErr(st)+`<div>${show}</div>`+
   `<section class="card"><div class="card-h"><h2>All businesses: sales and money collected<span class="sub">paid bills · net payable after round-off</span></h2></div><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px">${bc}</div>${bizTable}<div style="display:flex;flex-direction:column;gap:4px;font-size:13px">${notes.map(n=>`<div>${n}</div>`).join('')}</div>${ML.success?'':`<b style="color:var(--redT)">The Moto Lab could not be read: ${esc(ML.error||'')}. The combined total is WITHOUT The Moto Lab.</b>`}</section>`+
-  pharma+dealer+bsK+byMode+`<div class="grid g2e">${tally}${brandsT}</div>`+staffT+warn+bills;}
+  pharma+dealer+bsK+byMode+srExtras(D)+`<div class="grid g2e">${tally}${brandsT}</div>`+staffT+warn+bills;}
 // All invoices = the billing's All Invoices page (all-invoices.php + includes/bs-bill-list.php): the same bills, numbers, filters and totals box.
 // The server filters (so the Zoho files get exactly the bills on screen) and sends 200 rows a page; the totals cover every filtered bill.
 const IVST={cleared:['Credit cleared','green'],overdue:['Credit overdue','red'],credit:['On credit','violet'],paid:['Paid','green'],pending:['Pending','yel']};
@@ -1615,7 +1622,7 @@ function pInvoiceNewLive(){const head=topbar('New invoice','A counter bill: pick
   ${J?(J.list.length?table(['Vehicle','Bike','Customer','Job card','Bill'],jrows,720,''):`<small class="muted">No job card found for “${esc(J.q)}”.</small>`):''}</section>`;
  // inventory staff do not create counter bills in the billing (add-invoice-process.php)
  const counter=me&&me.role==='inventory_staff'?'':`<form class="card" data-form="bw-new" style="gap:16px"><h2 style="font-size:17px">Create invoice</h2>
-  <label class="field">Customer type<select class="sel" id="bwType" required><option value="">Select type</option>${Object.entries(BWT).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select></label>
+  <label class="field">Customer type<select class="sel" id="bwType" required><option value="">Select type</option>${[['U','Customer'],['C','Customer with Mechanic'],['W','Wholeseller'],['M','Mechanic']].map(([k,l])=>`<option value="${k}" ${UI.bwType===k?'selected':''}>${l}</option>`).join('')}</select></label>${UI.bwType==='C'?bwMechPick()+'<small class="muted">The customer pays MRP (no discount). The mechanic’s discount goes to the mechanic’s wallet when the bill is paid.</small>':''}
   <label class="field">Date<input class="inp" value="${TODAY}" disabled></label>
   <button class="btn pri" type="submit" ${busy}>${ic('receipt')} Create invoice</button>
   <small class="muted">Saved at once, with the next Bike Surgeon number. The items, the customer and the payment are added inside the bill.</small></form>`;
@@ -1638,7 +1645,9 @@ function pBill(){const id=+UI.param||0,head=(a,b)=>topbar(a,b,['invoice-new','Ne
   ${num(R2(i.mrp))}${num(i.disc?'− '+R2(i.disc):'—',i.disc?i.pct+'%':'')}${num(R2(i.gst),i.rate+'%')}${R(R2(i.total))}
   <td>${v.can.edit?`<button class="iconbtn" style="width:30px;height:30px" data-act="bw-del" data-item="${i.id}" aria-label="Remove" ${busy}>${ic('x')}</button>`:''}</td></tr>`);
  const canPay=v.can.pay&&(v.items.length>0||!!v.jc&&(m.labour||0)>0)&&!UI.bwBusy;   // a service bill can be labour only
- const pay=v.can.pay?`<div class="row" style="flex-wrap:wrap;gap:8px">${[['cash','Cash'],['upi','UPI'],['card','Card']].map(([k,l])=>`<button class="btn pri" data-act="bw-pay" data-type="${k}" ${canPay?'':'disabled'}>${ic('check')} ${l}</button>`).join('')}<button class="btn" data-act="bw-split" ${canPay?'':'disabled'}>${ic('wallet')} Split</button></div><small class="muted">The customer’s phone and name are saved with the payment.</small>`:'';
+ // update 26: an advance that covers the whole bill closes it with one button (in the advance's mode)
+ const covered=(m.advance||0)>0&&(m.toCollect||0)<=0.004;
+ const pay=v.can.pay?`<div class="row" style="flex-wrap:wrap;gap:8px">${covered?`<button class="btn pri" data-act="bw-pay" data-type="${m.advMethod==='upi'?'upi':'cash'}" ${canPay?'':'disabled'}>${ic('check')} Mark paid (the advance covers it)</button>`:[['cash','Cash'],['upi','UPI'],['card','Card']].map(([k,l])=>`<button class="btn pri" data-act="bw-pay" data-type="${k}" ${canPay?'':'disabled'}>${ic('check')} ${l}</button>`).join('')+`<button class="btn" data-act="bw-split" ${canPay?'':'disabled'}>${ic('wallet')} Split</button>`}</div><small class="muted">The customer’s phone and name are saved with the payment.</small>`:'';
  const prints=v.jc?`<a class="btn" href="/api/billing/print/bill?id=${v.id}" target="_blank" rel="noopener">${ic('printer')} Print bill</a>`:bwPrint(v.id);
  const paid=v.status==='PAID'&&v.paid?`<div class="list" style="gap:4px">${L2('Paid by',esc(String(v.paid.method||'').toUpperCase()))}${v.paid.method==='split'?[['Cash',v.paid.cash],['UPI',v.paid.upi],['Card',v.paid.card]].filter(x=>x[1]>0).map(x=>L2(x[0],R2(x[1]))).join(''):''}${v.paid.by?L2('Collected by',esc(v.paid.by)+(v.paid.at?` · <span class="mono">${esc(v.paid.at.slice(11,16))}</span>`:'')):''}</div><div class="row" style="flex-wrap:wrap;gap:8px">${prints}</div>`:'';
  const wa=v.wa?`<small style="font-weight:700;color:${v.wa.ok?'var(--greenT)':'var(--orangeT)'}">${v.wa.ok?'✓ WhatsApp bill sent':'⚠ WhatsApp bill not sent'+(ME.role==='owner'?': '+esc(v.wa.why):'')} · ${esc(String(v.wa.at).slice(11))}</small>`:'';
@@ -1649,7 +1658,7 @@ function pBill(){const id=+UI.param||0,head=(a,b)=>topbar(a,b,['invoice-new','Ne
  const bill=`<section class="card"><div class="between"><h2 style="font-size:17px">Bill</h2><div class="row" style="gap:6px">${pill(s2[0],s2[1])}${v.locked?pill('Locked','gray'):''}</div></div><div class="list" style="gap:6px">
   ${L2(`MRP · ${m.qty||0} item${m.qty===1?'':'s'}`,R2(m.mrp||0))}${m.discount?L2(`${esc(v.typeLabel)} discount`,'− '+R2(m.discount)):''}${L2('Taxable value',R2(m.taxable||0))}${L2('GST',R2(m.gst||0))}${L2('Parts total',R2(m.parts||0))}${v.jc?L2('Labour',R2(m.labour||0)):''}
   ${m.special?L2('Special discount','− '+R2(m.special)):''}${m.coupon?L2('Coupon','− '+R2(m.coupon)):''}${m.wallet?L2('Wallet','− '+R2(m.wallet)):''}${m.round?L2('Round off',(m.round<0?'− ':'+ ')+R2(Math.abs(m.round))):''}
-  ${L2('Net payable',R2(m.net||0),1)}</div>${pay}${paid}${wa}${lock}${fin}</section>`;
+  ${L2('Net payable',R2(m.net||0),1)}${bwAdvBox(v,busy)}</div>${pay}${paid}${wa}${lock}${fin}</section>`;
  const c=UI.bwc&&UI.bwc.id===v.id?UI.bwc:{ph:v.customer.phone,nm:v.customer.name,ds:bwDs0(v)};
  const cust=card('Customer',v.can.edit?`<form class="grid" data-form="bw-cust" style="gap:10px">
   <label class="field">Phone<input class="inp mono" id="bwPh" inputmode="numeric" maxlength="10" placeholder="10-digit phone" value="${esc(c.ph)}" autocomplete="off"></label>
@@ -1664,7 +1673,7 @@ function pBill(){const id=+UI.param||0,head=(a,b)=>topbar(a,b,['invoice-new','Ne
   <label class="field">Customer GSTIN<input class="inp mono" id="bwBg" maxlength="15" placeholder="29ABCDE1234F1Z5" value="${esc(b.g)}" autocomplete="off" style="text-transform:uppercase"></label>
   <button class="btn" type="submit" ${busy}>${ic('check')} Save Bill To</button></form>`);
  const items=card('Items',search+table(['Part','Qty','Price (MRP)','Discount','GST','Amount',''],rows,680,v.can.edit?'No items yet. Scan or search a part above.':'No items.'),'',`${v.items.length} line${v.items.length===1?'':'s'}`);
- return head(title,subT)+warn+`<div class="grid g21"><div class="grid">${J?bwJcCard(J)+items+bwLabour(J,L2)+bwParts(J,busy)+bwTray(J,v.id,busy):items}</div><div class="grid">${bill}${cust}${billTo}</div></div>`;}
+ return head(title,subT)+warn+`<div class="grid g21"><div class="grid">${J?bwJcCard(J)+items+bwLabour(J,L2)+bwParts(J,busy)+bwTray(J,v.id,busy):items}</div><div class="grid">${bill}${bwMechCard(v,busy)}${cust}${billTo}</div></div>`;}
 
 // ---- the job card parts of a service bill (update 17, bill-details.php): the bike, the labour, the parts asked for, the tray
 const ORD={1:'1st',2:'2nd',3:'3rd'};
@@ -1725,7 +1734,7 @@ function pBillSettings(){const head=topbar('Bills in the ERP','The switch for ma
   ${D.backup?`<small class="muted">Database backup: <span class="mono">${esc(D.backup)}</span></small>`:''}${D.login?`<small class="muted">Bill login <span class="mono">${esc(D.login)}</span>: it may change only the bill tables.</small>`:''}${D.err?`<b style="color:var(--redT)">${esc(D.err)}</b>`:''}</section>`;
  const wa=card('WhatsApp bill after payment',`<div class="between" style="gap:12px"><small class="muted" style="flex:1;min-width:220px"><b>${D.wa.on?'ON':'OFF'}</b> · ${D.wa.ok?'ready: the bill picture and the message go out on WhatsApp after payment.':'not ready: '+esc(D.wa.why)+'.'}</small><button class="btn" data-act="bw-wa" data-on="${D.wa.on?'off':'on'}">${D.wa.on?'Switch OFF':'Switch ON'}</button></div>`);
  const staff=card('Who makes the bill',`<small class="muted">Each ERP login makes bills under one staff name: the reports and “made by” use it. The same name is found by itself.</small>`+table(['ERP login','Role','Staff name on the bill'],D.accounts.map(a=>`<tr><td><b>${esc(a.name)}</b></td><td>${esc(a.role)}</td><td><select class="sel" data-act="bw-staff" data-id="${a.id}">${opts(a)}</select></td></tr>`),520,'No logins.'));
- return head+sw+wa+staff;}
+ return head+sw+wa+ctTplCard()+staff;}
 
 // ---------------- Part names import (update 21, Sam 30 Nov): Settings > Part names import, the owner only. The inventory export,
 // filled in by the catalogue side (proper name, make, the vehicles each part fits; a new part number where the old one is wrong),
@@ -1821,7 +1830,8 @@ document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]
  if(a==='bw-pay'||a==='bw-split'){const v=bwBill(id);if(!v||UI.bwBusy)return;const c=bwCust(v);if(!bwCustOk(c))return;
   if((parseFloat(c.ds)||0)!==(v.customer.special||0)){toast('Press Save customer first: the special discount is not saved yet.');return;}
   if(a==='bw-split'){OV={t:'bwsplit',id,no:v.no,due:v.money.toCollect,c};render();const f=document.getElementById('bwsCash');if(f)f.focus();return;}
-  const lab={cash:'Cash',upi:'UPI',card:'Card'}[t.dataset.type];if(!confirm(`${lab} payment of ${R2(v.money.toCollect)} for ${v.no}. Mark the bill paid?`))return;
+  const lab={cash:'Cash',upi:'UPI',card:'Card'}[t.dataset.type],mo=v.money,adv=(mo.advance||0)>0;
+  if(!confirm(adv&&(mo.toCollect||0)<=0.004?`The advance of ${R2(mo.advance)} covers ${v.no}.${mo.giveBack>0?` Give ${R2(mo.giveBack)} back to the customer (by ${MODE_L[mo.advMethod]||'cash'}).`:''} Mark the bill paid?`:`${lab} payment of ${R2(mo.toCollect)} for ${v.no}${adv?` (advance ${R2(mo.advance)} already paid)`:''}. Mark the bill paid?`))return;
   if(await bwAct(id,'pay',{type:t.dataset.type,phone:c.ph,name:c.nm},`${v.no} paid by ${lab}`))UI.bwc=null;}
  if(a==='bw-split-ok'){if(!OV||OV.t!=='bwsplit')return;const s=bwSplitVals(),x=bwSplitState(s,OV.due);if(!x.ok){toast(x.text);return;}const o=OV;OV=null;
   if(await bwAct(o.id,'pay',{type:'split',cash:s.cash||'0',upi:s.upi||'0',card:s.card||'0',phone:o.c.ph,name:o.c.nm},`${o.no} paid (split)`))UI.bwc=null;}
@@ -1841,7 +1851,10 @@ document.addEventListener('input',e=>{const t=e.target;
  if(['bwsCash','bwsUpi','bwsCard'].includes(t.id)&&OV&&OV.t==='bwsplit'){const s=bwSplitVals(),x=bwSplitState(s,OV.due);OV.v=s;const el=document.getElementById('bwsRem'),b=document.getElementById('bwsOk');if(el){el.textContent=x.text;el.style.color=x.col;}if(b)b.disabled=!x.ok||!!UI.bwBusy;}});
 document.addEventListener('submit',async e=>{const f=e.target.dataset.form||'';if(!/^bw-/.test(f))return;e.preventDefault();const id=+UI.param||0;
  if(f==='bw-new'){const ty=val('bwType');if(!ty){toast('Select the customer type');return;}if(UI.bwBusy)return;UI.bwBusy=true;render();
-  try{const r=await api('/api/bill/new',{type:ty});UI.bwBusy=false;delete JG['/api/bill/today'];UI.bwc=null;UI.bwt=null;UI.bwRes=null;UI.q.bwq='';go('bill',String(r.id));toast(`${r.no} created`);const q=document.getElementById('bwq');if(q)q.focus();}
+  let body={type:ty};
+  if(ty==='C'){const s2=UI.bwMsel,g=k=>(UI.q[k]||'').trim();if(s2&&s2.id>0)body.mech=s2.id;else{body={type:'C',phone:s2?s2.phone:g('bwMph'),name:s2?s2.name:g('bwMnm'),shop:s2?s2.shop||'':g('bwMsh'),gstin:s2?'':g('bwMgs').replace(/\s/g,'').toUpperCase(),city:s2?'':g('bwMct')};
+   if(!/^[6-9]\d{9}$/.test(body.phone)){UI.bwBusy=false;render();toast('Pick the mechanic, or press New mechanic and type the 10-digit mobile');return;}if(!body.name){UI.bwBusy=false;render();toast("Type the mechanic's name");return;}}}
+  try{const r=await api('/api/bill/new',body);UI.bwBusy=false;delete JG['/api/bill/today'];UI.bwc=null;UI.bwt=null;UI.bwRes=null;UI.q.bwq='';if(ty==='C'){UI.bwMsel=null;UI.bwMadd=false;UI.bwMk=null;for(const k of ['bwMq','bwMph','bwMnm','bwMsh','bwMgs','bwMct'])delete UI.q[k];}UI.bwType='';go('bill',String(r.id));toast(r.msg||`${r.no} created`);const q=document.getElementById('bwq');if(q)q.focus();}
   catch(err){UI.bwBusy=false;render();toast(err.message);}}
  if(f==='bw-scan'){const code=val('bwq');if(!code){toast('Scan a barcode or type a part number');return;}
   const r=await bwAct(id,'scan',{code});if(!r)return;
@@ -2340,6 +2353,250 @@ document.addEventListener('submit',async e=>{const f=e.target.dataset.form||'';i
  if(f==='bpr-order'){const o=OV;if(!o||o.t!=='bprord')return;const brand=val('bprOb'),qty=Number(val('bprOq'));o.brand=brand;o.q=val('bprOq');
   if(!brand){toast('Pick the brand');return;}if(!(Number.isInteger(qty)&&qty>=1&&qty<=999)){toast('Quantity: 1 to 999');return;}
   if(await bprPost('order',{id:o.id,part:o.k,brand,qty},`${o.name} ×${qty} added to today's ${brand} order list`)){if(OV===o)OV=null;render();}}});
+
+// ---------------- update 26 (Sam 3 Dec 2026, server/counter.js): Pre-orders of the Bike Pharma counter, Customer advances (the
+// full record, by the day the money came), the advance on a bill, Customer with Mechanic and the mechanics' wallets
+const PO_ST={open:['Booked','orange'],ordered:['Ordered','blue'],arrived:['Arrived','green'],billed:['Billed','gray'],cancelled:['Cancelled','red']};
+const MODE_L={cash:'Cash',upi:'UPI'},CT_BIZ={bp:['Bike Pharma','blue'],bs:['Bike Surgeon','violet'],ml:['Moto Lab','teal']},CT_KIND={bill:'Bill advance',po:'Pre-order',ret:'Given back'};
+const M_PILL=s=>s==='verified'?'green':s==='blocked'?'red':s==='new'?'gray':'orange';
+const dmyS=s=>{const x=String(s||'');return /^\d{4}-\d\d-\d\d/.test(x)?`${x.slice(8,10)}-${x.slice(5,7)}-${x.slice(0,4)}`:x;};
+const atS=s=>{const x=String(s||'');return x.length>=16?`${dmyS(x.slice(0,10))} ${x.slice(11,16)}`:dmyS(x);};
+const ctDrop=re=>{for(const k of Object.keys(JG))if(re.test(k))delete JG[k];};
+const ctCan=()=>!ME.rep&&ME.role!=='accountant'&&ME.business!=='ml';
+const kv=(l,x,big)=>`<div class="between" style="gap:10px"><span class="${big?'':'muted'}">${big?`<b>${l}</b>`:l}</span><b class="mono"${big?' style="font-size:18px"':''}>${x}</b></div>`;
+const ctModal=(title,body,w=520,form='')=>`<div class="scrim" data-act="close-ov"><${form?'form':'div'} class="modal" data-stop ${form?`data-form="${form}"`:''} role="dialog" aria-label="${esc(title)}" style="max-width:${w}px;max-height:92vh;overflow:auto"><div class="between"><h2 style="font-size:18px">${title}</h2><button type="button" class="btn" data-act="close-ov">${ic('x')}</button></div>${body}</${form?'form':'div'}></div>`;
+Object.assign(ROUTES,{preorders:pPreorders,'mech-wallet':pMechWallet,'cust-adv':pCustAdv});
+// the menu counts: pre-orders arrived or late, mechanics waiting for Ganesh
+async function ctCount(){if(ME.business==='ml'||!(navOk('preorders')||navOk('mech-wallet')))return;
+ try{const r=await fetch('/api/ctr/counts',{cache:'no-store'});if(!r.ok)return;const d=await r.json();if(!d||!d.po)return;const was=JSON.stringify(CT);CT=d;if(JSON.stringify(d)!==was)render();}catch(e){/* next time */}}
+setTimeout(ctCount,1500);setInterval(ctCount,60000);
+let CTQT=0;
+document.addEventListener('input',e=>{const t=e.target;
+ if(['poq','mwq'].includes(t.id)){UI.q[t.id]=t.value;clearTimeout(CTQT);CTQT=setTimeout(()=>{UI.q[t.id+'S']=t.value.trim();render();},300);}
+ if(t.id==='caq'){UI.q.caq=t.value;render();}
+ if(/^bwM(ph|nm|sh|gs|ct)$/.test(t.id)){if(t.id==='bwMph')t.value=t.value.replace(/\D/g,'').slice(0,10);UI.q[t.id]=t.value;}
+ if(t.id==='bwMq'){UI.q.bwMq=t.value;clearTimeout(CTQT);const s=t.value.trim();if(s.length<2){if(UI.bwMk){UI.bwMk=null;render();}return;}
+  CTQT=setTimeout(()=>{fetch('/api/mech/find?q='+encodeURIComponent(s)).then(r=>r.json()).then(d=>{if((UI.q.bwMq||'').trim()!==s)return;UI.bwMk={q:s,list:d.list||[]};render();}).catch(()=>{});},250);}
+ if(OV&&OV.t==='ponew'&&OV.f){const f=OV.f,k={poPh:'ph',poNm:'nm',poGs:'gs',poVh:'vh',poAdv:'adv',poNote:'note'}[t.id];
+  if(k){if(k==='ph'){t.value=t.value.replace(/\D/g,'').slice(0,10);if(t.value.length===10&&!f.nm&&bwOn()){const ph=t.value;fetch('/api/bill/name?phone='+ph).then(r=>r.json()).then(d=>{if(d.name&&OV&&OV.f===f&&f.ph===ph&&!f.nm){f.nm=d.name;const n=document.getElementById('poNm');if(n)n.value=d.name;toast('Known customer: '+d.name);}}).catch(()=>{});}}
+   f[k]=t.value;if(k==='adv')poSums();}
+  if(t.dataset.pol){const i=+t.dataset.i,L=f.items[i];if(L){if(t.dataset.pol==='qty')L.qty=t.value;else L.mrp=t.value;poSums();}}
+  if(t.id==='poPq'){f.pq=t.value;clearTimeout(CTQT);const s=t.value.trim();if(s.length<2||!bwOn()){if(f.res){f.res=null;render();}return;}
+   CTQT=setTimeout(()=>{fetch('/api/bill/search?q='+encodeURIComponent(s)).then(r=>r.json()).then(d=>{if(!OV||OV.f!==f||(f.pq||'').trim()!==s)return;f.res={q:s,list:d.list||[]};render();}).catch(()=>{});},250);}}
+ if(OV&&OV.t==='bwpo'&&t.id==='bwPoq'){OV.q=t.value;clearTimeout(CTQT);const s=t.value.trim(),o=OV;CTQT=setTimeout(()=>{if(OV!==o)return;o.qs=s;render();},300);}});
+document.addEventListener('change',e=>{const t=e.target;
+ if(t.id==='bwType'){UI.bwType=t.value;render();}
+ if(t.id==='poDays'&&OV&&OV.f)OV.f.days=t.value;});
+
+// ---- Pre-orders (Bike Pharma counter): booked > ordered > arrived > billed (or cancelled)
+function pPreorders(){const head=topbar('Pre-orders','Bike Pharma counter: parts a customer paid an advance for. The advance comes off the final bill.');
+ if(ME.business==='ml')return head+card('Pre-orders','<div class="empty">Your login is for The Moto Lab: its customer orders are in The Moto Lab panel.</div>');
+ const st=tabOf('pos','open'),s=jget('/api/po?'+bq({st,q:UI.q.poqS||''})),D=s.data;
+ const newB=ctCan()?`<button class="btn pri" data-act="po-new">${ic('plus')} New pre-order</button>`:'';
+ if(!D)return head+(newB?`<section class="card" style="flex-direction:row">${newB}</section>`:'')+bWait(s,'the pre-orders');
+ const c=D.count,w=D.wa||{};
+ const waNote=ME.role!=='owner'?'':!w.on?'WhatsApp is OFF (Settings > Bills in the ERP): give the printed receipt.':!w.ok?'WhatsApp is not ready: '+esc(w.why||''):!(w.tpl&&w.tpl.booked)?'WhatsApp goes with the approved bill template until the pre-order templates are set (Settings > Bills in the ERP).':'';
+ const bar=`<section class="card" style="gap:10px">${tabs('pos',[['open','Open',c.open+c.ordered+c.arrived],['arrived','Arrived',c.arrived],['ordered','Ordered',c.ordered],['billed','Billed',c.billed],['cancelled','Cancelled',c.cancelled],['all','All']],'open')}
+  <div class="row" style="gap:10px;flex-wrap:wrap">${searchBox('poq','Search PO no., customer, mobile, vehicle')}${newB}</div>${c.late?`<small style="color:var(--redT);font-weight:700">${c.late} pre-order${c.late>1?'s are':' is'} past the promised day.</small>`:''}${waNote?`<small class="muted">${waNote}</small>`:''}</section>`;
+ const rows=D.list.map(p=>{const S2=PO_ST[p.status]||[p.status,'gray'];return `<tr class="click" data-act="po-open" data-id="${p.id}"><td><div class="cell2"><b class="mono">${esc(p.no)}</b><small class="muted">${esc(atS(p.at))}</small></div></td>
+  <td><div class="cell2"><b>${esc(p.cust)}</b><small class="mono">${fmtPh(p.phone)}${p.vehicle?' · '+esc(p.vehicle):''}</small></div></td>
+  <td><small>${esc(p.items.map(x=>x.name+(x.qty>1?' × '+x.qty:'')).join(', '))}</small></td>
+  <td>${pill(S2[0],S2[1])}${p.late?' '+pill('Late','red'):''}<small class="muted" style="display:block">${p.status==='billed'&&p.bill?'on '+esc(p.bill.no):p.status==='cancelled'?'':'by '+esc(dmyS(p.due))}</small></td>
+  <td class="mono" style="text-align:right"><b>${R2(p.advance)}</b><small class="muted" style="display:block">${esc(MODE_L[p.mode]||p.mode)}${p.total?' · balance '+R2(p.balance):''}</small></td></tr>`;});
+ return head+bar+bErr(s)+card(`${D.list.length} pre-order${D.list.length===1?'':'s'}`,table(['Pre-order','Customer','Parts','Status','Advance'],rows,760,st==='open'?'No open pre-order.':'Nothing here.'));}
+XOV.podet=()=>{const s=jget('/api/po/'+OV.id),p=s.data;if(!p)return ctModal('Pre-order',`<div class="empty">${s.err?esc(s.err):'Reading…'}</div>`);
+ const S2=PO_ST[p.status]||[p.status,'gray'],busy=UI.ctBusy?'disabled':'',can=ctCan(),open=['open','ordered','arrived'].includes(p.status);
+ const items=table(['Part','Qty','MRP'],p.items.map(x=>`<tr><td><div class="cell2"><b>${esc(x.name)}</b><small class="muted mono">${esc([x.brand,x.part].filter(Boolean).join(' · '))}${x.pid?'':' · typed in'}</small></div></td><td>${x.qty}</td>${R(x.mrp?R2(x.mrp*x.qty):'—')}</tr>`),360);
+ const hist=[['Booked',p.at,p.by],p.ord&&['Ordered from the supplier',p.ord.at,p.ord.by],p.arr&&['Arrived',p.arr.at,p.arr.by],p.bill&&[`On bill ${esc(p.bill.no)}`,p.bill.at,p.bill.by],p.cancel&&[`Cancelled: ${esc(p.cancel.why)}${p.cancel.refund?` · ${R2(p.cancel.refund)} given back by ${esc(MODE_L[p.cancel.mode]||p.cancel.mode)}`:' · advance kept'}`,p.cancel.at,p.cancel.by]].filter(Boolean);
+ const wa=(p.wa||[]).map(x=>`<small style="color:${x.ok?'var(--greenT)':'var(--orangeT)'}">${x.ok?'✓':'⚠'} WhatsApp ${x.kind==='ready'?'“arrived”':'receipt'} ${x.ok?'sent':'not sent'+(ME.role==='owner'&&x.why?': '+esc(x.why):'')} · ${esc(atS(x.at))}</small>`).join('');
+ const acts=[`<a class="btn" href="/api/po/${p.id}/receipt" target="_blank" rel="noopener">${ic('printer')} Print receipt</a>`,
+  can&&p.status==='open'?`<button class="btn" data-act="po-do" data-do="ordered" ${busy}>${ic('truck')} Ordered</button>`:'',
+  can&&['open','ordered'].includes(p.status)?`<button class="btn pri" data-act="po-do" data-do="arrived" ${busy}>${ic('check')} Arrived</button>`:'',
+  can&&open&&bwOn()?`<button class="btn ${p.status==='arrived'?'pri':''}" data-act="po-bill" ${busy}>${ic('receipt')} Make the bill</button>`:'',
+  p.bill&&bwOn()&&!ME.rep?`<button class="btn" data-go="bill" data-param="${p.bill.id}">${ic('receipt')} Open ${esc(p.bill.no)}</button>`:'',
+  can&&open?`<button class="btn" data-act="po-wa" data-kind="${p.status==='arrived'?'ready':'booked'}" ${busy}>${ic('msg')} WhatsApp again</button>`:'',
+  can&&open&&['owner','manager'].includes(ME.role)?`<button class="btn" data-act="po-cancel" ${busy}>${ic('x')} Cancel</button>`:''].join('');
+ return ctModal(`${esc(p.no)} ${pill(S2[0],S2[1])}${p.late?' '+pill('Late','red'):''}`,`<div class="row">${av(initials(p.cust||'?'),'yel')}<div class="cell2"><b>${esc(p.cust)}</b><small class="mono">${fmtPh(p.phone)}${p.vehicle?' · '+esc(p.vehicle):''}${p.gstin?' · GSTIN '+esc(p.gstin):''}</small></div></div>
+  ${items}<div style="display:flex;flex-direction:column;gap:4px">${p.total?kv('Parts (MRP)',R2(p.total)):''}${kv(`Advance paid (${esc(MODE_L[p.mode]||p.mode)})`,R2(p.advance))}${p.total?kv('Balance at pickup',R2(p.balance),1):''}${open?kv('Promised by',esc(dmyS(p.due))):''}${p.note?`<small class="muted">Note: ${esc(p.note)}</small>`:''}</div>
+  <div style="display:flex;flex-direction:column;gap:3px">${hist.map(h=>`<small><b>${h[0]}</b> <span class="muted">· ${esc(atS(h[1]))}${h[2]?' · '+esc(h[2]):''}</span></small>`).join('')}${wa}</div>
+  <div class="row" style="flex-wrap:wrap;gap:8px">${acts}</div>`,620);};
+const poSums=()=>{const f=OV&&OV.f;if(!f)return;const tot=f.items.reduce((s,x)=>s+(parseFloat(x.mrp)||0)*(parseInt(x.qty,10)||0),0),adv=parseFloat(f.adv)||0,el=document.getElementById('poSum');
+ if(el)el.innerHTML=(tot?kv('Parts (MRP)',R2(tot)):'')+kv('Advance',R2(adv))+(tot?kv('Balance at pickup',R2(Math.max(0,tot-adv)),1):'');};
+XOV.ponew=()=>{const f=OV.f,busy=UI.ctBusy?'disabled':'',on=bwOn();
+ const res=f.res&&f.res.list.length?`<div style="display:flex;flex-direction:column;gap:4px;max-height:230px;overflow:auto">${f.res.list.map((p,i)=>`<button type="button" data-act="po-pick" data-i="${i}" style="display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;padding:7px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card)"><span class="cell2"><b>${esc(p.name)}</b><small class="muted mono">${esc([p.brand,p.part,p.model].filter(Boolean).join(' · '))}</small></span><span class="cell2" style="text-align:right;flex:none"><b class="mono">${R2(p.price)}</b><small style="color:${p.stock>0?'var(--greenT)':'var(--orangeT)'}">${p.stock>0?'Stock '+p.stock:'Not in stock'}</small></span></button>`).join('')}</div>`:f.res&&f.res.q?`<small class="muted">No part found for “${esc(f.res.q)}”: add it as typed.</small>`:'';
+ const lines=f.items.map((x,i)=>`<div class="between" style="gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:6px"><div class="cell2" style="flex:1;min-width:160px"><b>${esc(x.name)}</b><small class="muted mono">${esc([x.brand,x.part].filter(Boolean).join(' · '))||'typed in'}</small></div>
+  <label class="field" style="width:70px">Qty<input class="inp mono" type="number" min="1" max="99" step="1" data-pol="qty" data-i="${i}" value="${esc(x.qty)}"></label><label class="field" style="width:110px">MRP ₹<input class="inp mono" inputmode="decimal" data-pol="mrp" data-i="${i}" value="${esc(x.mrp)}" placeholder="0"></label>
+  <button type="button" class="iconbtn" style="width:30px;height:30px;align-self:end" data-act="po-ldel" data-i="${i}" aria-label="Remove">${ic('x')}</button></div>`).join('');
+ const inp=(id,l,v,ph,x='')=>`<label class="field">${l}<input class="inp" id="${id}" value="${esc(v||'')}" placeholder="${ph}" autocomplete="off" ${x}></label>`;
+ return ctModal('New pre-order',`<div class="grid g2e" style="gap:10px">${inp('poPh','Customer mobile',f.ph,'10-digit mobile','inputmode="numeric" maxlength="10" required')}${inp('poNm','Customer name',f.nm,'Name','maxlength="80" required')}${inp('poGs','GSTIN (optional)',f.gs,'15 letters/digits','maxlength="15" style="text-transform:uppercase"')}${inp('poVh','Vehicle (optional)',f.vh,'KA17EM1234','maxlength="20" style="text-transform:uppercase"')}</div>
+  <div style="display:flex;flex-direction:column;gap:6px"><b>Parts</b>${on?`<input class="inp" id="poPq" placeholder="Search the part: name, part number, vehicle" value="${esc(f.pq||'')}" autocomplete="off">${res}`:'<small class="muted">Bills in the ERP are off, so the parts list cannot be searched: type the part below.</small>'}
+  <div class="row" style="gap:8px;flex-wrap:wrap"><input class="inp" id="poXn" placeholder="Or type the part (name / part number)" autocomplete="off" style="flex:1;min-width:180px"><button type="button" class="btn" data-act="po-typed">${ic('plus')} Add as typed</button></div>${lines||'<small class="muted">No part added yet.</small>'}</div>
+  <div class="grid g2e" style="gap:10px"><label class="field">Advance ₹<input class="inp mono" id="poAdv" inputmode="decimal" value="${esc(f.adv||'')}" placeholder="500" autocomplete="off" required></label>
+  <div class="field">Paid by<div class="chips">${[['cash','Cash'],['upi','UPI']].map(([k,l])=>`<button type="button" class="chip ${f.mode===k?'on':''}" data-act="po-mode" data-f="${k}">${l}</button>`).join('')}</div></div>
+  <label class="field">Expected in<select class="sel" id="poDays">${[1,2,3,4,5,7,10,15,30].map(n=>`<option value="${n}" ${+f.days===n?'selected':''}>${n} day${n>1?'s':''}</option>`).join('')}</select></label>${inp('poNote','Note (optional)',f.note,'Colour, size, anything the supplier needs','maxlength="160"')}</div>
+  <div style="display:flex;flex-direction:column;gap:4px" id="poSum"></div>
+  <button class="btn pri" type="submit" ${busy}>${ic('check')} Save and print the receipt</button><small class="muted">The advance counts today, in Customer advances. The customer gets the receipt on WhatsApp when it is switched on.</small>`,640,'ct-ponew');};
+XOV.pocancel=()=>ctModal(`Cancel ${esc(OV.no)}`,`<label class="field">Why<input class="inp" id="pocWhy" maxlength="160" placeholder="Customer does not want it, supplier has none…" autocomplete="off" required></label>
+ <div class="field">The advance of ${R2(OV.adv)}<div class="chips">${[['cash','Given back in cash'],['upi','Given back by UPI'],['keep','Kept (no money back)']].map(([k,l])=>`<button type="button" class="chip ${OV.how===k?'on':''}" data-act="poc-how" data-f="${k}">${l}</button>`).join('')}</div></div>
+ <button class="btn pri" type="submit" ${UI.ctBusy?'disabled':''}>${ic('x')} Cancel the pre-order</button>`,460,'ct-pocancel');
+async function poDo(id,act,body,ok){if(UI.ctBusy)return null;UI.ctBusy=true;render();
+ try{const r=await api(`/api/po/${id}/${act}`,body||{});UI.ctBusy=false;ctDrop(/^\/api\/(po|advances)/);toast(r.msg||ok||'Done');ctCount();render();return r;}
+ catch(e){UI.ctBusy=false;render();toast(e.message);return null;}}
+// the bill page's Pre-order box: the open pre-orders of this bill's customer, or found by name / PO no. / mobile
+XOV.bwpo=()=>{const v=bwBill(OV.id);const url=OV.qs?'/api/po/find?q='+encodeURIComponent(OV.qs):'/api/po/find?phone='+encodeURIComponent((v&&v.customer.phone)||'');const s=jget(url),L=s.data?s.data.list:null;
+ const rows=L?L.map(p=>`<div class="between" style="gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:8px"><div class="cell2" style="flex:1;min-width:200px"><b><span class="mono">${esc(p.no)}</span> · ${esc(p.cust)}</b><small class="muted">${fmtPh(p.phone)} · ${esc(p.items.map(x=>x.name+(x.qty>1?' × '+x.qty:'')).join(', '))}</small><small>${pill((PO_ST[p.status]||[p.status])[0],(PO_ST[p.status]||[0,'gray'])[1])} Advance <b class="mono">${R2(p.advance)}</b> ${esc(MODE_L[p.mode]||p.mode)}</small></div><button class="btn pri" data-act="bw-pouse" data-po="${p.id}" ${UI.bwBusy?'disabled':''}>${ic('check')} Use on this bill</button></div>`).join('')||`<small class="muted">${OV.qs?'No open pre-order found.':'No open pre-order for this mobile. Search by name or PO no.'}</small>`:`<small class="muted">${s.err?esc(s.err):'Reading…'}</small>`;
+ return ctModal('Pre-order on this bill',`<input class="inp" id="bwPoq" placeholder="Search PO no., customer name or mobile" value="${esc(OV.q||'')}" autocomplete="off">${rows}<small class="muted">The pre-order’s parts go on the bill (those in the parts list), and its advance comes off.</small>`,560);};
+async function bwPo(id,po,force){if(UI.bwBusy)return;UI.bwBusy=true;render();
+ try{const r=await api(`/api/bill/${id}/preorder`,{po,force:!!force});JG['/api/bill/'+id]={rev:REV,data:r.bill,err:''};delete JG['/api/bill/today'];ctDrop(/^\/api\/(po|advances)/);UI.bwBusy=false;OV=null;render();toast(r.msg||'The pre-order is on the bill');ctCount();}
+ catch(e){UI.bwBusy=false;render();if(!force&&/Use it anyway/.test(e.message)){if(confirm(e.message.replace(/,? or press Use it anyway\.?$/,'.')+'\n\nUse the pre-order on this bill anyway?'))bwPo(id,po,true);return;}toast(e.message);}}
+// the advance on a bill (Take advance; the owner removes it, saying why)
+XOV.bwadv=()=>{const v=bwBill(OV.id),m=(v&&v.money)||{},lock=(m.advance||0)>0?(m.advMethod==='upi'?'upi':'cash'):'';const mode=lock||OV.mode||'cash';
+ return ctModal(`Take advance · ${esc(OV.no)}`,`${(m.advance||0)>0?`<small class="muted">Advance already on this bill: <b class="mono">${R2(m.advance)}</b> by ${esc(MODE_L[lock]||lock)}. This one is added to it (a bill keeps one mode).</small>`:''}
+ <label class="field">Amount ₹<input class="inp mono" id="advAmt" inputmode="decimal" placeholder="500" autocomplete="off" required></label>
+ <div class="field">Paid by<div class="chips">${[['cash','Cash'],['upi','UPI']].map(([k,l])=>`<button type="button" class="chip ${mode===k?'on':''}" data-act="adv-mode" data-f="${k}" ${lock&&lock!==k?'disabled':''}>${l}</button>`).join('')}</div></div>
+ <label class="field">For what (optional)<input class="inp" id="advNote" maxlength="120" placeholder="Like: chain kit to be fitted" autocomplete="off"></label>
+ <button class="btn pri" type="submit" ${UI.bwBusy?'disabled':''}>${ic('check')} Save advance</button><small class="muted">It counts today, in Customer advances. The payment then collects only the balance.</small>`,440,'ct-adv');};
+XOV.bwadvrm=()=>ctModal(`Remove the advance · ${esc(OV.no)}`,`<label class="field">Why<input class="inp" id="advWhy" maxlength="160" placeholder="Why the advance is removed" autocomplete="off" required></label>
+ <div class="chips">${[['mistake','Entered by mistake'],['returned','Given back to the customer']].map(([k,l])=>`<button type="button" class="chip ${OV.how===k?'on':''}" data-act="advrm-how" data-f="${k}">${l}</button>`).join('')}</div>
+ <button class="btn pri" type="submit" ${UI.bwBusy?'disabled':''}>${ic('undo')} Remove the advance</button><small class="muted">The receipts stay in Customer advances, marked with your reason.</small>`,440,'ct-advrm');
+function bwAdvBox(v,busy){const m=v.money||{},A=v.adv||{list:[],po:[]},has=(m.advance||0)>0;
+ const lines=has?kv(`Advance paid (${esc(MODE_L[m.advMethod]||String(m.advMethod||'cash').toUpperCase())})`,'− '+R2(m.advance))+(m.giveBack>0?kv('Give back to the customer',R2(m.giveBack),1):kv('Balance to collect',R2(m.toCollect||0),1)):'';
+ const recs=A.po.length||A.list.length?`<div style="display:flex;flex-direction:column;gap:2px">${A.po.map(p=>`<small class="muted">Pre-order <b>${esc(p.no)}</b> · ${R2(p.amount)} ${esc(MODE_L[p.mode]||p.mode)} · ${esc(atS(p.at))}</small>`).join('')}${A.list.filter(r=>r.kind!=='po').map(r=>`<small class="muted"${r.void?' style="text-decoration:line-through"':''}>${r.kind==='ret'?'Given back':'Advance'} ${R2(Math.abs(r.amount))} ${esc(MODE_L[r.mode]||r.mode)} · ${esc(atS(r.at))}${r.by?' · '+esc(r.by):''}${r.note&&r.kind!=='ret'?' · '+esc(r.note):''}</small>`).join('')}</div>`:'';
+ const btns=v.can.adv&&!ME.rep?`<div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn" data-act="bw-adv" ${busy}>${ic('wallet')} Take advance</button><button class="btn" data-act="bw-po" ${busy}>${ic('cart')} Pre-order</button>${has&&v.can.advRemove?`<button class="btn" data-act="bw-advrm" ${busy}>${ic('undo')} Remove advance</button>`:''}</div>`:'';
+ return lines+recs+btns;}
+// Customer with Mechanic (the mechanic's slip) and the wallet on the mechanic's own bill
+function bwMechCard(v,busy){let h='';
+ if(v.cm){const c=v.cm,mk=c.mech;
+  h+=card('Customer with Mechanic',`<div class="row">${av(initials(mk.name||'?'),'violet')}<div class="cell2" style="flex:1"><b>${esc(mk.name)}</b><small class="muted">${esc(mk.shop||'')}${mk.ph4?' · ••••'+esc(mk.ph4):''}</small></div>${pill(mk.label,M_PILL(mk.status))}</div>
+  <small class="muted">The customer pays MRP, no discount. When the bill is paid, the mechanic’s discount on each part goes to the mechanic’s wallet: for parts at our counter, never cash. The mechanic gets a slip, not a second bill.</small>
+  ${c.credit?kv(`Added to the wallet · ${esc(c.credit.slip)}`,R2(c.credit.amount),1)+`<div class="row" style="gap:8px;flex-wrap:wrap"><a class="btn" href="/api/mech/slip/${c.credit.id}" target="_blank" rel="noopener">${ic('printer')} Print the mechanic slip</a>${c.credit.wa?`<small class="muted">WhatsApp ${esc(c.credit.wa)}</small>`:''}</div>`
+   :mk.status==='blocked'?'<small style="color:var(--redT);font-weight:700">This mechanic is blocked: nothing goes to the wallet.</small>':kv('Goes to the wallet when paid',R2(c.preview||0),1)}`);}
+ if(v.wallet){const w=v.wallet,mk=w.mech;
+  h+=card('Mechanic wallet',`<div class="row">${av(initials(mk.name||'?'),'violet')}<div class="cell2" style="flex:1"><b>${esc(mk.name)}</b><small class="muted">Wallet balance <b class="mono">${R2(w.balance)}</b></small></div>${pill(mk.label,M_PILL(mk.status))}</div>
+  ${w.used>0?kv('From the wallet on this bill','− '+R2(w.used),1)+(v.can.edit?`<button class="btn" data-act="bw-woff" ${busy}>${ic('undo')} Take the wallet off</button>`:''):v.can.edit&&w.balance>0&&mk.status==='verified'?`<button class="btn pri" data-act="bw-wuse" ${busy}>${ic('wallet')} Use the wallet for the parts</button>`:mk.status!=='verified'?'<small class="muted">Ganesh verifies the mechanic before the wallet can be used.</small>':''}
+  <small class="muted">The wallet pays for parts only. It is never given as cash.</small>`);}
+ return h;}
+// New invoice: Customer with Mechanic needs the mechanic who brought the customer (picked, or added here)
+function bwMechPick(){const s=UI.bwMsel,R0=UI.bwMk,add=UI.bwMadd;
+ if(s)return `<div class="between" style="gap:10px;border:1px solid var(--line);border-radius:12px;padding:10px 12px"><div class="cell2"><b>${esc(s.name)}</b><small class="muted">${esc(s.shop||'')}${s.ph4?' · ••••'+esc(s.ph4):''}</small></div><span class="row" style="gap:6px">${pill(s.label||'New',M_PILL(s.status))}<button type="button" class="btn" data-act="bw-mclear">${ic('x')}</button></span></div>`;
+ const f=(id,l,ph,x='')=>`<label class="field">${l}<input class="inp" id="${id}" placeholder="${ph}" value="${esc(UI.q[id]||'')}" autocomplete="off" ${x}></label>`;
+ return `<div style="display:flex;flex-direction:column;gap:8px"><label class="field">Mechanic who brought the customer<input class="inp" id="bwMq" placeholder="Mechanic’s mobile, name or shop" value="${esc(UI.q.bwMq||'')}" autocomplete="off"></label>
+ ${R0&&R0.list.length?`<div style="display:flex;flex-direction:column;gap:4px;max-height:220px;overflow:auto">${R0.list.map((m,i)=>`<button type="button" data-act="bw-mpick" data-i="${i}" style="display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;padding:7px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card)"><span class="cell2"><b>${esc(m.name)}</b><small class="muted">${esc(m.shop||'')} · ••••${esc(m.ph4)}</small></span>${pill(m.label,M_PILL(m.status))}</button>`).join('')}</div>`:R0&&R0.q?`<small class="muted">No mechanic found for “${esc(R0.q)}”.</small>`:''}
+ ${add?`<div style="display:flex;flex-direction:column;gap:8px;border:1px dashed var(--line);border-radius:12px;padding:10px"><b>New mechanic</b>${f('bwMph','Mobile','10-digit mobile','inputmode="numeric" maxlength="10"')}${f('bwMnm','Name','Mechanic’s name','maxlength="80"')}${f('bwMsh','Shop','Shop name','maxlength="100"')}${f('bwMgs','GSTIN (optional)','15 letters/digits','maxlength="15" style="text-transform:uppercase"')}${f('bwMct','City (optional)','City','maxlength="60"')}<small class="muted">Ganesh checks the new mechanic on Mechanic wallets. The wallet is kept from this bill on.</small></div>`:`<button type="button" class="btn" data-act="bw-madd">${ic('plus')} New mechanic</button>`}</div>`;}
+
+// ---- Mechanic wallets: the outside mechanics, Ganesh's check, every wallet entry
+function pMechWallet(){const head=topbar('Mechanic wallets','Outside mechanics who bring customers: Ganesh checks each one, and the wallet keeps their discount on Customer with Mechanic bills');
+ if(ME.business==='ml')return head+card('Mechanic wallets','<div class="empty">Your login is for The Moto Lab.</div>');
+ const st=tabOf('mws',''),s=jget('/api/mech?'+bq({st,q:UI.q.mwqS||''})),D=s.data;
+ if(!D)return head+bWait(s,'the mechanics');
+ const c=D.count;
+ const bar=`<section class="card" style="gap:10px">${tabs('mws',[['','All',c.all],['waiting','Waiting for Ganesh',c.waiting||0],['verified','Verified',c.verified||0],['blocked','Blocked',c.blocked||0]],'')}
+  <div class="row" style="gap:10px;flex-wrap:wrap">${searchBox('mwq','Search name, shop, mobile')}<button class="btn pri" data-act="mw-new">${ic('plus')} Add mechanic</button></div>
+  <small class="muted">All wallets together: <b class="mono">${R2(D.total)}</b>${D.app?'':' · the customer app link is not set on this server yet, so the app shows the wallets after the next update'}</small></section>`;
+ const rows=D.list.map(m=>`<tr class="click" data-act="mw-open" data-id="${m.id}"><td><div class="cell2"><b>${esc(m.name)}</b><small class="muted">${esc(m.shop||'—')}${m.city?' · '+esc(m.city):''}</small></div></td><td class="mono">${fmtPh(m.phone)}</td><td class="mono"><small>${esc(m.gstin||'—')}</small></td>
+  <td>${pill(m.label,M_PILL(m.status))}${m.checked?`<small class="muted" style="display:block">${esc(m.checked.by)} · ${esc(atS(m.checked.at))}</small>`:''}</td>${R(R2(m.balance))}</tr>`);
+ return head+bar+bErr(s)+card(`${D.list.length} mechanic${D.list.length===1?'':'s'}`,table(['Mechanic','Mobile','GSTIN','Status','Wallet'],rows,700,'No mechanic yet. A Customer with Mechanic bill adds one, or press Add mechanic.'));}
+const MW_KIND={credit:'Discount from a customer bill',adjust:'Correction of a customer bill',use:'Parts bought',release:'Given back to the wallet',owner:'Correction by the shop'};
+XOV.mwdet=()=>{const s=jget('/api/mech/'+OV.id),D=s.data;if(!D)return ctModal('Mechanic',`<div class="empty">${s.err?esc(s.err):'Reading…'}</div>`);
+ const m=D.mech,busy=UI.ctBusy?'disabled':'',ed=OV.edit;
+ const rows=D.wallet.map(w=>`<tr><td class="mono" style="white-space:nowrap"><small>${esc(atS(w.at))}</small></td><td><div class="cell2"><b>${esc(MW_KIND[w.kind]||w.kind)}</b><small class="muted">${w.billNo?'Bill '+esc(w.billNo):''}${w.note?(w.billNo?' · ':'')+esc(w.note):''}${w.by?' · '+esc(w.by):''}</small></div></td><td>${w.slip?`<a class="link" href="/api/mech/slip/${w.id}" target="_blank" rel="noopener">${esc(w.slip)}</a>`:''}${w.wa?`<small class="muted" style="display:block">WhatsApp ${esc(w.wa)}</small>`:''}</td><td class="mono" style="text-align:right;white-space:nowrap"><b>${w.amount>0?'+':''}${R2(w.amount)}</b></td></tr>`);
+ const check=D.canCheck?`<div style="display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);padding-top:10px"><b>Ganesh’s check</b><input class="inp" id="mwNote" maxlength="160" placeholder="Note (optional): shop seen, GST checked…" autocomplete="off"><div class="row" style="gap:8px;flex-wrap:wrap">${m.status!=='verified'?`<button class="btn pri" data-act="mw-set" data-do="verify" ${busy}>${ic('check')} Verified</button>`:''}${m.status!=='blocked'?`<button class="btn" data-act="mw-set" data-do="block" ${busy}>${ic('x')} Block</button>`:''}${m.status!=='waiting'?`<button class="btn" data-act="mw-set" data-do="waiting" ${busy}>${ic('clock')} Back to waiting</button>`:''}</div></div>`:'';
+ const edit=ed?`<form class="list" data-form="ct-mwedit" style="gap:8px;border-top:1px solid var(--line);padding-top:10px"><b>Details</b>${[['mweNm','Name',m.name,80],['mweSh','Shop',m.shop,100],['mweGs','GSTIN',m.gstin,15],['mweCt','City',m.city,60],['mweNo','Note',m.note,160]].map(([id,l,v2,n])=>`<label class="field">${l}<input class="inp" id="${id}" value="${esc(v2||'')}" maxlength="${n}" autocomplete="off"></label>`).join('')}<div class="row" style="gap:8px"><button class="btn pri" type="submit" ${busy}>${ic('check')} Save details</button><button type="button" class="btn" data-act="mw-edit" data-on="0">Cancel</button></div></form>`:'';
+ const adj=ME.role==='owner'?`<form class="row" data-form="ct-mwadj" style="gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:10px;align-items:end"><label class="field" style="width:130px">Correct ₹ (+ / −)<input class="inp mono" id="mwaAmt" placeholder="-50" autocomplete="off"></label><label class="field" style="flex:1;min-width:160px">Why<input class="inp" id="mwaWhy" maxlength="160" placeholder="Why the wallet is corrected" autocomplete="off"></label><button class="btn" type="submit" ${busy}>${ic('check')} Correct</button></form>`:'';
+ return ctModal(`${esc(m.name)} ${pill(m.label,M_PILL(m.status))}`,`<div style="display:flex;flex-direction:column;gap:3px"><small class="muted">${esc(m.shop||'No shop name')}${m.city?' · '+esc(m.city):''} · <span class="mono">${fmtPh(m.phone)}</span>${m.gstin?' · GSTIN <span class="mono">'+esc(m.gstin)+'</span>':''}</small>
+  <small class="muted">Added by ${esc(m.added.by||'—')} · ${esc(atS(m.added.at))}${m.checked?` · checked by ${esc(m.checked.by)} · ${esc(atS(m.checked.at))}`:''}${m.note?' · '+esc(m.note):''}</small>${m.app&&m.app.at?`<small class="muted">Customer app: ${m.app.err?'not sent ('+esc(m.app.err)+')':'up to date · '+esc(atS(m.app.at))}</small>`:''}</div>
+  ${kv('Wallet balance',R2(m.balance),1)}<small class="muted">For parts at our counter only, on a Mechanic bill of this mobile. Never cash.</small>
+  ${table(['When','What','Slip','Amount'],rows,520,'No wallet entry yet.')}
+  ${ed?'':`<div class="row" style="gap:8px"><button class="btn" data-act="mw-edit" data-on="1">${ic('doc')} Edit details</button></div>`}${edit}${check}${adj}`,660);};
+XOV.mwnew=()=>ctModal('Add mechanic',[['mwnPh','Mobile','10-digit mobile','inputmode="numeric" maxlength="10" required'],['mwnNm','Name','Mechanic’s name','maxlength="80" required'],['mwnSh','Shop','Shop name','maxlength="100"'],['mwnGs','GSTIN (optional)','15 letters/digits','maxlength="15" style="text-transform:uppercase"'],['mwnCt','City (optional)','City','maxlength="60"']].map(([id,l,ph,x])=>`<label class="field">${l}<input class="inp" id="${id}" placeholder="${ph}" autocomplete="off" ${x}></label>`).join('')+`<button class="btn pri" type="submit" ${UI.ctBusy?'disabled':''}>${ic('check')} Add</button><small class="muted">A new mechanic waits for Ganesh’s check.</small>`,440,'ct-mwnew');
+async function mwPost(id,body,msg){if(UI.ctBusy)return null;UI.ctBusy=true;render();
+ try{const r=await api(id?'/api/mech/'+id:'/api/mech',body);UI.ctBusy=false;ctDrop(/^\/api\/mech/);toast(r.msg&&r.msg!=='Saved.'?r.msg:msg||'Saved');ctCount();render();return r;}
+ catch(e){UI.ctBusy=false;render();toast(e.message);return null;}}
+
+// ---- Customer advances: every receipt on the day the money came (bills, pre-orders, The Moto Lab orders), and given back
+function pCustAdv(){const head=topbar('Customer advances','Every advance on the day the money came: advances on bills, Bike Pharma pre-orders and The Moto Lab customer orders');
+ if(ME.business==='ml')return head+card('Customer advances','<div class="empty">Your login is for The Moto Lab.</div>');
+ const bar=brBar('ca','today'),s=jget('/api/advances?'+bq(brQ('ca'))),A=s.data;
+ if(!A)return head+bar+bWait(s,'the advances');
+ const T=A.totals,L=A.rows.filter(r=>has('caq',r.ref,r.cust,r.phone,r.vehicle,r.item,r.by,r.note));
+ const kp=`<div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))">${kpi('Advance received',R2(T.in.total),`Cash ${R2(T.in.cash)} · UPI ${R2(T.in.upi)}`)}${kpi('Given back',R2(T.out.total),`Cash ${R2(T.out.cash)} · UPI ${R2(T.out.upi)}`)}${kpi('Net in these dates',R2(T.net),`Bike Pharma ${R2(T.biz.bp||0)} · Bike Surgeon ${R2(T.biz.bs||0)} · Moto Lab ${R2(T.biz.ml||0)}`)}${kpi('Held for open orders',R2(A.held.amount),`${A.held.count} waiting for the part`)}</div>`;
+ const rows=L.map(r=>`<tr${r.void?' style="opacity:.55"':''}><td class="mono" style="white-space:nowrap"><small>${esc(atS(r.at))}</small></td><td>${pill((CT_BIZ[r.biz]||[r.biz])[0],(CT_BIZ[r.biz]||[0,'gray'])[1])}</td><td><div class="cell2"><b class="mono">${esc(r.ref)}</b><small class="muted">${CT_KIND[r.kind]||esc(r.kind)}${r.src==='billing'?' · taken in the old panel':''}</small></div></td>
+  <td><div class="cell2"><b>${esc(r.cust||'—')}</b><small class="mono">${esc(r.phone||'')}${r.vehicle?' · '+esc(r.vehicle):''}</small></div></td><td><small>${esc(r.item||'')}${r.note&&r.note!==r.item?`<span class="muted" style="display:block">${esc(r.note)}</span>`:''}${r.void?`<b style="color:var(--redT);display:block">Removed: ${esc(r.void.why||'')} (${esc(r.void.by||'')})</b>`:''}</small></td>
+  <td>${pill(MODE_L[r.mode]||String(r.mode||'').toUpperCase(),r.mode==='upi'?'green':'yel')}</td><td><small>${esc(r.by||'')}</small></td><td class="mono" style="text-align:right;white-space:nowrap"><b>${R2(r.amount)}</b></td></tr>`);
+ return head+bar+bErr(s)+`<div><small class="muted">Showing <b>${esc(A.label||(A.from===A.to?dmyS(A.from):dmyS(A.from)+' – '+dmyS(A.to)))}</b></small></div>`+card('Totals',kp+'<small class="muted">Each advance counts on the day it was paid, by its mode. The final bill takes it off and collects the balance only; a cancelled order or an advance above the bill shows as given back.</small>')
+  +(A.note?`<section class="card"><b style="color:var(--orangeT)">${esc(A.note)}</b></section>`:'')
+  +card(`${L.length} receipt${L.length===1?'':'s'}`,`<div class="row">${searchBox('caq','Search bill / order no., customer, vehicle, item, staff')}</div>`+table(['When','Business','Bill / order','Customer','Item / note','Mode','Taken by','Amount'],rows,1000,'No advance in these dates.'));}
+
+// ---- the Sales report's extras: Customer advances of these dates, the old panel's PDF reports and Export invoices (ZIP)
+const RPDF=[['sales','Sales report'],['outgoing','Bike Pharma outgoing parts'],['spares-cost','Manager spares (parts cost)'],['service-spares','Service spares'],['reconciliation','Reconciliation statement'],['monthly','Monthly business report'],['advances','Advance register'],['staff','Staff report'],['mechanics','Mechanic report']];
+function srExtras(D){const r=D.range,qs=bq({range:r.key,from:r.from,to:r.to}),rq=D.staff?qs+'&'+bq({staff:D.staff}):qs,ca=jget('/api/advances?'+qs),A=ca.data;
+ const adv=card('Customer advances',A?`<div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))">${kpi('Advance received',R2(A.totals.in.total),`Cash ${R2(A.totals.in.cash)} · UPI ${R2(A.totals.in.upi)}`)}${kpi('Given back',R2(A.totals.out.total),`Cash ${R2(A.totals.out.cash)} · UPI ${R2(A.totals.out.upi)}`)}${kpi('Net advance',R2(A.totals.net),`Bike Pharma ${R2(A.totals.biz.bp||0)} · Bike Surgeon ${R2(A.totals.biz.bs||0)} · Moto Lab ${R2(A.totals.biz.ml||0)}`)}${kpi('Held for open orders',R2(A.held.amount),A.held.count+' waiting')}</div><small class="muted">On the day the money came, by its mode: bill advances, Bike Pharma pre-orders and The Moto Lab customer orders. When the bill is paid, the bill shows in sales as before (with its advance).</small>`
+  :`<small class="muted">${ca.err?esc(ca.err):'Reading…'}</small>`,`<button class="link" data-go="cust-adv">Every receipt ${ic('chev')}</button>`,esc(r.text));
+ const [y,mo]=[+TODAY.slice(6,10),+TODAY.slice(3,5)],months=Array.from({length:12},(_,i)=>{const d=new Date(y,mo-1-i,1);return [`${d.getFullYear()}-${p2(d.getMonth()+1)}`,d.toLocaleString('en-IN',{month:'long',year:'numeric'})];});
+ const pdf=card('PDF reports',`<div class="row" style="flex-wrap:wrap;gap:8px">${RPDF.map(([k,l])=>`<a class="btn" href="/api/reports/${k}.pdf?${rq}" download>${ic('download')} ${l}</a>`).join('')}</div><small class="muted">For ${esc(r.text)}${D.staff?' · '+esc(D.staff==='__none__'?'staff not recorded':D.staff):''}: the old panel’s reports as PDF files, one tap each. The Monthly report is for the month of the end date.</small>`);
+ const zip=card('Export invoices',`<form class="row" data-form="sr-zip" style="flex-wrap:wrap;gap:10px;align-items:end"><label class="field">Business<select class="sel" id="srzB">${[['all','All businesses'],['bp','Bike Pharma'],['bs','Bike Surgeon'],['ml','The Moto Lab']].map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select></label>
+  <label class="field">Dates<select class="sel" id="srzP"><option value="">${esc(r.text)} (the dates above)</option>${months.map(([k,l])=>`<option value="${k}">${esc(l)}</option>`).join('')}</select></label><button class="btn pri" type="submit">${ic('download')} Download ZIP</button></form>
+  <small class="muted">Every invoice as a PDF, in a folder for each business, with an Excel list of the bills.</small>`);
+ return adv+pdf+zip;}
+document.addEventListener('submit',async e=>{if(e.target.dataset.form!=='sr-zip')return;e.preventDefault();const st=BD['sales?'+bq({...brQ('sr'),staff:UI.tab.srs||''})];const D=st&&st.data;if(!D)return;
+ const p=val('srzP');let from=D.range.from,to=D.range.to;if(p){const [y,m]=p.split('-').map(Number);from=`${p}-01`;to=`${p}-${p2(new Date(y,m,0).getDate())}`;}
+ const qs=bq({biz:val('srzB')||'all',from,to});
+ try{const c=await fetch('/api/export/invoices?'+qs).then(async x=>{const d=await x.json().catch(()=>({}));if(!x.ok)throw new Error(d.error||'Could not check the bills.');return d;});
+  if(!c.ok){toast(c.error||'No bills to put in the ZIP.');return;}
+  toast(`Making the ZIP of ${c.bills} bill${c.bills===1?'':'s'}… it downloads by itself.`);location.href='/api/export/invoices.zip?'+qs;}catch(err){toast(err.message);}});
+
+// ---- every click and form of the block above
+document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]');if(!t||t.tagName==='INPUT'||t.tagName==='SELECT')return;const a=t.dataset.act;
+ if(!/^(po-|poc-|mw-|adv-|advrm-|bw-(adv|advrm|po|pouse|wuse|woff|mpick|mclear|madd))/.test(a))return;const bid=+UI.param||0;
+ if(a==='po-new'){OV={t:'ponew',f:{ph:'',nm:'',gs:'',vh:'',adv:'',mode:'cash',days:'2',note:'',items:[],pq:'',res:null}};render();setTimeout(()=>{const x=document.getElementById('poPh');if(x)x.focus();poSums();},0);}
+ if(a==='po-open'){OV={t:'podet',id:+t.dataset.id};render();}
+ if(a==='po-pick'&&OV&&OV.f&&OV.f.res){const p=OV.f.res.list[+t.dataset.i];if(!p)return;if(OV.f.items.length>=30){toast('At most 30 parts on one pre-order');return;}OV.f.items.push({pid:p.id,name:p.name,part:p.part,brand:p.brand,qty:'1',mrp:String(p.price||'')});OV.f.res=null;OV.f.pq='';render();poSums();}
+ if(a==='po-typed'&&OV&&OV.f){const n=val('poXn');if(!n){toast('Type the part first');return;}OV.f.items.push({pid:0,name:n,part:'',brand:'',qty:'1',mrp:''});render();poSums();}
+ if(a==='po-ldel'&&OV&&OV.f){OV.f.items.splice(+t.dataset.i,1);render();poSums();}
+ if(a==='po-mode'&&OV&&OV.f){OV.f.mode=t.dataset.f;render();poSums();}
+ if(a==='po-do'&&OV&&OV.t==='podet'){const r=await poDo(OV.id,t.dataset.do);if(r)delete JG['/api/po/'+OV.id];render();}
+ if(a==='po-wa'&&OV&&OV.t==='podet'){const r=await poDo(OV.id,'wa',{kind:t.dataset.kind});if(r)delete JG['/api/po/'+OV.id];render();}
+ if(a==='po-bill'&&OV&&OV.t==='podet'){if(!confirm('Make the final bill of this pre-order now? Its parts go on a new Customer bill and the advance comes off.'))return;const r=await poDo(OV.id,'bill');if(r&&r.id){OV=null;delete JG['/api/bill/today'];go('bill',String(r.id));}}
+ if(a==='po-cancel'&&OV&&OV.t==='podet'){const p=(JG['/api/po/'+OV.id]||{}).data;if(!p)return;OV={t:'pocancel',id:p.id,no:p.no,adv:p.advance,how:p.mode};render();}
+ if(a==='poc-how'&&OV&&OV.t==='pocancel'){OV.how=t.dataset.f;const w=val('pocWhy');render();const x=document.getElementById('pocWhy');if(x)x.value=w;}
+ if(a==='adv-mode'&&OV&&OV.t==='bwadv'){OV.mode=t.dataset.f;const am=val('advAmt'),nt=val('advNote');render();const x=document.getElementById('advAmt'),y=document.getElementById('advNote');if(x)x.value=am;if(y)y.value=nt;}
+ if(a==='advrm-how'&&OV&&OV.t==='bwadvrm'){OV.how=t.dataset.f;const w=val('advWhy');render();const x=document.getElementById('advWhy');if(x)x.value=w;}
+ if(a==='bw-adv'){const v=bwBill(bid);if(!v)return;OV={t:'bwadv',id:bid,no:v.no,mode:'cash'};render();const x=document.getElementById('advAmt');if(x)x.focus();}
+ if(a==='bw-advrm'){const v=bwBill(bid);if(!v)return;OV={t:'bwadvrm',id:bid,no:v.no,how:'mistake'};render();}
+ if(a==='bw-po'){const v=bwBill(bid);if(!v)return;delete JG['/api/po/find?phone='+encodeURIComponent(v.customer.phone||'')];OV={t:'bwpo',id:bid,q:'',qs:''};render();}
+ if(a==='bw-pouse'&&OV&&OV.t==='bwpo')bwPo(OV.id,+t.dataset.po,false);
+ if(a==='bw-wuse'){const v=bwBill(bid);if(!v||!v.wallet)return;if(!confirm(`Use ${v.wallet.mech.name}’s wallet (${R2(v.wallet.balance)}) for the parts of ${v.no}?`))return;if(await bwAct(bid,'wallet',{},r=>r.msg||'Wallet used'))ctDrop(/^\/api\/mech/);}
+ if(a==='bw-woff'){if(!confirm('Take the wallet off this bill? The money goes back to the wallet.'))return;if(await bwAct(bid,'wallet-off',{},r=>r.msg||'Wallet taken off'))ctDrop(/^\/api\/mech/);}
+ if(a==='bw-mpick'&&UI.bwMk){const m=UI.bwMk.list[+t.dataset.i];if(!m)return;if(m.status==='blocked'){toast(`${m.name} is blocked: make a Customer bill instead.`);return;}UI.bwMsel=m;UI.bwMk=null;UI.q.bwMq='';UI.bwMadd=false;render();}
+ if(a==='bw-mclear'){UI.bwMsel=null;render();const x=document.getElementById('bwMq');if(x)x.focus();}
+ if(a==='bw-madd'){UI.bwMadd=true;const d=(UI.q.bwMq||'').replace(/\D/g,'');if(d.length===10)UI.q.bwMph=d;render();}
+ if(a==='mw-new'){OV={t:'mwnew'};render();const x=document.getElementById('mwnPh');if(x)x.focus();}
+ if(a==='mw-open'){OV={t:'mwdet',id:+t.dataset.id};render();}
+ if(a==='mw-edit'&&OV&&OV.t==='mwdet'){OV.edit=t.dataset.on==='1';render();}
+ if(a==='mw-set'&&OV&&OV.t==='mwdet'){const d=t.dataset.do;if(d==='block'&&!confirm('Block this mechanic? A blocked mechanic gets nothing in the wallet.'))return;const r=await mwPost(OV.id,{act:d,note:val('mwNote')},{verify:'Verified',block:'Blocked',waiting:'Back to waiting'}[d]);if(r)render();}});
+document.addEventListener('submit',async e=>{const f=e.target.dataset.form||'';if(!/^ct-/.test(f))return;e.preventDefault();
+ if(f==='ct-ponew'&&OV&&OV.f){const x=OV.f;if(!/^[6-9]\d{9}$/.test(x.ph)){toast("Type the customer's 10-digit mobile");return;}if(!x.nm.trim()){toast("Type the customer's name");return;}if(!x.items.length){toast('Add the part the customer wants');return;}
+  if(!/^\d{1,7}(\.\d{1,2})?$/.test(String(x.adv).trim())||!(parseFloat(x.adv)>0)){toast('Advance: rupees, like 500');return;}
+  for(const l of x.items){if(!/^\d{1,2}$/.test(String(l.qty).trim())||+l.qty<1){toast(`${l.name}: quantity 1 to 99`);return;}if(String(l.mrp).trim()!==''&&!/^\d{1,7}(\.\d{1,2})?$/.test(String(l.mrp).trim())){toast(`${l.name}: MRP in rupees, like 450`);return;}}
+  if(UI.ctBusy)return;UI.ctBusy=true;render();
+  try{const r=await api('/api/po',{phone:x.ph,name:x.nm.trim(),gstin:x.gs.replace(/\s/g,'').toUpperCase(),vehicle:x.vh,advance:String(x.adv).trim(),mode:x.mode,days:+x.days||2,note:x.note,items:x.items.map(l=>({pid:l.pid,name:l.name,part:l.part,brand:l.brand,qty:+l.qty,mrp:String(l.mrp).trim()}))});
+   UI.ctBusy=false;ctDrop(/^\/api\/(po|advances)/);toast(r.msg||'Saved');ctCount();OV={t:'podet',id:r.id};render();}
+  catch(err){UI.ctBusy=false;render();toast(err.message);}}
+ if(f==='ct-pocancel'&&OV&&OV.t==='pocancel'){const why=val('pocWhy');if(why.length<3){toast('Write why it is cancelled');return;}if(!OV.how){toast('Pick how the advance goes back');return;}const o=OV;const r=await poDo(o.id,'cancel',{why,refund:o.how});if(r){delete JG['/api/po/'+o.id];OV={t:'podet',id:o.id};render();}}
+ if(f==='ct-adv'&&OV&&OV.t==='bwadv'){const amt=val('advAmt');if(!/^\d{1,7}(\.\d{1,2})?$/.test(amt)||!(parseFloat(amt)>0)){toast('Amount: rupees, like 500');return;}const v=bwBill(OV.id),m=(v&&v.money)||{},mode=(m.advance||0)>0?(m.advMethod==='upi'?'upi':'cash'):OV.mode||'cash';
+  if(!confirm(`Advance of ${R2(parseFloat(amt))} by ${MODE_L[mode]} for ${OV.no}. Save?`))return;const o=OV;OV=null;if(!await bwAct(o.id,'advance',{amount:amt,mode,note:val('advNote')},r=>r.msg||'Advance saved')){OV=o;render();}else ctDrop(/^\/api\/advances/);}
+ if(f==='ct-advrm'&&OV&&OV.t==='bwadvrm'){const why=val('advWhy');if(why.length<3){toast('Write why the advance is removed');return;}const o=OV;OV=null;if(!await bwAct(o.id,'advance-remove',{why,how:o.how},r=>r.msg||'Advance removed')){OV=o;render();}else{ctDrop(/^\/api\/(po|advances)/);ctCount();}}
+ if(f==='ct-mwnew'){const r=await mwPost(0,{phone:val('mwnPh').replace(/\D/g,''),name:val('mwnNm'),shop:val('mwnSh'),gstin:val('mwnGs').replace(/\s/g,'').toUpperCase(),city:val('mwnCt')});if(r&&r.mech){OV={t:'mwdet',id:r.mech.id};render();}}
+ if(f==='ct-mwedit'&&OV&&OV.t==='mwdet'){const r=await mwPost(OV.id,{act:'edit',name:val('mweNm'),shop:val('mweSh'),gstin:val('mweGs').replace(/\s/g,'').toUpperCase(),city:val('mweCt'),note:val('mweNo')},'Details saved');if(r){OV.edit=false;render();}}
+ if(f==='ct-mwadj'&&OV&&OV.t==='mwdet'){const amt=val('mwaAmt'),why=val('mwaWhy');if(!/^-?\d{1,6}(\.\d{1,2})?$/.test(amt)||!parseFloat(amt)){toast('Amount: rupees, + to add, − to take off');return;}if(why.length<3){toast('Write why');return;}
+  if(!confirm(`${parseFloat(amt)>0?'Add':'Take off'} ${R2(Math.abs(parseFloat(amt)))} ${parseFloat(amt)>0?'to':'from'} the wallet?`))return;await mwPost(OV.id,{act:'adjust',amount:amt,note:why},'Wallet corrected');}
+ if(f==='ct-tpl'){const b={booked:val('tplB'),ready:val('tplR'),wallet:val('tplW')};try{const r=await api('/api/ctr/tpl',b);JG['/api/ctr/tpl']={rev:REV,data:r,err:''};ctDrop(/^\/api\/po/);render();toast('Template names saved');}catch(err){toast(err.message);}}});
+// Settings > Bills in the ERP: the SmartPing template names of the pre-order and wallet messages (Sam makes them in SmartPing)
+function ctTplCard(){const s=jget('/api/ctr/tpl'),T=s.data&&s.data.tpl;if(!T)return '';
+ const f=(id,l,v,hint)=>`<label class="field">${l}<input class="inp mono" id="${id}" value="${esc(v)}" placeholder="bill_receipt_live" maxlength="60" autocomplete="off"><small class="muted" style="font-weight:400">${hint}</small></label>`;
+ return card('WhatsApp templates: pre-orders and mechanic wallet',`<form class="grid" data-form="ct-tpl" style="gap:10px"><small class="muted">The template names made in SmartPing. Until a name is here, the message goes with the approved bill template (bill_receipt_live): the receipt picture, the name, the amount and the number.</small>
+  ${f('tplB','Pre-order booked',T.booked,'With the receipt picture. Values: name, order no., shop, advance, balance, days')}${f('tplR','Part arrived',T.ready,'Values: name, order no., shop, balance')}${f('tplW','Mechanic wallet credit',T.wallet,'Values: mechanic, amount added, bill no., wallet balance')}
+  <button class="btn" type="submit">${ic('check')} Save template names</button></form>`);}
 
 function fromHash(){const h=(location.hash||'').slice(1);if(!h)return false;if(ROUTES[h]){UI.route=h;UI.param='';return true;}const m=h.match(/^(bill|invoice|customer|quotations|returns|vendor|dealer|jc)-(.+)$/);if(m&&ROUTES[m[1]]){UI.route=m[1];UI.param=m[2];if(m[1]==='jc'){UI.jcOpen=0;UI.jcErr=null;}return true;}if(ROUTES[h]){UI.route=h;UI.param='';return true;}return false;}
 fromHash();

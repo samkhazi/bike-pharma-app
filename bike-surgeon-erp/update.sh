@@ -41,6 +41,17 @@
 #                                                       old app's export (.sql from Hostinger phpMyAdmin) with CloudPanel's File
 #                                                       Manager first; a backup, then only what the new one does not have yet
 #                                                       from 30 Nov on; again with a newer export adds only what is still missing)
+#               bash /root/bs-erp-update.sh stock      (purchase bills straight into the parts lists: a backup of the parts tables
+#                                                       and a login that may only add a part and change its stock, prices, GST,
+#                                                       alert, rack and HSN; then the Manager's Approve in Inventory 2.0 writes;
+#                                                       once)
+# 3 Dec update 34 (Sam 8:41 AM; "HAA START ALL PHASE NOW IN ONESHOT" 9:02 AM): pre-orders at the Bike Pharma counter and The
+# Moto Lab (advance by cash or UPI, receipt PO-0001, WhatsApp, the list, the advance in the day's sales, taken off the final
+# bill); the service advance on the invoice; "Customer with Mechanic" bills (MRP for the customer, the mechanic's discount into
+# a wallet for goods: the app's Profile and the panel); the 9 old-panel PDFs in the Sales report; all invoices as one ZIP;
+# purchase bills (the AI's unsure cells red, the GST check, Nagaraj checks the part, MRP and pieces, Ganesh approves: stock and
+# prices into the parts list, every change logged). Once after it:  bash /root/bs-erp-update.sh billing  (the advances' table)
+# and  bash /root/bs-erp-update.sh stock  (the purchase bills' login).
 # 2 Dec update 33 (Sam 8:22 PM: "the app's database should open like phpMyAdmin, to edit anything of the customer app";
 # "A + B dono"): A) App database for the owners (the menu's own name > App database): every table of the customer app, its
 # rows to search, change, add, delete, SQL and CSV, with a login of its own that changes rows only (made here once, never
@@ -270,7 +281,7 @@ if [ "${BS_ERP_FRESH:-}" != 1 ]; then
   fi
 fi
 # the word is checked after the download: a word this copy does not know yet may be one the newest copy (which took over above) knows
-case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|order|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|attpull) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, order, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete or attpull). Nothing changed."; exit 1;; esac
+case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|order|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|attpull|stock) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, order, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete, attpull or stock). Nothing changed."; exit 1;; esac
 CODE=$SRC/bike-surgeon-erp
 case "$MODE" in ""|names) echo "Code from GitHub: $(TZ=Asia/Kolkata git -C "$SRC" log -1 --format='%h, %cd' --date=format-local:'%d %b %H:%M IST' 2>/dev/null)";; esac
 
@@ -1202,6 +1213,128 @@ if [ "$MODE" = partinfo ]; then
     echo "All done."; exit 0; fi
   echo "FAILED  the admin panel did not come back after its restart. Send me a screenshot of this."; exit 1
 fi
+if [ "$MODE" = stock ]; then
+  # Purchase bills straight into the parts lists (update 34), once (again any time: what works is kept). Nothing secret is
+  # printed. Nothing in the parts changes here: the Manager's Approve in Inventory 2.0 writes, one approval at a time.
+  # 1 a backup of the parts table of the Bike Surgeon billing and of the Moto Lab billing (mysqldump, gzip:
+  #   /root/bs-products-backup-<date>.sql.gz, /root/ml-products-backup-<date>.sql.gz); one of the last 12 hours is kept
+  #   instead of a second one. No backup is ever deleted.
+  # 2 the stock login (bs_stock, at the same hosts as the panels' read logins): it reads only the parts table and may add a
+  #   part and change a part's stock, MRP, prices, discounts, GST, low-stock alert, rack and HSN: no other column or table,
+  #   and it can never delete. Its password is made here and kept only in Inventory 2.0's .env (STOCK_DB_USER, STOCK_DB_PASS).
+  #   Only a parts table that can undo a half-done approval (InnoDB) is used; a Moto Lab problem leaves only the Moto Lab off.
+  # 3 Inventory 2.0 restarts with it; the owner's switch (Settings > Purchase bills into the parts list) is on.
+  INVD=$(dirof 3021 "$INV"); IU=bikesurgeon-inventory; IB=$(ls -d /home/$IU/.nvm/versions/node/v22*/bin 2>/dev/null | sort -V | tail -1)
+  [ -n "$INVD" ] && [ -f "$INVD/server/stockwrite.js" ] && [ -f "$INVD/.env" ] && [ -n "$IB" ] || { echo "Run the update first:  bash $ME   Nothing changed."; exit 1; }
+  IE=$INVD/.env
+  DBN=$(getenv "$IE" OLD_DB_BS); MLN=$(getenv "$IE" OLD_DB_ML); RU=$(getenv "$IE" OLD_DB_USER); MU=$(getenv "$IE" OLD_ML_USER)
+  DH=$(getenv "$IE" OLD_DB_HOST); DP=$(getenv "$IE" OLD_DB_PORT)
+  MYSQL=$(getenv "$IE" MYSQL_BIN); [ -n "$MYSQL" ] || MYSQL=mysql; [ -n "$DH" ] || DH=127.0.0.1; [ -n "$DP" ] || DP=3306
+  PKA=(); [ "$(getenv "$IE" OLD_DB_PUBKEY)" = 0 ] || PKA=(--get-server-public-key)
+  [ -n "$DBN" ] && [ -n "$RU" ] || { echo "Inventory 2.0 does not read the billing yet: run the update first ( bash $ME ). Nothing changed."; exit 1; }
+  [[ "$DBN" =~ ^[A-Za-z0-9_$-]+$ && "$RU" =~ ^[A-Za-z0-9_.@-]+$ && "$MLN" =~ ^[A-Za-z0-9_$-]*$ && "$MU" =~ ^[A-Za-z0-9_.@-]*$ ]] \
+    || { echo "Unusual database name or login in Inventory 2.0's .env. Nothing changed. Send me a screenshot of this."; exit 1; }
+  rootdb
+  VER=$(rsql -e 'SELECT VERSION();' </dev/null 2>/dev/null)
+  HOSTS=$(rsql -e "SELECT DISTINCT Host FROM mysql.user WHERE User IN ('$RU'${MU:+, '$MU'});" </dev/null 2>/dev/null)
+  PLUG=$(rsql -e "SELECT plugin FROM mysql.user WHERE User = '$RU' LIMIT 1;" </dev/null 2>/dev/null)
+  [ -n "$HOSTS" ] || { echo "FAILED  the panels' read login of the billing ($RU) is not in the database. Nothing changed. Send me a screenshot of this."; exit 1; }
+  # a parts table that can take the approvals: its columns (PCOL), or why not (PWHY)
+  ptab() { local d=$1 en; PCOL=""; PWHY=""
+    en=$(rsql -e "SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$d' AND TABLE_NAME = 'cms_products';" </dev/null 2>/dev/null)
+    PCOL=$(rsql -e "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = '$d' AND TABLE_NAME = 'cms_products';" </dev/null 2>/dev/null)
+    if [ -z "$en" ]; then PWHY="it has no parts table (cms_products)"
+    elif ! grep -qx id <<<"$PCOL" || ! grep -qx stock <<<"$PCOL"; then PWHY="its parts table has no id or stock column"
+    elif [ "${en,,}" != innodb ]; then PWHY="its parts table is $en, not InnoDB (a half-done approval could not be undone)"; fi; }
+  ptab "$DBN"; PCB=$PCOL
+  [ -z "$PWHY" ] || { echo "FAILED  the Bike Surgeon billing: $PWHY. Nothing changed. Send me a screenshot of this."; exit 1; }
+  MLOK=0; PCM=""
+  if [ -n "$MLN" ]; then ptab "$MLN"; PCM=$PCOL
+    if [ -z "$PWHY" ]; then MLOK=1; else echo "WARN    the Moto Lab billing: $PWHY. Its purchase bills stay by hand; the Bike Surgeon part goes on."; fi; fi
+
+  echo "== 1. A backup of the parts tables"
+  okdump() { gzip -t "$1" 2>/dev/null && zcat "$1" | tail -c 400 | grep -q 'Dump completed'; }
+  MD=""; MB=$(dirname "$(command -v "$MYSQL" 2>/dev/null || echo /usr/bin/mysql)")
+  for x in "$MB/mysqldump" "$MB/mariadb-dump" "$(command -v mysqldump || true)" "$(command -v mariadb-dump || true)"; do
+    [ -n "$x" ] && [ -f "$x" ] && [ -x "$x" ] && { MD=$x; break; }; done
+  [ -n "$MD" ] || { echo "FAILED  mysqldump is not on this server. Nothing changed."; exit 1; }
+  GT=(); "$MD" --version 2>/dev/null | grep -qi mariadb || GT=(--set-gtid-purged=OFF)
+  rdump() { if [ -n "$RPW" ]; then MYSQL_PWD="$RPW" "$MD" "${RA[@]}" "$@"; else env -u MYSQL_PWD "$MD" "${RA[@]}" "$@"; fi; }
+  # pbackup DB NAME WHAT: the parts table of DB in /root/NAME-<date>.sql.gz, or the one of the last 12 hours; sets BKF
+  pbackup() { local db=$1 nm=$2 what=$3 FREE
+    BKF=$(find /root -maxdepth 1 -name "$nm-*.sql.gz" -mmin -720 -size +1k 2>/dev/null | sort | tail -1)
+    if [ -n "$BKF" ] && okdump "$BKF"; then echo "OK      the backup of the last hours is kept: $BKF ($(du -h "$BKF" | cut -f1))"; return 0; fi
+    FREE=$(df -Pk /root | awk 'NR == 2 { print $4 }')
+    [[ "$FREE" =~ ^[0-9]+$ ]] && [ "$FREE" -gt 1048576 ] || { echo "FAILED  less than 1 GB free on the disk: no backup of $what."; return 1; }
+    BKF=/root/$nm-$(TZ=Asia/Kolkata date +%Y%m%d-%H%M).sql.gz; [ ! -e "$BKF" ] || BKF=/root/$nm-$(TZ=Asia/Kolkata date +%Y%m%d-%H%M)-$$.sql.gz
+    if ( umask 077; set -o pipefail; rdump "${GT[@]}" --single-transaction --quick --no-tablespaces --default-character-set=utf8mb4 "$db" cms_products </dev/null 2>"$T/err" | gzip -6 > "$BKF" ) && okdump "$BKF"; then
+      chmod 600 "$BKF"; echo "OK      backup of $what: $BKF ($(du -h "$BKF" | cut -f1))"; return 0; fi
+    echo "FAILED  the backup of $what did not work: $(grep -iv warning "$T/err" | grep -m1 . | head -c 200)"; [ ! -f "$BKF" ] || unlink "$BKF"; return 1; }
+  pbackup "$DBN" bs-products-backup "the Bike Surgeon parts table" || { echo "        Nothing changed. Send me a screenshot of this."; exit 1; }
+  if [ $MLOK = 1 ] && ! pbackup "$MLN" ml-products-backup "the Moto Lab parts table"; then echo "WARN    the Moto Lab purchase bills stay by hand; the Bike Surgeon part goes on."; MLOK=0; fi
+
+  echo "== 2. The stock login"
+  SU=bs_stock; SP=$(getenv "$IE" STOCK_DB_PASS); NEWP=1
+  ssql() { MYSQL_PWD="$SP" "$MYSQL" -h "$DH" -P "$DP" -u "$SU" "${PKA[@]}" --batch --raw --skip-column-names "$1" -e "$2" </dev/null 2>"$T/err"; }
+  [ -n "$SP" ] && [ "$(getenv "$IE" STOCK_DB_USER)" = "$SU" ] && ssql "$DBN" 'SELECT 1' >/dev/null && NEWP=0
+  [ $NEWP = 1 ] && SP="$("$B/node" -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("base64url"))')St9-"
+  [[ "$SP" =~ ^[A-Za-z0-9_-]{20,}$ ]] || { echo "FAILED  the new login's password could not be made. Nothing changed."; exit 1; }
+  case "$VER" in *MariaDB*) IDW="IDENTIFIED BY";; *) case "$PLUG" in mysql_native_password|caching_sha2_password) IDW="IDENTIFIED WITH $PLUG BY";; *) IDW="IDENTIFIED BY";; esac;; esac
+  # the columns an approval changes, of those the table has
+  UC="stock gross_selling_price net_cost_price purchase_price tax_rate gst_included discount_to_user discount_to_mechanic discount_to_wholeseller stock_alert_on rack hsn"
+  ulist() { local c l=""; for c in $UC; do if grep -qx "$c" <<<"$1"; then l="$l${l:+, }\`$c\`"; fi; done; echo "$l"; }
+  ( umask 077; : > "$T/sql"; : > "$T/rv"; : > "$T/gr" )
+  while read -r h; do [[ "$h" =~ ^[A-Za-z0-9_.%:-]+$ ]] || continue; A="'$SU'@'$h'"
+    { echo "CREATE USER IF NOT EXISTS $A $IDW '$SP';"; [ $NEWP = 1 ] && echo "ALTER USER $A $IDW '$SP';"; } >> "$T/sql"
+    echo "REVOKE ALL PRIVILEGES, GRANT OPTION FROM $A;" >> "$T/rv"   # only the rights below, whatever it had before
+    { echo "GRANT SELECT, INSERT ON \`$DBN\`.\`cms_products\` TO $A;"; echo "GRANT UPDATE ($(ulist "$PCB")) ON \`$DBN\`.\`cms_products\` TO $A;"
+      if [ $MLOK = 1 ]; then echo "GRANT SELECT, INSERT ON \`$MLN\`.\`cms_products\` TO $A;"; echo "GRANT UPDATE ($(ulist "$PCM")) ON \`$MLN\`.\`cms_products\` TO $A;"; fi; } >> "$T/gr"
+  done <<<"$HOSTS"
+  if ! rsql < "$T/sql" >/dev/null 2>"$T/err"; then : > "$T/sql"
+    echo "FAILED  the stock login could not be made: $(head -c 200 "$T/err" | sed "s/$SP/***/g")"; echo "        Nothing changed in Inventory 2.0. Send me a screenshot of this."; exit 1; fi
+  : > "$T/sql"; rsql --force < "$T/rv" >/dev/null 2>&1 || true
+  if ! rsql < "$T/gr" >/dev/null 2>"$T/err"; then
+    echo "FAILED  the stock login could not get its rights: $(head -c 200 "$T/err")"; echo "        Nothing changed in Inventory 2.0. Send me a screenshot of this."; exit 1; fi
+  # the login as Inventory 2.0 uses it: it reads the parts, adds one and changes these columns (nothing changes: WHERE 1 = 0,
+  # HAVING 1 = 0, then ROLLBACK) ...
+  stest() { local u; u=$(ulist "$2" | sed 's/`\([a-z_]*\)`/`\1` = `\1`/g')
+    ssql "$1" "SELECT COUNT(id) FROM cms_products; START TRANSACTION; UPDATE cms_products SET $u WHERE 1 = 0; INSERT INTO cms_products (id) SELECT MIN(id) FROM cms_products HAVING 1 = 0; ROLLBACK;" >/dev/null; }
+  if ! stest "$DBN" "$PCB"; then
+    echo "FAILED  the stock login does not work: $(head -c 200 "$T/err" | sed "s/$SP/***/g")"; echo "        Nothing changed in Inventory 2.0. Send me a screenshot of this."; exit 1; fi
+  if [ $MLOK = 1 ] && ! stest "$MLN" "$PCM"; then
+    echo "WARN    the stock login does not work on the Moto Lab billing: $(head -c 160 "$T/err" | sed "s/$SP/***/g"). Its purchase bills stay by hand."; MLOK=0; fi
+  # ... and nothing more: a part's name or part number, deleting a part, any other table
+  NO=('DELETE FROM cms_products WHERE 1 = 0')
+  for c in name description serial_no bar_code; do grep -qx "$c" <<<"$PCB" && NO+=("UPDATE cms_products SET \`$c\` = \`$c\` WHERE 1 = 0"); done
+  TBL=$(rsql -e "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$DBN';" </dev/null 2>/dev/null)
+  if grep -qx invoice <<<"$TBL"; then NO+=('SELECT COUNT(*) FROM invoice WHERE 1 = 0' 'UPDATE invoice SET id = id WHERE 1 = 0'); fi
+  for s in "${NO[@]}"; do
+    if ssql "$DBN" "START TRANSACTION; $s; ROLLBACK;" >/dev/null; then WN2="it was allowed"
+    elif ! grep -qi denied "$T/err"; then WN2=$(head -c 160 "$T/err" | sed "s/$SP/***/g"); else continue; fi
+    echo "FAILED  the stock login must not do this, and it was not refused ($s): $WN2"
+    echo "        Nothing changed in Inventory 2.0. Send me a screenshot of this."; exit 1; done
+  if [ $NEWP = 1 ]; then echo "OK      stock login $SU made (only the parts table: add a part, its stock, prices, GST, alert, rack, HSN; its password is kept only in Inventory 2.0's .env)"
+  else echo "OK      stock login $SU works, with only its parts table rights"; fi
+
+  echo "== 3. Inventory 2.0 writes the approved purchase bills"
+  ST=BS; [ $MLOK = 1 ] && ST=BS,ML
+  VT=$(mktemp); chmod 600 "$VT"
+  { grep -vE '^(STOCK_DB_USER|STOCK_DB_PASS|STOCK_STORES)=' "$IE" || true
+    echo "STOCK_DB_USER=$SU"; echo "STOCK_DB_PASS=$SP"; echo "STOCK_STORES=$ST"; } > "$VT" && cat "$VT" > "$IE"
+  : > "$VT"; unlink "$VT"; unset SP RPW
+  [ "$(stat -c %U "$IE")" = "$IU" ] && chmod 600 "$IE"
+  OLDPID=$(pidof_port 3021)
+  n=$(su - "$IU" -c "export PATH=$IB:\$PATH; cd $INVD && npx pm2 jlist 2>/dev/null" | "$B/node" "$CODE/front-door/tools/pm2-name.js" "$INVD" "${OLDPID:-0}")
+  su - "$IU" -c "export PATH=$IB:\$PATH; cd $INVD && npx pm2 restart '${n:-inventory}' >/dev/null" || echo "FAILED  restart of Inventory 2.0"
+  UP=0; for i in $(seq 1 40); do sleep 2; NEWPID=$(pidof_port 3021)
+    [ -n "$NEWPID" ] && [ "$NEWPID" != "$OLDPID" ] && curl -s -m 3 http://127.0.0.1:3021/healthz | grep -q '"ok":true' && { UP=1; break; }; done
+  if [ $UP = 1 ]; then
+    if [ $MLOK = 1 ]; then echo "OK      the Manager's Approve puts a purchase bill's stock, prices, GST and alert into the Bike Surgeon and Moto Lab parts lists"
+    else echo "OK      the Manager's Approve puts a purchase bill's stock, prices, GST and alert into the Bike Surgeon parts list (the Moto Lab ones stay by hand)"; fi
+    echo "        New parts are added. Every change is on the bill (who, when, old and new). The owner can switch it off in Settings."
+    echo "All done."; exit 0; fi
+  echo "FAILED  Inventory 2.0 did not come back after its restart. Send me a screenshot of this."; exit 1
+fi
 if [ "$MODE" = order ]; then
   # Order on the Parts requests page (Sam 1 Dec, Saniya): the bill login (bs_billing, made by  bash $ME billing) may also add
   # rows to the billing's Daily Order Sheet (daily_order_sheet: adding only, never changing or deleting a row), the way the
@@ -1328,6 +1461,7 @@ if [ "$MODE" = billing ]; then
       if has notification_assignments; then echo "GRANT INSERT, UPDATE, DELETE ON \`$DBN\`.\`notification_assignments\` TO $A;"; fi
       if has notification_weekly; then echo "GRANT INSERT, UPDATE, DELETE ON \`$DBN\`.\`notification_weekly\` TO $A;"; fi
       if has tray_requests; then echo "GRANT INSERT ON \`$DBN\`.\`tray_requests\` TO $A;"; fi
+      if has advance_payments; then echo "GRANT INSERT, UPDATE, DELETE ON \`$DBN\`.\`advance_payments\` TO $A;"; fi   # update 34: advances
       if has daily_order_sheet; then echo "GRANT INSERT ON \`$DBN\`.\`daily_order_sheet\` TO $A;"; fi; } >> "$T/sql"
   done <<<"$HOSTS"
   NOPE=""; for t in service_invoice service_payments service_parts_request service_parts_request_items notification_assignments notification_weekly tray_requests; do
@@ -1546,7 +1680,7 @@ cpenv() { local k l; for k in $DBK; do l=$(grep "^$k=" "$ADM/.env" | tail -1)
   rm -f "$T/env"; done; }
 ML=1   # 0 = the Moto Lab panel is on real data
 ADM=$(dirof 3040 "$PANEL"); MLD=$(dirof 3031 "$PANEL/portals/11-moto-lab")
-PF="01-admin-panel/server/oldbill.js 01-admin-panel/server/routes.js 01-admin-panel/server/billing.js 01-admin-panel/server/billwrite.js 01-admin-panel/server/partinfo.js 01-admin-panel/public/app.js 01-admin-panel/public/hls.light.min.js 11-moto-lab/server/oldlink.js 11-moto-lab/server/motolab.js
+PF="01-admin-panel/server/oldbill.js 01-admin-panel/server/routes.js 01-admin-panel/server/billing.js 01-admin-panel/server/billwrite.js 01-admin-panel/server/partinfo.js 01-admin-panel/server/counter.js 01-admin-panel/server/reports.js 01-admin-panel/public/app.js 01-admin-panel/public/hls.light.min.js 11-moto-lab/server/oldlink.js 11-moto-lab/server/motolab.js
   11-moto-lab/server/routes.js 11-moto-lab/server/links.js 11-moto-lab/server/index.js 11-moto-lab/public/app.js 11-moto-lab/server/mldb.js 11-moto-lab/server/mlwrite.js"
 dst() { case "$1" in 01-admin-panel/*) echo "$ADM/${1#01-admin-panel/}";; *) echo "$MLD/${1#11-moto-lab/}";; esac; }
 put() { local f d; for f in $PF; do case "$f" in "$1"/*) d=$(dst "$f")
@@ -1573,7 +1707,7 @@ else
     echo "FAILED  the admin panel has no ALERT_KEY in its .env: not changed"
   else
     printf 'X-Alert-Key: %s\n' "$AK" > "$T/hdr"
-    tar -C "$ADM" -czf "$BK/admin-code.tgz" server/oldbill.js server/routes.js public/app.js $([ -f "$ADM/server/billing.js" ] && echo server/billing.js) $([ -f "$ADM/server/billwrite.js" ] && echo server/billwrite.js) $([ -f "$ADM/server/partinfo.js" ] && echo server/partinfo.js) $([ -f "$ADM/public/hls.light.min.js" ] && echo public/hls.light.min.js) && tar -C "$MLD" -czf "$BK/motolab-code.tgz" server public .env \
+    tar -C "$ADM" -czf "$BK/admin-code.tgz" server/oldbill.js server/routes.js public/app.js $([ -f "$ADM/server/billing.js" ] && echo server/billing.js) $([ -f "$ADM/server/billwrite.js" ] && echo server/billwrite.js) $([ -f "$ADM/server/partinfo.js" ] && echo server/partinfo.js) $([ -f "$ADM/server/counter.js" ] && echo server/counter.js) $([ -f "$ADM/server/reports.js" ] && echo server/reports.js) $([ -f "$ADM/public/hls.light.min.js" ] && echo public/hls.light.min.js) && tar -C "$MLD" -czf "$BK/motolab-code.tgz" server public .env \
       && chmod 600 "$BK"/*.tgz || { echo "FAILED  backup of the panels in $BK: not changed"; NEWA=x; }
     if [ "$NEWA" = 1 ]; then   # the admin panel first: it gives the Moto Lab items and bills
       OLDPID=$(pidof_port 3040); put 01-admin-panel && restart "$ADM" 3040 || echo "FAILED  copy or restart of the admin panel"
@@ -1930,6 +2064,19 @@ if [ $FLM = 1 ] && [ -f "$PAENV" ]; then
   elif [ $PA != 1 ]; then echo "WARN    the Service floor does not read the parts requests of the admin panel yet. Send me a screenshot of this."
   else echo "WARN    the customer app did not take the Service floor's key (answer $HC): the advisors can still mark the customer's yes or no. Send me a screenshot of this."; fi
 fi
+# a mechanic's wallet (update 34): the admin panel tells the customer app with the Service floor's key (read from its .env at
+# each push, so no restart; never printed)
+if [ -n "$ADM" ] && [ -f "$ADM/.env" ] && [ -f "$ADM/server/counter.js" ] && [ -n "$FLD" ] && [ -f "$FLD/.env" ]; then
+  AU=$(getenv "$FLD/.env" APP_API_URL); AK2=$(getenv "$FLD/.env" APP_API_KEY)
+  if [ -n "$AU" ] && [ ${#AK2} -ge 24 ]; then
+    [ "$(getenv "$ADM/.env" APP_API_URL)" = "$AU" ] || setenv "$ADM/.env" APP_API_URL "$AU"
+    [ "$(getenv "$ADM/.env" APP_API_KEY)" = "$AK2" ] || setenv "$ADM/.env" APP_API_KEY "$AK2"
+    echo "OK      a mechanic's wallet goes to the customer app's Profile from the admin panel"
+  else echo "NEXT    a mechanic's wallet shows in the customer app once the Service floor has the app's key (this update again)"; fi
+  unset AK2
+fi
+if [ -n "$INVD" ] && [ -f "$INVD/server/stockwrite.js" ] && [ -f "$INVD/.env" ] && [ -z "$(getenv "$INVD/.env" STOCK_DB_USER)" ]; then
+  echo "NEXT    Purchase bills straight into the parts list (Ganesh's Approve adds the stock and prices): once,  bash $ME stock"; fi
 
 echo "== 4. Front door: the new code (sign-in page, one screen, Vehicle number page)"
 tar -C "$FD" --exclude=./data --exclude=./node_modules -czf "$BK/front-door-code.tgz" . && chmod 600 "$BK/front-door-code.tgz" \

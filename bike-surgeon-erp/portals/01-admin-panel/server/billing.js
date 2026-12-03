@@ -3120,4 +3120,4 @@ async function api(what, q = {}, me = {}) {
 }
 
 module.exports = { api, on, zoho, liveCam, liveCheck, liveBaysApi, camTarget, camRewrite, vendorFile, creditNote, dealerStatement, pnlFile, printThermal, printInvoice, printService, printBill, billPrintHtml, pnlApi, chartApi, pnlExcel, pnlSheets, bizReport, brCollect, brSales, brXlsx, rpm, hEven, dealerStatementHtml, vendorsApi, vendorApi, vendorZoho, dealersApi, dealerApi, creditNoteHtml, amountWords, dateRange, salesApi, invoicesApi, zohoFile, xlsxSheet, csvOf, zohoItemName, PInt, pstr, empty, billRows, billMatches, listFilters, invView, strtotime, fmtDt, timeTaken, fl, iv, rp, nf, ptrim, strToDate, natcasesort, decUnits, bsEngine, mlEngine, bsPayBucket, mlPayBucket, staffOf, useSource, snapshot, freshen,
-  build, sales, mlSummary, dlCreditBills, dlStatus, dlNotesInRange, dlReport, dlPaidMap, dlDealers, pharmaBreakdown, incentiveFeed, incWork, incentives };
+  build, sales, mlSummary, dlCreditBills, dlStatus, dlNotesInRange, dlReport, dlPaidMap, dlDealers, pharmaBreakdown, incentiveFeed, incWork, incentives, zipFiles, xlsxBuild };

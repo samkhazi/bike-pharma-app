@@ -295,3 +295,21 @@ CREATE TABLE IF NOT EXISTS due_edits (
 );
 CREATE INDEX IF NOT EXISTS due_edits_bill ON due_edits(bill);
 CREATE INDEX IF NOT EXISTS vlines_bill ON vendor_bill_lines(bill);
+
+-- Update 26 (3 Dec 2026): every change an approved purchase bill made in the billing's parts list (cms_products): who, when,
+-- old → new (server/stockwrite.js). Never deleted.
+CREATE TABLE IF NOT EXISTS stock_writes (
+  id    INTEGER PRIMARY KEY,
+  at    TEXT NOT NULL,
+  who   TEXT NOT NULL DEFAULT '',
+  bill  INTEGER,                            -- vendor_bills.id
+  line  INTEGER,                            -- vendor_bill_lines.id
+  store TEXT NOT NULL,                      -- BS | ML
+  prod  INTEGER,                            -- the billing's product id
+  pno   TEXT NOT NULL DEFAULT '',
+  name  TEXT NOT NULL DEFAULT '',
+  what  TEXT NOT NULL,                      -- Stock, MRP, Purchase price, GST %, ..., New part, Rack
+  old   TEXT,
+  new   TEXT
+);
+CREATE INDEX IF NOT EXISTS stock_writes_bill ON stock_writes(bill);

@@ -62,6 +62,8 @@ function start(port = Number(process.env.PORT || 3000)) {
   backupTick(); setInterval(backupTick, 5 * 60 * 1000).unref();
   // real items and bills of the Moto Lab billing: straight from its database every 3 seconds, else through the admin panel every minute (oldlink.js)
   require('./oldlink').start();
+  // update 26: the customer orders to the admin panel once (later changes go with each change)
+  try { if (!require('./oldlink').waiting()) require('./links').syncOrders(); } catch (e) { console.error('orders to the admin panel', e.message); }
   return createApp().listen(port, () => console.log(`The Moto Lab portal on http://localhost:${port}`));
 }
 

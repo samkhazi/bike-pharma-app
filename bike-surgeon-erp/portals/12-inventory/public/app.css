@@ -297,3 +297,5 @@ tr.grp td{background:var(--soft);padding-top:9px;padding-bottom:9px}
 .livebar a.btn{text-decoration:none;color:inherit}
 /* a long number (₹4,24,99,901) fits its box on a phone */
 @media (max-width:560px){.kpi{min-width:0}.kpi .v{overflow-wrap:anywhere}.kpi .v.long{font-size:17px}}
+/* update 26: purchase bill checks (red = check against the bill; the item's part in the parts list) */
+.inp.bad,.sel.bad{border-color:var(--red)!important;box-shadow:0 0 0 2px color-mix(in srgb,var(--red) 25%,transparent)}.fbad{flex-basis:100%;color:var(--redT);font-weight:700;font-size:12px}.fbadtop{color:var(--redT)}.fmatch{color:var(--greenT);font-weight:600}.fmatch .i{width:13px;height:13px;vertical-align:-2px}

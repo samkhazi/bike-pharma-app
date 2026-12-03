@@ -12,6 +12,7 @@ const { seed } = require('./seed');
 const flow = require('./flow');
 const reader = require('./reader');
 const billing = require('./billing');
+const SW = require('./stockwrite');
 
 const router = express.Router();
 const { httpError } = inv;
@@ -85,7 +86,9 @@ router.get('/state', can(EVERY, m => ({
   me: m, clock: clock(), demo: process.env.DEMO === '1', kpis: inv.kpis(m),
   // the billing link (server/billing.js): which stores are read straight from the billing, and when they were read last
   live: billing.view(m),
-  flow: { badges: flow.badges(m), counters: flow.counters(), brands: flow.brandList(), tatHours: flow.TAT_H, ...(m.role === 'owner' ? { priceMail: db.setting('price_mail', process.env.PRICE_MAIL_TO || '') } : {}) },
+  flow: { badges: flow.badges(m), counters: flow.counters(), brands: flow.brandList(), tatHours: flow.TAT_H, ...(m.role === 'owner' ? { priceMail: db.setting('price_mail', process.env.PRICE_MAIL_TO || '') } : {}),
+    // update 26: the billings a vendor bill can be for (link on), and whether approved items go straight into them
+    stores: billing.on() ? ['BS', 'ML'].filter(s => billing.live(s)).map(s => ({ id: s, name: flow.STORE_NAME[s] })) : [], write: SW.status() },
   lists: {
     stores: inv.STORES, gst: inv.gstSlabs(), reduceWhy: inv.REDUCE_WHY, payModes: inv.PAY_MODES, mlCats: inv.ML_CATS,
     brands: db.all("SELECT store, brand, count(*) n FROM parts WHERE active = 1 AND brand != '' GROUP BY store, brand ORDER BY brand"),
@@ -137,19 +140,36 @@ router.get('/flow/calendar', can(MONEY, (m, req) => flow.calendar(m, req.query.m
 router.post('/flow/read', express.json({ limit: '60mb' }), can(UPLOAD, async (m, req) => {
   const r = await reader.readBill((req.body || {}).files);
   if (!r.ok) return { ok: false, reason: r.reason };
-  const lines = flow.lookLines(r.lines);
-  return { ok: true, readId: flow.keepRead(r.lines, { no: r.no, date: r.date, total: r.total }), no: r.no, date: r.date, gstin: r.gstin, total: r.total, lines };
+  const lines = flow.lookLines(r.lines, (req.body || {}).store);
+  return { ok: true, readId: flow.keepRead(r.lines, { no: r.no, date: r.date, total: r.total }), no: r.no, date: r.date, gstin: r.gstin, total: r.total, tax: r.tax || null, lines };
 }));
-router.post('/flow/look', can(UPLOAD, (m, req) => ({ lines: flow.lookLines((req.body || {}).lines) })));
+router.post('/flow/look', can(UPLOAD, (m, req) => ({ lines: flow.lookLines((req.body || {}).lines, (req.body || {}).store) })));
 router.post('/flow/upload', change(UPLOAD, (m, b) => flow.uploadBill(m, b)));
 router.get('/flow/uploads', can(UPLOAD, m => ({ rows: flow.myUploads(m) })));
 router.get('/flow/new-stock', can(['owner', 'manager', 'supervisor'], (m, req) => flow.newStock(m, req.query)));
 router.get('/flow/bills/:id', can(['owner', 'manager', 'supervisor', 'accountant', 'cashier', 'counter'], (m, req) => flow.flowBill(m, req.params.id)));
 router.post('/flow/bills/:id/assign', change(['owner', 'manager', 'supervisor'], (m, b, req) => flow.assign(m, req.params.id, b)));
 router.get('/flow/pricing', can(BOSS, (m, req) => flow.pricing(m, req.query)));
-router.post('/flow/price', change(BOSS, (m, b) => flow.price(m, b)));
+// update 26: the manager's approval puts the items straight into the billing (stock + prices); Try again / Write again; an
+// item found in the billing by hand is marked done; the owner's switch
+const flowAsync = (roles, fn) => can(roles, async (m, req) => { const out = await fn(m, req.body || {}, req); setImmediate(() => links.flush().catch(() => {})); return { ok: true, ...out }; });
+router.post('/flow/price', flowAsync(BOSS, async (m, b) => {
+  const p = flow.price(m, b);
+  const w = await flow.toBilling(m, p.ids);
+  return { msg: [p.msg, w.msg].filter(Boolean).join(' '), billing: { written: w.written, failed: w.failed, unsure: w.unsure, off: w.off } };
+}));
+router.post('/flow/lines/write', flowAsync(BOSS, async (m, b) => {
+  const w = await flow.toBilling(m, b.ids, { again: !!b.again });
+  return { msg: w.msg || 'Nothing to write: these items are in the parts list already, or not approved.', billing: { written: w.written, failed: w.failed, unsure: w.unsure, off: w.off } };
+}));
+router.post('/flow/lines/written', change(BOSS, (m, b) => flow.markWritten(m, b.ids)));
+router.post('/flow/write-switch', change(['owner'], (m, b) => {
+  db.setSetting('stock_write', b.on ? 'on' : 'off');
+  inv.audit(m, 'parts list stock write switched', b.on ? 'on' : 'off');
+  return b.on ? 'Approved items go straight into the parts list (stock and prices).' : 'Switched off: approved items are added to the stock by hand.';
+}));
 router.get('/flow/counter', can(['owner', 'manager', 'supervisor', 'counter'], (m, req) => flow.counterList(m, req.query)));
-router.post('/flow/lines/:id/stock', change(['owner', 'manager', 'counter'], (m, b, req) => flow.stockLine(m, req.params.id, b)));
+router.post('/flow/lines/:id/stock', flowAsync(['owner', 'manager', 'counter'], (m, b, req) => flow.stockLine(m, req.params.id, b)));
 router.get('/flow/tracker', can(BOSS, m => flow.tracker(m)));
 router.post('/flow/counters', change(['owner'], (m, b) => flow.setCounters(m, b.counters)));
 router.post('/flow/price-mail', change(['owner'], (m, b) => {

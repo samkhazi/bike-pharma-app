@@ -187,7 +187,7 @@ router.get('/feed/motolab', (req, res) => {
 router.get('/feed/livecheck', async (req, res) => {
   if (!spareKey(req, res)) return;
   const billing = require('./billing');
-  if (!billing.on()) return res.json({ bays: [], why: 'the billing link is off' });
+  if (!billing.on()) return res.json({ bays: [], why: 'the old panel link is off' });
   try { res.json(await billing.liveCheck()); } catch (e) { res.json({ bays: [], why: String(e.message).slice(0, 160) }); }
 });
 // The attendance app's Incentives page (same server, Sam 1 Dec) reads the numbers of a month: GET /api/feed/incentives?month=
@@ -446,6 +446,21 @@ router.post('/import/discounts', (req, res) => {
   res.json(out);
 });
 
+// update 26 (Sam 3 Dec): the pre-order receipt and the mechanic wallet slip as a page for the WhatsApp picture maker on this
+// server (a long random link per receipt, nothing else), and the Moto Lab panel's customer orders (for Customer advances)
+const ctr = require('./counter');
+// the receipt pages the WhatsApp picture maker opens on this server (http://127.0.0.1:PORT): a 32-letter token, and only from
+// this server itself (a request through the web server carries its forwarding headers and is refused)
+const localOnly = req => /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(String(req.socket.remoteAddress || '')) && !req.headers['x-forwarded-for'] && !req.headers['x-real-ip'] && !req.headers.forwarded;
+const pubPage = fn => (req, res) => { res.setHeader('Cache-Control', 'no-store'); const h = localOnly(req) ? fn(String(req.params.token)) : null; h ? res.type('html').send(h) : res.status(404).type('text/plain').send('Not found.'); };
+router.get('/pub/po/:token', pubPage(t => ctr.pubPo(t)));
+router.get('/pub/mw/:token', pubPage(t => ctr.pubMw(t)));
+router.get('/pub/ml/:token', pubPage(t => ctr.pubMl(t)));
+router.post('/feed/motolab-orders', (req, res) => {
+  if (!spareKey(req, res)) return;
+  try { res.json(ctr.mlOrders((req.body || {}).orders)); } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
 router.use(requireUser);
 
 // Bill desk logins (Sam 29 Nov: Saniya and the counter staff, for the parts requests): reception logins that see only the
@@ -453,7 +468,8 @@ router.use(requireUser);
 // phone numbers are the setting bill_desk, kept by the front door's name-wise logins (bash /root/bs-erp-update.sh names).
 // Their page gets empty lists, and every other route is refused.
 const deskSet = () => { try { const l = JSON.parse(db.setting('bill_desk', '[]') || '[]'); return new Set(Array.isArray(l) ? l.map(String) : []); } catch { return new Set(); } };
-const DESK_OK = [/^\/me$/, /^\/me\/pin$/, /^\/state$/, /^\/rev$/, /^\/bill(\/|$)/, /^\/billing\/print\/(bill|invoice|service|thermal)$/, /^\/billing\/invoices$/];   // + All invoices (Sam 30 Nov)
+const DESK_OK = [/^\/me$/, /^\/me\/pin$/, /^\/state$/, /^\/rev$/, /^\/bill(\/|$)/, /^\/billing\/print\/(bill|invoice|service|thermal)$/, /^\/billing\/invoices$/,   // + All invoices (Sam 30 Nov)
+  /^\/po(\/|$)/, /^\/mech(\/|$)/, /^\/ctr\/counts$/];   // + Pre-orders and the mechanics of Customer with Mechanic (Sam 3 Dec)
 router.use((req, res, next) => {
   if (!req.me || req.me.role !== 'reception' || !deskSet().has(String(req.me.phone))) return next();
   req.me.desk = true; req.me.roleLabel = 'Reception (bills)';
@@ -467,13 +483,18 @@ router.use((req, res, next) => {
 const repSet = () => { try { const l = JSON.parse(db.setting('report_view', '[]') || '[]'); return new Set(Array.isArray(l) ? l.map(String) : []); } catch { return new Set(); } };
 const REP_OK = [/^\/me$/, /^\/me\/pin$/, /^\/state$/, /^\/rev$/, /^\/billing\/sales$/,
   // + All invoices and Ongoing invoices to look at and print (Sam 30 Nov: "also show in manager"); nothing is made or changed
-  /^\/billing\/invoices$/, /^\/billing\/print\/(bill|invoice|service|thermal)$/, /^\/bill\/(state|pending|pending-parts|svc-search)$/];
+  /^\/billing\/invoices$/, /^\/billing\/print\/(bill|invoice|service|thermal)$/, /^\/bill\/(state|pending|pending-parts|svc-search)$/,
+  // Sam 3 Dec: the Customer advances, the report PDFs and the invoices ZIP of the Sales report; the pre-orders to look at; Ganesh
+  // checks the mechanics (Mechanic wallets)
+  /^\/advances$/, /^\/reports\/[a-z-]+\.pdf$/, /^\/export\/invoices(\.zip)?$/, /^\/po$/, /^\/po\/\d+(\/receipt)?$/, /^\/mech(\/|$)/, /^\/ctr\/counts$/];
 // Sam 1 Dec: Sultan (the service manager, whose reports login has the role service) also sees the Live floor: every bay with
 // its camera and the job card in it
 const REP_SVC_OK = [/^\/billing\/bays$/, /^\/live\/cam\/\d+\/(index\.m3u8|sub\.m3u8|seg)$/, /^\/live\/player(\/\d+|\.js)$/];
 router.use((req, res, next) => {
   if (!req.me || req.me.desk || ['owner', 'accountant'].includes(req.me.role) || !repSet().has(String(req.me.phone))) return next();
   req.me.rep = true; req.me.roleLabel = 'Reports';
+  // the pre-orders are only looked at from a reports login (Sam 3 Dec): none is made, changed or put on a bill there
+  if (req.method !== 'GET' && /^\/po(\/|$)/.test(req.path)) return res.status(403).json({ error: 'Your login looks at the pre-orders only: the counter makes and changes them.' });
   if (REP_OK.some(r => r.test(req.path)) || (req.me.role === 'service' && REP_SVC_OK.some(r => r.test(req.path)))) return next();
   res.status(403).json({ error: 'Your login is for the reports only: Sales report, All invoices and Ongoing invoices.' });
 });
@@ -647,7 +668,7 @@ const BILL_ROLES = { sales: ['owner', 'accountant', 'manager'], invoices: ['owne
 // The billing saves where the payment numbering stopped in its own bs_settings; the ERP never writes there, so it keeps its own copy.
 router.get('/billing/zoho', async (req, res) => {
   if (!['owner', 'accountant', 'manager'].includes(req.me.role)) return res.status(403).json({ error: 'Your login cannot download this.' });
-  if (!billing.on()) return res.status(409).json({ error: 'The billing link is off.' });
+  if (!billing.on()) return res.status(409).json({ error: 'The old panel link is off.' });
   try {
     const out = await billing.zoho(req.query, { role: req.me.role });
     if (out.error) return res.status(out.status || 400).type('text/plain').send(out.error);
@@ -657,31 +678,31 @@ router.get('/billing/zoho', async (req, res) => {
     res.setHeader('Content-Disposition', `attachment; filename="${out.name}"`);
     res.setHeader('Cache-Control', 'no-store');
     res.send(out.body);
-  } catch (e) { console.error('zoho file:', e.message); res.status(502).type('text/plain').send('The billing database could not be read: ' + String(e.message).slice(0, 160)); }
+  } catch (e) { console.error('zoho file:', e.message); res.status(502).type('text/plain').send('The old panel could not be read: ' + String(e.message).slice(0, 160)); }
 });
 // the Zoho Books bills file of a vendor (vendor_zoho_export.php): every bill of one vendor (?vendor_id=&all=1) or one bill (?bill_id=)
 router.get('/billing/vendor-zoho', async (req, res) => {
   if (!BILL_ROLES.vendor.includes(req.me.role)) return res.status(403).json({ error: 'Your login cannot download this.' });
-  if (!billing.on()) return res.status(409).json({ error: 'The billing link is off.' });
+  if (!billing.on()) return res.status(409).json({ error: 'The old panel link is off.' });
   try {
     const out = await billing.vendorFile(req.query);
     res.setHeader('Content-Type', out.type);
     res.setHeader('Content-Disposition', `attachment; filename="${out.name}"`);
     res.setHeader('Cache-Control', 'no-store');
     res.send(out.body);
-  } catch (e) { console.error('vendor zoho file:', e.message); res.status(502).type('text/plain').send('The billing database could not be read: ' + String(e.message).slice(0, 160)); }
+  } catch (e) { console.error('vendor zoho file:', e.message); res.status(502).type('text/plain').send('The old panel could not be read: ' + String(e.message).slice(0, 160)); }
 });
 // the Excel of the Profit & loss page = the billing's Business report Excel (business-report.php?export=excel), 10 sheets
 router.get('/billing/pnl-excel', async (req, res) => {
   if (!BILL_ROLES.pnl.includes(req.me.role)) return res.status(403).json({ error: 'Your login cannot download this.' });
-  if (!billing.on()) return res.status(409).json({ error: 'The billing link is off.' });
+  if (!billing.on()) return res.status(409).json({ error: 'The old panel link is off.' });
   try {
     const out = await billing.pnlFile(req.query);
     res.setHeader('Content-Type', out.type);
     res.setHeader('Content-Disposition', `attachment; filename="${out.name}"`);
     res.setHeader('Cache-Control', 'no-store');
     res.send(out.body);
-  } catch (e) { console.error('pnl excel:', e.message); res.status(502).type('text/plain').send('The billing database could not be read: ' + String(e.message).slice(0, 160)); }
+  } catch (e) { console.error('pnl excel:', e.message); res.status(502).type('text/plain').send('The old panel could not be read: ' + String(e.message).slice(0, 160)); }
 });
 // the dealer pages to print: a credit note (dealer-credit-note.php) and a dealer's statement (his ledger page, printed);
 // the bill prints of All invoices: thermal (print-thermal.php), invoice (print_invoice.php, A5), service (print-invoice-service.php), bill (the one All invoices opens)
@@ -691,16 +712,16 @@ router.get('/billing/print/:kind', async (req, res) => {
   const p = Object.hasOwn(BILL_PRINTS, req.params.kind) ? BILL_PRINTS[req.params.kind] : null;
   if (!p) return res.status(404).type('text/plain').send('No such print.');
   if (!p[1].includes(req.me.role)) return res.status(403).type('text/plain').send('Your login cannot print this.');
-  if (!billing.on()) return res.status(409).type('text/plain').send('The billing link is off.');
+  if (!billing.on()) return res.status(409).type('text/plain').send('The old panel link is off.');
   try { const out = await billing[p[0]](req.query, { role: req.me.role }); res.setHeader('Cache-Control', 'no-store'); res.status(out.status || 200).type('html').send(out.html); }
-  catch (e) { console.error('billing print:', e.message); res.status(502).type('text/plain').send('The billing database could not be read: ' + String(e.message).slice(0, 160)); }
+  catch (e) { console.error('billing print:', e.message); res.status(502).type('text/plain').send('The old panel could not be read: ' + String(e.message).slice(0, 160)); }
 });
 // Live floor cameras (Sam 29 Nov "no video in live streaming"): the bay's camera playlist and its pieces of video,
 // fetched by this server from the camera server (http) and handed to the page over the ERP's own https.
 // index.m3u8 = the bay's playlist; sub.m3u8?p= = a playlist inside it; seg?p= = a piece of video (piped as it comes).
 const liveCam = file => async (req, res) => {
   if (!BILL_ROLES.bays.includes(req.me.role)) return res.status(403).json({ error: 'Your login cannot see the cameras.' });
-  if (!billing.on()) return res.status(503).json({ error: 'The billing link is off.' });
+  if (!billing.on()) return res.status(503).json({ error: 'The old panel link is off.' });
   let out;
   try { out = await billing.liveCam(req.params.id, file, String(req.query.p || '')); } catch (e) { return res.status(502).json({ error: 'The bays could not be read: ' + String(e.message).slice(0, 120) }); }
   if (out.status !== 200) return res.status(out.status).json({ error: out.error });
@@ -728,7 +749,7 @@ const PLAYER_JS = `'use strict';
     if (again) { const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Try again'; b.onclick = () => location.reload(); m.append(b); }
   };
   const fail = code => say(code === 404 ? 'This camera is not sending video now.' : code === 403 ? 'Your login cannot see the cameras.'
-    : code === 503 ? 'The billing link is off.' : 'The camera is not answering. It may be switched off.', true);
+    : code === 503 ? 'The old panel link is off.' : 'The camera is not answering. It may be switched off.', true);
   v.addEventListener('playing', () => say(''));
   v.addEventListener('waiting', () => { if (m.hidden) say('Loading…'); });
   if (window.Hls && Hls.isSupported()) {
@@ -776,7 +797,7 @@ router.get('/billing/:what', async (req, res) => {
     }
     res.json(out);
   }
-  catch (e) { console.error('billing report:', e.message); res.status(e.status || 502).json({ error: e.status ? e.message : 'The billing database could not be read: ' + String(e.message).slice(0, 160) }); }
+  catch (e) { console.error('billing report:', e.message); res.status(e.status || 502).json({ error: e.status ? e.message : 'The old panel could not be read: ' + String(e.message).slice(0, 160) }); }
 });
 
 // ---- Bills made in the ERP (update 16, server/billwrite.js): the Settings switch is OFF until the owner turns it on ----------
@@ -788,7 +809,7 @@ const bwRun = fn => async (req, res) => {
     res.json(await fn(req, req.body || {}));
   } catch (e) {
     if (!e.status) console.error('bill:', e.message);
-    res.status(e.status || 502).json({ error: e.status ? e.message : 'The billing database could not be reached: ' + String(e.message).slice(0, 160) });
+    res.status(e.status || 502).json({ error: e.status ? e.message : 'The old panel could not be reached: ' + String(e.message).slice(0, 160) });
   }
 };
 const ownerOnly = req => { if (req.me.role !== 'owner') throw Object.assign(new Error('Only the owner can change this.'), { status: 403 }); };
@@ -799,7 +820,7 @@ router.post('/bill/settings', bwRun((req, b) => { ownerOnly(req); return bw.save
 router.get('/bill/today', bwRun(req => bw.today(req.me)));
 router.get('/bill/search', bwRun(req => bw.search(req.me, String(req.query.q || '').slice(0, 80))));
 router.get('/bill/name', bwRun(req => bw.nameOf(req.me, String(req.query.phone || ''))));
-router.post('/bill/new', bwRun((req, b) => bw.create(req.me, String(b.type || ''))));
+router.post('/bill/new', bwRun((req, b) => (String(b.type || '') === 'C' ? ctr.cmCreate(req.me, b) : bw.create(req.me, String(b.type || '')))));
 // update 17: the service bill (vehicle number -> job card -> bill), the parts requests and the tray, the same way as the billing
 router.get('/bill/jc-search', bwRun(req => bw.jcSearch(req.me, String(req.query.q || '').slice(0, 30))));
 router.post('/bill/jc', bwRun((req, b) => bw.createJc(req.me, b.jc)));
@@ -835,6 +856,9 @@ router.post('/bill/parts-bill', bwRun((req, b) => bw.toBill(req.me, b)));
 router.get('/bill/:id/tray', bwRun(req => bw.trayHistory(req.me, billId(req.params.id))));
 router.get('/bill/:id', bwRun(req => bw.view(billId(req.params.id), req.me)));
 const BILL_ACTS = {
+  // update 26 (Sam 3 Dec): the advance on the bill, a pre-order on the bill, the mechanic's wallet on the mechanic's own bill
+  advance: (me, id, b) => ctr.takeAdvance(me, id, b), 'advance-remove': (me, id, b) => ctr.removeAdvance(me, id, b), preorder: (me, id, b) => ctr.poLink(me, id, b),
+  wallet: (me, id) => ctr.walletUse(me, id), 'wallet-off': (me, id) => ctr.walletRelease(me, id),
   add: (me, id, b) => bw.addItem(me, id, b.product_id, false), scan: (me, id, b) => bw.scan(me, id, String(b.code || '').slice(0, 80)),
   qty: (me, id, b) => bw.setQty(me, id, b.item_id, b.qty), remove: (me, id, b) => bw.removeItem(me, id, b.item_id),
   customer: (me, id, b) => bw.customer(me, id, b), 'bill-to': (me, id, b) => bw.billTo(me, id, b), pay: (me, id, b) => bw.pay(me, id, b),
@@ -847,6 +871,84 @@ router.post('/bill/:id/:act', bwRun(async (req, b) => {
   const r = await f(req.me, id, b);
   return { ...r, bill: await bw.view(id, req.me) };
 }));
+
+// ---- update 26 (Sam 3 Dec 2026, server/counter.js): pre-orders, Customer advances, the mechanics and their wallets ----------
+const ctrRun = (fn, roles) => async (req, res) => {
+  try {
+    if (req.me.business === 'ml') return res.status(403).json({ error: 'Your login is for The Moto Lab: its customer orders are in The Moto Lab panel.' });
+    if (roles && !roles.includes(req.me.role) && !req.me.rep) return res.status(403).json({ error: 'Your login cannot see this.' });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await fn(req, req.body || {}));
+  } catch (e) {
+    if (!e.status) console.error('counter:', e.message);
+    res.status(e.status || 502).json({ error: e.status ? e.message : 'The old panel could not be reached: ' + String(e.message).slice(0, 160) });
+  }
+};
+// the receipt to print: its own small script (the Print button) by a nonce; nothing else runs or loads
+const ctrHtml = fn => (req, res) => {
+  try {
+    if (req.me.business === 'ml') throw Object.assign(new Error('Your login is for The Moto Lab.'), { status: 403 });
+    const nonce = crypto.randomBytes(16).toString('base64');
+    const h = fn(req, nonce);
+    res.setHeader('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'`);
+    res.setHeader('Cache-Control', 'no-store'); res.type('html').send(h);
+  }
+  catch (e) { res.status(e.status || 500).type('text/plain').send(e.message); }
+};
+const ctrId = v => { const n = Number(v); if (!Number.isInteger(n) || n <= 0) throw Object.assign(new Error('Not found.'), { status: 404 }); return n; };
+router.get('/ctr/counts', ctrRun(req => ctr.counts(req.me)));
+router.get('/ctr/tpl', ctrRun(() => ({ tpl: ctr.tplMap() }), ['owner']));
+router.post('/ctr/tpl', ctrRun((req, b) => ctr.saveTpl(req.me, b), ['owner']));
+router.get('/po', ctrRun(req => ctr.poList(req.me, req.query)));
+router.post('/po', ctrRun((req, b) => ctr.poCreate(req.me, b)));
+router.get('/po/find', ctrRun(req => ctr.poFor(String(req.query.phone || ''), String(req.query.q || ''))));
+router.get('/po/:id/receipt', ctrHtml((req, n) => ctr.poPrint(ctrId(req.params.id), n)));
+router.get('/po/:id', ctrRun(req => ctr.poGet(ctrId(req.params.id))));
+router.post('/po/:id/:act', ctrRun(async (req, b) => ctr.poAct(req.me, ctrId(req.params.id), String(req.params.act), b)));
+router.get('/advances', ctrRun(req => ctr.advances(req.me, req.query), ['owner', 'accountant', 'manager']));
+router.get('/mech', ctrRun(req => ctr.mechList(req.me, req.query)));
+router.get('/mech/find', ctrRun(req => ctr.mechFind(req.me, String(req.query.q || ''))));
+router.get('/mech/slip/:id', ctrHtml((req, n) => ctr.mwPrint(ctrId(req.params.id), n)));
+router.post('/mech', ctrRun((req, b) => ctr.mechAdd(req.me, b)));
+router.get('/mech/:id', ctrRun(req => ctr.mechOne(req.me, ctrId(req.params.id))));
+router.post('/mech/:id', ctrRun((req, b) => ctr.mechSet(req.me, ctrId(req.params.id), b)));
+
+// ---- update 26 (server/reports.js): the Sales report's 9 reports of the old panel (PDF files made here) and
+// Export invoices (a ZIP: a PDF of every paid or dealer credit bill of the dates, a folder for each business, an Excel list).
+// Who sees the Sales report sees these (the same numbers).
+const rep = require('./reports');
+const repCan = me => BILL_ROLES.sales.includes(me.role) || !!me.rep;
+const repFail = (res, e, json) => {
+  if (!e.status) console.error('reports:', e.message);
+  const msg = e.status ? e.message : 'The bills could not be read: ' + String(e.message).slice(0, 160);
+  if (json) res.status(e.status || 502).json({ error: msg }); else res.status(e.status || 502).type('text/plain').send(msg);
+};
+const repGate = req => {
+  if (!repCan(req.me)) throw Object.assign(new Error('Your login cannot see this.'), { status: 403 });
+  if (!billing.on()) throw Object.assign(new Error('The old panel link is off.'), { status: 409 });
+};
+router.get('/reports/:name.pdf', async (req, res) => {
+  try {
+    repGate(req);
+    const f = await rep.report(String(req.params.name), req.query, req.me);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${f.name}"`);
+    res.setHeader('Cache-Control', 'no-store'); res.end(f.body);
+  } catch (e) { repFail(res, e, false); }
+});
+router.get('/export/invoices', async (req, res) => {
+  try { repGate(req); res.setHeader('Cache-Control', 'no-store'); res.json(await rep.zipCheck(req.query)); } catch (e) { repFail(res, e, true); }
+});
+router.get('/export/invoices.zip', async (req, res) => {
+  try {
+    repGate(req);
+    const z = await rep.zipBuild(req.query);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${z.name}"`);
+    res.setHeader('Cache-Control', 'no-store'); res.end(z.body);
+    try { db.run('INSERT INTO audit_log (at, account_id, action, collection, detail) VALUES (?,?,?,?,?)', C.stamp(C.now()), req.me.id || null, 'invoices ZIP', 'reports', `${z.name}: ${z.bills} bills`); } catch { /* the file went */ }
+  } catch (e) { repFail(res, e, false); }
+});
 
 // ---- Part names import (update 21, server/partinfo.js): the owner uploads the file the catalogue side filled in (proper name,
 // make, the vehicles it fits), sees what changes, then applies it; only name, brand, model (and the part number when ticked) --

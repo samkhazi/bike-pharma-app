@@ -112,7 +112,7 @@ const cells = out => { const l = out.split('\n').filter(x => x !== '').pop() || 
 let COLS = { at: 0, map: null };
 const TABLES = ['invoice', 'invoice_items', 'cms_products', 'user', 'mechanic_profiles', 'system_users', 'customers', 'job_card', 'service_invoice',
   'job_labour_items', 'labour_charges', 'service_parts_request', 'service_parts_request_items', 'service_payments', 'bay', 'mechanic', 'tray_requests',
-  'notification_assignments', 'notification_weekly', 'daily_order_sheet'];
+  'notification_assignments', 'notification_weekly', 'daily_order_sheet', 'advance_payments'];
 async function cols(t) {
   if (!COLS.map || Date.now() - COLS.at > 600000) {
     const out = await mysql(`SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${TABLES.map(x => `'${x}'`).join(',')}) ORDER BY TABLE_NAME, ORDINAL_POSITION;`);
@@ -219,7 +219,7 @@ async function calcOf(id, inv) {
 const JC_COLS = ['id', 'user_id', 'phone', 'name', 'vehicle_number', 'make', 'model', 'service_type', 'service_package', 'estimated_cost', 'is_free_service_claim',
   'identifier', 'approval', 'status', 'dd', 'mm', 'yy', 'mechanic_id', 'bay_id', 'created_at', 'completed_at'];
 const LC_COLS = ['id', 'category', 'job_description', 'price_110cc', 'price_125cc', 'price_150cc', 'price_200cc', 'price_300cc', 'price_650cc', 'is_active'];
-const TYPE = { U: 'Customer', W: 'Wholeseller', M: 'Mechanic' };
+const TYPE = { U: 'Customer', W: 'Wholeseller', M: 'Mechanic', C: 'Customer with Mechanic' };
 async function view(id, me) {
   if (!isOn()) throw fail(409, 'Bills in the ERP are switched off.');
   await sqlMode();
@@ -237,8 +237,11 @@ async function view(id, me) {
   });
   const status = String(inv.payment_status ?? '');
   const jid = jcOf(inv), jc = jid ? await jcView(id, jid, calc, T, st) : null;
+  let extra = {};
+  try { extra = await ctr().billMech(id, inv); extra.adv = ctr().billAdv(id); } catch (e) { console.error('bill page extras of', id, e.message); }
+  const ty = extra.cm ? 'C' : String(inv.type ?? '');
   return {
-    jc, id, no: String(inv.invoice_no ?? '') || 'BS2627/' + id, type: String(inv.type ?? ''), typeLabel: TYPE[inv.type] || String(inv.type ?? ''),
+    jc, id, no: String(inv.invoice_no ?? '') || 'BS2627/' + id, type: ty, typeLabel: TYPE[ty] || String(inv.type ?? ''), ...extra,
     date: String(inv.date ?? ''), time: String(inv.time ?? ''), status, locked: iv(inv.is_locked ?? 0) !== 0, counter: isCounter(inv), by: String(inv.created_by_name ?? ''),
     // bill-details.php: an empty name or phone on a job card bill is the job card's
     customer: { name: String(!empty(inv.customer_name) ? inv.customer_name : jc && !jc.missing ? jc.name : ''), phone: String(!empty(inv.customer_phone) ? inv.customer_phone : jc && !jc.missing ? jc.phone : ''),
@@ -248,10 +251,12 @@ async function view(id, me) {
     money: calc ? { mrp: calc.parts_sum.mrp, discount: calc.parts_sum.discount, taxable: calc.parts_sum.taxable, gst: calc.parts_sum.gst, parts: calc.parts_sum.total, qty: calc.parts_sum.qty,
       labour: calc.labour_sum.total, labourGst: calc.labour_sum.gst, free: calc.free_service ? calc.free_slot : 0, freeSaved: calc.labour_sum.free_saved,
       special: calc.special_discount, coupon: calc.coupon_discount, wallet: calc.wallet_used, gross: calc.gross_total, round: calc.round_off, net: calc.net_payable,
-      advance: calc.advance, toCollect: calc.balance_due, collected: calc.collected, method: calc.payment_method } : null,
+      advance: calc.advance, advMethod: calc.advance_method, advNote: String(inv.advance_note ?? ''), toCollect: calc.balance_due, collected: calc.collected, method: calc.payment_method,
+      giveBack: calc.advance > calc.net_payable + 0.004 ? R(calc.advance - calc.net_payable) : 0 } : null,
     paid: status === 'PAID' ? { method: String(inv.payment_method ?? ''), date: String(inv.paid_date ?? ''), by: String(inv.collected_by_name ?? ''), at: String(inv.collected_at ?? ''),
       cash: fl(inv.split_cash ?? 0), upi: fl(inv.split_upi ?? 0), card: fl(inv.split_card ?? 0) } : null,
-    can: { edit: editable(inv), pay: editable(inv), lock: !!st && ['owner', 'manager'].includes(st.r) },
+    can: { edit: editable(inv), pay: editable(inv), lock: !!st && ['owner', 'manager'].includes(st.r), adv: !['PAID', 'CREDIT'].includes(status) && !!st,
+      advRemove: !['PAID', 'CREDIT'].includes(status) && (me && me.role === 'owner' || !!st && st.r === 'owner') },
     me: st ? { name: st.n, role: st.r } : null, wa: WA.get(id) || null,
   };
 }
@@ -380,6 +385,10 @@ async function jcSearch(me, text) {
 }
 
 /* ============================== items ============================== */
+// the counter's own parts of a bill (update 26): a Customer bill tied to a mechanic is priced at MRP
+let CTR = null;
+const ctr = () => CTR || (CTR = require('./counter'));
+const typeOf = (id, inv) => { const t = String(inv.type ?? ''); try { return t === 'U' && ctr().isCm(id) ? 'C' : t; } catch { return t; } };
 const PCOLS = ['id', 'name', 'brand', 'model', 'serial_no', 'bar_code', 'stock', 'gross_selling_price', 'net_cost_price', 'tax_rate', 'gst_included', 'discount_to_user', 'discount_to_mechanic', 'discount_to_wholeseller'];
 const NO_DISC = ['CEAT', 'APOLLO', 'HONDA', 'SUZUKI', 'SHELL OIL', 'MOTUL'];
 // one unit of a product on a bill of this type (ajax/add_to_invoice.php; scan = the barcode block of bill-details.php)
@@ -388,7 +397,8 @@ function unitOf(prod, type, scan) {
   const netCost = fl(String(prod.net_cost_price ?? '').replace(/,/g, ''));
   const rate = fl(truthy(prod.tax_rate) ? prod.tax_rate : 18);
   const incl = prod.gst_included ?? 'yes';
-  let pct = type === 'M' ? fl(prod.discount_to_mechanic) : type === 'W' ? fl(prod.discount_to_wholeseller) : fl(prod.discount_to_user);
+  // C = a Customer with Mechanic bill (Sam 3 Dec): the customer pays MRP, the mechanic's discount goes to the wallet (counter.js)
+  let pct = type === 'C' ? 0 : type === 'M' ? fl(prod.discount_to_mechanic) : type === 'W' ? fl(prod.discount_to_wholeseller) : fl(prod.discount_to_user);
   if (scan && type !== 'M' && type !== 'W' && NO_DISC.includes(upA(ptrim(prod.brand ?? '')))) pct = 0;   // since 2026-03-07
   const disc = R((mrp * pct) / 100), after = R(mrp - disc);
   const g = gstSplit(after, rate, incl);
@@ -410,7 +420,7 @@ async function addItem(me, id, productId, scan) {
   if (pid <= 0) throw fail(400, 'Invalid product');
   const prod = await one(`SELECT ${J(PCOLS)} FROM cms_products WHERE id=${pid};`);
   if (!prod || le0(prod.stock)) throw fail(409, 'Out of stock');
-  const type = String(inv.type ?? ''), u = unitOf(prod, type, scan), t = now();
+  const type = typeOf(id, inv), u = unitOf(prod, type, scan), t = now();
   const ex = await one(`SELECT ${J(['id', 'qty'])} FROM invoice_items WHERE ${scan ? `invoice_id=${id} AND product_id=${pid}` : `product_id=${pid} AND invoice_id=${id}`} ORDER BY id LIMIT 1;`);
   const by = `${q(String(st.id))}`, byName = q(st.n);
   let w;
@@ -679,6 +689,7 @@ async function pay(me, id, b) {
     try { si = await ensureSi(id, jid); } catch (e) { console.error('bill pay: service invoice of', id, e.message); }
   }
   audit(me, 'bill paid', `${paidNow.invoice_no || id} ${isSplit ? 'split' : type} as ${st.n}`);
+  try { await ctr().afterPay(me, st, id, paidNow, paidCalc); } catch (e) { console.error('bill pay: advance / mechanic wallet of', id, e.message); }
   await settle();
   if (waOn()) waBill(id, si).catch(e => { WA.set(id, { ok: false, why: String(e.message).slice(0, 160), at: C.stamp(C.now()) }); console.error('bill WhatsApp', id, e.message); });
   return {};
@@ -1933,4 +1944,7 @@ module.exports = { isOn, ready, state, settings, saveSettings, create, view, add
   createJc, jcSearch, finalize, ongoing, pending, pendingParts, svcSearch, partsCount, requests, orderPart, toBill, attend, markDone, approveReturn, delRequest, prHistory, assign, unassign, weekly, itemAct, trayPush, trayHistory,
   prfAttend, prfAdd, prfSend, prfArranged, prfAsk, prfNotFound, prfMark, prfOverview,
   // for the tests
-  gstSplit, unitOf, le0, R, ps, prPart, prTwins, dosBrand, prOnBill, prfMe, prfSteps, prfMs, prfStr };
+  gstSplit, unitOf, le0, R, ps, prPart, prTwins, dosBrand, prOnBill, prfMe, prfSteps, prfMs, prfStr,
+  // for counter.js and reports.js (update 26)
+  _: { mysql, rows, one, cells, q, J, sqlMode, invRow, calcOf, need, staffOf, now, audit, cols, unitOf, PCOLS, R, ps, guard, editable, waReady, WAC, postJson, waKey, waOn,
+    customerSql, isCounter, jcOf, soon, settle, TYPE } };

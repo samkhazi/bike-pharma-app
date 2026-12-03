@@ -249,11 +249,25 @@ function bs_staff_row(int $uid, string $name, string $dept, string $team, array 
         'details' => ['repeat' => [], 'comebacks' => [], 'vehicles' => 0, 'rated' => 0, 'five' => 0, 'jobs' => [], 'back' => [], 'back_days' => BS_BACK_DAYS, 'feedback_real' => bs_feedback_real()]];
 }
 
-/** One person's parts made to add up to $S (whole rupees), as bs_sheet_fit() says. */
+/** What a card of one part (no incentive type) shows as its basis: the person's attendance of the month. */
+function bs_fit_att_text(array $r): string {
+    if ((int)($r['user_id'] ?? 0) <= 0) return 'Not linked to a staff member yet';
+    $a = $r['attendance'] ?? []; $wd = (int)($a['working_days'] ?? 0) - (int)($a['upcoming'] ?? 0);
+    if ($wd <= 0) return 'No attendance in the system this month';
+    return 'Present ' . bs_num((float)($a['attended'] ?? 0)) . ' of ' . $wd . ' working days · ' . bs_plural((int)($a['late'] ?? 0), 'late day');
+}
+
+/**
+ * One person's parts made to add up to $S (whole rupees), as bs_sheet_fit() says. Sam 4 Dec 00:38 IST ("किस बेसिस पे टारगेट रीच
+ * हुआ है ... सिस्टम से डिटेक्ट करके ही शो करो"): each part keeps the system's own result (what happened this month, its bar and its
+ * value), and says how it is paid: reached by the numbers, approved by management (paid although the numbers fell short),
+ * or not paid this month. Nothing is made up: a target the numbers did not reach never says Reached.
+ */
 function bs_fit_row(array $r, int $S, bool $closed): array {
-    $K = $r['kpis'] ?? []; $T = 0;
+    $K = $r['kpis'] ?? []; $T = 0; $sys = []; $st0 = []; $max0 = [];
     foreach ($K as $i => $k) {
         $K[$i]['amount'] = (int)round((float)$k['amount']); $K[$i]['max'] = (int)round((float)$k['max']); $T += $K[$i]['amount'];
+        $sys[$i] = $K[$i]['amount']; $st0[$i] = (string)($k['status'] ?? ''); $max0[$i] = $K[$i]['max'];
         unset($K[$i]['cut']);
     }
     // the order the difference goes: 0 typed, 1 scored, 2 part earned, 3 the other targets, 4 attendance and on time; a part
@@ -313,17 +327,27 @@ function bs_fit_row(array $r, int $S, bool $closed): array {
             }
         }
     }
+    // the system's own result stays (its words, its value, its bar); here only how the part is paid: 'earned' = what the numbers
+    // gave it, 'reached' = the numbers reached its target, 'measured' = the system has a result for it (not a score nobody gave,
+    // not a part no one is paid now, not attendance a role does not need)
+    $nR = 0; $nM = 0;
     foreach ($K as $i => $k) {
         if (array_key_exists('pace_amount', $k) && $k['pace_amount'] !== null) $K[$i]['pace_amount'] = $k['amount'];
-        if ($S <= 0) $touched[$i] = true;
-        if (empty($touched[$i])) continue;
-        $full = $k['max'] > 0 && $k['amount'] >= $k['max']; $pc = $k['max'] > 0 ? (int)round(100 * $k['amount'] / $k['max']) : 0;
-        $K[$i]['status'] = $full || ($k['src'] === 'sheet' && $k['amount'] > 0) ? 'done' : ($k['amount'] > 0 ? 'part' : ($closed ? 'miss' : 'lost'));
-        $K[$i]['reach'] = $k['max'] > 0 ? min(1, $k['amount'] / $k['max']) : 0;
-        $K[$i]['text'] = $S <= 0 ? 'Not paid this month' : ($k['src'] === 'sheet' ? '' : ((($k['input'] ?? '') === 'score' || ($k['rule'] ?? '') === 'score') ? 'Score ' . $pc . '%'
-            : ($full ? 'Reached' : ($k['amount'] > 0 ? $pc . '% earned' : 'Not reached'))));
-        $K[$i]['warn'] = ''; $K[$i]['hint'] = ''; $K[$i]['typed'] = null; $K[$i]['value'] = null;
-        if (!$full) unset($K[$i]['free']);
+        $got = (int)$k['amount']; $was = $sys[$i];
+        $measured = $k['src'] !== 'sheet' && empty($k['off']) && empty($k['free']) && !in_array($st0[$i], ['type', 'wait', 'link', 'err'], true)
+            && !(($k['rule'] ?? '') === 'score' && ($k['value'] ?? null) === null);
+        $reached = $measured && $max0[$i] > 0 && $was >= $max0[$i];
+        if ($measured) { $nM++; if ($reached) $nR++; }
+        $K[$i]['earned'] = $was; $K[$i]['measured'] = $measured; $K[$i]['reached'] = $reached;
+        unset($K[$i]['paid']);
+        if ($k['src'] === 'sheet') $K[$i]['text'] = bs_fit_att_text($r);
+        elseif ($st0[$i] === 'type') { $K[$i]['text'] = (string)($k['result'] ?? 'No score recorded this month'); $K[$i]['hint'] = ''; }
+        if ($got > $was) { $K[$i]['status'] = 'mgmt'; $K[$i]['paid'] = 'Approved by management'; }
+        elseif ($got < $was) { $K[$i]['status'] = $got > 0 ? 'part' : 'held'; $K[$i]['paid'] = $got > 0 ? 'Part of it paid this month' : 'Not paid this month'; }
+        elseif ($closed && in_array($st0[$i], ['type', 'wait', 'lost'], true)) $K[$i]['status'] = 'miss';
+        if (!$measured && $got === 0 && empty($K[$i]['paid']) && !in_array($K[$i]['status'] ?? '', ['off', 'err', 'link'], true)) $K[$i]['paid'] = 'Not paid this month';
+        if (!($k['max'] > 0 && $got >= $k['max'])) unset($K[$i]['free']);
+        if ($closed) $K[$i]['warn'] = '';
     }
     $r['kpis'] = array_values($K);
     $r['total'] = array_sum(array_column($r['kpis'], 'amount'));
@@ -336,7 +360,10 @@ function bs_fit_row(array $r, int $S, bool $closed): array {
     $r['gate'] = ['state' => 'off', 'text' => ''] + ($r['gate'] ?? []);
     $r['gate']['state'] = 'off'; $r['gate']['text'] = '';
     $r['fit'] = true;
-    $r['state'] = bs_row_state($r, $closed);
+    $r['reach'] = ['n' => $nR, 'of' => $nM];
+    $r['state'] = $S <= 0 ? ['text' => 'Not paid this month', 'cls' => '', 'key' => 'unpaid']
+        : ($nM === 0 ? ['text' => 'Monthly incentive', 'cls' => 'b', 'key' => 'paid']
+        : ['text' => $nR . ' of ' . $nM . ' targets reached', 'cls' => $nR >= $nM ? 'g' : 'b', 'key' => $nR >= $nM ? 'full' : 'part']);
     return $r;
 }
 

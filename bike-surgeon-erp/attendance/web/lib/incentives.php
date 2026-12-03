@@ -97,7 +97,7 @@ function bs_incentive_schemes(): array {
     // Sam 2 Dec 9:41 + 9:50 IST: the Bike Pharma manager works outside in the market most of the time; 10:08 IST: the service
     // manager (Sultan) does not mark attendance either: no attendance needed, the attendance and on-time parts are always paid
     $free = function (array $k, string $why, string $help): array {
-        return ['free' => true, 'need' => 'Always paid: ' . $why, 'help' => $help . ' (the owner, 2 Dec): attendance is not needed, this part is always paid in full.'] + $k;
+        return ['free' => true, 'need' => 'Always paid: ' . $why, 'help' => $help . ': attendance is not needed for this role, so this part is always paid in full.'] + $k;
     };
     $outside = fn (array $k): array => $free($k, 'works outside in the market', 'The Bike Pharma manager works outside in the market most of the time');
     $noMark = fn (array $k): array => $free($k, 'does not mark attendance', 'The service manager does not mark attendance');
@@ -119,20 +119,20 @@ function bs_incentive_schemes(): array {
     return [
         'service_manager' => ['label' => 'Service manager', 'group' => 'service', 'chip' => 'service_manager', 'kpis' => [$noMark($att), $noMark($pun),
             ['key' => 'svc_sales', 'label' => 'Monthly sales target', 'max' => $svcAmt, 'src' => 'feed', 'rule' => 'svc', 'target' => $svcTgt, 'full' => 100, 'invalid' => 90,
-             'need' => $svcTgt > 0 ? '100% of ' . bs_inr($svcTgt) . ' · not valid below 90%' : 'The owner types the target (Settings > Incentives)',
-             'help' => 'The paid service (job card) bills of the month, parts and labour, as the Sales Report\'s Bike Surgeon (Service), as % of the target the owner types in Settings > Incentives' . ($svcTgt > 0 ? ' (' . bs_inr($svcTgt) . ')' : '') . ': 100% full' . ($svcAmt > 0 ? ' (' . bs_inr($svcAmt) . ')' : '') . ', 90–99% half, below 90% ₹0.'],
+             'need' => $svcTgt > 0 ? '100% of ' . bs_inr($svcTgt) . ' · not valid below 90%' : 'The owner sets the target',
+             'help' => 'The paid service (job card) bills of the month, parts and labour, as the Sales Report\'s Bike Surgeon (Service), as % of the monthly target' . ($svcTgt > 0 ? ' (' . bs_inr($svcTgt) . ')' : '') . ': 100% full' . ($svcAmt > 0 ? ' (' . bs_inr($svcAmt) . ')' : '') . ', 90–99% half, below 90% ₹0.'],
             ['key' => 'staff_perf', 'label' => 'Staff performance', 'max' => 1000, 'src' => 'feed', 'fix' => 'owner', 'input' => 'score', 'rule' => 'score', 'need' => 'Staff KPIs monitored',
-             'help' => '₹1,000 × the share of their incentive the service team (the mechanics and the advisors) earned this month, all of them together. A part nobody is paid now (the feedback call ratings, while the calls are not real) is left out. The owner can type a score instead.'],
+             'help' => '₹1,000 × the share of their targets the service team (the mechanics and the advisors) reached this month, all of them together. The feedback call ratings are left out until the calls are verified. The owner can set a score instead.'],
             ['key' => 'satisfaction', 'label' => 'Customer satisfaction', 'max' => 1000, 'src' => 'feed', 'fix' => 'owner', 'input' => 'score', 'rule' => 'score', 'feedback' => true, 'need' => 'No repeated complaints',
-             'help' => '₹1,000 × the share of the month\'s answered feedback calls with 5 stars, while the feedback calls are real calls (Settings > Incentives); until then the owner types a score. The vehicles back for a new job card within ' . BS_BACK_DAYS . ' days are shown to help.'],
+             'help' => 'No repeated complaints. The basis from the job cards: the vehicles completed in the month, those that came back for a new job card within ' . BS_BACK_DAYS . ' days (a repeated complaint) and the repeat customers. Once the feedback calls are verified: ₹1,000 × the share of answered calls with 5 stars; until then the owner\'s score.'],
         ]],
         'mechanic' => ['label' => 'Service mechanic', 'group' => 'mechanic', 'chip' => 'mechanic', 'kpis' => [$att, $pun,
             ['key' => 'vehicles', 'label' => 'Vehicles serviced', 'max' => 1000, 'src' => 'feed', 'rule' => 'min', 'full' => BS_MECH_VEHICLES, 'need' => BS_MECH_VEHICLES . '+ completed job cards',
              'help' => BS_MECH_VEHICLES . ' or more job cards in the mechanic\'s name, completed in the month.'],
             ['key' => 'comebacks', 'label' => 'First-time fix', 'max' => 2000, 'src' => 'feed', 'rule' => 'zero', 'fix' => 'manager', 'input' => 'count', 'need' => '100%: no comeback by own fault',
-             'help' => 'No comeback by the mechanic\'s fault. A comeback = the vehicle came back for a new job card within ' . BS_BACK_DAYS . ' days of the mechanic\'s completed one (and, once the feedback calls are real calls, a call that says the problem was not solved). Customer misuse, a part defect, advice the customer declined earlier and a new problem do not count: the mechanic manager or the owner types the right number.'],
+             'help' => 'No comeback by the mechanic\'s fault. A comeback = the vehicle came back for a new job card within ' . BS_BACK_DAYS . ' days of the mechanic\'s completed one (and, once the feedback calls are verified, a call that says the problem was not solved). Customer misuse, a part defect, advice the customer declined earlier and a new problem do not count: the mechanic manager or the owner types the right number.'],
             ['key' => 'rating', 'label' => 'Customer rating', 'max' => 1000, 'src' => 'feed', 'rule' => 'share', 'feedback' => true, 'need' => '5-star feedback calls',
-             'help' => '₹1,000 × the share of the mechanic\'s answered feedback calls with 5 stars. Paid only while the feedback calls are real calls (Settings > Incentives).'],
+             'help' => '₹1,000 × the share of the mechanic\'s answered feedback calls with 5 stars. Counted once the feedback calls are verified.'],
             ['key' => 'repeat', 'label' => 'Repeat customers', 'max' => 2000, 'src' => 'feed', 'rule' => 'each', 'each' => 40, 'need' => '₹40 each, max ₹2,000',
              'help' => '₹40 for each vehicle that came again this month after the mechanic\'s earlier job (in the 12 months before), at most 50. Each vehicle once a month.'],
         ]],
@@ -140,13 +140,13 @@ function bs_incentive_schemes(): array {
             ['key' => 'vehicles', 'label' => 'Service vehicles', 'max' => 2000, 'src' => 'feed', 'rule' => 'top', 'need' => 'Most service vehicles',
              'help' => 'Completed job cards the advisor made. The advisor with the most gets ₹2,000; the others get their share of the top count.'],
             ['key' => 'rating', 'label' => 'Customer rating', 'max' => 1000, 'src' => 'feed', 'rule' => 'share', 'feedback' => true, 'need' => '5-star feedback calls',
-             'help' => '₹1,000 × the share of answered feedback calls on the advisor\'s job cards with 5 stars. Paid only while the feedback calls are real calls (Settings > Incentives).'],
+             'help' => '₹1,000 × the share of answered feedback calls on the advisor\'s job cards with 5 stars. Counted once the feedback calls are verified.'],
             ['key' => 'repeat', 'label' => 'Repeat customers', 'max' => 1000, 'src' => 'feed', 'rule' => 'each', 'each' => 25, 'need' => '₹25 each, max ₹1,000',
              'help' => '₹25 for each vehicle that came again this month after a job card the advisor made earlier (in the 12 months before), at most 40. It goes to the advisor of the earlier job card, whoever makes the new one.'],
         ]],
         'pharma_manager' => ['label' => 'Bike Pharma manager', 'group' => 'pharma', 'chip' => 'pharma_manager', 'kpis' => [$outside($att), $outside($pun),
             ['key' => 'branch_target', 'label' => 'Monthly sales target', 'max' => 3000, 'src' => 'feed', 'rule' => 'band', 'full' => 100, 'invalid' => 90, 'target_key' => 'branch_target_amt', 'need' => '100% of the target · not valid below 90%',
-             'help' => 'The Bike Pharma sales of the month (the Bike Pharma bills: counter sale to customers and mechanics, and wholesale paid or on dealer credit, as the Sales Report) as % of ₹5,00,000 (the sheet) or the target the owner types. 100% full, 90–99% half, below 90% ₹0. The parts of job card bills are the workshop\'s and are shown apart.'],
+             'help' => 'The Bike Pharma sales of the month (the Bike Pharma bills: counter sale to customers and mechanics, and wholesale paid or on dealer credit, as the Sales Report) as % of the monthly target (₹5,00,000, or the target the owner sets). 100% full, 90–99% half, below 90% ₹0. The parts of job card bills are the workshop\'s and are shown apart.'],
             ['key' => 'gross_margin', 'label' => 'Gross margin', 'max' => 2000, 'src' => 'feed', 'rule' => 'min', 'target_key' => 'margin_target', 'need' => 'Target margin maintained',
              'help' => '(Counter sales − purchase cost) ÷ counter sales, at or above the target margin the owner types. A part with no purchase price counts with no profit.'],
             ['key' => 'collection', 'label' => 'Collection / outstanding', 'max' => 1500, 'src' => 'feed', 'rule' => 'band', 'full' => 95, 'invalid' => 90, 'need' => '95%+ dues collected · not valid below 90%',
@@ -154,9 +154,9 @@ function bs_incentive_schemes(): array {
             ['key' => 'inv_accuracy', 'label' => 'Inventory accuracy', 'max' => 1500, 'src' => 'typed', 'by' => 'owner', 'input' => 'pct', 'rule' => 'band', 'full' => 98, 'invalid' => 95, 'need' => '98%+ accuracy · not valid below 95%',
              'help' => 'From the monthly stock check: 98%+ full, 95–97% half, below 95% ₹0.'],
             ['key' => 'staff_perf', 'label' => 'Staff performance', 'max' => 1000, 'src' => 'feed', 'fix' => 'owner', 'input' => 'score', 'rule' => 'score', 'need' => 'Staff KPIs monitored',
-             'help' => '₹1,000 × the share of their incentive the Bike Pharma team earned this month (all of them together). The owner can type a score instead.'],
+             'help' => '₹1,000 × the share of their targets the Bike Pharma team reached this month (all of them together). The owner can set a score instead.'],
             ['key' => 'satisfaction', 'label' => 'Customer / mechanic satisfaction', 'max' => 1000, 'src' => 'feed', 'fix' => 'owner', 'input' => 'score', 'rule' => 'score', 'feedback' => true, 'need' => 'No repeated complaints',
-             'help' => '₹1,000 × the share of the month\'s answered feedback calls with 5 stars, while the feedback calls are real calls (Settings > Incentives). The owner can type a score instead.'],
+             'help' => 'No repeated complaints. Once the feedback calls are verified: ₹1,000 × the share of answered calls with 5 stars; until then the owner\'s score.'],
             ['key' => 'reporting', 'label' => 'Reporting & discipline', 'max' => 1000, 'src' => 'typed', 'by' => 'owner', 'input' => 'score', 'rule' => 'score', 'need' => 'Daily reports 100% done', 'help' => 'The owner\'s score, 0 to 100%.'],
         ]],
         'pharma_staff' => ['label' => 'Bike Pharma counter staff', 'group' => 'pharma', 'chip' => 'pharma_staff', 'kpis' => [$att, $pun,
@@ -527,7 +527,11 @@ function bs_kpi_eval(array $k, array $r, array $c): array {
     if ($k['src'] === 'typed') {
         $t = $r['typed'][$k['key']] ?? null;
         $o['typed'] = $t;
-        if ($t === null) { $o['status'] = 'type'; $o['text'] = $k['by'] === 'owner' ? 'The owner types it' : 'The manager types it'; $o['pace_amount'] = 0; return $o; }
+        if ($t === null) {
+            $o['status'] = 'type'; $o['text'] = $k['by'] === 'owner' ? 'The owner types it' : 'The manager types it'; $o['pace_amount'] = 0;
+            $o['result'] = $k['key'] === 'inv_accuracy' ? 'No stock check result recorded this month' : 'No score recorded this month';
+            return $o;
+        }
         $v = (float)$t['value']; $o['value'] = $v;
         $o['amount'] = (int)bs_kpi_amount($k, $v);
         $o['reach'] = $k['input'] === 'yesno' ? ($v >= 1 ? 1 : 0) : min(1, max(0, $v / (float)($k['full'] ?? 100)));
@@ -551,19 +555,31 @@ function bs_kpi_eval(array $k, array $r, array $c): array {
         if ($key === 'staff_perf') {
             $tm = (string)($r['team'] ?? ''); $auto = $c['team_avg'][$tm] ?? null;
             $tl = $tm === 'service' ? 'service team (mechanics and advisors)' : (BS_TEAMS[$tm]['label'] ?? 'Bike Pharma') . ' team';
-            $what = $auto === null ? 'Nobody else in the ' . $tl : 'The ' . $tl . ' earned ' . bs_num($auto) . '% of its incentive';
+            $what = $auto === null ? 'Nobody else in the ' . $tl : 'The ' . $tl . ' reached ' . bs_num($auto) . '% of its incentive targets';
         }
         else {
             $rt = $f['rating'] ?? ['rated' => 0, 'five' => 0];
             $auto = (int)$rt['rated'] > 0 ? round(100 * (int)$rt['five'] / (int)$rt['rated'], 1) : null;
             $what = $auto === null ? 'No feedback call answered yet' : (int)$rt['five'] . ' of ' . (int)$rt['rated'] . ' answered feedback calls with 5 stars';
             if (in_array('bs.feedback_calls', $f['missing'] ?? [], true)) { $auto = null; $what = 'Feedback calls not readable now'; }
-            elseif (!empty($k['feedback']) && !bs_feedback_real()) { $auto = null; $what = 'The feedback calls are not real calls now: the owner types a score'; }
-            if ($r['scheme'] === 'service_manager') {                   // no repeated complaints: the vehicles back within BS_BACK_DAYS
-                $jc = 0; $bk = 0;
-                foreach ($f['adviser'] ?? [] as $x) $jc += (int)($x['vehicles'] ?? 0);
-                foreach ($f['mechanic'] ?? [] as $x) $bk += (int)($x['back'] ?? 0);
-                $o['hint'] = 'This month: ' . bs_plural($bk, 'vehicle') . ' back for a new job card within ' . BS_BACK_DAYS . ' days, of ' . bs_plural($jc, 'completed job card') . '.';
+            elseif (!empty($k['feedback']) && !bs_feedback_real()) { $auto = null; $what = $r['scheme'] === 'pharma_manager' ? 'No customer feedback in the system for Bike Pharma yet' : 'The feedback calls are not verified yet'; }
+            // Sam 4 Dec 00:38 IST ("कस्टमर सेटिस्फिकेशन कैसे हो गया ... वो डेटा भी आप दिखा दो सिस्टम से"), the service manager's no
+            // repeated complaints from the job cards: completed in the month, back for a new job card within BS_BACK_DAYS (a repeated
+            // complaint, by the mechanic who did it) and the repeat customers (came again later for a new service)
+            if ($r['scheme'] === 'service_manager') {
+                $jc = 0; $bk = 0; $rep = 0; $by = []; $nm = [];
+                foreach ($f['people']['mechanic'] ?? [] as $p) $nm[(int)$p['id']] = (string)$p['name'];
+                foreach ($f['adviser'] ?? [] as $x) { $jc += (int)($x['vehicles'] ?? 0); $rep += (int)($x['repeat'] ?? 0); }
+                foreach ($f['mechanic'] ?? [] as $id => $x) {
+                    $b = (int)($x['back'] ?? 0); $bk += $b;
+                    if ($b > 0) $by[] = ['name' => $nm[(int)$id] ?? ('Mechanic ' . $id), 'back' => $b, 'jobs' => (int)($x['vehicles'] ?? 0)];
+                }
+                usort($by, function ($a, $b) { return [$b['back'], $a['name']] <=> [$a['back'], $b['name']]; });
+                $o['sat'] = ['jobs' => $jc, 'back' => $bk, 'repeat' => $rep, 'days' => BS_BACK_DAYS, 'by_mech' => array_slice($by, 0, 20)];
+                $basis = $jc > 0 ? bs_plural($jc, 'job card') . ' completed · ' . bs_plural($bk, 'vehicle') . ' back within ' . BS_BACK_DAYS . ' days (' . bs_num(round(100 * $bk / $jc, 1)) . '%) · '
+                        . bs_num(floor(1000 * ($jc - $bk) / $jc) / 10) . '% with no repeated complaint · ' . bs_plural($rep, 'repeat customer')
+                    : 'No completed job card' . ($closed ? ' in the month' : ' yet');
+                if ($auto === null) $what = $basis; else $o['hint'] = $basis;
             }
         }
         $o['auto'] = $auto;
@@ -643,7 +659,12 @@ function bs_kpi_eval(array $k, array $r, array $c): array {
                 $o['hint'] = 'Data clean: purchase price and margin set on ' . number_format((int)$K['clean']) . ' of ' . number_format((int)$K['parts']) . ' parts in stock (' . (int)floor(100 * $K['clean'] / $K['parts']) . '%). Pending '
                     . number_format((int)$K['no_cost'] + (int)$K['no_margin']) . ': ' . number_format((int)$K['no_margin']) . ' with no margin (selling price not above the purchase price), ' . number_format((int)$K['no_cost']) . ' with no purchase price, worth ' . bs_inr((float)$K['pending_value']) . ' at the selling price.';
             }
-            if ($t === null) { $o['status'] = 'type'; $o['by'] = 'owner'; $o['text'] = 'The owner types the target margin %'; $o['pace_amount'] = 0; break; }
+            if ($t === null) {
+                $o['status'] = 'type'; $o['by'] = 'owner'; $o['text'] = 'The owner types the target margin %'; $o['pace_amount'] = 0;
+                $o['result'] = $m !== null ? 'Gross margin ' . bs_num($m) . '% this month · no target margin set' : 'No counter sale this month';
+                if ($m !== null) $o['value'] = (float)$m;
+                break;
+            }
             $tv = (float)$t['value'];
             if ($m === null) { $o['status'] = $closed ? 'miss' : 'wait'; $o['text'] = 'No counter sale yet · target ' . bs_num($tv) . '%'; $o['pace_amount'] = 0; break; }
             $o['value'] = (float)$m; $o['amount'] = $m >= $tv ? $max : 0; $o['reach'] = $tv > 0 ? max(0, min(1, $m / $tv)) : 1;
@@ -674,10 +695,9 @@ function bs_kpi_eval(array $k, array $r, array $c): array {
             $o['pace_amount'] = $o['amount'];
             break;
         case 'share':                                                   // 5-star share
-            if (!empty($k['feedback']) && !bs_feedback_real()) {
-                $o['status'] = $closed ? 'miss' : 'lost'; $o['pace_amount'] = 0; $o['value'] = null;
-                $o['text'] = 'Not paid: customer feedback is not taken now';
-                $o['hint'] = 'The feedback calls in the billing are not real calls (logged seconds apart, 1 minute each, all 5 stars). Once real calls are made, the owner switches this on in Settings > Incentives.';
+            if (!empty($k['feedback']) && !bs_feedback_real()) {    // Sam 2 Dec 9:46 IST: the calls in the billing are not real calls yet
+                $o['status'] = 'off'; $o['pace_amount'] = 0; $o['value'] = null;
+                $o['text'] = 'Not counted this month: the feedback calls are not verified yet';
                 break;
             }
             if (in_array('bs.feedback_calls', $f['missing'] ?? [], true)) { $o['status'] = 'err'; $o['text'] = 'Feedback calls not readable now'; $o['pace_amount'] = 0; break; }
@@ -771,6 +791,7 @@ function bs_kpi_eval(array $k, array $r, array $c): array {
             if ($tv <= 0) {
                 $o['status'] = 'type'; $o['by'] = 'owner'; $o['pace_amount'] = 0;
                 $o['text'] = 'Service sales ' . bs_inr($sales) . ' · the owner types the target and the amount in Settings > Incentives';
+                $o['result'] = 'Service sales ' . bs_inr($sales) . ' · no target set';
                 break;
             }
             $pc = 100 * $sales / $tv; $band = ['rule' => 'band'] + $k;     // the sheet: 100% full, 90-99% half, below 90% ₹0

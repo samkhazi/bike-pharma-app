@@ -2302,6 +2302,33 @@ if [ -f "$ATTW/lib/boot.php" ] && [ -f "$ATTCFG" ] && [ -f "$CODE/attendance/web
       echo "the service manager gets Rs ".$a." at 100% of the target, half at 90-99%, max Rs ".number_format(($v===false||trim((string)$v)===""?5000:(float)$v)+3000)." a month";' "$ATTCFG" 2>&1); then
     echo "OK      incentives: $I4"
   else AT=1; echo "FAILED  incentives: the service manager's amount could not be set (${I4:0:160})"; fi
+  # Once (inc_hold_4dec, Sam 4 Dec 00:38 IST: "तरुण को इंसेंटिव नहीं आएगा, निश्चला को भी नहीं आएगा"): November's owner's sheet pays
+  # Tarun and Nishchala Rs 0 (their rows said HOLD). A November approved before is reopened for it (the owner approves it again).
+  if [ -n "$APHP" ] && I6=$("$APHP" -r 'date_default_timezone_set("Asia/Kolkata"); $c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+      $g=$d->prepare("SELECT setting_value FROM system_settings WHERE setting_key=?"); $g->execute(["inc_hold_4dec"]);
+      if ($g->fetchColumn() === "1") { echo "Tarun and Nishchala get no incentive for November (done before)"; exit; }
+      $now=date("Y-m-d H:i:s"); $mark=function () use ($d, $now) { $d->prepare("INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (?,?,?)")->execute(["inc_hold_4dec","1",$now]); };
+      try { $s=$d->prepare("SELECT rows_json FROM incentive_sheets WHERE month=?"); $s->execute(["2026-11"]); $j=$s->fetchColumn(); } catch (Exception $e) { $j=false; }
+      if ($j === false) { $mark(); echo "no owner sheet for November here: nothing to change for Tarun and Nishchala"; exit; }
+      $rows=json_decode((string)$j,true); if (!is_array($rows)) { echo "the November sheet could not be read"; exit(1); }
+      $who=[]; foreach ($d->query("SELECT id, name FROM users")->fetchAll(PDO::FETCH_ASSOC) as $u) $who[(int)$u["id"]]=(string)$u["name"];
+      $first=function ($n) { $w=preg_split("/[^a-z]+/",strtolower((string)$n),-1,PREG_SPLIT_NO_EMPTY); return $w[0]??""; };
+      $set=["tarun","nishchala","nishala","nischala","nishcala"]; $hit=[];
+      foreach ($rows as $i=>$r) { $u=(int)($r["user_id"]??0); if (in_array($first($r["name"]??""),$set,true) || ($u>0 && in_array($first($who[$u]??""),$set,true))) $hit[]=$i; }
+      if (count($hit) > 2) { echo count($hit)." rows of the November sheet look like Tarun or Nishchala, nothing changed: send me a screenshot"; exit(1); }
+      if (!$hit) { $mark(); echo "Tarun and Nishchala are not on the November sheet: nothing to change"; exit; }
+      $nm=[]; $was=[]; foreach ($hit as $i) { $nm[]=(string)$rows[$i]["name"]; $was[]="Rs ".number_format((float)($rows[$i]["amount"]??0)); $rows[$i]["amount"]=0; }
+      $tot=0.0; foreach ($rows as $r) $tot+=(float)($r["amount"]??0);
+      $d->beginTransaction(); $re="";
+      $st=$d->prepare("SELECT status, approved_by FROM incentive_months WHERE month=?"); $st->execute(["2026-11"]); $m=$st->fetch(PDO::FETCH_ASSOC);
+      if ($m && $m["status"]==="approved") { $d->prepare("UPDATE incentive_months SET status=?, approved_by=NULL, approved_at=NULL, snapshot=NULL WHERE month=?")->execute(["draft","2026-11"]);
+        $re=" · November was approved by ".preg_replace("/\s*\(.*\)$/","",(string)$m["approved_by"]).": it is reopened for this, approve it again after a look"; }
+      $d->prepare("UPDATE incentive_sheets SET rows_json=?, total=? WHERE month=?")->execute([json_encode(array_values($rows),JSON_UNESCAPED_UNICODE),$tot,"2026-11"]);
+      $d->prepare("INSERT INTO audit_log (at, who, what, detail) VALUES (?,?,?,?)")->execute([$now,"server update","incentive sheet","2026-11: Rs 0 for ".implode(", ",$nm)." (was ".implode(", ",$was)."; Sam 4 Dec)".($re!==""?"; November reopened":"")]);
+      $mark(); $d->commit();
+      echo implode(" and ",$nm)." get no incentive for November (was ".implode(", ",$was)."); November now pays Rs ".number_format($tot).$re;' "$ATTCFG" 2>&1); then
+    echo "OK      incentives: $I6"
+  else AT=1; echo "FAILED  incentives: Tarun and Nishchala could not be taken out of November (${I6:0:160})"; fi
   # Once (face_2dec, Sam 1 Dec 23:24 IST): the face strictness setting. Since 3 Dec (72fb8b4, Sam 8:49 PM: another staff's
   # face marked) the code never goes above 0.50 and checks the face against every staff, so the line says what is used.
   if [ -n "$APHP" ] && FS=$("$APHP" -r 'date_default_timezone_set("Asia/Kolkata"); $c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);

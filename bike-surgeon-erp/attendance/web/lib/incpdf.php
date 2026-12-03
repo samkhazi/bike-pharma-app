@@ -12,15 +12,19 @@ if (!defined('APP_ACCESS')) { die('Direct access not permitted'); }
 require_once __DIR__ . '/pdf.php';
 
 const BSP_INK = [0.08, 0.08, 0.075], BSP_Y = [1, 0.8, 0], BSP_GREY = [0.42, 0.42, 0.42], BSP_LINE = [0.86, 0.86, 0.84], BSP_SOFT = [0.962, 0.962, 0.952],
-    BSP_G = [0.10, 0.50, 0.24], BSP_O = [0.70, 0.40, 0.0], BSP_R = [0.75, 0.13, 0.12], BSP_W = [1, 1, 1], BSP_PALE = [0.8, 0.8, 0.8];
+    BSP_G = [0.10, 0.50, 0.24], BSP_O = [0.70, 0.40, 0.0], BSP_R = [0.75, 0.13, 0.12], BSP_W = [1, 1, 1], BSP_PALE = [0.8, 0.8, 0.8], BSP_B = [0.11, 0.30, 0.85];
 const BSP_ROLES = ['service_manager' => 'Service manager', 'mechanic' => 'Service mechanics', 'advisor' => 'Service advisors', 'pharma_manager' => 'Bike Pharma manager', 'pharma_staff' => 'Bike Pharma counter staff',
     'motolab_manager' => 'Moto Lab manager', 'motolab_staff' => 'Moto Lab sales executives'];
 
 /** [word, colour] of a part's state. */
 function bsp_status(array $k): array {
     if (!empty($k['cut'])) return ['Cut: attendance', BSP_R];
-    $m = ['done' => ['Done', BSP_G], 'part' => ['Part', BSP_O], 'ok' => ['On track', BSP_G], 'risk' => ['At risk', BSP_O], 'behind' => ['Behind', BSP_O],
-        'lost' => ['Lost', BSP_R], 'miss' => ['Missed', BSP_R], 'type' => ['To type', BSP_O], 'link' => ['Not linked', BSP_O], 'wait' => ['Waiting', BSP_GREY], 'err' => ['Not read', BSP_O]];
+    // Sam 4 Dec 00:38 IST: a month with the owner's amounts says how each part is paid (lib/incsheet.php bs_fit_row)
+    if (!empty($k['paid'])) return [(string)$k['paid'], ($k['status'] ?? '') === 'mgmt' ? BSP_B : BSP_GREY];
+    $m = ['done' => ['Reached', BSP_G], 'part' => ['Part', BSP_O], 'ok' => ['On track', BSP_G], 'risk' => ['At risk', BSP_O], 'behind' => ['Behind', BSP_O],
+        'lost' => ['Lost', BSP_R], 'miss' => ['Not reached', BSP_R], 'type' => ['To type', BSP_O], 'link' => ['Not linked', BSP_O], 'wait' => ['Waiting', BSP_GREY], 'err' => ['Not read', BSP_O],
+        'off' => ['Not counted', BSP_GREY]];
+    if (!empty($k['free']) && ($k['status'] ?? '') === 'done') return ['Always paid', BSP_G];
     return $m[$k['status']] ?? ['', BSP_GREY];
 }
 function bsp_slug(string $s): string { return trim(strtolower(preg_replace('/[^A-Za-z0-9]+/', '-', $s) ?? ''), '-') ?: 'person'; }
@@ -36,7 +40,7 @@ function bs_incentive_pdf(array $sheet, string $scope): array {
     elseif (preg_match('/^team:(\w+)$/', $scope, $m) && (isset(BS_TEAMS[$m[1]]) || $m[1] === 'none')) {
         $key = $m[1] === 'none' ? '' : $m[1];
         $rows = array_values(array_filter($rows, function ($r) use ($key) { return ($r['team'] ?? '') === $key; }));
-        $title = $key === '' ? 'Staff in no team' : BS_TEAMS[$key]['label'] . ' team';
+        $title = $key === '' ? 'Other staff' : BS_TEAMS[$key]['label'] . ' team';
         $file = $key === '' ? 'no-team' : bsp_slug(BS_TEAMS[$key]['label']) . '-team';
         if (isset($teams[$key])) { $team = $teams[$key]; $showTeams = [$key]; if ($team['lead'] !== '') $sub = 'Manager: ' . $team['lead']; }
     } elseif (preg_match('/^scheme:(\w+)$/', $scope, $m) && isset(BSP_ROLES[$m[1]])) {
@@ -85,10 +89,19 @@ function bs_incentive_pdf(array $sheet, string $scope): array {
     $full = count(array_filter($rows, function ($r) { return $r['max'] > 0 && $r['total'] >= $r['max']; }));
     $none = count(array_filter($rows, function ($r) { return $r['total'] <= 0; }));
     $cut = count(array_filter($rows, function ($r) { return ($r['gate']['state'] ?? '') === 'cut'; }));
-    $gp = (float)($sheet['gate_pct'] ?? 0);
-    $tiles = [[bs_inr($tot), ($closed ? 'earned' : 'earned so far') . ' of ' . bs_inr($max) . ' max (' . bsp_pct($tot, $max) . '%)' . ($pace !== null ? ' · ' . bs_inr($pace) . ' at this pace' : '')],
+    $gp = (float)($sheet['gate_pct'] ?? 0); $fit = !empty($sheet['fitted']);
+    if ($fit) {                                                       // Sam 4 Dec 00:38 IST: the incentive and the targets the system's numbers reached
+        $rn = 0; $rof = 0; $every = 0; $paidN = 0;
+        foreach ($rows as $r) {
+            $rn += (int)($r['reach']['n'] ?? 0); $rof += (int)($r['reach']['of'] ?? 0); if ($r['total'] > 0) $paidN++;
+            if ((int)($r['reach']['of'] ?? 0) > 0 && (int)$r['reach']['n'] >= (int)$r['reach']['of']) $every++;
+        }
+        $tiles = [[bs_inr($tot), 'incentive' . ($closed ? '' : ' so far') . ' for ' . $paidN . ($paidN === 1 ? ' person' : ' people') . (count($rows) > $paidN ? ' · ' . (count($rows) - $paidN) . ' not paid this month' : '')],
+            [$rn . ' of ' . $rof, 'targets reached by the system\'s numbers (attendance, job cards, bills)']];
+        if (count($rows) > 1) $tiles[] = [(string)$every, ($every === 1 ? 'person' : 'people') . ' reached every target'];
+    } else $tiles = [[bs_inr($tot), ($closed ? 'earned' : 'earned so far') . ' of ' . bs_inr($max) . ' max (' . bsp_pct($tot, $max) . '%)' . ($pace !== null ? ' · ' . bs_inr($pace) . ' at this pace' : '')],
         [count($rows) . (count($rows) === 1 ? ' person' : ' people'), 'full ' . $full . ' · part ' . max(0, count($rows) - $full - $none) . ' · nothing ' . $none],
-        [$gp > 0 ? (string)$cut : 'Off', $gp > 0 ? 'below ' . bs_num($gp) . '% attendance: no incentive this month' : 'no attendance cut (Settings)']];
+        [$gp > 0 ? (string)$cut : 'Off', $gp > 0 ? 'below ' . bs_num($gp) . '% attendance: no incentive this month' : 'no whole-month attendance cut']];
     if ($team && isset($team['sales'])) $tiles[] = [bsp_pct($team['sales'], $team['target']) . '%', 'Bike Pharma sales ' . bs_lakh($team['sales']) . ' of ' . bs_lakh($team['target']) . ' target'];
     elseif ($team && isset($team['job_cards'])) $tiles[] = !empty($team['svc']) ? [bs_lakh($team['svc']['sales']), 'service sales · ' . $team['job_cards'] . ' job cards · ' . $team['comebacks'] . ' comebacks']
         : [$team['job_cards'] . ' job cards', 'completed · ' . $team['comebacks'] . ' comebacks'];
@@ -99,24 +112,24 @@ function bs_incentive_pdf(array $sheet, string $scope): array {
         $x = $p->x0 + $i * ($tw + $gap);
         $p->rect($x, $p->y, $tw, $th, BSP_SOFT, BSP_LINE);
         $p->rect($x, $p->y, 3, $th, $i === 0 ? BSP_Y : BSP_INK);
-        $p->text($x + 10, $p->y + 22, $big, 15, true, $i === 2 && $gp > 0 && $cut > 0 ? BSP_R : BSP_INK, 'L', $tw - 16);
+        $p->text($x + 10, $p->y + 22, $big, 15, true, !$fit && $i === 2 && $gp > 0 && $cut > 0 ? BSP_R : BSP_INK, 'L', $tw - 16);
         foreach (array_slice($p->wrap($small, $tw - 16, 7.5), 0, 2) as $j => $l) $p->text($x + 10, $p->y + 36 + $j * 9.5, $l, 7.5, false, BSP_GREY);
     }
     $p->y += $th + 16;
 
     // the teams' own numbers
-    foreach ($showTeams as $tk) if (isset($teams[$tk]) && $teams[$tk]['people'] > 0) bsp_team($p, $teams[$tk], $scope === 'all');
+    foreach ($showTeams as $tk) if (isset($teams[$tk]) && $teams[$tk]['people'] > 0) bsp_team($p, $teams[$tk], $scope === 'all', $fit);
 
     // what each person earned (a manager's own file: the team's)
-    if (count($rows) > 1) bsp_chart($p, $rows);
+    if (count($rows) > 1) bsp_chart($p, $rows, $fit ? 'The incentive of each person' : 'What each person earned', $fit);
     elseif ($leadOf !== null) {
         $mates = array_values(array_filter($all, function ($r) use ($leadOf) { return ($r['team'] ?? '') === $leadOf; }));
-        if (count($mates) > 1) bsp_chart($p, $mates, 'The team: what each person earned');
+        if (count($mates) > 1) bsp_chart($p, $mates, $fit ? 'The team: the incentive of each person' : 'The team: what each person earned', $fit);
     }
 
     // each person
     $p->need(170);
-    $p->text($p->x0, $p->y + 12, 'Each person: the parts of the incentive', 12, true, BSP_INK);
+    $p->text($p->x0, $p->y + 12, $fit ? 'Each person: the parts of the incentive and the result behind each' : 'Each person: the parts of the incentive', 12, true, BSP_INK);
     $p->y += 22;
     $order = $rows;
     usort($order, function ($a, $b) {
@@ -128,17 +141,17 @@ function bs_incentive_pdf(array $sheet, string $scope): array {
     foreach ($order as $r) bsp_person($p, $r, $closed);
 
     // how it is worked out
-    bsp_rules($p, array_values(array_unique(array_column($rows, 'scheme'))), $gp);
+    bsp_rules($p, array_values(array_unique(array_column($rows, 'scheme'))), $gp, $fit);
     return [$p->out(), 'incentives-' . $sheet['month'] . '-' . $file . '.pdf'];
 }
 
 /** A team's own numbers: Bike Pharma sales against its target (counter sale, wholesale, job card parts) and the counters;
  *  the Service job cards and feedback; the Moto Lab sales (with GST) against its target (Settings, ₹5 lakh). */
-function bsp_team(BsPdf $p, array $t, bool $withHead): void {
+function bsp_team(BsPdf $p, array $t, bool $withHead, bool $fit = false): void {
     $W = $p->x1 - $p->x0;
     $p->need(80);
-    $p->text($p->x0, $p->y + 12, $t['label'] . ' team', 12, true, BSP_INK);
-    $p->text($p->x0, $p->y + 12, ($t['lead'] !== '' ? 'Manager ' . $t['lead'] . ' · ' : '') . $t['people'] . ' people · ' . bs_inr($t['total']) . ' of ' . bs_inr($t['max']),
+    $p->text($p->x0, $p->y + 12, $t['key'] === '' ? 'Other staff' : $t['label'] . ' team', 12, true, BSP_INK);
+    $p->text($p->x0, $p->y + 12, ($t['lead'] !== '' ? 'Manager ' . $t['lead'] . ' · ' : '') . $t['people'] . ' people · ' . bs_inr($t['total']) . ($fit ? ' incentive' : ' of ' . bs_inr($t['max'])),
         8.5, false, BSP_GREY, 'R', $W);
     $p->y += 18; $p->line($p->x0, $p->y, $p->x1, $p->y, BSP_LINE); $p->y += 8;
     if (!$t['lead_in'] && $t['key'] !== '') {
@@ -198,7 +211,7 @@ function bsp_team(BsPdf $p, array $t, bool $withHead): void {
             $p->para('Parts ' . bs_inr($sv['parts']) . ' · labour ' . bs_inr($sv['labour']) . ($sv['free'] ? ' · ' . $sv['free'] . ' free services' : '') . ($tv > 0 ? (!empty($sv['reached']) ? ' · target reached on ' . date('j M', strtotime($sv['reached'])) : '') : ' · the owner types the service target and the amount in Settings > Incentives') . '.', $p->x0, $W, 8, false, BSP_GREY);
             $p->y += 4;
         }
-        $p->para('Completed job cards (made by the advisors): ' . $t['job_cards'] . (!empty($t['feedback_real']) ? ' · feedback calls answered: ' . $t['rated'] . ', with 5 stars: ' . $t['five'] . ' (' . bsp_pct($t['five'], max(1, $t['rated'])) . '%)' : ' · feedback calls not counted (not real calls now)')
+        $p->para('Completed job cards (made by the advisors): ' . $t['job_cards'] . (!empty($t['feedback_real']) ? ' · feedback calls answered: ' . $t['rated'] . ', with 5 stars: ' . $t['five'] . ' (' . bsp_pct($t['five'], max(1, $t['rated'])) . '%)' : ' · feedback calls not counted until they are verified')
             . ' · comebacks (back within ' . (int)($t['back_days'] ?? 15) . ' days): ' . $t['comebacks'] . '.', $p->x0, $W, 8.5, false, BSP_INK);
         $p->y += 10;
     } elseif (isset($t['ml'])) {                                      // The Moto Lab
@@ -244,25 +257,25 @@ function bsp_trow(BsPdf $p, array $cols, array $cells, bool $zebra, bool $bold =
     $p->y += 15;
 }
 /** What each person earned: a bar for each, against the person's maximum (everybody on one scale). */
-function bsp_chart(BsPdf $p, array $rows, string $title = 'What each person earned'): void {
+function bsp_chart(BsPdf $p, array $rows, string $title = 'What each person earned', bool $fit = false): void {
     $W = $p->x1 - $p->x0;
     $p->need(60);
     $p->text($p->x0, $p->y + 12, $title, 12, true, BSP_INK);
-    $p->text($p->x0, $p->y + 12, 'yellow = earned · green = full · grey = the most it could be', 7.5, false, BSP_GREY, 'R', $W);
+    $p->text($p->x0, $p->y + 12, $fit ? 'yellow = the incentive of the month' : 'yellow = earned · green = full · grey = the most it could be', 7.5, false, BSP_GREY, 'R', $W);
     $p->y += 22;
     $list = $rows;
     usort($list, function ($a, $b) { return [$b['total'], $b['max'], $a['name']] <=> [$a['total'], $a['max'], $b['name']]; });
-    $top = max(1, max(array_column($list, 'max')));
+    $top = max(1, max(array_column($list, $fit ? 'total' : 'max')));
     $bx = $p->x0 + 160; $bw = $W - 160 - 100;
     foreach ($list as $i => $r) {
         $p->need(15);
         if ($i % 2 === 1) $p->rect($p->x0, $p->y, $W, 14, BSP_SOFT);
         $p->text($p->x0 + 4, $p->y + 10, $r['name'], 8, true, BSP_INK, 'L', 150);
-        $p->rect($bx, $p->y + 3.5, $bw * $r['max'] / $top, 7, [0.9, 0.9, 0.88]);
-        $full = $r['max'] > 0 && $r['total'] >= $r['max'];
-        if ($r['total'] > 0) $p->rect($bx, $p->y + 3.5, $bw * min($r['max'], $r['total']) / $top, 7, $full ? BSP_G : BSP_Y);
+        if (!$fit) $p->rect($bx, $p->y + 3.5, $bw * $r['max'] / $top, 7, [0.9, 0.9, 0.88]);
+        $full = !$fit && $r['max'] > 0 && $r['total'] >= $r['max'];
+        if ($r['total'] > 0) $p->rect($bx, $p->y + 3.5, $bw * ($fit ? $r['total'] : min($r['max'], $r['total'])) / $top, 7, $full ? BSP_G : BSP_Y);
         $cutp = ($r['gate']['state'] ?? '') === 'cut';
-        $p->text($bx + $bw + 6, $p->y + 10, $cutp ? 'Rs 0 · attendance' : bs_inr($r['total']) . ' of ' . bs_inr($r['max']), 7.5, $cutp, $cutp ? BSP_R : BSP_INK, 'L', 94);
+        $p->text($bx + $bw + 6, $p->y + 10, $cutp ? 'Rs 0 · attendance' : ($fit ? ($r['total'] > 0 ? bs_inr($r['total']) : 'Not paid this month') : bs_inr($r['total']) . ' of ' . bs_inr($r['max'])), 7.5, $cutp, $cutp ? BSP_R : BSP_INK, 'L', 94);
         $p->y += 14;
     }
     $p->y += 14;
@@ -279,8 +292,10 @@ function bsp_person(BsPdf $p, array $r, bool $closed): void {
     if (isset(BS_TEAMS[$r['team'] ?? ''])) $bits[] = BS_TEAMS[$r['team']]['label'] . ' team';
     if (!empty($r['link']['name'])) $bits[] = 'billing: ' . $r['link']['name'];
     $p->text($p->x0 + 10, $p->y + 29, implode(' · ', $bits), 7.8, false, BSP_GREY, 'L', 360);
+    $fit = !empty($r['fit']);
     $p->text($p->x1 - 150, $p->y + 17, bs_inr($r['total']), 14, true, ($r['gate']['state'] ?? '') === 'cut' ? BSP_R : BSP_INK, 'R', 142);
-    $p->text($p->x1 - 200, $p->y + 30, 'of ' . bs_inr($r['max']) . ' · ' . ($r['state']['text'] ?? ''), 7.8, false, BSP_GREY, 'R', 192);
+    $p->text($p->x1 - 200, $p->y + 30, ($fit && $r['scheme'] === 'staff' ? '' : 'of ' . bs_inr($r['max']) . ' · ') . ($r['state']['text'] ?? ''), 7.8, false,
+        $fit && ($r['state']['cls'] ?? '') === 'g' ? BSP_G : BSP_GREY, 'R', 192);
     $p->y += 46;
     $a = $r['attendance'];
     $fa = null; foreach ($r['kpis'] as $k) if (($k['key'] ?? '') === 'attendance' && !empty($k['free'])) $fa = $k;
@@ -299,8 +314,9 @@ function bsp_person(BsPdf $p, array $r, bool $closed): void {
     if ($g['state'] === 'cut') $p->para($g['text'] . ' The parts below show what they would have been.', $p->x0, $W, 8.3, true, BSP_R);
     elseif ($g['state'] === 'risk') $p->para($g['text'], $p->x0, $W, 8.3, true, BSP_O);
     $p->y += 4;
-    // the parts
-    $cols = [[0, 112, 'PART', 'L'], [112, 122, 'WHAT IS NEEDED', 'L'], [234, 207, 'THIS MONTH', 'L'], [441, $W - 441, 'EARNED', 'R']];
+    // the parts (Sam 4 Dec 00:38 IST: the result of each from the system, and how it is paid)
+    $cols = $fit ? [[0, 112, 'PART', 'L'], [112, 122, 'TARGET', 'L'], [234, 207, 'RESULT (FROM THE SYSTEM)', 'L'], [441, $W - 441, 'PAID', 'R']]
+        : [[0, 112, 'PART', 'L'], [112, 122, 'WHAT IS NEEDED', 'L'], [234, 207, 'THIS MONTH', 'L'], [441, $W - 441, 'EARNED', 'R']];
     $head = function () use ($p, $cols) { bsp_thead($p, $cols); };
     $head();
     foreach ($r['kpis'] as $i => $k) {
@@ -312,7 +328,8 @@ function bsp_person(BsPdf $p, array $r, bool $closed): void {
         if (!empty($k['hint'])) foreach ($p->wrap((string)$k['hint'], 199, 7.5) as $l) $c3[] = [$l, BSP_GREY];
         if (!empty($k['typed']['by'])) foreach ($p->wrap('Typed by ' . preg_replace('/\s*\(.*\)$/', '', (string)$k['typed']['by']) . (!empty($k['typed']['note']) ? ': ' . $k['typed']['note'] : ''), 199, 7.5) as $l) $c3[] = [$l, BSP_GREY];
         [$word, $col] = bsp_status($k);
-        $c4 = [[bs_inr($k['amount']) . ' / ' . bs_inr($k['max']), BSP_INK, true], [$word, $col, true]];
+        $c4 = [[$fit && ($k['src'] ?? '') === 'sheet' ? bs_inr($k['amount']) : bs_inr($k['amount']) . ' / ' . bs_inr($k['max']), BSP_INK, true]];
+        foreach ($p->wrap($word, $W - 449, 7.5, true) as $l) $c4[] = [$l, $col, true];
         if (!empty($k['cut'])) $c4[] = ['would be ' . bs_inr($k['cut']), BSP_GREY, false];
         elseif (isset($k['pace_amount']) && $k['pace_amount'] !== null && (int)$k['pace_amount'] !== (int)$k['amount']) $c4[] = [bs_inr($k['pace_amount']) . ' at this pace', BSP_GREY, false];
         $h = max(count($c1), count($c2), count($c3), count($c4)) * 9.6 + 7;
@@ -328,23 +345,52 @@ function bsp_person(BsPdf $p, array $r, bool $closed): void {
     $p->line($p->x0, $p->y, $p->x1, $p->y, BSP_LINE);
     $p->y += 8;
     foreach ($r['kpis'] as $k) if (($k['key'] ?? '') === 'svc_sales' && !empty($k['svc'])) bsp_svc($p, $k['svc']);
-    // what was not done
+    foreach ($r['kpis'] as $k) if (($k['key'] ?? '') === 'satisfaction' && !empty($k['sat'])) bsp_sat($p, $k['sat']);
+    if ($fit && $r['scheme'] === 'staff') { $p->y += 10; return; }  // a monthly incentive with no targets: nothing more to say
+    // what was not done; a month with the owner's amounts: the targets the system's numbers did not reach (paid or not)
     $miss = [];
     if (($g['state'] ?? '') === 'cut') $miss[] = 'Attendance: ' . $g['text'];
     foreach ($r['kpis'] as $k) {
+        if (!empty($k['off'])) continue;                                // not counted for anybody this month
+        if ($fit) {
+            if (empty($k['measured']) || !empty($k['reached'])) continue;
+            $miss[] = $k['label'] . ': ' . rtrim((string)$k['text'], '.') . '.' . (!empty($k['need']) ? ' Target: ' . rtrim((string)$k['need'], '.') . '.' : '')
+                . (!empty($k['paid']) ? ' ' . $k['paid'] . ' (' . bs_inr($k['amount']) . ').' : ((int)$k['amount'] > 0 ? ' Paid ' . bs_inr($k['amount']) . '.' : ''));
+            continue;
+        }
         $short = (int)($k['cut'] ?? 0) + (int)$k['amount'] < (int)$k['max'];      // a part reached but cut by attendance is not "not done"
         if ($closed ? !$short : !in_array($k['status'], ['lost', 'behind', 'risk', 'miss', 'type', 'link', 'err'], true)) continue;
         $miss[] = $k['label'] . ' (' . bs_inr($k['amount']) . ' of ' . bs_inr($k['max']) . '): ' . rtrim((string)$k['text'], '.') . '.' . (!empty($k['warn']) ? ' ' . $k['warn'] . '.' : '') . (!empty($k['hint']) ? ' ' . $k['hint'] : '');
     }
     $p->need(24);
-    $p->text($p->x0, $p->y + 9, $closed ? 'Not done this month' : 'To watch this month', 9, true, BSP_INK);
+    $p->text($p->x0, $p->y + 9, $fit ? 'Targets not reached this month' : ($closed ? 'Not done this month' : 'To watch this month'), 9, true, BSP_INK);
     $p->y += 14;
-    if (!$miss) $p->para($closed ? 'Nothing: every part was earned in full.' : 'Every part is on track so far.', $p->x0 + 8, $W - 8, 8.3, false, BSP_G);
+    if (!$miss) $p->para($fit ? 'None: every target with a result in the system was reached.' : ($closed ? 'Nothing: every part was earned in full.' : 'Every part is on track so far.'), $p->x0 + 8, $W - 8, 8.3, false, BSP_G);
     foreach ($miss as $m) {
         $lines = $p->wrap($m, $W - 18, 8);
-        foreach ($lines as $j => $l) { $p->need(11); if ($j === 0) $p->text($p->x0 + 6, $p->y + 8, "\u{2022}", 8, true, BSP_R); $p->text($p->x0 + 16, $p->y + 8, $l, 8, false, BSP_INK); $p->y += 10.5; }
+        foreach ($lines as $j => $l) { $p->need(11); if ($j === 0) $p->text($p->x0 + 6, $p->y + 8, "\u{2022}", 8, true, $fit ? BSP_GREY : BSP_R); $p->text($p->x0 + 16, $p->y + 8, $l, 8, false, BSP_INK); $p->y += 10.5; }
     }
     $p->y += 16;
+}
+/** The service manager's customer satisfaction, from the job cards (Sam 4 Dec 00:38 IST: "कस्टमर सेटिस्फिकेशन कैसे हो गया ... वो डेटा
+ *  भी आप दिखा दो सिस्टम से"): completed, back within the days (a repeated complaint), with no repeated complaint, the repeat
+ *  customers, and the vehicles back by the mechanic who did the job. */
+function bsp_sat(BsPdf $p, array $s): void {
+    $W = $p->x1 - $p->x0; $jc = (int)$s['jobs']; $bk = (int)$s['back']; $d = (int)($s['days'] ?? 15);
+    $p->need(90);
+    $p->text($p->x0, $p->y + 10, 'Customer satisfaction: no repeated complaints (from the job cards)', 9.5, true, BSP_INK);
+    $p->y += 15;
+    $cols = [[0, 330, 'FROM THE JOB CARDS OF THE MONTH', 'L'], [330, 90, 'VEHICLES', 'R'], [420, $W - 420, 'SHARE', 'R']];
+    bsp_thead($p, $cols);
+    $pc = function (int $a) use ($jc) { return $jc > 0 ? bs_num(floor(1000 * $a / $jc) / 10) . '%' : '—'; };
+    bsp_trow($p, $cols, ['Job cards completed (each a customer served)', (string)$jc, $jc > 0 ? '100%' : '—'], false);
+    bsp_trow($p, $cols, ['Came back for a new job card within ' . $d . ' days (a repeated complaint)', (string)$bk, $pc($bk)], true, false, null, [1 => $bk > 0 ? BSP_O : BSP_G, 2 => $bk > 0 ? BSP_O : BSP_G]);
+    bsp_trow($p, $cols, ['No repeated complaint', (string)max(0, $jc - $bk), $pc(max(0, $jc - $bk))], false, true, null, [1 => BSP_G, 2 => BSP_G]);
+    bsp_trow($p, $cols, ['Repeat customers: came again for a new service (after ' . $d . ' days, within 12 months)', (string)(int)$s['repeat'], ''], true);
+    $p->y += 4;
+    if (!empty($s['by_mech'])) $p->para('Vehicles back within ' . $d . ' days, by the mechanic of the job: ' . implode(', ', array_map(function ($x) { return $x['name'] . ' ' . $x['back'] . ' of ' . $x['jobs']; }, $s['by_mech'])) . '.', $p->x0, $W, 7.8, false, BSP_GREY);
+    $p->para('The feedback calls are not counted until they are verified.', $p->x0, $W, 7.8, false, BSP_GREY);
+    $p->y += 10;
 }
 /** The service manager's sales (Sam 2 Dec 10:14 IST: "how he has reached ... proper details"): week by week with the total so far,
  *  by the advisor who made the job card, by the mechanic, by the work. */
@@ -382,16 +428,17 @@ function bsp_svc(BsPdf $p, array $sv): void {
     }
 }
 /** How each part is worked out (the strategy), for the roles in the file. */
-function bsp_rules(BsPdf $p, array $schemes, float $gate): void {
+function bsp_rules(BsPdf $p, array $schemes, float $gate, bool $fit = false): void {
     $W = $p->x1 - $p->x0; $sc = bs_incentive_schemes();
     if ($p->room() < 160) $p->add();
     $p->text($p->x0, $p->y + 12, 'How each part is worked out', 12, true, BSP_INK);
     $p->y += 20;
     $gen = [($gate > 0 ? 'Attendance is a must: a person present on fewer than ' . bs_num($gate) . '% of the working days (' . (int)ceil(BS_WORK_DAYS * $gate / 100 - 1e-9) . ' of 26) gets no incentive that month, whatever else was reached.'
-            : 'There is no attendance cut (Settings); attendance and punctuality are their own parts.'),
+            : 'There is no whole-month attendance cut: attendance and punctuality are parts of their own.'),
         '26 working days = 100% attendance; a half day counts half and a leave counts as absent. Late = after the shift start + the grace minutes.',
-        'Everything comes by itself from attendance, job cards, feedback calls, the bills, the parts requests, the parts list and the Daily Order Sheet. The owner types only what the billing has no number for: the target margin, inventory accuracy and the reporting score, and may change a worked-out score. The mechanic manager may correct a comeback.',
-        'Nobody gets an amount without the work behind it: a part is paid only when its target is reached. After the month ends the owner approves it and the month is locked.'];
+        'The results come from the system by themselves: attendance, job cards, the bills, the parts requests, the parts list and the Daily Order Sheet. The owner sets only what the system has no number for: the target margin, inventory accuracy and the reporting score, and may change a worked-out score. The mechanic manager may correct a comeback.',
+        $fit ? 'Each part shows its result from the system. Reached = the numbers reached the target. Approved by management = the amount was approved by management although the numbers fell short of the target. Not paid this month = management did not pay that part this month. After the month ends the owner approves it and the month is locked.'
+            : 'Nobody gets an amount without the work behind it: a part is paid only when its target is reached. After the month ends the owner approves it and the month is locked.'];
     foreach ($gen as $g) { $lines = $p->wrap($g, $W - 18, 8); foreach ($lines as $j => $l) { $p->need(11); if ($j === 0) $p->text($p->x0 + 6, $p->y + 8, "\u{2022}", 8, true, BSP_INK); $p->text($p->x0 + 16, $p->y + 8, $l, 8, false, BSP_INK); $p->y += 10.5; } }
     $p->y += 6;
     foreach ($schemes as $s) {

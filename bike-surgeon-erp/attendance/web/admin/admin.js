@@ -721,10 +721,17 @@ function incTarget(x, k) {
   return '<div class="ti"><label>' + label + '</label><input data-ik="' + tk + '" data-iu="' + x.user_id + '" inputmode="decimal" value="' + (t && !from ? cur : '') + '" placeholder="' +
     (t ? (tk === 'margin_target' ? cur : Math.round(cur)) + from : tk === 'sales_target' ? '200000' : tk === 'branch_target_amt' && k.target_value ? 'auto: ' + Math.round(k.target_value) : 'type it') + '">' + '</div>';
 }
+// Sam 4 Dec 00:38 IST: a month with the owner's amounts shows each part's result from the system and how it is paid
+function incPaid(x, k) {
+  if (!x.fit || k.src === 'sheet' && !k.paid) return '';
+  const w = [k.reached ? 'Reached' : k.measured ? 'Not reached' : '', k.paid || ''].filter(Boolean);
+  if (!w.length) return '';
+  return '<small class="tag ' + (k.status === 'mgmt' ? 'b' : k.reached ? 'g' : k.status === 'held' ? '' : k.measured ? 'r' : '') + '">' + esc(w.join(' · ')) + '</small>';
+}
 function incPart(x, k) {
   const full = k.max > 0 && k.amount >= k.max;
-  return '<div class="ip ' + esc(k.status) + '"><div class="ipl"><span>' + esc(k.label) + '</span><b class="' + (full ? 'g' : incBad(k.status) ? 'r' : '') + '">' + inr(k.amount) + ' <i>of ' + inr(k.max) + '</i></b></div>' +
-    incBar(k) + '<small>' + esc(k.text) + '</small>' + (k.warn ? '<small class="o">' + esc(k.warn) + '</small>' : '') +
+  return '<div class="ip ' + esc(k.status) + '"><div class="ipl"><span>' + esc(k.label) + '</span><b class="' + (full && k.status !== 'mgmt' ? 'g' : incBad(k.status) ? 'r' : '') + '">' + inr(k.amount) + (k.src === 'sheet' ? '' : ' <i>of ' + inr(k.max) + '</i>') + '</b></div>' +
+    (k.src === 'sheet' ? '' : incBar(k)) + '<small>' + esc(k.text) + '</small>' + incPaid(x, k) + (k.warn ? '<small class="o">' + esc(k.warn) + '</small>' : '') +
     (k.cut ? '<small class="r">Cut by attendance · would be ' + inr(k.cut) + '</small>' : '') + incTyped(x, k) + incTarget(x, k) + '</div>';
 }
 // Sam 2 Dec 8:55 IST: teams, the attendance gate and the PDF
@@ -740,7 +747,7 @@ function incTeamHead(tk, list, running) {
     (t.workshop !== null && t.workshop !== undefined ? '<span class="mut">Job card parts ' + inr(t.workshop) + ': the workshop\'s, not counted</span>' : '') + '</div>';
   else if (t.job_cards !== undefined) line = '<div class="iteam">' + (t.svc ? '<b class="' + (t.svc_target > 0 ? (t.svc.sales >= t.svc_target ? 'g' : 'r') : '') + '">Service sales ' + inr(t.svc.sales) +
       (t.svc_target > 0 ? ' of ' + inr(t.svc_target) + ' (' + pc(t.svc.sales, t.svc_target) + '%)' + (t.svc.reached ? ' · target reached on ' + dL(t.svc.reached).replace(/^\w+, /, '') : '') : '') + '</b><span>Parts ' + inr(t.svc.parts) + ' · labour ' + inr(t.svc.labour) + ' · ' + t.svc.bills + ' paid bills' + (t.svc.free ? ' (' + t.svc.free + ' free services)' : '') + '</span>' : '') +
-    '<span>' + t.job_cards + ' job cards completed</span>' + (t.feedback_real ? '<span>5-star ' + pc(t.five, t.rated) + '% of ' + t.rated + ' answered calls</span>' : '<span class="mut">Feedback calls not counted: not real calls now</span>') +
+    '<span>' + t.job_cards + ' job cards completed</span>' + (t.feedback_real ? '<span>5-star ' + pc(t.five, t.rated) + '% of ' + t.rated + ' answered calls</span>' : '<span class="mut">Feedback calls not counted until they are verified</span>') +
     '<span>' + t.comebacks + ' comebacks (back within ' + (t.back_days || 15) + ' days)</span>' +
     (!t.lead_in ? '<span class="o">' + (t.lead ? esc(t.lead) + ': pick the incentive type Service manager (Staff)' : 'No service manager in this team yet') + '</span>' : '') + '</div>';
   else if (t.ml) line = '<div class="iteam"><b class="' + (t.ml.net >= t.ml.start ? 'g' : 'r') + '">Sales ' + inr(t.ml.net) + (t.ml.gst_in ? ' with' : ' without') + ' GST of ' + inr(t.ml.start) + ' (' + pc(t.ml.net, t.ml.start) + '%)' +
@@ -754,7 +761,7 @@ function incPdfMenu() {
   const roles = [['advisor', 'Service advisors'], ['mechanic', 'Service mechanics'], ['pharma_staff', 'Bike Pharma counter staff'], ['motolab_staff', 'Moto Lab sales executives']].filter(([k]) => sh.rows.some(x => x.scheme === k));
   modal('<h2>PDF · ' + mL(r.month) + '</h2><p class="mut">Target, what was reached, what was earned, what was not done and how each part is worked out, with charts.</p>' +
     '<div class="pdfl">' + (r.my_team ? '' : '<a class="btn" href="' + pdfUrl('all') + '"><b>All staff</b></a>') +
-    teams.map(t => '<a class="btn" href="' + pdfUrl('team:' + (t.key || 'none')) + '"><b>' + esc(t.key ? t.label + ' team' : 'No team') + '</b>' + (t.lead ? '<span>' + esc(t.lead) + ' + team</span>' : '') + '</a>').join('') +
+    teams.map(t => '<a class="btn" href="' + pdfUrl('team:' + (t.key || 'none')) + '"><b>' + esc(t.key ? t.label + ' team' : 'Other staff') + '</b>' + (t.lead ? '<span>' + esc(t.lead) + ' + team</span>' : '') + '</a>').join('') +
     roles.map(([k, l]) => '<a class="btn" href="' + pdfUrl('scheme:' + k) + '"><b>' + l + '</b></a>').join('') + '</div>' +
     '<label>One person</label><select id="pdfu"><option value="">Pick a name</option>' + sh.rows.filter(x => x.user_id > 0).map(x => '<option value="' + x.user_id + '">' + esc(x.name) + ' · ' + esc(x.scheme_label) + '</option>').join('') + '</select>' +
     '<div class="mbtns"><button class="btn" onclick="closeModal()">Close</button></div>');
@@ -810,7 +817,10 @@ function incDraw(pg, r) {
   const vb = (v, l) => '<button data-v="' + v + '"' + (view === v ? ' class="on"' : '') + '>' + l + '</button>';
   const acts = monthPicker('im', m) + '<div class="seg" id="iv">' + vb('cards', 'Cards') + vb('table', 'Table') + '</div>' +
     (r.can_sheet ? '<button class="btn" id="ishu">Owner\'s sheet</button>' : '') +
-    '<a class="btn" href="' + exportUrl('incentives', { month: m }) + '">Excel</a><button class="btn" id="ipdf">PDF</button>' + (r.can_teams ? '<button class="btn" id="iteams">Teams</button>' : '') +
+    '<a class="btn" href="' + exportUrl('incentives', { month: m }) + '">Excel</a>' +
+    // Sam 4 Dec 00:38 IST: "PDF डाउनलोड का ऑप्शन भी चाहिए ऑल का": everybody's PDF in one click; the menu has teams, roles, one person
+    '<a class="btn" id="ipdfall" href="' + pdfUrl(r.my_team ? 'team:' + r.my_team : 'all') + '">Download PDF (' + (r.my_team ? 'team' : 'all') + ')</a><button class="btn" id="ipdf">More PDFs</button>' +
+    (r.can_teams ? '<button class="btn" id="iteams">Teams</button>' : '') +
     (r.can_approve ? (approved ? '<button class="btn" id="reo">Reopen</button>' : sh.closed ? '<button class="btn y" id="apr">Approve ' + inr(pay) + '</button>'
       : '<button class="btn" disabled title="A month is approved after it ends">Approve after ' + incMonthEnd(m) + '</button>') : '');
   {
@@ -822,17 +832,26 @@ function incDraw(pg, r) {
     const tt = sh.to_type || { manager: 0, owner: 0 }, tl = sh.tally || {};
     const TL = running ? [['risk', 'at risk', 'o'], ['behind', 'behind', 'o'], ['lost', 'lost a part', 'r'], ['link', 'not linked', 'o'], ['err', 'billing not read', 'o']]
       : [['part', 'part earned', 'b'], ['none', 'nothing earned', 'r'], ['type', 'to type', 'o'], ['link', 'not linked', 'o'], ['err', 'billing not read', 'o']];
-    const tiles = '<div class="tiles"><div class="tile"><b>' + inr(sh.total) + '</b><span>' + (running ? 'Earned so far' : 'Earned') + ' · ' + sh.rows.length + ' staff' + (sh.pace_total !== null && sh.pace_total !== undefined ? '<br>' + inr(sh.pace_total) + ' at this pace' : '') + '</span></div>' +
+    const R = sh.rows.reduce((a, x) => a + ((x.reach || {}).n || 0), 0), M = sh.rows.reduce((a, x) => a + ((x.reach || {}).of || 0), 0);
+    const paidN = sh.rows.filter(x => x.total > 0).length, every = sh.rows.filter(x => x.reach && x.reach.of > 0 && x.reach.n >= x.reach.of).length;
+    const tiles = sh.fitted ? '<div class="tiles"><div class="tile"><b>' + inr(sh.total) + '</b><span>Incentive' + (running ? ' so far' : '') + ' · ' + paidN + ' staff</span></div>' +
+      '<div class="tile"><b>' + R + ' of ' + M + '</b><span>targets reached by the system\'s numbers</span></div>' +
+      '<div class="tile"><b class="g">' + every + '</b><span>reached every target</span></div>' +
+      '<div class="tile"><b>' + (sh.rows.length - paidN) + '</b><span>not paid this month</span></div></div>'
+      : '<div class="tile"><b>' + inr(sh.total) + '</b><span>' + (running ? 'Earned so far' : 'Earned') + ' · ' + sh.rows.length + ' staff' + (sh.pace_total !== null && sh.pace_total !== undefined ? '<br>' + inr(sh.pace_total) + ' at this pace' : '') + '</span></div>' +
       '<div class="tile"><b>' + inr(sh.max) + '</b><span>Max this month' + (counts.motolab ? ' (Moto Lab grows with sales)' : '') + '</span></div>' +
       '<div class="tile"><b class="g">' + (tl[running ? 'on' : 'full'] || 0) + '</b><span>' + (running ? 'on track' : 'full') + TL.filter(([k]) => tl[k]).map(([k, l, c]) => ' · <b class="' + c + '">' + tl[k] + ' ' + l + '</b>').join('') + '</span></div>' +
       '<div class="tile"><b' + (tt.manager + tt.owner ? ' class="o"' : '') + '>' + (tt.manager + tt.owner) + '</b><span>to type · manager ' + tt.manager + ' · owner ' + tt.owner + '</span></div></div>';
+    const tilesHtml = sh.fitted ? tiles : '<div class="tiles">' + tiles;
     const chips = '<div class="ichips">' + INC_CHIPS.filter(([k]) => k === 'all' || counts[k]).map(([k, l]) => '<button data-ch="' + k + '"' + ((A.incChip || 'all') === k ? ' class="on"' : '') + '>' + l + '<i>' + (counts[k] || 0) + '</i></button>').join('') +
       '<input id="iq" placeholder="Search a name" value="' + esc(A.incQ || '') + '"></div>';
-    pg.innerHTML = pageTop('Incentives · ' + mL(m), sub, acts) + alerts + tiles + chips + '<div id="ibody"></div>' +
-      '<p class="ifoot">Bar = how much of the part is reached so far. Green amount = earned in full. "At this pace" = what the month gives if the rest of the month goes like the days so far. ' +
+    pg.innerHTML = pageTop('Incentives · ' + mL(m), sub, acts) + alerts + tilesHtml + chips + '<div id="ibody"></div>' +
+      (sh.fitted ? '<p class="ifoot">Each part shows its result from the system: attendance, job cards, bills, parts requests and the Daily Order Sheet. Bar = how far the result went towards the target. ' +
+        'Reached = the numbers reached the target. Approved by management = paid although the numbers fell short. Not paid this month = management did not pay that part this month. ' +
+        'Details → shows every job card, late day and day off behind it. After the month ends the owner approves it and the month locks.</p>' : '<p class="ifoot">Bar = how much of the part is reached so far. Green amount = earned in full. "At this pace" = what the month gives if the rest of the month goes like the days so far. ' +
       'Typed parts: the owner types them; everything else updates by itself from attendance, job cards, feedback calls and bills. ' +
       (sh.gate_pct > 0 ? 'Attendance is a must: present on fewer than ' + sh.gate_pct + '% of the working days = no incentive that month (Settings). ' : '') +
-      'Teams: the owner picks who is under whom. After the month ends the owner approves it and the month locks.</p>';
+      'Teams: the owner picks who is under whom. After the month ends the owner approves it and the month locks.</p>');
   }
   const body = () => {
     const ib = $('#ibody');
@@ -840,11 +859,11 @@ function incDraw(pg, r) {
       const rows = incRows(sh);
       if (!rows.length) { ib.innerHTML = '<p class="mut">' + (sh.rows.length ? 'Nobody matches.' : 'No staff with incentives.') + '</p>'; return; }
       if (view === 'table') {
-        ib.innerHTML = table(['Staff', 'Role', { t: 'Earned', n: 1 }, { t: 'Max', n: 1 }, { t: 'At this pace', n: 1 }, 'Status', 'Parts'], rows.map(x =>
+        ib.innerHTML = table(['Staff', 'Role', { t: sh.fitted ? 'Incentive' : 'Earned', n: 1 }, { t: 'Max', n: 1 }, { t: 'At this pace', n: 1 }, 'Status', 'Parts'], rows.map(x =>
           '<tr' + (x.user_id > 0 ? ' class="click" data-det="' + x.user_id + '"' : '') + '><td><b>' + esc(x.name) + '</b>' + (x.link ? '<div class="mut">billing: ' + esc(x.link.name) + '</div>' : '') + (x.note ? '<div class="mut">' + esc(x.note) + '</div>' : '') + '</td><td>' + esc(x.scheme_label) + incCtr(x) + '</td>' +
           '<td class="n bold">' + inr(x.total) + '</td><td class="n">' + inr(x.max) + '</td><td class="n">' + (x.pace_total === null || x.pace_total === undefined ? '—' : inr(x.pace_total)) + '</td>' +
           '<td><span class="chip ' + esc(x.state.cls) + '">' + esc(x.state.text) + '</span></td><td class="parts">' +
-          x.kpis.map(k => '<span class="' + (k.max > 0 && k.amount >= k.max ? 'g' : incBad(k.status) ? 'r' : '') + '">' + esc(k.label) + ' ' + inr(k.amount) + '</span>').join(' · ') + '</td></tr>'));
+          x.kpis.map(k => '<span class="' + (k.status === 'mgmt' ? 'b' : k.max > 0 && k.amount >= k.max ? 'g' : incBad(k.status) ? 'r' : '') + '"' + (k.paid ? ' title="' + esc(k.paid) + '"' : '') + '>' + esc(k.label) + ' ' + inr(k.amount) + (x.fit && k.reached ? ' ✓' : '') + '</span>').join(' · ') + '</td></tr>'));
       } else {
         ib.innerHTML = Object.keys(r.teams || {}).concat(['']).map(tk => {     // by team (Sam 2 Dec): the manager first
           const list = rows.filter(x => (x.team || '') === tk); if (!list.length) return '';
@@ -1055,11 +1074,12 @@ function incDetail(uid) {
   const r = A.inc, sh = r.sheet, x = sh.rows.find(y => y.user_id === uid);
   if (!x) return;
   const a = x.attendance, d = x.details || {}, ak = x.kpis.find(k => k.key === 'attendance') || {}, pk = x.kpis.find(k => k.key === 'punctuality') || {};
-  const parts = '<div class="tw"><table><thead><tr><th>Part</th><th>This month</th><th class="n">Earned</th><th class="n">Max</th></tr></thead><tbody>' + x.kpis.map(k =>
-    '<tr><td><b>' + esc(k.label) + '</b>' + (k.need ? '<div><small>Needs: ' + esc(k.need) + '</small></div>' : '') + '<div class="mut">' + esc(k.help) + '</div></td><td>' + esc(k.text) + (k.warn ? '<div class="o">' + esc(k.warn) + '</div>' : '') + (k.hint ? '<div class="mut">' + esc(k.hint) + '</div>' : '') +
+  const parts = '<div class="tw"><table><thead><tr><th>Part</th><th>' + (x.fit ? 'Result (from the system)' : 'This month') + '</th><th class="n">' + (x.fit ? 'Paid' : 'Earned') + '</th><th class="n">Max</th></tr></thead><tbody>' + x.kpis.map(k =>
+    '<tr><td><b>' + esc(k.label) + '</b>' + (k.need ? '<div><small>' + (x.fit ? 'Target: ' : 'Needs: ') + esc(k.need) + '</small></div>' : '') + '<div class="mut">' + esc(k.help) + '</div></td><td>' + esc(k.text) + (k.warn ? '<div class="o">' + esc(k.warn) + '</div>' : '') + (k.hint ? '<div class="mut">' + esc(k.hint) + '</div>' : '') +
+    (x.fit ? '<div class="ip">' + incPaid(x, k) + '</div>' : '') +
     (k.cut ? '<div class="r">Cut by attendance · would be ' + inr(k.cut) + '</div>' : '') +
     (k.typed && k.typed.by ? '<div class="mut">Typed by ' + esc(k.typed.by) + (k.typed.note ? ': ' + esc(k.typed.note) : '') + '</div>' : '') + '</td>' +
-    '<td class="n ' + (k.max > 0 && k.amount >= k.max ? 'g' : incBad(k.status) ? 'r' : '') + '"><b>' + inr(k.amount) + '</b>' + (k.pace_amount !== null && k.pace_amount !== undefined && k.pace_amount !== k.amount ? '<div class="mut">' + inr(k.pace_amount) + ' at pace</div>' : '') + '</td><td class="n">' + inr(k.max) + '</td></tr>').join('') + '</tbody></table></div>';
+    '<td class="n ' + (x.fit && k.status === 'mgmt' ? 'b' : k.max > 0 && k.amount >= k.max ? 'g' : incBad(k.status) ? 'r' : '') + '"><b>' + inr(k.amount) + '</b>' + (k.pace_amount !== null && k.pace_amount !== undefined && k.pace_amount !== k.amount ? '<div class="mut">' + inr(k.pace_amount) + ' at pace</div>' : '') + '</td><td class="n">' + inr(k.max) + '</td></tr>').join('') + '</tbody></table></div>';
   // Sam 2 Dec 9:50 + 10:08 IST: the Bike Pharma manager and the service manager do not mark attendance: no days, no late list
   const att = ak.free ? '<div class="dbox"><h4>Attendance</h4><p>Not needed for this role (' + esc(String(ak.text || '').replace(/^Always paid: /, '')) + '): the attendance and on-time parts are always paid in full.</p></div>' :
     '<div class="dbox2"><div class="dbox"><h4>Attendance</h4><p>' + a.attended + ' of ' + (a.working_days - a.upcoming) + ' working days' + (a.upcoming ? ' so far · ' + a.upcoming + ' to come' : '') + '<br>Absent ' + a.absent + ' · leave ' + a.leaves + ' · half days ' + a.half_days +
@@ -1100,6 +1120,13 @@ function incDetail(uid) {
     (SV.weeks && SV.weeks.length ? table(['Days', 'Bills', 'Sales', 'Total so far'], SV.weeks.map(w => '<tr><td>' + w.from + (w.to > w.from ? '-' + w.to : '') + ' ' + mL(r.month).split(' ')[0].slice(0, 3) + '</td><td>' + w.bills + '</td><td>' + inr(w.sales) +
       '</td><td><b' + (SV.target > 0 && w.total >= SV.target ? ' class="g"' : '') + '>' + inr(w.total) + '</b>' + (SV.target > 0 ? ' <span class="mut">' + pcD(w.total, SV.target) + '%</span>' : '') + '</td></tr>')) : '') +
     svT('By service advisor (who made the job card)', SV.adv, true) + svT('By mechanic', SV.mech, true) + svT('By work (the job card\'s service type)', SV.work, false) : '';
+  const SAT = (x.kpis.find(k => k.key === 'satisfaction') || {}).sat, pcS = a => SAT && SAT.jobs > 0 ? (Math.floor(1000 * a / SAT.jobs) / 10) + '%' : '—';
+  const sat = SAT ? '<h3>Customer satisfaction: no repeated complaints (from the job cards)</h3>' + table(['From the job cards of ' + mL(r.month), { t: 'Vehicles', n: 1 }, { t: 'Share', n: 1 }], [
+      '<tr><td>Job cards completed (each a customer served)</td><td class="n">' + SAT.jobs + '</td><td class="n">100%</td></tr>',
+      '<tr><td>Came back for a new job card within ' + SAT.days + ' days (a repeated complaint)</td><td class="n ' + (SAT.back ? 'o' : 'g') + '">' + SAT.back + '</td><td class="n">' + pcS(SAT.back) + '</td></tr>',
+      '<tr><td><b>No repeated complaint</b></td><td class="n g"><b>' + Math.max(0, SAT.jobs - SAT.back) + '</b></td><td class="n g"><b>' + pcS(Math.max(0, SAT.jobs - SAT.back)) + '</b></td></tr>',
+      '<tr><td>Repeat customers: came again for a new service (after ' + SAT.days + ' days, within 12 months)</td><td class="n">' + SAT.repeat + '</td><td></td></tr>']) +
+    ((SAT.by_mech || []).length ? '<p class="mut">Vehicles back within ' + SAT.days + ' days, by the mechanic of the job: ' + SAT.by_mech.map(m => esc(m.name) + ' ' + m.back + ' of ' + m.jobs).join(', ') + '.</p>' : '') : '';
   const cb = d.comebacks && d.comebacks.length ? '<h3>Comebacks from the feedback calls</h3>' + table(['Vehicle', 'Completed', 'Called', 'Customer said'], d.comebacks.map(c =>
     '<tr><td><b>' + esc(c.vehicle) + '</b><div class="mut">job card #' + c.jc + '</div></td><td>' + dL(c.done) + '</td><td>' + (c.called ? dL(c.called) : '—') + '</td><td>Problem not solved' + (c.note ? ': ' + esc(c.note) : '') + '</td></tr>')) : '';
   let link = '';
@@ -1119,7 +1146,7 @@ function incDetail(uid) {
   }
   modal('<div class="dh"><span class="av">' + esc(initials(x.name)) + '</span><div><h2>' + esc(x.name) + '</h2><small>' + esc(x.scheme_label) + incCtr(x) + ' · ' + mL(r.month) + (x.link ? ' · billing: ' + esc(x.link.name) : '') + (x.note ? ' · ' + esc(x.note) : '') + '</small></div>' +
     '<div class="dt"><b>' + inr(x.total) + '</b><small>of ' + inr(x.max) + (x.pace_total !== null && x.pace_total !== undefined ? ' · ' + inr(x.pace_total) + ' at this pace' : '') + '</small></div></div>' +
-    incGate(x) + parts + att + svc + stock + cmp + back + rep + jobs + cb + link +
+    incGate(x) + parts + att + svc + sat + stock + cmp + back + rep + jobs + cb + link +
     '<div class="mbtns"><a class="btn" href="' + exportUrl('incentives', { month: r.month, user_id: x.user_id }) + '">Excel</a><a class="btn y" href="' + pdfUrl('user:' + x.user_id) + '">PDF</a><button class="btn" onclick="closeModal()">Close</button></div>', true);
   const linkAct = data => act(null, async () => { toast((await api('incentive_link', Object.assign({ user_id: x.user_id }, data))).message); closeModal(); await incReload(); });
   $$('[data-lk]').forEach(b => b.onclick = () => linkAct({ kind: b.dataset.lk }));

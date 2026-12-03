@@ -370,6 +370,10 @@ td.parts{font-size:12px;color:var(--mut);min-width:260px}
 .inote{font-size:12px;font-weight:700;color:var(--o);background:var(--o2);border-radius:10px;padding:5px 9px;margin:2px 0 6px}
 .igate.r{background:var(--r2);color:var(--r)}.igate.o{background:var(--o2);color:var(--o)}
 .ip small.r{color:var(--r)}
+/* a month with the owner's amounts (Sam 4 Dec): how each part is paid, beside its result from the system */
+.ip small.tag{font-weight:700;margin-top:2px}.ip small.tag.g{color:var(--g)}.ip small.tag.b{color:var(--b)}
+.ip.mgmt .bar i{background:var(--b)}.ip.held .bar i,.ip.off .bar i{background:var(--mut2)}
+td .ip{border:0;padding:0}
 .pdfl{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px;margin:12px 0 16px}
 .pdfl .btn{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:10px 14px;border-radius:16px;white-space:normal}
 .pdfl .btn span{font-size:12px;color:var(--mut);font-weight:500}

@@ -75,7 +75,7 @@ const SETTING_DEFAULTS = [
     'office_latitude' => '14.47387', 'office_longitude' => '75.88722', 'office_radius' => '150',
     'block_distance' => '500',          // farther than this and not on shop internet = entry refused
     'shop_ips' => '',                   // shop internet IPs, comma separated: on these, GPS is not needed
-    'face_threshold' => '0.60',         // lower = stricter face match (Sam 1 Dec 23:24 IST: 0.60 like the old app; was 0.50)
+    'face_threshold' => '0.50',         // lower = stricter face match; 0.50 at most (Sam 3 Dec: another person's face marked at 0.60, see face_match)
     'blink_check' => '0',               // Sam 1 Dec: marks at once, like the old app (no blink); Admin > Settings turns it on
     'one_phone' => '1',
     'grace_minutes' => '15',

@@ -26,6 +26,17 @@ function three_faces(): array {
     for ($i = 1; $i < count($list); $i++) if (face_distance($list[0], $list[$i]) > 0.6) fail('Photos do not look like the same person. Try again, only you in front of the camera.');
     return [$list, (array)arg('photos', [])];
 }
+/** A new face must not be another staff's (Sam 3 Dec: one staff's face marked for another). The nearest other staff to any of
+ *  the photos within FACE_SAME: blocked, a row in GPS security with that staff's name. */
+function face_not_other(int $uid, array $list, string $action): void {
+    $all = face_all(); $near = null;
+    foreach ($list as $d) { $o = face_nearest_other($uid, $d, $all); if ($o && ($near === null || $o['distance'] < $near['distance'])) $near = $o; }
+    if (!$near || $near['distance'] > FACE_SAME) return;
+    $on = (string)qv('SELECT name FROM users WHERE id = ?', [$near['id']]);
+    insert('security_events', ['user_id' => $uid, 'at' => now_dt(), 'action' => $action, 'what' => mb_substr('New face looks like another staff: ' . $on, 0, 200),
+        'result' => 'blocked', 'ip' => client_ip(), 'face_distance' => $near['distance']]);
+    fail('This face is already saved for another staff (' . $on . '). Each staff registers only their own face.', 409, ['other' => true]);
+}
 /** The person's saved face becomes these photos (the old ones and the learned ones go); the new photos' files. */
 function face_replace(int $uid, array $list, array $photos): array {
     q('DELETE FROM face_samples WHERE user_id = ?', [$uid]);
@@ -98,6 +109,7 @@ case 'face_register': {
     if (!$u || $u['status'] !== 'active') fail('Staff not found');
     if (empty($u['face_open_until']) || $u['face_open_until'] < now_dt()) fail('Face registration is closed. Your manager must open it in the admin panel.');
     [$list, $photos] = three_faces();
+    face_not_other((int)$u['id'], $list, 'register');
     db()->beginTransaction();
     face_replace((int)$u['id'], $list, $photos);
     db()->commit();
@@ -116,10 +128,11 @@ case 'face_again': { // Register face again after 3 tries did not match (see FAC
     if ($st === 'used') fail('The face was registered again today already. Manager: Admin panel > Staff > ' . $u['name'] . ' > Open face registration.', 409, ['again' => 'used']);
     if ($st !== 'ok') fail('Register face again is there only after 3 tries did not match. Tap Try again.', 409);
     [$list, $photos] = three_faces();
+    face_not_other($uid, $list, $action);
     // the saved face, for the manager: its first photo, and how near the new face is to it
     $old = null; $near = null;
     foreach (qall('SELECT descriptor, photo, label FROM face_samples WHERE user_id = ? ORDER BY id', [$uid]) as $r) {
-        if ((string)$r['label'] === FACE_LEARNED) continue;
+        if ((string)$r['label'] === FACE_LEARNED || (string)$r['label'] === FACE_LEARNED2) continue;
         if ($old === null && !empty($r['photo'])) $old = (string)$r['photo'];
         $d = parse_descriptor($r['descriptor']);
         if ($d) foreach ($list as $n) { $x = face_distance($n, $d); $near = $near === null ? $x : min($near, $x); }

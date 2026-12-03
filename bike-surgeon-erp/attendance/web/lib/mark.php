@@ -55,9 +55,11 @@ function do_mark(array $u, callable $in, string $via = 'phone', bool $again = fa
     $time = date('H:i:s', $ts);
     $ip = client_ip();
 
-    // face
-    $live = parse_descriptor($in('descriptor'));
-    if (!$live) fail('Face not read. Try again in good light.');
+    // face (up to 5 pictures of one try from the shop screen, one from an older screen)
+    $lv = face_live($in('descriptors'), $in('descriptor'));
+    if (!$lv) fail('Face not read. Try again in good light.');
+    if ($lv['spread'] > 0.30) fail('Hold still and look straight at the camera.', 400, ['retry' => true]);
+    $live = $lv['d'];
     if (setting('blink_check') === '1' && !$in('blink')) {
         insert('security_events', ['user_id' => $uid, 'at' => now_dt(), 'action' => $action, 'what' => 'No blink (photo held up?)', 'result' => 'blocked', 'ip' => $ip, 'photo' => save_photo((string)$in('photo', ''), 'noblink_' . $uid)]);
         fail('Blink once while looking at the camera.', 400, ['blink' => true]);
@@ -65,19 +67,20 @@ function do_mark(array $u, callable $in, string $via = 'phone', bool $again = fa
     $fm = face_match($uid, $live);
     if (!$fm['registered']) fail('Your face is not registered. Ask your manager to open face registration.');
     $photo = save_photo((string)$in('photo', ''), $action . '_' . $uid);
-    if (!$fm['ok'] && !$fm['soft']) {
+    // another staff's face (Sam 3 Dec): blocked, with that staff's name for the manager; never Register face again
+    if ($fm['why'] === 'other') {
+        $on = (string)qv('SELECT name FROM users WHERE id = ?', [$fm['other']['id']]);
+        insert('security_events', ['user_id' => $uid, 'at' => now_dt(), 'action' => $action, 'what' => mb_substr('Face looks like another staff: ' . $on, 0, 100), 'result' => 'blocked',
+            'ip' => $ip, 'photo' => $photo, 'face_distance' => $fm['distance']]);
+        fail('This face is not ' . $u['name'] . '. Tap your own name.', 400, ['retry' => true, 'other' => true, 'again' => '']);
+    }
+    if (!$fm['ok']) {
         insert('security_events', ['user_id' => $uid, 'at' => now_dt(), 'action' => $action, 'what' => 'Face did not match', 'result' => 'blocked', 'ip' => $ip, 'photo' => $photo, 'face_distance' => $fm['distance']]);
         // the shop screen tries again at once with a new picture (3 tries), the camera still on; after the 3rd it offers
         // Register face again when the server allows it (again: 'ok', or 'used' when done today already)
         $ag = '';
         if ($via === 'kiosk') { try { $ag = face_again_state($uid); } catch (Throwable $e) { error_log('face again: ' . $e->getMessage()); } }
         fail('Face did not match. Look straight at the camera and try again.', 400, ['retry' => true, 'again' => $ag]);
-    }
-
-    // a face a little over the line is marked, with a flag and its photo for the manager (Sam 1 Dec 23:24 IST)
-    if ($fm['soft']) {
-        $flags[] = 'face_check';
-        insert('security_events', ['user_id' => $uid, 'at' => now_dt(), 'action' => $action, 'what' => 'Face not sure: marked, check the photo', 'result' => 'check', 'ip' => $ip, 'photo' => $photo, 'face_distance' => $fm['distance']]);
     }
 
     // place
@@ -91,7 +94,8 @@ function do_mark(array $u, callable $in, string $via = 'phone', bool $again = fa
             'distance' => $loc['distance'], 'latitude' => $lat, 'longitude' => $lon, 'accuracy' => $acc, 'ip' => $ip, 'photo' => $photo, 'face_distance' => $fm['distance']]);
     }
     if ($loc['result'] === 'blocked') fail($loc['text']);
-    $needsCheck = $loc['result'] === 'check' || $fm['soft'] || in_array('offline', $flags, true) && now_ts() - $ts > 900 ? 1 : 0;
+    // a mark right after Register face again is for the manager to see too (Today > Needs a look)
+    $needsCheck = $loc['result'] === 'check' || $again || in_array('offline', $flags, true) && now_ts() - $ts > 900 ? 1 : 0;
 
     $row = day_row($uid, $date);
     $shift = user_shift($u);

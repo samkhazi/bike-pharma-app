@@ -158,7 +158,7 @@ async function markK(s, action) {
     const posP = getPos(10 * 60000);
     const r = await faceCapture('mark', s.name + ' · ' + names[action], async f => {
       const p = await Promise.race([posP, wait5()]) || S.pos;
-      data = { user_id: s.id, action, descriptor: f.descriptor, blink: f.blink, photo: f.photo, lat: p ? p.lat : null, lon: p ? p.lon : null, acc: p ? p.acc : null };
+      data = { user_id: s.id, action, descriptor: f.descriptor, descriptors: f.descriptors, blink: f.blink, photo: f.photo, lat: p ? p.lat : null, lon: p ? p.lon : null, acc: p ? p.acc : null };
       return kapi('mark', data);
     });
     if (r.popup) modal('<h2>' + esc(s.name) + ': ' + esc(r.popup.title) + '</h2><p>' + esc(r.popup.text) + '</p><p class="muted">' + esc(r.message) + '</p><button class="btn" onclick="closeModal()">OK</button>');
@@ -168,7 +168,7 @@ async function markK(s, action) {
     if (e.message === 'cancel') { /* closed */ }
     else if (e.offline && data) { const q = kq.all(); q.push({ ...data, name: s.name, offline: 1, client_time: localStamp() }); kq.save(q); toast('No internet. Saved, will send automatically.'); draw(); }
     else if (e.data && e.data.early) modal('<h2>Shift not over</h2><p>' + esc(e.message) + '</p><p class="muted">Ask your manager on the staff link (me/) for early exit.</p><button class="btn" onclick="closeModal()">OK</button>');
-    else if (e.data && e.data.retry) noMatch(s, action, e.data.again || '');   // 3 tries did not match
+    else if (e.data && e.data.retry) noMatch(s, action, e.data.again || '', !!e.data.other);   // 3 tries did not match
     else toast((e.data ? s.name + ': ' : '') + e.message, true);
   }
   finally { S.busy = false; }
@@ -180,7 +180,15 @@ const wait5 = () => new Promise(r => setTimeout(() => r(null), 5000));
    each staff (the server says again: 'ok', or 'used' when done today already); each one is in Admin > GPS security with the
    new photo and the saved one. */
 const ACT_NAMES = { entry: 'Entry', lunch_out: 'Lunch out', lunch_in: 'Back from lunch', exit: 'Exit' };
-function noMatch(s, action, again) {
+function noMatch(s, action, again, other) {
+  // Sam 3 Dec: a face that is another staff's is never marked, and has no Register face again
+  if (other) {
+    modal('<div class="center">' + avatar(s, 1) + '</div><h2 class="center">This is not ' + esc(s.name) + '</h2>' +
+      '<p class="center muted">This face looks like another staff. Tap your own name. Every try is in Admin > GPS security with its photo.</p>' +
+      '<button class="btn out" data-x="try">Try again</button><button class="btn out" data-x="close">Close</button>');
+    document.querySelectorAll('#modal [data-x]').forEach(b => b.onclick = () => { closeModal(); if (b.dataset.x === 'try') markK(s, action); });
+    return;
+  }
   const top = '<div class="center">' + avatar(s, 1) + '</div><h2 class="center">' + esc(s.name) + ': face did not match</h2>';
   const body = again === 'used'
     ? '<div class="banner r">The face was registered again today already. Manager: Admin panel > Staff > ' + esc(s.name) + ' > Open face registration.</div>'

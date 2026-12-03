@@ -145,6 +145,10 @@ function loadModels() {
   modelsReady.catch(e => { console.warn('face check: ' + e.message); modelsReady = null; });
   return modelsReady;
 }
+// how far the face is turned (the nose against the middle of the face box): 0 = straight at the camera
+function turnOf(f) { const b = f.detection.box, n = f.landmarks.getNose()[3]; return Math.abs((n.x - (b.x + b.width / 2)) / b.width); }
+// the average of the pictures' faces (sent too, for a server of before 3 Dec that reads one face only)
+function avgFace(list) { const a = new Array(128).fill(0); list.forEach(f => { for (let i = 0; i < 128; i++) a[i] += f.descriptor[i] / list.length; }); return a; }
 function ear(eye) { const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y); return (d(eye[1], eye[5]) + d(eye[2], eye[4])) / (2 * d(eye[0], eye[3])); }
 
 /**
@@ -282,7 +286,27 @@ function faceCapture(mode, title, send) {
           const b = full.detection.box;
           // the face for the match must be the one seen (and the one that blinked): same place, same size
           if (Math.abs(b.x + b.width / 2 - (box.x + box.width / 2)) > box.width * 0.3 || Math.abs(b.width - box.width) > box.width * 0.35) { prev = null; blink = !S.blink; closed = false; t0 = Date.now(); continue; }
-          const face = { descriptor: Array.from(full.descriptor), blink: S.blink ? 1 : 0, photo: snap() };
+          // Sam 3 Dec ("another person's face was marked as mine"): the face looks straight at the camera, and 3 pictures in a row
+          // of the same face are checked (1 on the slow way); the server matches their average (less camera noise) against
+          // every staff, not only the one tapped
+          if (turnOf(full) > 0.12) { prev = null; ring.className = 'ring ok'; msg.textContent = 'Look straight at the camera'; continue; }
+          const shots = [full], need = slow ? 1 : 3;
+          while (shots.length < need && !stop) {
+            await yieldUI();
+            if (stop) break;
+            const p2 = grab();
+            if (!p2) break;
+            const f2 = await check(faceapi.detectSingleFace(p2, opts).withFaceLandmarks().withFaceDescriptor(), 20000);
+            if (stop) break;
+            if (f2 === 'stuck') return stuck();
+            if (!f2) break;
+            const b2 = f2.detection.box;
+            if (Math.abs(b2.x + b2.width / 2 - (b.x + b.width / 2)) > b.width * 0.3 || Math.abs(b2.width - b.width) > b.width * 0.35 || turnOf(f2) > 0.12) break;
+            shots.push(f2);
+          }
+          if (stop) break;
+          if (shots.length < need) { prev = null; ring.className = 'ring ok'; msg.textContent = 'Hold still…'; continue; }
+          const face = { descriptor: avgFace(shots), descriptors: shots.map(x => Array.from(x.descriptor)), blink: S.blink ? 1 : 0, photo: snap() };
           if (!send) { msg.textContent = 'Done ✓'; return end(null, face); }
           // the server checks it while the camera stays on
           msg.textContent = 'Saving…'; cancelBtn.disabled = true;

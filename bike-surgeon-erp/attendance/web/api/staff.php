@@ -73,7 +73,7 @@ case 'me': {
             'manager' => ($m = manager_of($u)) ? $m['name'] : 'Owner', 'photo' => profile_photo_ids()[(int)$u['id']] ?? 0],
         'face_registered' => $faces > 0, 'face_open' => !empty($u['face_open_until']) && $u['face_open_until'] > now_dt(),
         'today' => today_view($u), 'month' => month_counts($u, substr(today(), 0, 7)),
-        'checks' => ['blink' => setting('blink_check') === '1', 'threshold' => (float)setting('face_threshold')],
+        'checks' => ['blink' => setting('blink_check') === '1', 'threshold' => face_limit()],
         'office' => ['lat' => (float)setting('office_latitude'), 'lon' => (float)setting('office_longitude'), 'radius' => (int)setting('office_radius')]]);
 }
 

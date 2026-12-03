@@ -1,7 +1,7 @@
 /* Keeps the app, face models and face tool on the phone, so it opens fast and works with weak internet. API calls always go to the server.
    Only its own old copies are removed (the staff photos the shop screen keeps, bs-att-photos-*, stay). */
-const C = 'bs-att-v10';
-const FILES = ['./', 'index.html', 'app.css?v=5', 'common.js?v=9', 'kiosk.js?v=6', 'logo.svg', 'manifest.json', 'icon.svg', 'icon-192.png',
+const C = 'bs-att-v11';
+const FILES = ['./', 'index.html', 'app.css?v=5', 'common.js?v=10', 'kiosk.js?v=7', 'logo.svg', 'manifest.json', 'icon.svg', 'icon-192.png',
   'models/tiny_face_detector_model-weights_manifest.json', 'models/tiny_face_detector_model-shard1',
   'models/face_landmark_68_model-weights_manifest.json', 'models/face_landmark_68_model-shard1',
   'models/face_recognition_model-weights_manifest.json', 'models/face_recognition_model-shard1', 'models/face_recognition_model-shard2',

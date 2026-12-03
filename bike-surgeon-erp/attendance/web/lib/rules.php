@@ -131,29 +131,92 @@ function parse_descriptor($d): ?array {
 }
 function face_distance(array $a, array $b): float { $s = 0; for ($i = 0; $i < 128; $i++) $s += ($a[$i] - $b[$i]) ** 2; return sqrt($s); }
 
-/** Best match of a live descriptor against the user's saved faces.
- * Sam 1 Dec 23:24 IST ("मिसमैच फेस फाउंड आ रहा है ... वो उसी का ही फेस है ... थोड़ा फास्ट कर दो"): many saved faces came from
- * the old app (its own pictures, phones and light), so the same person was often a little over the line and had to try again.
- *   ok     within face_threshold (0.60, as in the old app): marked.
- *   soft   a little over it (face_soft_limit): marked too, with the flag face_check and the photo for the manager to see.
- *   learn  a sure mark (ok, and near the registered faces too) keeps that face as an extra sample, the 6 newest, so the next
- *          mark on the shop camera and light matches at once. The registered faces stay; a new registration clears all.
- * Returns ['ok', 'soft', 'learn' => bool, 'distance' => float|null, 'registered' => bool]. */
-const FACE_LEARNED = 'learned';
-function face_soft_limit(float $t): float { return min(0.70, $t + 0.08); }
-function face_match(int $uid, array $live): array {
-    $best = null; $reg = null;
-    foreach (qall('SELECT descriptor, label FROM face_samples WHERE user_id = ?', [$uid]) as $r) {
+/* Sam 3 Dec 20:49 IST ("दूसरे का फेस दिखाऊंगा तब भी अटेंडेंस ले लेगा ... ऐसा भी नहीं होना कि मेरा फेस ले ही नहीं"): another person's
+ * face was marked as his. Measured on the saved faces from the old app (61 staff): two different staff are 0.70 apart on
+ * average, 4 pairs in 10 were inside the old "a little over" limit (0.68) and 1 in 10 inside 0.60; 10 staff even had the very
+ * same saved face. So a face is now matched against every staff, not only the one tapped:
+ *   - one limit (face_threshold, 0.50 at most: the owner can make it stricter), nothing "a little over" any more;
+ *   - the face must be nearer to the tapped staff than to every other staff, by FACE_GAP at least; a face that matches
+ *     another staff is blocked as "looks like another staff" (and never leads to Register face again);
+ *   - a saved face that two staff have (the old app) is used for nobody: they register again on the shop screen;
+ *   - the shop screen sends up to 5 pictures of one try, matched as one (their average: less camera noise);
+ *   - a mark's face is kept as an extra sample only when sure (FACE_SURE to the registered faces, FACE_SURE_GAP from all
+ *     others); the extra faces kept the old way (label 'learned') are not used any more. */
+const FACE_LEARNED = 'learned';      // the old way's extra faces: not used since 3 Dec, removed at the next learn
+const FACE_LEARNED2 = 'learned 2';   // extra faces kept the strict way
+const FACE_MAX = 0.50;
+const FACE_GAP = 0.08;
+const FACE_SURE = 0.45;
+const FACE_SURE_GAP = 0.12;
+const FACE_SAME = 0.42;           // a new face this near to another staff's saved face is that staff's face
+function face_limit(): float { $t = (float)setting('face_threshold'); return $t > 0 ? min($t, FACE_MAX) : 0.50; }
+
+/** The live face of one try: the average of its pictures (up to 5, the same face each) or the one picture.
+ *  ['d' => descriptor, 'n' => pictures, 'spread' => the farthest picture from the average] or null (not read). */
+function face_live($many, $one): ?array {
+    $list = [];
+    if (is_array($many)) foreach (array_slice($many, 0, 5) as $x) { $p = parse_descriptor($x); if ($p) $list[] = $p; }
+    if (!$list) { $p = parse_descriptor($one); if ($p) $list[] = $p; }
+    if (!$list) return null;
+    $n = count($list); $avg = array_fill(0, 128, 0.0);
+    foreach ($list as $d) for ($i = 0; $i < 128; $i++) $avg[$i] += $d[$i] / $n;
+    $spread = 0.0;
+    foreach ($list as $d) $spread = max($spread, face_distance($d, $avg));
+    return ['d' => $avg, 'n' => $n, 'spread' => round($spread, 3)];
+}
+
+/** Every active staff's usable saved faces: [['u' => user id, 'learned' => bool, 'd' => descriptor]]. A face saved for two or
+ *  more staff (the same numbers) is left out, and so are the old way's extra faces. $mine = staff ids that have any face. */
+function face_all(?array &$mine = null): array {
+    $owners = []; $rows = []; $mine = [];
+    foreach (qall("SELECT s.user_id, s.label, s.descriptor FROM face_samples s JOIN users u ON u.id = s.user_id WHERE u.status = 'active'") as $r) {
+        $uid = (int)$r['user_id']; $mine[$uid] = true;
+        if ((string)$r['label'] === FACE_LEARNED) continue;
         $d = parse_descriptor($r['descriptor']);
         if (!$d) continue;
-        $x = face_distance($live, $d);
-        $best = $best === null ? $x : min($best, $x);
-        if ((string)$r['label'] !== FACE_LEARNED) $reg = $reg === null ? $x : min($reg, $x);
+        $k = implode(',', array_map(function ($v) { return number_format($v, 3, '.', ''); }, $d));
+        $owners[$k][$uid] = true;
+        $rows[] = ['u' => $uid, 'learned' => (string)$r['label'] === FACE_LEARNED2, 'd' => $d, 'k' => $k];
     }
-    $t = (float)setting('face_threshold'); $s = face_soft_limit($t);
-    $ok = $best !== null && $best <= $t;
-    return ['ok' => $ok, 'soft' => !$ok && $best !== null && $best <= $s, 'learn' => $ok && $reg !== null && $reg <= $s,
-        'distance' => $best === null ? null : round($best, 3), 'registered' => $best !== null];
+    $out = [];
+    foreach ($rows as $r) if (count($owners[$r['k']]) === 1) { unset($r['k']); $out[] = $r; }
+    return $out;
+}
+
+/** The nearest other staff to a face (not $uid): ['id' => ..., 'distance' => ...] or null. */
+function face_nearest_other(int $uid, array $live, ?array $all = null): ?array {
+    $best = null; $bu = 0;
+    foreach ($all ?? face_all() as $s) {
+        if ($s['u'] === $uid) continue;
+        $x = face_distance($live, $s['d']);
+        if ($best === null || $x < $best) { $best = $x; $bu = $s['u']; }
+    }
+    return $bu ? ['id' => $bu, 'distance' => round($best, 3)] : null;
+}
+
+/** The live face against the tapped staff ($uid) and all others.
+ *  why: '' = marked; 'other' = another staff's face (inside the limit for them and nearer to them than to this staff);
+ *  'far' = not this staff's face for sure (over the limit, or not FACE_GAP nearer to this staff than to all others: then
+ *  Register face again can fix it, see face_not_other); 'none' = this staff's saved faces cannot be used (the same as
+ *  another staff's): like 'far', they register again.
+ *  Returns ['ok', 'why', 'learn', 'registered', 'distance' => to the tapped staff, 'other' => nearest other staff]. */
+function face_match(int $uid, array $live): array {
+    $t = face_limit();
+    $all = face_all($mine);
+    $self = null; $reg = null; $other = null; $ou = 0;
+    foreach ($all as $s) {
+        $x = face_distance($live, $s['d']);
+        if ($s['u'] === $uid) { $self = $self === null ? $x : min($self, $x); if (!$s['learned']) $reg = $reg === null ? $x : min($reg, $x); }
+        elseif ($other === null || $x < $other) { $other = $x; $ou = $s['u']; }
+    }
+    if ($other !== null && $other <= $t && ($self === null || $other < $self)) $why = 'other';
+    elseif ($self === null) $why = 'none';
+    elseif ($self > $t || ($other !== null && $other - $self < FACE_GAP)) $why = 'far';
+    else $why = '';
+    $ok = $why === '';
+    return ['ok' => $ok, 'why' => $why, 'registered' => !empty($mine[$uid]),
+        'learn' => $ok && $reg !== null && $reg <= FACE_SURE && ($other === null || $other - $self >= FACE_SURE_GAP),
+        'distance' => $self === null ? null : round($self, 3), 'other' => $ou ? ['id' => $ou, 'distance' => round($other, 3)] : null];
 }
 /* Register face again (Sam 2 Dec 13:45 IST: "face match nahi ho raha: option of register face again in a few seconds, saved,
  * next time it takes the attendance automatically"): on the shop screen, after 3 tries did not match, the person takes the 3
@@ -175,10 +238,11 @@ function sec_has_saved_photo(): bool {
     return $has;
 }
 
-/** A sure mark's face kept as an extra sample of that person (the 6 newest learned ones stay). */
+/** A sure mark's face kept as an extra sample of that person (the 6 newest stay; the old way's extra faces go). */
 function face_learn(int $uid, array $live): void {
-    insert('face_samples', ['user_id' => $uid, 'descriptor' => json_encode($live), 'photo' => null, 'label' => FACE_LEARNED, 'created_at' => now_dt()]);
-    foreach (array_slice(qall('SELECT id FROM face_samples WHERE user_id = ? AND label = ? ORDER BY id DESC', [$uid, FACE_LEARNED]), 6) as $r)
+    insert('face_samples', ['user_id' => $uid, 'descriptor' => json_encode(array_map(function ($v) { return round($v, 6); }, $live)), 'photo' => null, 'label' => FACE_LEARNED2, 'created_at' => now_dt()]);
+    q('DELETE FROM face_samples WHERE user_id = ? AND label = ?', [$uid, FACE_LEARNED]);
+    foreach (array_slice(qall('SELECT id FROM face_samples WHERE user_id = ? AND label = ? ORDER BY id DESC', [$uid, FACE_LEARNED2]), 6) as $r)
         q('DELETE FROM face_samples WHERE id = ?', [(int)$r['id']]);
 }
 

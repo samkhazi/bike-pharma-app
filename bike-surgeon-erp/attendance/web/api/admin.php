@@ -820,6 +820,7 @@ case 'settings': {
     $ad = admin(); need_boss($ad);
     $out = [];
     foreach (array_keys(SETTING_DEFAULTS) as $k) $out[$k] = setting($k);
+    $out['face_threshold'] = number_format(face_limit(), 2, '.', '');   // a saved 0.60 of before works as 0.50 (see face_match)
     ok(['settings' => $out, 'your_ip' => client_ip(), 'mail_ready' => mail_ready(), 'billing_ok' => !empty(bs_feed(substr(today(), 0, 7))['ok'])]);
 }
 
@@ -834,7 +835,7 @@ case 'settings_save': {
         if (in_array($k, $num, true) && !is_numeric($v) && !($v === '' && in_array($k, ['inc_svc_target', 'inc_svc_amount'], true))) fail("$k must be a number");
         if (in_array($k, ['inc_svc_target', 'inc_svc_amount'], true) && $v !== '' && (float)$v < 0) fail('The service target and amount cannot be below 0');
         if ($k === 'inc_feedback_real' && $v !== '0' && $v !== '1') fail('Feedback calls: pick yes or no');
-        if ($k === 'face_threshold' && ((float)$v < 0.3 || (float)$v > 0.65)) fail('Face strictness must be 0.30 to 0.65');
+        if ($k === 'face_threshold' && ((float)$v < 0.35 || (float)$v > 0.5)) fail('Face strictness must be 0.35 to 0.50');
         if ($k === 'inc_att_gate' && ((float)$v < 0 || (float)$v > 100)) fail('Incentive attendance must be 0 to 100 %');
         if ($k === 'inc_ml_start' && ((float)$v < 100000 || (float)$v > 10000000)) fail('Moto Lab: the incentive start must be ₹1,00,000 to ₹1,00,00,000');
         if (in_array($k, ['flat_from', 'flat_to', 'daily_report_time', 'absent_alert_time'], true) && !valid_time($v)) fail("$k must be a time like 11:15");

@@ -2302,17 +2302,17 @@ if [ -f "$ATTW/lib/boot.php" ] && [ -f "$ATTCFG" ] && [ -f "$CODE/attendance/web
       echo "the service manager gets Rs ".$a." at 100% of the target, half at 90-99%, max Rs ".number_format(($v===false||trim((string)$v)===""?5000:(float)$v)+3000)." a month";' "$ATTCFG" 2>&1); then
     echo "OK      incentives: $I4"
   else AT=1; echo "FAILED  incentives: the service manager's amount could not be set (${I4:0:160})"; fi
-  # Once (face_2dec, Sam 1 Dec 23:24 IST: "मिसमैच फेस फाउंड आ रहा है ... वो उसी का ही फेस है"): the face strictness 0.60 as in
-  # the old app (it was 0.50). A face a little over it is marked with a Face check flag; a sure mark teaches the face.
+  # Once (face_2dec, Sam 1 Dec 23:24 IST): the face strictness setting. Since 3 Dec (72fb8b4, Sam 8:49 PM: another staff's
+  # face marked) the code never goes above 0.50 and checks the face against every staff, so the line says what is used.
   if [ -n "$APHP" ] && FS=$("$APHP" -r 'date_default_timezone_set("Asia/Kolkata"); $c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
       $g=$d->prepare("SELECT setting_value FROM system_settings WHERE setting_key=?"); $g->execute(["face_2dec"]);
       $g2=$d->prepare("SELECT setting_value FROM system_settings WHERE setting_key=?"); $g2->execute(["face_threshold"]); $v=$g2->fetchColumn();
-      if ($g->fetchColumn() === "1") { echo "strictness ".($v===false?"0.60":$v)." (Admin > Settings changes it)"; exit; }
+      $use=number_format(min(($v===false||trim((string)$v)==="")?0.5:(float)$v,0.5),2,".","");
+      if ($g->fetchColumn() === "1") { echo "strictness ".$use." (0.50 is the most since 3 Dec; checked against every staff)"; exit; }
       $now=date("Y-m-d H:i:s");
-      if ($v === false) $d->prepare("INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (?,?,?)")->execute(["face_threshold","0.60",$now]);
-      elseif ((float)$v < 0.6) $d->prepare("UPDATE system_settings SET setting_value=?, updated_at=? WHERE setting_key=?")->execute(["0.60",$now,"face_threshold"]);
+      if ($v === false) $d->prepare("INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (?,?,?)")->execute(["face_threshold","0.50",$now]);
       $d->prepare("INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (?,?,?)")->execute(["face_2dec","1",$now]);
-      echo "strictness 0.60 now".($v!==false&&(float)$v<0.6?" (was ".$v.")":"").": a face a little over it is marked with a Face check flag, a sure mark teaches the face";' "$ATTCFG" 2>&1); then
+      echo "strictness ".($v===false?"0.50":$use)." (0.50 is the most; checked against every staff)";' "$ATTCFG" 2>&1); then
     echo "OK      attendance face: $FS"
   else AT=1; echo "FAILED  attendance face: the strictness could not be set (${FS:0:160})"; fi
 else echo "SKIP    attendance: not found on this server ($ATTW)"; fi

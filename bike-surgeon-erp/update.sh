@@ -37,6 +37,10 @@
 #               bash /root/bs-erp-update.sh appdelete  (a test booking or job card out of the customer app for good: asks the
 #                                                       mobile number, shows that customer's bookings in the app, deletes the one
 #                                                       you choose after you type YES; never one with a bill; any time)
+#               bash /root/bs-erp-update.sh orderdelete (test pre-orders out for good: lists every Bike Pharma pre-order PO-…
+#                                                       and Moto Lab customer order MA-…, deletes the ones you type after you
+#                                                       type YES, with their advance lines; never one on a bill; a copy of both
+#                                                       databases first in /root/bs-orders-backup-<time>; any time)
 #               bash /root/bs-erp-update.sh attpull    (the old attendance app's newest records into the new attendance: upload the
 #                                                       old app's export (.sql from Hostinger phpMyAdmin) with CloudPanel's File
 #                                                       Manager first; a backup, then only what the new one does not have yet
@@ -281,7 +285,7 @@ if [ "${BS_ERP_FRESH:-}" != 1 ]; then
   fi
 fi
 # the word is checked after the download: a word this copy does not know yet may be one the newest copy (which took over above) knows
-case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|order|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|attpull|stock) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, order, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete, attpull or stock). Nothing changed."; exit 1;; esac
+case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|order|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|orderdelete|attpull|stock) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, order, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete, orderdelete, attpull or stock). Nothing changed."; exit 1;; esac
 CODE=$SRC/bike-surgeon-erp
 case "$MODE" in ""|names) echo "Code from GitHub: $(TZ=Asia/Kolkata git -C "$SRC" log -1 --format='%h, %cd' --date=format-local:'%d %b %H:%M IST' 2>/dev/null)";; esac
 
@@ -1012,6 +1016,33 @@ if [ "$MODE" = appdelete ]; then
   [ "$YES" = YES ] || { echo "Nothing deleted."; exit 0; }
   bdel "$CPH" delete "$BNO" "$KEY" || { echo "Send me a screenshot of this."; exit 1; }
   echo "All done."; exit 0
+fi
+if [ "$MODE" = orderdelete ]; then
+  # Test orders out for good (Sam 3 Dec 1:57 PM: the pre-orders made for testing, ordered, arrived, all of them): lists every
+  # Bike Pharma pre-order (PO-…, admin panel) and Moto Lab customer order (MA-…, Moto Lab panel) and deletes the ones you type
+  # after you type YES (front-door/tools/order-delete.js): the order, its advance and money-back lines, the admin panel's copy,
+  # its messages to other panels not sent yet. Never one on a bill. A copy of both databases first: /root/bs-orders-backup-<time>.
+  OD=$CODE/front-door/tools/order-delete.js
+  ADM=$(dirof 3040 "$PANEL"); MLD=$(dirof 3031 "$PANEL/portals/11-moto-lab")
+  [ -f "$OD" ] && [ -n "$ADM" ] && [ -f "$ADM/server/counter.js" ] || { echo "Run the update first:  bash $ME   Nothing changed."; exit 1; }
+  ADB=$(getenv "$ADM/.env" DB_FILE); case "$ADB" in "") ADB=$ADM/data/admin.db;; /*) ;; *) ADB=$ADM/$ADB;; esac
+  MLDB=""; if [ -n "$MLD" ]; then MLDB=$(getenv "$MLD/.env" DB_FILE); case "$MLDB" in "") MLDB=$MLD/data/motolab.db;; /*) ;; *) MLDB=$MLD/$MLDB;; esac; fi
+  odel() { "$B/node" --disable-warning=ExperimentalWarning "$OD" "$@"; }
+  # a file SQLite makes next to a database while root writes keeps the panel's owner
+  owners() { local f; for f in "$ADB-wal" "$ADB-shm" "$MLDB-wal" "$MLDB-shm"; do [ -f "$f" ] && [ -f "${f%-*}" ] && chown --reference="${f%-*}" "$f"; done; return 0; }
+  echo ""; odel list "$ADB" "$MLDB"; R=$?
+  [ $R = 3 ] && { echo "No order to delete."; exit 0; }
+  [ $R = 0 ] || { echo "Send me a screenshot of this."; exit 1; }
+  echo ""; NOS=""; YES=""
+  read -r -p "Type the numbers to delete, like  PO-0001 MA-0002  (or ALL for every one above that is not on a bill): " NOS </dev/tty
+  NOS=$(printf '%s' "$NOS" | tr 'a-z' 'A-Z' | tr -c 'A-Z0-9-' ' ')
+  [ -n "${NOS// /}" ] || { echo "Nothing deleted."; exit 0; }
+  read -r -p "Type YES to delete $NOS for good: " YES </dev/tty
+  [ "$YES" = YES ] || { echo "Nothing deleted."; exit 0; }
+  BK=/root/bs-orders-backup-$(date +%Y%m%d-%H%M%S); mkdir -m 700 "$BK" || { echo "FAILED  the backup folder $BK. Nothing changed."; exit 1; }
+  odel delete "$ADB" "$MLDB" "$BK" $NOS; R=$?; owners; rmdir "$BK" 2>/dev/null   # (only when nothing was copied into it)
+  [ $R = 0 ] || [ $R = 3 ] || echo "Send me a screenshot of this."
+  exit $R
 fi
 if [ "$MODE" = attpull ]; then
   # The old attendance app's newest records into the new attendance (Sam 1 Dec 16:00 IST: "yesterday evening's attendance,

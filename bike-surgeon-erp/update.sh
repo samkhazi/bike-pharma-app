@@ -41,6 +41,12 @@
 #                                                       and Moto Lab customer order MA-…, deletes the ones you type after you
 #                                                       type YES, with their advance lines; never one on a bill; a copy of both
 #                                                       databases first in /root/bs-orders-backup-<time>; any time)
+#               bash /root/bs-erp-update.sh billdelete (test vendor bills out for good: lists the bills sent from Upload vendor
+#                                                       bill on 4 Dec (or the day typed after the word, like  billdelete
+#                                                       05-12-2026), deletes the ones you type after you type YES, from
+#                                                       everywhere (uploads, New stock, the price list and popups, alerts,
+#                                                       dues); never one whose items went into the stock or the parts list;
+#                                                       a copy of the database first in /root/bs-bills-backup-<time>)
 #               bash /root/bs-erp-update.sh attpull    (the old attendance app's newest records into the new attendance: upload the
 #                                                       old app's export (.sql from Hostinger phpMyAdmin) with CloudPanel's File
 #                                                       Manager first; a backup, then only what the new one does not have yet
@@ -293,7 +299,7 @@ if [ "${BS_ERP_FRESH:-}" != 1 ]; then
   fi
 fi
 # the word is checked after the download: a word this copy does not know yet may be one the newest copy (which took over above) knows
-case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|order|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|orderdelete|attpull|stock|aikey|mailbox) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, order, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete, orderdelete, attpull, stock, aikey or mailbox). Nothing changed."; exit 1;; esac
+case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|order|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|orderdelete|billdelete|attpull|stock|aikey|mailbox) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, order, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete, orderdelete, billdelete, attpull, stock, aikey or mailbox). Nothing changed."; exit 1;; esac
 CODE=$SRC/bike-surgeon-erp
 case "$MODE" in ""|names) echo "Code from GitHub: $(TZ=Asia/Kolkata git -C "$SRC" log -1 --format='%h, %cd' --date=format-local:'%d %b %H:%M IST' 2>/dev/null)";; esac
 
@@ -1049,6 +1055,35 @@ if [ "$MODE" = orderdelete ]; then
   [ "$YES" = YES ] || { echo "Nothing deleted."; exit 0; }
   BK=/root/bs-orders-backup-$(date +%Y%m%d-%H%M%S); mkdir -m 700 "$BK" || { echo "FAILED  the backup folder $BK. Nothing changed."; exit 1; }
   odel delete "$ADB" "$MLDB" "$BK" $NOS; R=$?; owners; rmdir "$BK" 2>/dev/null   # (only when nothing was copied into it)
+  [ $R = 0 ] || [ $R = 3 ] || echo "Send me a screenshot of this."
+  exit $R
+fi
+if [ "$MODE" = billdelete ]; then
+  # Test vendor bills out for good (Sam 4 Dec 4:01 PM: the bills uploaded from Misba's portal for testing, Royal Bikes and
+  # Bajaj, out of Misba's, Nagaraj's and Ganesh's portals: everything of 4 December): lists the vendor bills sent from Upload
+  # vendor bill that day (Inventory 2.0) and deletes the ones you type after you type YES (front-door/tools/bill-delete.js):
+  # the bill, its items, payments, due date changes, alerts, waiting mail and bill photos. Never one whose items went into the
+  # stock or the parts list. A copy of the database first: /root/bs-bills-backup-<time>.
+  BD=$CODE/front-door/tools/bill-delete.js
+  INVD=$(dirof 3021 "$INV")
+  [ -f "$BD" ] && [ -n "$INVD" ] && [ -f "$INVD/server/flow.js" ] || { echo "Inventory 2.0 was not found on this server ($INV). Nothing changed."; exit 1; }
+  IDB=$(getenv "$INVD/.env" DB_FILE); case "$IDB" in "") IDB=$INVD/data/inventory.db;; /*) ;; *) IDB=$INVD/$IDB;; esac
+  IBD=$(getenv "$INVD/.env" BILL_DIR); case "$IBD" in "") ;; /*) ;; *) IBD=$INVD/$IBD;; esac
+  DAY=${2:-}
+  bdel() { BILL_DIR="$IBD" "$B/node" --disable-warning=ExperimentalWarning "$BD" "$@"; }
+  # a file SQLite makes next to the database while root writes keeps the panel's owner
+  iown() { local f; for f in "$IDB-wal" "$IDB-shm"; do [ -f "$f" ] && chown --reference="$IDB" "$f"; done; return 0; }
+  echo ""; bdel list "$IDB" "$DAY"; R=$?
+  [ $R = 3 ] && { echo "No bill to delete."; exit 0; }
+  [ $R = 0 ] || { echo "Send me a screenshot of this."; exit 1; }
+  echo ""; NOS=""; YES=""
+  read -r -p "Type the numbers to delete, like  VB-0007 VB-0008  (or ALL for every one above that does not stay): " NOS </dev/tty
+  NOS=$(printf '%s' "$NOS" | tr 'a-z' 'A-Z' | tr -c 'A-Z0-9-' ' ')
+  [ -n "${NOS// /}" ] || { echo "Nothing deleted."; exit 0; }
+  read -r -p "Type YES to delete $NOS for good: " YES </dev/tty
+  [ "$YES" = YES ] || { echo "Nothing deleted."; exit 0; }
+  BK=/root/bs-bills-backup-$(date +%Y%m%d-%H%M%S); mkdir -m 700 "$BK" || { echo "FAILED  the backup folder $BK. Nothing changed."; exit 1; }
+  bdel delete "$IDB" "$DAY" "$BK" $NOS; R=$?; iown; rmdir "$BK" 2>/dev/null   # (only when nothing was copied into it)
   [ $R = 0 ] || [ $R = 3 ] || echo "Send me a screenshot of this."
   exit $R
 fi

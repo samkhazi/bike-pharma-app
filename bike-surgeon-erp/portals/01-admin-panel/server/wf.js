@@ -97,7 +97,7 @@ async function settings(me) {
   // its strip (number, 2 logos, people) on top of every page of a counter's login (Sam 4 Dec 13:38 IST)
   let st = null; try { st = await X.staffOf(me); } catch { st = null; }
   const w = X.prfMe(me, st); out.mine = w.owner ? 0 : w.ctr;
-  if (isOwner(me)) Object.assign(out, { brandDisc: bw.brandDiscAll(), directors: directors(), tpl: S(db.setting('wf_tpl_report', '')), mail: { ready: mail.ready(), from: mail.ready() ? (env('MAIL_FROM') || env('MAIL_USER')).replace(/^(.).*(@.*)$/, '$1…$2') : '' } });
+  if (isOwner(me)) Object.assign(out, { brandDisc: bw.brandDiscAll(), directors: directors(), tpl: S(db.setting('wf_tpl_report', '')), tplBuilt: REP_TPL, mail: { ready: mail.ready(), from: mail.ready() ? (env('MAIL_FROM') || env('MAIL_USER')).replace(/^(.).*(@.*)$/, '$1…$2') : '' } });
   return out;
 }
 const pct = v => { const n = Number(String(v ?? '').replace(/[%\s]/g, '')); if (!(Number.isFinite(n) && n >= 0 && n <= 90)) throw fail(400, 'A discount is 0 to 90 %.'); return Math.round(n * 100) / 100; };
@@ -404,18 +404,21 @@ async function reportPdf(jc) {
   y += 8; line('Thank you for choosing Bike Surgeon. Show this report at your next service.');
   return { pdf: pdf.build(), j };
 }
-// the report on WhatsApp: once per completed job card, when the owner set the SmartPing template name (document + 3 words:
-// the customer's name, the vehicle number, the job card number)
+// the report on WhatsApp: once per completed job card, with the SmartPing template (campaign) service_report (document + 3
+// words: the customer's name, the vehicle number, the job card number). 4 Dec 4:04 PM (Sam: "I made the template on SmartPing
+// and it is approved: update it"): service_report is built in; a name typed in Settings > Workflow wins, "off" stops it.
+const REP_TPL = 'service_report';
+const repTpl = () => { const v = S(db.setting('wf_tpl_report', '')).trim(); return /^off$/i.test(v) ? '' : v || REP_TPL; };
 let REP = false;
 async function reportTick() {
   if (REP || !bw.isOn()) return; REP = true;
   try {
     tables();
-    const tpl = S(db.setting('wf_tpl_report', ''));
+    const tpl = repTpl();
     const L = db.all("SELECT jc FROM wf_jc WHERE done_at IS NOT NULL AND rep_at IS NULL AND done_at >= ? ORDER BY done_at LIMIT 5", S(db.setting('wf_lock_from', '')) || '9999');
     for (const { jc } of L) {
       const t = now().ymdHis;
-      if (!tpl || !X.waOn()) { db.run('UPDATE wf_jc SET rep_at = ?, rep_st = ?, rep_why = ? WHERE jc = ?', t, 'not sent', !tpl ? 'No WhatsApp template for the service report yet (Settings > Workflow).' : 'WhatsApp is switched off.', jc); continue; }
+      if (!tpl || !X.waOn()) { db.run('UPDATE wf_jc SET rep_at = ?, rep_st = ?, rep_why = ? WHERE jc = ?', t, 'not sent', !tpl ? 'The service report on WhatsApp is switched off (Settings > Workflow).' : 'WhatsApp is switched off.', jc); continue; }
       let st = 'sent', why = '';
       try {
         const { pdf, j } = await reportPdf(jc), c = X.WAC(), phone = S(j.phone).replace(/\D/g, '').slice(-10);

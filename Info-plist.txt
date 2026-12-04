@@ -1,0 +1,75 @@
+Dict {
+    UIRequiredDeviceCapabilities = Array {
+        arm64
+    }
+    UIRequiresFullScreen = true
+    CFBundleInfoDictionaryVersion = 6.0
+    DTPlatformVersion = 26.5
+    CFBundleName = BikePharma
+    DTSDKName = iphoneos26.5
+    NSPhotoLibraryUsageDescription = Bike Pharma opens your photos when you choose a picture of a part or a document.
+    UIViewControllerBasedStatusBarAppearance = true
+    CFBundleIcons = Dict {
+        CFBundlePrimaryIcon = Dict {
+            CFBundleIconFiles = Array {
+                AppIcon60x60
+            }
+            CFBundleIconName = AppIcon
+        }
+    }
+    UILaunchScreen = Dict {
+        UIImageName = LaunchLogo
+        UIColorName = LaunchBackground
+        UIImageRespectsSafeAreaInsets = true
+    }
+    UIStatusBarStyle = UIStatusBarStyleLightContent
+    CFBundleDisplayName = Bike Pharma
+    LSRequiresIPhoneOS = true
+    NSLocationWhenInUseUsageDescription = Bike Pharma uses your location to fill in your delivery address and to show mechanics near you.
+    DTSDKBuild = 23F81a
+    NSCameraUsageDescription = Bike Pharma uses the camera to scan part codes and to take photos of parts.
+    CFBundleShortVersionString = 1.0.0
+    CFBundleSupportedPlatforms = Array {
+        iPhoneOS
+    }
+    UISupportedInterfaceOrientations = Array {
+        UIInterfaceOrientationPortrait
+    }
+    BuildMachineOSBuild = 25G332
+    DTPlatformBuild = 23F81a
+    CFBundlePackageType = APPL
+    DTXcodeBuild = 17F113
+    CFBundleDevelopmentRegion = en
+    MinimumOSVersion = 15.0
+    CFBundleVersion = 1
+    NSSpeechRecognitionUsageDescription = Bike Pharma turns what you say into text for voice search.
+    UIDeviceFamily = Array {
+        1
+    }
+    NSMicrophoneUsageDescription = Bike Pharma uses the microphone for voice search.
+    CFBundleIdentifier = com.bikepharma.app
+    UIApplicationSceneManifest = Dict {
+        UIApplicationSupportsMultipleScenes = false
+        UISceneConfigurations = Dict {
+            UIWindowSceneSessionRoleApplication = Array {
+                Dict {
+                    UISceneDelegateClassName = BikePharma.SceneDelegate
+                    UISceneConfigurationName = Default Configuration
+                }
+            }
+        }
+    }
+    DTXcode = 2660
+    CFBundleExecutable = BikePharma
+    CFBundleIcons~ipad = Dict {
+        CFBundlePrimaryIcon = Dict {
+            CFBundleIconFiles = Array {
+                AppIcon60x60
+                AppIcon76x76
+            }
+        }
+    }
+    DTPlatformName = iphoneos
+    ITSAppUsesNonExemptEncryption = false
+    DTCompiler = com.apple.compilers.llvm.clang.1_0
+}

@@ -38,7 +38,7 @@ const I_admin={
  x:'<path d="M18 6 6 18M6 6l12 12"/>', menu:'<path d="M4 6h16M4 12h16M4 18h16"/>', check:'<path d="M20 6 9 17l-5-5"/>',
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', alert:'<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
  bike:'<circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-3 11.5V14l-3-3 4-3 2 3h2"/>',
- download:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>', upload:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>',
+ download:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>', upload:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>', cam:'<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
  printer:'<path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
  msg:'<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22z"/>', undo:'<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
  truck:'<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2M15 18H9M19 18h2a1 1 0 0 0 1-1v-3.6a1 1 0 0 0-.2-.6l-3.5-4.4A1 1 0 0 0 17.5 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>',
@@ -140,8 +140,8 @@ function sidebar(){
  ${NAV.map(([g,all])=>{const items=all.filter(x=>routeOk(x[0]));return items.length?`<nav class="navg" aria-label="${g}"><h4>${g}</h4>${items.map(([r,l,i,b,c])=>{const n=b?b():0;return `<button class="nav ${UI.route===r?'on':''}" data-go="${r}">${ic(i)}<span>${l}</span>${n?`<span class="badge ${c||''}">${n}</span>`:''}</button>`;}).join('')}</nav>`:'';}).join('')}
  <button class="me" data-act="logout" title="Sign out"><span class="avatar">${esc(initials(ME_U.name))}</span><span><b>${esc(ME_U.name)}</b><span>${esc(ME_U.roleLabel)} · Sign out</span></span></button></aside>`;}
 function storeSeg(){return `<div class="seg" role="group" aria-label="Store">${Object.entries(STORES()).filter(([k])=>!(k==='BP'&&LV().on)).map(([k,l])=>`<button class="${UI.store===k?'on':''}" data-act="store" data-s="${k}">${esc(l)}</button>`).join('')}</div>`;}
-function topbar(title,sub,right=''){
- return `<div class="top"><div><h1>${title}</h1><p>${sub}</p></div><div class="tools" style="position:relative">
+function topbar(title,sub,right='',pre=''){
+ return `<div class="top"><div><h1>${title}</h1><p>${sub}</p></div><div class="tools" style="position:relative">${pre}
  ${NEWROLE&&!LOOK?'':`<form class="search" data-form="scan" style="cursor:text" role="search">${ic('scan')}<input id="scanq" class="" style="border:0;background:none;outline:none;flex:1;min-width:0" placeholder="Scan barcode or type part no. / name" autocomplete="off"><span class="kbd">Enter</span></form>`}
  <button class="iconbtn" data-act="nt" aria-label="Alerts">${ic('bell')}${S.unseen?'<span class="dot"></span>':''}</button>${right}
  ${UI.nt?`<div class="notif">${ALERTS===null?'<div class="empty">Loading…</div>':ALERTS.length?ALERTS.slice(0,30).map(a=>`<button data-act="alert" data-k="${esc(a.kind)}" data-ref="${esc(a.ref)}"><b style="font-size:13px">${a.seen?'':'● '}${esc(dmy(a.at))}</b><br><small class="muted">${esc(a.text)}</small></button>`).join(''):'<div class="empty">No alerts</div>'}</div>`:''}</div></div>`;}
@@ -406,7 +406,7 @@ ROUTES.paycal={data:()=>api('GET',`/flow/calendar?${qs({month:UI.cm||''})}`),vie
  ${d.late.length?card('Late (due date passed)',rows(d.late),'',`${d.late.length} bills · ${inr(d.late.reduce((s,b)=>s+b.balance,0))}`):''}`;}};
 
 // ---- 2 · cashier: upload the vendor bill
-const FU={gstin:'',vname:'',vendor:'',invNo:'',invDate:'',amount:'',notes:'',lines:[],readId:null,readMsg:'',reading:false,dup:false,files:0,store:'',tax:''};
+const FU={gstin:'',vname:'',vendor:'',invNo:'',invDate:'',amount:'',notes:'',lines:[],readId:null,readMsg:'',reading:false,dup:false,files:0,store:'',tax:'',pages:[]};
 const FU0={gstin:'',vname:'',vendor:'',invNo:'',invDate:'',amount:'',notes:'',lines:[],readId:null,readMsg:'',dup:false,files:0,tax:''};
 function keepFu(){if(!document.getElementById('fuv'))return;FU.vendor=val('fuv');FU.invNo=val('funo');FU.invDate=val('fudate');FU.amount=val('fuamt');FU.notes=val('funote');FU.tax=val('fugst');if(document.getElementById('fustore'))FU.store=val('fustore');}
 const fuTotal=()=>R2(FU.lines.reduce((s,l)=>s+num(l.qty)*num(l.rate)*(1+num(l.gst)/100),0));
@@ -414,7 +414,7 @@ const fuGst=()=>R2(FU.lines.reduce((s,l)=>s+num(l.qty)*num(l.rate)*num(l.gst)/10
 const fuStore=()=>{const st=FB().stores||[];return st.some(x=>x.id===FU.store)?FU.store:(st[0]||{}).id||'';};
 // update 26: a cell the AI reader was not sure of, or one that does not add up, is red until Misba checks it
 const FUL={pno:'Part no.',name:'Description',hsn:'HSN',qty:'Qty',rate:'Rate',mrp:'MRP',gst:'GST'};
-function fuBad(l){const b={};for(const k of (l.unsure||[]))b[k]='the AI was not sure';
+function fuBad(l){const b={};for(const k of (l.unsure||[]))b[k]='not clear on the photo';
  const q=num(l.qty),r=num(l.rate),g=num(l.gst),m=num(l.mrp),a=num(l.amt);
  if(!(q>0)||!Number.isInteger(q))b.qty='whole pieces, above 0';
  if(!(r>0))b.rate=b.rate||'needed';
@@ -422,31 +422,62 @@ function fuBad(l){const b={};for(const k of (l.unsure||[]))b[k]='the AI was not 
  if(a>0&&q>0&&r>0&&Math.abs(q*r*(1+g/100)-a)>Math.max(1,a*0.01)){b.rate=b.rate||`the bill says ${inr(a,2)} for this line`;b.qty=b.qty||'check with the rate';}
  if(m>0&&r>0&&r*(1+g/100)>m+0.5)b.mrp=b.mrp||'the rate with GST is above it';
  return b;}
+// Sam 4 Dec: cleaner page (Figma "Upload vendor bill (4 Dec)"): steps, bill pages, vendor strip, one items table, totals bar at the bottom
+const lockMrp=l=>CASH&&(l.mrpFrom==='bill'||l.mrpFrom==='list');
+// Sam 6 Nov: a box the cashier must fill is orange, with what to type (MRP not on the bill, no real item name)
+const fuNeed=l=>{const k=x=>String(x||'').toUpperCase().replace(/[^A-Z0-9]/g,'');return {name:!!l.pno&&(!String(l.name||'').trim()||k(l.name)===k(l.pno)),mrp:!!l.pno&&!(num(l.mrp)>0)&&!lockMrp(l)};};
+const fuMark=i=>{const l=FU.lines[i];if(!l)return;const n=fuNeed(l);for(const k of ['name','mrp']){const el=document.getElementById(`fu-${i}-${k}`),w=document.getElementById(`fuw-${i}-${k}`);if(el)el.classList.toggle('need',n[k]);if(w)w.hidden=!n[k];}};
+// the bill pages stay only in this browser tab (never sent anywhere else, never saved), so Misba can open them while she checks the lines
+const fuPages=()=>{for(const p of FU.pages||[])try{URL.revokeObjectURL(p.url);}catch(e){}FU.pages=[];};
+const fuReset=()=>{fuPages();Object.assign(FU,FU0,{lines:[],pages:[]});};
 ROUTES.upload={view:()=>{const v=S.lists.vendors.find(x=>String(x.id)===String(FU.vendor));const day=FU.invDate||S.clock.today;
- const lockMrp=l=>CASH&&(l.mrpFrom==='bill'||l.mrpFrom==='list');
- // Sam 6 Nov: a box the cashier must fill is orange, with what to type (MRP not on the bill, no real item name)
- const fuNeed=l=>{const k=x=>String(x||'').toUpperCase().replace(/[^A-Z0-9]/g,'');return {name:!!l.pno&&(!String(l.name||'').trim()||k(l.name)===k(l.pno)),mrp:!!l.pno&&!(num(l.mrp)>0)&&!lockMrp(l)};};
- const fuMark=i=>{const l=FU.lines[i];if(!l)return;const n=fuNeed(l);for(const k of ['name','mrp']){const el=document.getElementById(`fu-${i}-${k}`),w=document.getElementById(`fuw-${i}-${k}`);if(el)el.classList.toggle('need',n[k]);if(w)w.hidden=!n[k];}};
- const live=!!fuStore();
- const line=(l,i)=>{const nd=fuNeed(l),bd=fuBad(l),rd=k=>bd[k]?'bad':'';return `<div class="frow"><div class="fcell fwide"><span class="fl">Part no. · description</span><input class="inp mono ${rd('pno')}" value="${esc(l.pno)}" id="fu-${i}-pno" data-act="fu-l" data-i="${i}" data-k="pno" placeholder="Part no." aria-label="Part no."><input class="inp ${nd.name?'need':''} ${rd('name')}" value="${esc(l.name)}" id="fu-${i}-name" data-act="fu-l" data-i="${i}" data-k="name" placeholder="Description" aria-label="Description"><small class="fneed" id="fuw-${i}-name" ${nd.name?'':'hidden'}>Type the item name, e.g. Exide battery XLTZ4A</small>${l.pno?`<small class="muted">${live?(l.inList?`In the parts list${l.stock!=null?` · stock ${l.stock}`:''}`:'New part: added to the parts list when the manager approves'):(l.inList?'In the parts list':'New part (added with stock 0)')}</small>`:''}</div>
-  <label class="fcell"><span class="fl">Brand</span><input class="inp" list="dlbr" value="${esc(l.brand)}" id="fu-${i}-brand" data-act="fu-l" data-i="${i}" data-k="brand"></label>
-  <label class="fcell"><span class="fl">Qty</span><input class="inp num ${rd('qty')}" inputmode="numeric" value="${esc(l.qty)}" id="fu-${i}-qty" data-act="fu-l" data-i="${i}" data-k="qty"></label>
-  <label class="fcell"><span class="fl">Rate (₹, no GST)</span><input class="inp num ${rd('rate')}" inputmode="decimal" value="${esc(l.rate)}" id="fu-${i}-rate" data-act="fu-l" data-i="${i}" data-k="rate"></label>
-  <label class="fcell"><span class="fl">GST %</span><select class="sel ${rd('gst')}" id="fu-${i}-gst" data-act="fu-l" data-i="${i}" data-k="gst">${S.lists.gst.map(g=>`<option ${Number(l.gst)===g?'selected':''}>${g}</option>`).join('')}</select></label>
-  <label class="fcell"><span class="fl">MRP (₹) ${lockMrp(l)?ic('lock','i sm'):''}</span><input class="inp num ${nd.mrp?'need':''} ${rd('mrp')}" inputmode="decimal" value="${esc(l.mrp||'')}" id="fu-${i}-mrp" data-act="fu-l" data-i="${i}" data-k="mrp" ${lockMrp(l)?'readonly title="MRP comes from the bill / parts list and cannot be changed"':''}><small class="fneed" id="fuw-${i}-mrp" ${nd.mrp?'':'hidden'}>MRP not on the bill. Type it.</small></label>
-  <div class="fcell"><span class="fl">Amount</span><b class="num">${inr(num(l.qty)*num(l.rate)*(1+num(l.gst)/100),2)}</b>${num(l.amt)>0?`<small class="muted">bill ${inr(l.amt,2)}</small>`:''}</div>
-  <button type="button" class="btn sm" data-act="fu-del" data-i="${i}" aria-label="Remove line">${ic('x')}</button>${Object.keys(bd).length?`<small class="fbad">Check: ${Object.entries(bd).map(([k,t])=>`${FUL[k]} (${esc(t)})`).join(' · ')}</small>`:''}</div>`;};
- const badN=FU.lines.reduce((s,l)=>s+Object.keys(fuBad(l)).length,0),gl=fuGst(),gb=num(FU.tax);
- return `${topbar('Upload vendor bill','Stage 2 · Billing · the bill goes to the Supervisor (New stock)')}
- ${card('1 · Bill photo or PDF',`<label class="newinv" style="cursor:pointer">${ic('upload')}<span>${FU.reading?'Reading the bill…':FU.files?`${FU.files} file${FU.files>1?'s':''} read · pick again to read another bill`:'Take a photo or pick the PDF (up to 6 pages)'}</span><input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple data-act="fu-file" hidden ${FU.reading?'disabled':''}></label>
-  <small class="muted">The photo is only read, never saved. Check every line after reading: you can change part no., description, qty, rate and GST. MRP from the bill cannot be changed.</small>${FU.readMsg?`<b style="color:var(--orangeT)">${esc(FU.readMsg)}</b>`:''}`)}
- ${card('2 · Vendor and bill',`${grid(200,[...(live?[field('fustore','For *',fuStore(),{type:'select',opts:(FB().stores||[]).map(x=>[x.id,x.name])})]:[]),field('fuv','Vendor *',FU.vendor,{type:'select',opts:[['','Pick the vendor'],...S.lists.vendors.filter(x=>x.active).map(x=>[x.id,x.name])]}),field('funo','Vendor bill no. *',FU.invNo),field('fudate','Bill date *',day,{type:'date'}),field('fuamt','Bill total (₹)',FU.amount,{num:1,ph:String(Math.round(fuTotal())||'')}),field('fugst','Bill GST (₹)',FU.tax,{num:1,ph:String(Math.round(gl)||'')})].join(''))}
-  <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">${!FU.vendor&&FU.gstin&&!S.lists.vendors.some(x=>x.active&&x.gstin===FU.gstin)?`<b style="color:var(--orangeT)">${esc(FU.vname||'This vendor')} (GSTIN ${esc(FU.gstin)}) is not in Vendors yet.</b>`:''}<button type="button" class="btn sm" data-act="fu-vnew">${ic('plus')} New vendor</button></div>
-  <div class="row" style="gap:18px;flex-wrap:wrap"><span class="cell2"><small class="muted">Credit days</small><b>${v?v.days:'—'}</b></span><span class="cell2"><small class="muted">Due date (bill date + credit days)</small><b>${v?esc(dmy(addDays(day,v.days))):'—'}</b>${v?'':'<small class="muted">shown after you pick the vendor</small>'}</span>${v?`<span class="cell2"><small class="muted">Vendor GSTIN · phone</small><b class="mono">${esc(v.gstin||'—')} · ${esc(v.phone||'—')}</b></span>`:''}</div>${v&&FU.gstin&&v.gstin&&FU.gstin!==v.gstin?`<b style="color:var(--orangeT)">The bill's GSTIN ${esc(FU.gstin)} is not this vendor's GSTIN. Check the vendor.</b>`:''}${field('funote','Note',FU.notes,{ph:'Anything the accountant should know'})}`)}
- ${card(`3 · Items · ${FU.lines.length}`,`<datalist id="dlbr">${FB().brands.map(b=>`<option value="${esc(b)}">`).join('')}</datalist>${badN?`<b class="fbadtop">${badN} red cell${badN>1?'s':''} to check against the bill photo</b>`:''}${FU.lines.map(line).join('')||'<div class="empty">Read the bill above, or add the lines by hand.</div>'}
-  <div class="between" style="flex-wrap:wrap;gap:10px"><button type="button" class="btn" data-act="fu-add">${ic('plus')} Add line</button><span>GST on the lines <b class="num">${inr(gl,2)}</b> · Lines total <b class="num">${inr(fuTotal(),2)}</b></span></div>${num(FU.amount)&&FU.lines.length&&Math.abs(num(FU.amount)-fuTotal())>1?`<b style="color:var(--orangeT)">Bill total ${inr(num(FU.amount),2)} and lines total ${inr(fuTotal(),2)} differ by ${inr(Math.abs(num(FU.amount)-fuTotal()),2)}. Check the lines.</b>`:''}${gb&&FU.lines.length&&Math.abs(gb-gl)>1?`<b style="color:var(--orangeT)">The bill's GST ${inr(gb,2)} and the lines' GST ${inr(gl,2)} differ by ${inr(Math.abs(gb-gl),2)}. Check the GST % and rates.</b>`:''}`)}
+ const live=!!fuStore(),fin=x=>inr(x,2);
+ const badN=FU.lines.reduce((s,l)=>s+Object.keys(fuBad(l)).length,0),gl=fuGst(),gb=num(FU.tax),tot=fuTotal();
+ const ready=!!(FU.lines.length&&!badN&&FU.vendor&&FU.invNo);
+ const s1=FU.files||FU.lines.length?'done':'cur',s2=s1==='cur'?'todo':(ready?'done':'cur'),s3=ready?'cur':'todo';
+ const step=(n,t,s)=>`<span class="fu-st ${s}"><i>${s==='done'?ic('check'):n}</i>${t}</span>`;
+ const steps=`<div class="fu-steps">${step(1,'Read the bill',s1)}<b></b>${step(2,'Check the lines',s2)}<b></b>${step(3,'Send to Supervisor',s3)}</div>`;
+ const H=(n,t,right='',more='')=>`<div class="card-h"><h2 class="fu-h"><span class="fu-n">${n}</span>${t}${more}</h2><div class="row">${right}</div></div>`;
+ const pick=(txt,cls,cam)=>`<label class="btn ${cls}" style="cursor:pointer">${txt}<input type="file" accept="${cam?'image/*':'image/jpeg,image/png,image/webp,application/pdf'}" ${cam?'capture="environment"':'multiple'} data-act="fu-file" hidden></label>`;
+ // 1 · bill photo or PDF
+ const zone=FU.reading?`<div class="fu-zone"><span class="fu-up wait">${ic('upload')}</span><b>Reading the bill…</b><small class="muted">This takes a few seconds.</small></div>`
+  :FU.files?`<div class="fu-ok">${ic('check')}<div><b>Bill read · ${FU.files} page${FU.files>1?'s':''}</b><small>${FU.lines.length} line${FU.lines.length===1?'':'s'} found${badN?` · ${badN} cell${badN>1?'s':''} to check`:''}</small></div></div>
+   <div class="fu-pages">${(FU.pages||[]).map((p,i)=>`<a class="fu-pg" href="${p.url}" target="_blank" rel="noopener" title="Open page ${i+1}">${p.img?`<img src="${p.url}" alt="">`:ic('doc')}<span>Page ${i+1}</span></a>`).join('')}<label class="fu-pg fu-more" style="cursor:pointer">${ic('upload')}<span>Read another bill</span><input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple data-act="fu-file" hidden></label></div>`
+  :`<div class="fu-zone"><span class="fu-up">${ic('upload')}</span><b>Take a photo or pick the PDF</b><small class="muted">Up to 6 pages · JPG, PNG or PDF · 8 MB each</small><div class="row fu-picks">${pick(`${ic('cam')} Take a photo`,'fu-dark',1)}${pick('Pick files','',0)}</div></div>`;
+ const c1=`${zone}<small class="fu-lock">${ic('lock')}<span>The photo is only read, never saved. After reading, check every line: part no., description, qty, rate and GST can be changed. MRP from the bill cannot.</span></small>${FU.readMsg?`<b class="fu-warn">${esc(FU.readMsg)}</b>`:''}`;
+ // 2 · vendor and bill
+ const notIn=!FU.vendor&&FU.gstin&&!S.lists.vendors.some(x=>x.active&&x.gstin===FU.gstin);
+ const ph4=p=>{const d=String(p||'').replace(/\D/g,'');return d.length>4?`•••••• ${d.slice(-4)}`:(p||'—');};
+ const gm=v&&FU.gstin&&v.gstin?FU.gstin===v.gstin:null;
+ const strip=v?`<div class="fu-strip"><span class="cell2"><small>GSTIN</small><b class="mono">${esc(v.gstin||'—')}</b></span><span class="cell2"><small>Phone</small><b class="mono">${esc(ph4(v.phone))}</b></span><span class="cell2"><small>Credit</small><b>${esc(v.days)} days</b></span><span class="cell2"><small>Due date</small><b>${esc(dmy(addDays(day,v.days)))}</b></span>${gm===true?`<span class="pill p-green">${ic('check')}Bill GSTIN matches</span>`:gm===false?`<span class="pill p-red">${ic('alert')}Bill GSTIN is different</span>`:''}</div>`
+  :`<div class="fu-strip">${notIn?`<b class="fu-warn">${esc(FU.vname||'This vendor')} (GSTIN ${esc(FU.gstin)}) is not in Vendors yet. Add it with New vendor.</b>`:'<span class="muted">Pick the vendor to see the GSTIN, credit days and the due date.</span>'}</div>`;
+ const c2=`<div class="fu-g2">${live?field('fustore','For *',fuStore(),{type:'select',opts:(FB().stores||[]).map(x=>[x.id,x.name])}):''}<div class="field"><span class="fu-lab"><label for="fuv">Vendor *</label><button type="button" class="fu-link" data-act="fu-vnew">${ic('plus')}New vendor</button></span><select class="sel" id="fuv"><option value="">Pick the vendor</option>${S.lists.vendors.filter(x=>x.active).map(x=>`<option value="${esc(x.id)}" ${String(x.id)===String(FU.vendor)?'selected':''}>${esc(x.name)}</option>`).join('')}</select></div></div>
+  ${strip}${gm===false?`<b class="fu-warn">The bill's GSTIN ${esc(FU.gstin)} is not this vendor's GSTIN. Check the vendor.</b>`:''}
+  <div class="fu-g4">${field('funo','Vendor bill no. *',FU.invNo)}${field('fudate','Bill date *',day,{type:'date'})}${field('fuamt','Bill total (₹)',FU.amount,{num:1,ph:String(Math.round(tot)||'')})}${field('fugst','Bill GST (₹)',FU.tax,{num:1,ph:String(Math.round(gl)||'')})}</div>
+  ${field('funote','Note',FU.notes,{ph:'Anything the accountant should know'})}`;
+ // 3 · items
+ const th=`<div class="fu-tr fu-th"><span>#</span><span>Part no.</span><span>Description</span><span>Brand</span><span class="r">Qty</span><span class="r">Rate (₹)</span><span class="r">GST %</span><span class="r">${FU.lines.some(lockMrp)?ic('lock'):''}MRP (₹)</span><span class="r">Amount</span><span></span></div>`;
+ const line=(l,i)=>{const nd=fuNeed(l),bd=fuBad(l),rd=k=>bd[k]?'bad':'',lk=lockMrp(l),amt=num(l.qty)*num(l.rate)*(1+num(l.gst)/100);
+  const st=l.pno?(l.inList?`<span class="pill p-green">In list${l.stock!=null?` · ${esc(l.stock)} in stock`:''}</span>`:`<span class="pill p-yel" title="${live?'Added to the parts list when the manager approves':'Added to the parts list with stock 0'}">New part</span>`):'';
+  return `<div class="fu-tr"><span class="fu-i">${i+1}</span>
+  <div class="fu-c"><span class="fl">Part no.</span><input class="inp mono ${rd('pno')}" value="${esc(l.pno)}" id="fu-${i}-pno" data-act="fu-l" data-i="${i}" data-k="pno" placeholder="Part no." aria-label="Part no.">${st}</div>
+  <div class="fu-c"><span class="fl">Description</span><input class="inp ${nd.name?'need':''} ${rd('name')}" value="${esc(l.name)}" id="fu-${i}-name" data-act="fu-l" data-i="${i}" data-k="name" placeholder="Description" aria-label="Description"><small class="fneed" id="fuw-${i}-name" ${nd.name?'':'hidden'}>Type the item name, e.g. Exide battery XLTZ4A</small></div>
+  <label class="fu-c"><span class="fl">Brand</span><input class="inp" list="dlbr" value="${esc(l.brand)}" id="fu-${i}-brand" data-act="fu-l" data-i="${i}" data-k="brand" aria-label="Brand"></label>
+  <label class="fu-c"><span class="fl">Qty</span><input class="inp num r ${rd('qty')}" inputmode="numeric" value="${esc(l.qty)}" id="fu-${i}-qty" data-act="fu-l" data-i="${i}" data-k="qty" aria-label="Qty"></label>
+  <label class="fu-c"><span class="fl">Rate (₹, no GST)</span><input class="inp num r ${rd('rate')}" inputmode="decimal" value="${esc(l.rate)}" id="fu-${i}-rate" data-act="fu-l" data-i="${i}" data-k="rate" aria-label="Rate"></label>
+  <label class="fu-c"><span class="fl">GST %</span><select class="sel r ${rd('gst')}" id="fu-${i}-gst" data-act="fu-l" data-i="${i}" data-k="gst" aria-label="GST %">${S.lists.gst.map(g=>`<option ${Number(l.gst)===g?'selected':''}>${g}</option>`).join('')}</select></label>
+  <label class="fu-c"><span class="fl">MRP (₹)</span><span class="fu-mrp${lk?' lk':''}">${lk?ic('lock'):''}<input class="inp num r ${nd.mrp?'need':''} ${rd('mrp')}" inputmode="decimal" value="${esc(l.mrp||'')}" id="fu-${i}-mrp" data-act="fu-l" data-i="${i}" data-k="mrp" aria-label="MRP" ${lk?'readonly title="MRP comes from the bill / parts list and cannot be changed"':''}></span><small class="fneed" id="fuw-${i}-mrp" ${nd.mrp?'':'hidden'}>MRP not on the bill. Type it.</small></label>
+  <div class="fu-c fu-amt"><span class="fl">Amount</span><b class="num">${fin(amt)}</b>${num(l.amt)>0&&Math.abs(num(l.amt)-amt)>0.5?`<small class="muted">bill ${fin(l.amt)}</small>`:''}</div>
+  <button type="button" class="fu-x" data-act="fu-del" data-i="${i}" aria-label="Remove line ${i+1}">${ic('x')}</button>${Object.keys(bd).length?`<small class="fbad">${ic('alert')}<span>Check: ${Object.entries(bd).map(([k,t])=>`${FUL[k]} (${esc(t)})`).join(' · ')}. Look at the bill photo and correct it.</span></small>`:''}</div>`;};
+ const c3=`<datalist id="dlbr">${FB().brands.map(b=>`<option value="${esc(b)}">`).join('')}</datalist>${FU.lines.length?`<div class="fu-tbl">${th}${FU.lines.map(line).join('')}</div>`:`<div class="fu-empty">${ic('doc')}<b>No lines yet</b><small class="muted">Read the bill above, or add the lines by hand.</small></div>`}
+  ${num(FU.amount)&&FU.lines.length&&Math.abs(num(FU.amount)-tot)>1?`<div class="fu-diff">${ic('alert')}<span>Bill total ${fin(num(FU.amount))} and the lines total ${fin(tot)} differ by ${fin(Math.abs(num(FU.amount)-tot))}. Check the lines.</span></div>`:''}${gb&&FU.lines.length&&Math.abs(gb-gl)>1?`<div class="fu-diff">${ic('alert')}<span>The bill's GST ${fin(gb)} and the lines' GST ${fin(gl)} differ by ${fin(Math.abs(gb-gl))}. Check the GST % and rates.</span></div>`:''}`;
+ const r3=`${badN?`<span class="pill p-red">${ic('alert')}${badN} cell${badN>1?'s':''} to check</span>`:''}<button type="button" class="btn" data-act="fu-add">${ic('plus')} Add line</button>`;
+ const can=!!(FU.vendor&&FU.lines.length);
+ return `${topbar('Upload vendor bill','Read the bill, check every line, send it to the Supervisor.','',steps)}
+ <div class="fu-top"><section class="card fu-card">${H(1,'Bill photo or PDF')}${c1}</section><section class="card fu-card">${H(2,'Vendor and bill')}${c2}</section></div>
+ <section class="card fu-card">${H(3,'Items',r3,`<span class="fu-cnt">${FU.lines.length}</span>`)}${c3}</section>
  ${FU.dup?`<label class="row" style="font-weight:600"><input type="checkbox" id="fudup"> This is a different bill with the same number</label>`:''}
- <div class="row"><button class="btn pri" data-act="fu-send" style="padding:12px 22px">${ic('check')} Send to Supervisor</button><button class="btn" data-act="fu-clear">Clear</button></div>`;}};
+ <div class="fu-bar"><span class="cell2"><small>Lines</small><b class="num">${FU.lines.length}</b></span><span class="cell2"><small>GST on the lines</small><b class="num">${fin(gl)}</b></span><span class="cell2"><small>Lines total</small><b class="num fu-big">${fin(tot)}</b></span><span class="fu-sp"></span>${can?'':'<small class="muted fu-hint">Pick the vendor and add the lines to send.</small>'}<button class="btn" data-act="fu-clear">Clear</button><button class="btn pri fu-send${can?'':' off'}" data-act="fu-send">${ic('check')} Send to the Supervisor</button></div>`;}};
 async function fuFiles(input){const files=[...input.files];if(!files.length)return;keepFu();
  if(files.length>6){toast('Up to 6 pages at a time');return;}
  for(const f of files)if(f.size>8*1024*1024){toast(`${f.name} is bigger than 8 MB`);return;}
@@ -455,6 +486,7 @@ async function fuFiles(input){const files=[...input.files];if(!files.length)retu
  const d=await api('POST','/flow/read',{files:data,store:fuStore()||undefined});FU.reading=false;
  if(!d){render();return;}
  if(!d.ok){FU.readMsg=d.reason;if(!FU.lines.length)FU.lines.push({pno:'',name:'',brand:'',qty:1,rate:'',gst:18,mrp:''});render();return;}
+ fuPages();FU.pages=files.map(f=>({url:URL.createObjectURL(f),img:/^image\//.test(f.type)}));
  FU.files=files.length;FU.readId=d.readId;FU.lines=d.lines;FU.readMsg=d.lines.length?'':'No lines found on the bill. Type them.';
  FU.gstin=d.gstin||'';FU.vname=d.vendor||'';if(d.gstin&&!FU.vendor){const m=S.lists.vendors.find(x=>x.active&&x.gstin===d.gstin);if(m)FU.vendor=String(m.id);}if(d.no)FU.invNo=d.no;if(/^\d{4}-\d{2}-\d{2}$/.test(d.date||''))FU.invDate=d.date;if(d.total)FU.amount=d.total;if(d.tax)FU.tax=d.tax;
  const bn=d.lines.reduce((s,l)=>s+Object.keys(fuBad(l)).length,0);toast(`${d.lines.length} lines read.${bn?` ${bn} red cells to check.`:' Check them.'}`);render();}
@@ -471,7 +503,7 @@ async function fuSend(){keepFu();
   lines:FU.lines.map(l=>({part:l.part||undefined,pno:l.pno,name:l.name,brand:l.brand,hsn:l.hsn,qty:num(l.qty),rate:num(l.rate),gst:num(l.gst),mrp:num(l.mrp)}))};
  const d=await api('POST','/flow/upload',body);
  if(!d){if(LASTERR&&LASTERR.dup){FU.dup=true;render();}return;}
- toast(d.msg);Object.assign(FU,FU0);await refreshState();go('myup');}
+ toast(d.msg);fuReset();await refreshState();go('myup');}
 
 ROUTES.myup={data:()=>api('GET','/flow/uploads'),view:d=>{const rows=(d||{}).rows||[];
  return `${topbar(CASH?'My uploads':'Uploaded vendor bills','Bike Pharma bills and where each one is now',`<button class="btn pri" data-go="upload">${ic('upload')} Upload bill</button>`)}
@@ -576,7 +608,7 @@ async function flowClick(a,t,id){
   case 'fu-add':keepFu();FU.lines.push({pno:'',name:'',brand:'',qty:1,rate:'',gst:18,mrp:''});render();return true;
   case 'fu-del':keepFu();FU.lines.splice(+t.dataset.i,1);render();return true;
   case 'fu-send':fuSend();return true;
-  case 'fu-clear':if(confirmBox('Clear this bill and start again?')){Object.assign(FU,FU0);render();}return true;
+  case 'fu-clear':if(confirmBox('Clear this bill and start again?')){fuReset();render();}return true;
   case 'fbill':go('fbill',id);return true;
   case 'nst':UI.nst=t.dataset.t;await load();return true;
   case 'asg':{const ids=[...document.querySelectorAll('[data-asel]:checked')].map(x=>+x.dataset.asel);if(!ids.length){toast('Tick the items to assign');return true;}

@@ -47,6 +47,10 @@
 #                                                       everywhere (uploads, New stock, the price list and popups, alerts,
 #                                                       dues); never one whose items went into the stock or the parts list;
 #                                                       a copy of the database first in /root/bs-bills-backup-<time>)
+#               bash /root/bs-erp-update.sh report     (one demo service report: asks a job card number and a mobile number, then
+#                                                       sends that job card's service report PDF to that mobile on WhatsApp with
+#                                                       the SmartPing template service_report; the job card does not change; any
+#                                                       time)
 #               bash /root/bs-erp-update.sh attpull    (the old attendance app's newest records into the new attendance: upload the
 #                                                       old app's export (.sql from Hostinger phpMyAdmin) with CloudPanel's File
 #                                                       Manager first; a backup, then only what the new one does not have yet
@@ -299,7 +303,7 @@ if [ "${BS_ERP_FRESH:-}" != 1 ]; then
   fi
 fi
 # the word is checked after the download: a word this copy does not know yet may be one the newest copy (which took over above) knows
-case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|order|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|orderdelete|billdelete|attpull|stock|aikey|mailbox) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, order, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete, orderdelete, billdelete, attpull, stock, aikey or mailbox). Nothing changed."; exit 1;; esac
+case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|order|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|orderdelete|billdelete|attpull|stock|aikey|mailbox|report) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, order, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete, orderdelete, billdelete, attpull, stock, aikey, mailbox or report). Nothing changed."; exit 1;; esac
 CODE=$SRC/bike-surgeon-erp
 case "$MODE" in ""|names) echo "Code from GitHub: $(TZ=Asia/Kolkata git -C "$SRC" log -1 --format='%h, %cd' --date=format-local:'%d %b %H:%M IST' 2>/dev/null)";; esac
 
@@ -1086,6 +1090,25 @@ if [ "$MODE" = billdelete ]; then
   bdel delete "$IDB" "$DAY" "$BK" $NOS; R=$?; iown; rmdir "$BK" 2>/dev/null   # (only when nothing was copied into it)
   [ $R = 0 ] || [ $R = 3 ] || echo "Send me a screenshot of this."
   exit $R
+fi
+if [ "$MODE" = report ]; then
+  # One demo service report (Sam 4 Dec 4:46 PM: "I need to send one demo service report, give me the command"), any time: asks a
+  # job card number and a mobile number; the admin panel makes that job card's service report PDF (the same one a customer
+  # gets when the job card is completed) and sends it to that mobile on WhatsApp with the SmartPing template of Settings >
+  # Workflow (service_report built in). The job card and its own report do not change; the number is not kept.
+  ADM=$(dirof 3040 "$PANEL")
+  [ -n "$ADM" ] && [ -f "$ADM/server/wf.js" ] || { echo "The admin panel was not found on this server. Nothing sent."; exit 1; }
+  grep -q 'demoReport' "$ADM/server/wf.js" || { echo "The admin panel does not have this yet: run  bash /root/bs-erp-update.sh  first (a minute), then this line again. Nothing sent."; exit 1; }
+  JCN=""; RPH=""
+  read -r -p "Job card number: " JCN </dev/tty; JCN=$(printf '%s' "$JCN" | tr -cd '0-9')
+  [ -n "$JCN" ] || { echo "No job card number. Nothing sent."; exit 1; }
+  read -r -p "Send the report to mobile number (10 digits): " RPH </dev/tty; RPH=$(printf '%s' "$RPH" | tr -cd '0-9'); RPH=${RPH: -10}
+  [ ${#RPH} = 10 ] || { echo "That is not a 10-digit mobile number. Nothing sent."; exit 1; }
+  echo "Sending (up to a minute)…"
+  OUT=$(curl -s -m 90 -X POST -H 'content-type: application/json' -d "{\"phone\":\"$RPH\"}" "http://127.0.0.1:3040/api/pub/report/$JCN/send")
+  printf '%s' "$OUT" | "$B/node" -e 'let t="";process.stdin.on("data",d=>t+=d).on("end",()=>{let j=null;try{j=JSON.parse(t)}catch(e){}
+    if(j&&j.msg){console.log("OK      "+j.msg);process.exit(0)}console.log("NOT SENT  "+((j&&j.error)||t||"the admin panel did not answer"));process.exit(1)})'
+  exit $?
 fi
 if [ "$MODE" = attpull ]; then
   # The old attendance app's newest records into the new attendance (Sam 1 Dec 16:00 IST: "yesterday evening's attendance,

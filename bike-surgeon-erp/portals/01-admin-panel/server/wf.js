@@ -526,6 +526,27 @@ function pub(router, localOnly) {
     try { const { pdf, j } = await reportPdf(req.params.jc); res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', `inline; filename="Service report ${S(j.vehicle_number).toUpperCase().replace(/[^A-Z0-9 ]/g, '')}.pdf"`); res.end(pdf); }
     catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : 'The report could not be made.' }); }
   }));
+  // Sam 4 Dec 4:46 PM ("I need to send one demo service report, give me the command"): the root word  report  sends one job
+  // card's report to the mobile typed (a demo; the job card's own report stays as it is)
+  router.post('/pub/report/:jc/send', lo(async (req, res) => {
+    try { res.json(await demoReport(req.params.jc, (req.body || {}).phone)); }
+    catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : `Not sent: ${S(e.message).slice(0, 200)}` }); }
+  }));
+}
+async function demoReport(jc, to) {
+  const tpl = repTpl();
+  if (!tpl) throw fail(400, 'The service report on WhatsApp is off (Settings > Workflow: the template is "off").');
+  if (X.waKey().length < 16) throw fail(400, 'There is no SmartPing key in the admin panel (root word whatsapp sets it).');
+  const phone = S(to).replace(/\D/g, '').slice(-10);
+  if (!/^[6-9]\d{9}$/.test(phone)) throw fail(400, 'Type a 10-digit mobile number.');
+  const { pdf, j } = await reportPdf(jc), c = X.WAC(), n = iv(jc), veh = S(j.vehicle_number).toUpperCase();
+  const file = `report_${n}_${crypto.randomBytes(6).toString('hex')}.pdf`;
+  fs.writeFileSync(path.join(c.dir, file), pdf, { mode: 0o644 });
+  const r = await X.postJson(c.url, { apiKey: X.waKey(), campaignName: tpl, destination: '+91' + phone, userName: S(j.name) || 'Customer', source: 'erp-report-demo',
+    templateParams: [S(j.name) || 'Customer', veh, String(n)], media: { url: `${c.pub}/${file}`, filename: `Service report ${veh}.pdf` } });
+  X.audit(null, 'service report demo', `job card #${n} to ••••••${phone.slice(-4)}: SmartPing ${r.code}`);
+  if (!(r.code >= 200 && r.code < 300)) throw fail(502, `SmartPing answered ${r.code}: ${S(r.text).replace(/\s+/g, ' ').slice(0, 200)}`);
+  return { ok: true, msg: `Sent: the service report of job card #${n} (${veh}) to ••••••${phone.slice(-4)} with the template ${tpl}. SmartPing: ${S(r.text).replace(/\s+/g, ' ').slice(0, 160)}` };
 }
 function routes(router) {
   router.get('/wf/settings', run(req => settings(req.me)));

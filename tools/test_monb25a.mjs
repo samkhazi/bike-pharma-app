@@ -32,7 +32,8 @@ const panel = http.createServer((q, r) => { const c = []; q.on('data', d => c.pu
   const send = (code, o) => { r.writeHead(code, { 'Content-Type': 'application/json' }); r.end(JSON.stringify(o)); };
   if (!good || !fresh) return send(401, { ok: false, error: 'The signature does not match.' });
   if (mode === 'down') return send(503, { ok: false, error: 'busy' });
-  if (mode === 'refuse') return send(422, { ok: false, error: 'This mobile number is blocked in the panel.' });
+  if (mode === 'refuse') return send(400, { ok: false, error: 'This mobile number is blocked in the panel.' });
+  if (mode === 'old') return send(404, { error: 'Not found.' });   // the panel before its update: its chatbot answers /__pub/* with 404
   const seen = added.has(j.id); added.add(j.id);
   send(200, { ok: true, status: seen ? 'exists' : 'added', panel_id: 'P-' + j.id, verified: j.by.mobile === MGR });
 }); }).listen(PANEL);
@@ -104,11 +105,13 @@ try {
   r = await call('/api/mech/onboard', { br: 'bs', mobile: '9845022334', name: 'Ramesh K', garage: 'Ramesh Auto Works', area: 'Halageri' }, A);
   ok(r.j.ok && r.j.row.ps === 'sent' && r.j.row.pv === false, 'a Bike Pharma mechanic can also be sent to Bike Surgeon (by Admin: not verified at once)');
 
-  // the panel is down: waiting, then sent by itself
-  mode = 'down'; const n0 = got.length;
+  // the panel before its update (404), then down (503): waiting, then sent by itself
+  mode = 'old'; const n0 = got.length;
   r = await call('/api/mech/onboard', { br: 'bs', mobile: '9900111222', name: 'Basavaraj H', garage: 'BH Auto', area: 'Motebennur' }, G);
-  ok(r.j.ok && r.j.row.ps === 'wait' && got.length === n0 + 1, 'panel down: saved, "Waiting to send" ' + (r.j.row && r.j.row.ps));
-  const wid = r.j.row.id; await wait(2500);
+  ok(r.j.ok && r.j.row.ps === 'wait' && got.length === n0 + 1, 'panel before its update (404): saved, "Waiting to send" ' + (r.j.row && r.j.row.ps));
+  const wid = r.j.row.id; await wait(1700);
+  ok(got.length >= n0 + 2 && (await monb(G)).find(x => x.id === wid).ps === 'wait', 'a 404 is tried again by itself (' + (got.length - n0) + ' tries)');
+  mode = 'down'; await wait(2500);
   ok(got.length >= n0 + 2 && (await monb(G)).find(x => x.id === wid).ps === 'wait', 'tried again by itself, still waiting while the panel is down (' + (got.length - n0) + ' tries)');
   mode = 'ok'; await wait(2600);
   let row = (await monb(G)).find(x => x.id === wid);

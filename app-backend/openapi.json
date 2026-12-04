@@ -527,6 +527,29 @@
           },
           "advisor": {
             "$ref": "#/components/schemas/Person"
+          },
+          "bookingRange": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "km": {
+                "type": "number"
+              },
+              "latitude": {
+                "type": "number"
+              },
+              "longitude": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "km",
+              "latitude",
+              "longitude"
+            ],
+            "description": "Online bookings (pickup and visit) only within km of the showroom's pin; null = no range set"
           }
         },
         "required": [
@@ -1701,6 +1724,23 @@
               "null"
             ],
             "maxLength": 500
+          },
+          "latitude": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": -90,
+            "maximum": 90,
+            "description": "Where the customer is now (a visit), checked against the online booking range. A pickup uses the address's pin when this is left out."
+          },
+          "longitude": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": -180,
+            "maximum": 180
           }
         },
         "required": [
@@ -7406,6 +7446,151 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/IntegrationBooking"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (code: validation_failed or a specific code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state of the record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/integration/v1/old-bookings/{id}": {
+      "get": {
+        "tags": [
+          "Integration: Job cards"
+        ],
+        "summary": "The app's job card of a booking on the old site (by its number there)",
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "example": 1234
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Job card",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationBooking"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (code: validation_failed or a specific code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state of the record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/integration/v1/slots": {
+      "get": {
+        "tags": [
+          "Integration: Job cards"
+        ],
+        "summary": "The app's booking days and one-hour slots with the online places left",
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Days, today first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SlotDay"
+                  }
                 }
               }
             }

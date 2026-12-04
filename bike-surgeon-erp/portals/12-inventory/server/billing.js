@@ -319,4 +319,4 @@ function view(me) {
 // for /healthz: no database answers
 const health = () => { if (!on()) return { on: false }; const l = lastStatus() || {}; return { on: true, ok: !!l.ok, at: l.at || null, fast: !!l.fast }; };
 
-module.exports = { live, on, locked, start, pull, sync, fields, view, health, lastStatus, NAMES, SITES, gstOf, money, fl };
+module.exports = { live, on, locked, start, pull, sync, fields, view, health, lastStatus, NAMES, SITES, gstOf, money, fl, run };   // run: blocks.js reads a part's bills (history)

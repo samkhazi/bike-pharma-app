@@ -6,6 +6,7 @@ const path = require('node:path');
 const db = require('./db');
 const C = require('./clock');
 const billing = require('./billing');
+const blocks = require('./blocks');   // Sam 4 Dec: vendor blocks (a part's pieces by vendor bill, oldest out first)
 
 const httpError = (status, msg, extra) => Object.assign(new Error(msg), { status, ...(extra ? { extra } : {}) });
 const fail = (status, msg) => { throw httpError(status, msg); };
@@ -99,7 +100,8 @@ function listParts(me, o = {}) {
   const size = Math.min(200, Math.max(10, Number(o.size) || 50)), page = Math.max(1, Number(o.page) || 1);
   const total = db.one(`SELECT count(*) n FROM parts p ${sql}`, ...args).n;
   const rows = db.all(`SELECT p.* FROM parts p ${sql} ORDER BY ${SORTS[o.sort] || SORTS.name} LIMIT ? OFFSET ?`, ...args, size, (page - 1) * size);
-  return { rows: rows.map(p => partOut(p, me)), total, page, pages: Math.max(1, Math.ceil(total / size)) };
+  const bl = blocks.forParts(me, rows);   // each part's blocks still holding pieces (view only)
+  return { rows: rows.map(p => ({ ...partOut(p, me), bl: bl.get(p.id) || null })), total, page, pages: Math.max(1, Math.ceil(total / size)) };
 }
 function getPart(me, id) {
   const p = partRow(id);
@@ -113,6 +115,7 @@ function getPart(me, id) {
     buys: seesCost(me) ? db.all(`SELECT l.qty, l.rate, l.mrp, b.no, b.inv_no, b.inv_date, v.name vendor FROM vendor_bill_lines l JOIN vendor_bills b ON b.id = l.bill
       JOIN vendors v ON v.id = b.vendor WHERE l.part = ? AND b.status != 'CANCELLED' ORDER BY b.inv_date DESC LIMIT 10`, p.id) : [],
     same: db.all('SELECT id, name, model, stock, store FROM parts WHERE pkey = ? AND id != ? AND active = 1 LIMIT 10', p.pkey, p.id),
+    blocks: blocks.forPart(me, p),
   };
 }
 function findByCode(me, code, store) {
@@ -270,6 +273,8 @@ function returnIn(me, id, b) {
 
 // ---------------- vendors and stock in -------------------------------------------------------------------------------
 function vendorRow(id) { return db.one('SELECT * FROM vendors WHERE id = ?', Number(id)) || fail(404, 'Vendor not found.'); }
+// 4 Dec: the hidden vendor of the counters' Add inventory is never picked, changed or paid
+const realVendor = id => { const v = vendorRow(id); if (v.internal) fail(404, 'Vendor not found.'); return v; };
 // Bank details are for paying the vendor: only the owner, manager and accountant get them.
 const BANK_KEYS = ['bank', 'acc_name', 'acc_no', 'ifsc', 'bank_name', 'branch'];
 const PAYERS = ['owner', 'manager', 'accountant'];
@@ -280,8 +285,9 @@ function vendorsList(me) {
       coalesce((SELECT sum(amount - paid) FROM vendor_bills WHERE vendor = v.id AND status = 'PENDING'), 0) + v.opening due,
       (SELECT count(*) FROM vendor_bills WHERE vendor = v.id AND status = 'PENDING') pending,
       (SELECT count(*) FROM vendor_bills WHERE vendor = v.id AND status = 'PENDING' AND due < ?) late,
-      (SELECT max(inv_date) FROM vendor_bills WHERE vendor = v.id) last
-    FROM vendors v ORDER BY v.active DESC, v.name`, today()).map(v => forRole(me, { ...v, due: r2(v.due), bankOk: !!(v.acc_no && v.ifsc) }));
+      (SELECT max(inv_date) FROM vendor_bills WHERE vendor = v.id) last,
+      (SELECT count(*) FROM vendor_bills WHERE vendor = v.id AND status != 'CANCELLED' AND kind != 'counter') bills
+    FROM vendors v WHERE v.internal = 0 ORDER BY v.active DESC, v.name`, today()).map(v => forRole(me, { ...v, due: r2(v.due), bankOk: !!(v.acc_no && v.ifsc) }));
 }
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 function saveVendor(me, id, b) {
@@ -302,7 +308,7 @@ function saveVendor(me, id, b) {
     const same = db.one('SELECT id FROM vendors WHERE lower(name) = lower(?) AND id != ?', f.name, Number(id) || 0);
     if (same) fail(409, 'A vendor with this name is already there.');
     if (id) {
-      vendorRow(id);
+      realVendor(id);
       db.run(`UPDATE vendors SET ${Object.keys(f).map(k => `${k} = ?`).join(', ')} WHERE id = ?`, ...Object.values(f), Number(id));
       if (b.active != null) db.run('UPDATE vendors SET active = ? WHERE id = ?', b.active ? 1 : 0, Number(id));
       audit(me, 'vendor changed', f.name);
@@ -314,17 +320,25 @@ function saveVendor(me, id, b) {
     return { id: Number(r.lastInsertRowid), msg: 'Vendor added.' };
   });
 }
+// Sam 4 Dec (point 6): every bill under its vendor, newest first, with its items, where it is now, paid or not and its photo.
+// The cashier (Misba) sees the vendor and its bills (view only): no payments, no bank details.
+const files = () => require('./billfiles');
 function vendorPage(me, id) {
   const v = vendorRow(id);
-  const bills = db.all('SELECT * FROM vendor_bills WHERE vendor = ? ORDER BY inv_date DESC, id DESC LIMIT 300', v.id);
-  return { vendor: vendorsList(me).find(x => x.id === v.id), bills: bills.map(billOut),
-    payments: db.all('SELECT p.*, b.no, b.inv_no FROM vendor_payments p JOIN vendor_bills b ON b.id = p.bill WHERE b.vendor = ? ORDER BY p.day DESC, p.id DESC LIMIT 300', v.id),
-    returns: db.all('SELECT r.*, p.name, p.pno FROM vendor_returns r JOIN parts p ON p.id = r.part WHERE r.vendor = ? ORDER BY r.id DESC LIMIT 100', v.id) };
+  if (v.internal) fail(404, 'Vendor not found.');
+  const bills = db.all(`SELECT b.*, (SELECT count(*) FROM vendor_bill_lines WHERE bill = b.id) items FROM vendor_bills b WHERE b.vendor = ? AND b.kind != 'counter' ORDER BY b.inv_date DESC, b.id DESC LIMIT 300`, v.id);
+  const fc = files().counts(bills.map(b => b.id)), money = PAYERS.includes(me.role);
+  return { vendor: vendorsList(me).find(x => x.id === v.id), bills: bills.map(b => ({ ...billOut(b), files: fc.get(b.id) || 0 })), seesFiles: files().VIEW.includes(me.role),
+    payments: money ? db.all('SELECT p.*, b.no, b.inv_no FROM vendor_payments p JOIN vendor_bills b ON b.id = p.bill WHERE b.vendor = ? ORDER BY p.day DESC, p.id DESC LIMIT 300', v.id) : null,
+    returns: me.role === 'cashier' ? null : db.all('SELECT r.*, p.name, p.pno FROM vendor_returns r JOIN parts p ON p.id = r.part WHERE r.vendor = ? ORDER BY r.id DESC LIMIT 100', v.id) };
 }
 const billOut = b => ({ ...b, balance: b.status === 'PENDING' ? r2(b.amount - b.paid) : 0, late: b.status === 'PENDING' && b.due && b.due < today() });
 function billPage(me, id) {
   const b = db.one('SELECT b.*, v.name vendor_name, v.gstin vendor_gstin FROM vendor_bills b JOIN vendors v ON v.id = b.vendor WHERE b.id = ?', Number(id)) || fail(404, 'Vendor bill not found.');
-  return { bill: billOut(b), lines: db.all('SELECT * FROM vendor_bill_lines WHERE bill = ? ORDER BY id', b.id), payments: db.all('SELECT * FROM vendor_payments WHERE bill = ? ORDER BY id', b.id) };
+  // 4 Dec: the bill photo (who sees it, how many pages, who may add one) and the cashier's view without payments
+  const F = files(), sees = F.VIEW.includes(me.role) && b.kind !== 'counter';
+  return { bill: billOut(b), lines: db.all('SELECT * FROM vendor_bill_lines WHERE bill = ? ORDER BY id', b.id), payments: me.role === 'cashier' ? [] : db.all('SELECT * FROM vendor_payments WHERE bill = ? ORDER BY id', b.id),
+    files: sees ? (F.counts([b.id]).get(b.id) || 0) : null, addFile: sees && F.canAdd(me, b) };
 }
 function listBills(me, o = {}) {
   const where = [], args = [];
@@ -333,13 +347,14 @@ function listBills(me, o = {}) {
   if (o.from && isDay(o.from)) { where.push('b.inv_date >= ?'); args.push(o.from); }
   if (o.to && isDay(o.to)) { where.push('b.inv_date <= ?'); args.push(o.to); }
   if (o.q) { where.push('(b.inv_no LIKE ? OR b.no LIKE ? OR v.name LIKE ?)'); const l = `%${String(o.q).trim()}%`; args.push(l, l, l); }
+  where.push("b.kind != 'counter'");   // 4 Dec: a counter's Add inventory is not a vendor bill
   return db.all(`SELECT b.*, v.name vendor_name FROM vendor_bills b JOIN vendors v ON v.id = b.vendor ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY b.inv_date DESC, b.id DESC LIMIT 500`, ...args).map(billOut);
 }
 
 // Stock in: one vendor bill with its lines. Each line is an existing part (part id) or a new part ({new: {...}}).
 // The cost price and MRP on the part follow the bill when they changed. The bill becomes a payable (due date = date + vendor days).
 function stockIn(me, b) {
-  const v = vendorRow(b.vendor);
+  const v = realVendor(b.vendor);
   if (!v.active) fail(400, `${v.name} is switched off. Switch the vendor on first.`);
   const invNo = txt(b.invNo, 40), invDate = isDay(b.invDate) ? b.invDate : fail(400, 'Bill date is needed (YYYY-MM-DD).');
   if (!invNo) fail(400, "The vendor's bill number is needed.");
@@ -437,7 +452,7 @@ function pay(me, id, b) {
   });
 }
 function vendorReturn(me, b) {
-  const v = vendorRow(b.vendor), p = partRow(b.part), qty = int(b.qty);
+  const v = realVendor(b.vendor), p = partRow(b.part), qty = int(b.qty);
   stockCheck(p.store, 'Make the return to the vendor');
   if (!(qty > 0)) fail(400, 'How many pieces go back?');
   const why = txt(b.why, 200) || fail(400, 'Why does it go back?');

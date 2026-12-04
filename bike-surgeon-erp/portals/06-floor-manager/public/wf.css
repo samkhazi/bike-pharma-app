@@ -37,6 +37,16 @@
 .wf-ready b{font-size:16px;font-weight:800;color:var(--greenT)}
 .wf-ready small{color:var(--muted)}
 .wf-ri{width:38px;height:38px;border-radius:12px;background:var(--green);color:#fff;display:inline-flex;align-items:center;justify-content:center;flex:none}
+/* For checking (Sam 4 Dec): a part out with the parts login, its return due to the counter */
+.wf-chk{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:2px solid #111;background:color-mix(in srgb,var(--yel) 12%,var(--card));border-radius:18px;padding:14px 16px}
+.wf-chk.back{border-color:var(--green);background:color-mix(in srgb,var(--green) 7%,var(--card))}
+.wf-chk .grow{display:flex;flex-direction:column;gap:2px;flex:1;min-width:220px}
+.wf-chk b{font-size:16px;font-weight:800}.wf-chk.back b{color:var(--greenT)}
+.wf-chk small{color:var(--muted)}
+.wf-chkt{background:#111;color:var(--yel);font-weight:900;font-size:13px;letter-spacing:.06em;padding:6px 10px;border-radius:8px;flex:none}
+.wf-chka{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}
+.wf-chka small{font-size:11.5px}
+@media (max-width:700px){.wf-chka{align-items:stretch;flex:1 1 100%}.wf-chka .btn{justify-content:center}}
 /* rows of a list (Reviews) */
 .wf-bar{flex-wrap:wrap;gap:10px}
 .wf-q{width:260px}
@@ -45,7 +55,7 @@
 .wf-row:last-child{border-bottom:0}
 .wf-row:hover{background:color-mix(in srgb,var(--yel) 7%,transparent)}
 .wf-m{display:flex;flex-direction:column;gap:2px;min-width:0}
-.wf-m small{color:var(--muted);font-size:12px}
+.wf-m small{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 .wf-m b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wf-go{font-weight:800;font-size:13px;color:var(--link)}
 /* the online bookings */

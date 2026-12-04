@@ -100,19 +100,43 @@ async function api(method,path,body){
   return d;
  }catch(e){BUSY=false;toast('No connection. Check the internet and try again.');return null;}}
 async function refreshState(){const d=await api('GET','/state');if(d)S=d;}
-// Manager: no email (Sam, 5 Nov). A popup in the system when items wait for the selling price: on opening the panel,
-// when new items come, and again every 30 minutes while they still wait. Checked every 2 minutes.
-const NAG={n:0,at:0};
-function priceNag(){if(ROLE!=='manager')return;const n=(S.flow||{badges:{}}).badges.pricing||0;
- const old=document.getElementById('pnag');if(!n||UI.route==='pricing'){if(old)old.remove();if(!n)NAG.n=0;return;}if(old)return;
- if(n<=NAG.n&&Date.now()-NAG.at<30*60000)return;NAG.n=n;NAG.at=Date.now();
- const el=document.createElement('div');el.className='scrim';el.id='pnag';
- el.innerHTML=`<div class="modal" role="alertdialog" aria-labelledby="pnag-h"><h2 id="pnag-h" style="font-size:18px">${ic('tag')} New stock waiting for your price</h2><p><b class="blink" style="padding:2px 8px;border-radius:8px">${n}</b> item${n>1?'s':''} assigned by the Supervisor. Counters cannot put ${n>1?'them':'it'} into stock until you add the selling price (1 day).</p><div class="row"><button class="btn pri" id="pnag-go">${ic('check')} Open New stock · price</button><button class="btn" id="pnag-x">Later</button></div></div>`;
- try{if(window.parent!==window)window.parent.postMessage({bsNag:{title:'Inventory: new stock waiting for your price',text:`${n} item${n>1?'s':''} assigned by the Supervisor. Counters cannot put ${n>1?'them':'it'} into stock until you add the selling price (1 day).`,button:'Open New stock · price',route:'pricing'}},location.origin);}catch(e){}
- document.body.appendChild(el);el.querySelector('#pnag-go').onclick=()=>{el.remove();go('pricing');};el.querySelector('#pnag-x').onclick=()=>el.remove();}
-addEventListener('message',e=>{if(e.origin!==location.origin||!e.data||typeof e.data.bsGo!=='string')return;const k=e.data.bsGo.match(/^stock-add-([0-9a-f]{24})$/);
- if(k){if(routeOk('stockadd'))go('stockadd',k[1]);return;}if(ROUTES[e.data.bsGo]&&routeOk(e.data.bsGo))go(e.data.bsGo);});
-if(ROLE==='manager')setInterval(async()=>{if(document.hidden)return;await refreshState();priceNag();},120000);
+// Sam 4 Dec 2026 (point 1): the big New stock popup, on whatever page the person is. The Supervisor's the moment the cashier
+// sends a bill; the Manager's when the Supervisor sends one (or a counter adds stock). Asked every 30 seconds, and again every
+// 30 minutes while bills still wait (not while on the New stock pages). When another panel is on screen, the menu shows it.
+const NAGR=SUP||ROLE==='manager';
+const NAG={ids:new Set(),at:0,first:true};
+const NAG_PAGES=SUP?['newstock','fbill']:['pricing','fbill'];
+const onScreen=()=>{try{const f=window.top!==window?window.frameElement:null;return !f||f.classList.contains('show');}catch(e){return true;}};
+const nagRoute=d=>SUP&&d.bills.length===1?['fbill',d.bills[0].id]:[SUP?'newstock':'pricing'];
+const plural=(n,w)=>`${n} ${w}${n===1?'':'s'}`;
+function nagText(d){const n=d.bills.length,it=d.items||0;
+ return SUP?{title:`New stock: ${plural(n,'bill')} to check`,text:`${plural(it,'item')} came on ${n>1?'these bills':'this bill'}. Give each item its counter, write a remark where something is not right, then send ${n>1?'each bill':'it'} to the Manager.`}
+  :{title:`New stock: ${plural(it,'item')} for your price`,text:`${plural(n,'bill')} from the Supervisor${d.bills.some(b=>b.kind==='counter')?' and the counters':''}. Check the MRP, the pieces and the purchase discount, then set the selling price today.`};}
+function nagBox(d){const old=document.getElementById('invnag'),t=nagText(d),el=old||document.createElement('div');
+ el.className='scrim nagscrim';el.id='invnag';
+ el.innerHTML=`<div class="modal nagbox" role="alertdialog" aria-labelledby="invnag-h"><div class="nag-top">${ic('box')}<span>NEW STOCK</span><b class="blink">${d.bills.length}</b></div>
+  <h2 id="invnag-h">${esc(t.title)}</h2><p class="muted" style="margin:0">${esc(t.text)}</p>
+  <div class="nag-list">${d.bills.slice(0,8).map(b=>{const n=SUP?b.items:b.waiting;return `<button type="button" class="nag-b" data-nag="${b.id}"><span class="cell2"><b>${esc(b.vendor)}</b><small>${[b.invNo&&esc(b.invNo),plural(n,'item'),b.remarks&&plural(b.remarks,'remark'),b.files&&'bill photo',b.by&&`by ${esc(b.by)}`].filter(Boolean).join(' · ')}</small></span><small class="muted">${esc(dmy(b.at))}</small>${ic('chev')}</button>`;}).join('')}${d.bills.length>8?`<small class="muted">and ${d.bills.length-8} more</small>`:''}</div>
+  <div class="row"><button type="button" class="btn pri" data-nag-go>${ic('check')} ${SUP?'Open New stock':'Open New stock · price'}</button><button type="button" class="btn" data-nag-x>Later</button></div></div>`;
+ if(!old)document.body.appendChild(el);
+ el.onclick=e=>{const b=e.target.closest('[data-nag],[data-nag-go],[data-nag-x]');if(!b)return;el.remove();NAG.at=Date.now();if(b.hasAttribute('data-nag-x'))return;
+  if(b.hasAttribute('data-nag-go')){const r=nagRoute(d);go(r[0],r[1]);return;}go(SUP?'fbill':'pricing',b.dataset.nag);};}
+async function nagTick(){if(!NAGR||document.hidden)return;let d=null;
+ try{const r=await fetch('/api/flow/nag',{cache:'no-store'});if(!r.ok)return;d=await r.json();}catch(e){return;}
+ if(!d||!Array.isArray(d.bills))return;
+ const fresh=d.bills.some(b=>!NAG.ids.has(b.id)),first=NAG.first;NAG.ids=new Set(d.bills.map(b=>b.id));NAG.first=false;
+ const box=document.getElementById('invnag');
+ if(!d.bills.length){if(box)box.remove();return;}
+ if(fresh&&!first){await refreshState();const s=document.getElementById('side');if(s)s.outerHTML=sidebar();}   // the menu's counts
+ if(box){nagBox(d);return;}
+ const see=onScreen(),work=see&&NAG_PAGES.includes(UI.route);
+ if(first&&work){NAG.at=Date.now();return;}   // opened right on the New stock page (the menu's popup, a link)
+ if(!fresh&&(work||Date.now()-NAG.at<30*60000))return;
+ NAG.at=Date.now();
+ if(see){nagBox(d);return;}
+ try{const t=nagText(d),r=nagRoute(d);parent.postMessage({bsNag:{title:`Inventory · ${t.title}`,text:t.text,button:SUP?'Open New stock':'Open New stock · price',route:r[1]!=null?`${r[0]}-${r[1]}`:r[0]}},location.origin);}catch(e){}}
+addEventListener('message',e=>{if(e.origin!==location.origin||!e.data||typeof e.data.bsGo!=='string')return;const g=e.data.bsGo,k=g.match(/^stock-add-([0-9a-f]{24})$/),f=g.match(/^(fbill|pricing)-(\d+)$/);
+ if(k){if(routeOk('stockadd'))go('stockadd',k[1]);return;}if(f){if(routeOk(f[1]))go(f[1],f[2]);return;}if(ROUTES[g]&&routeOk(g))go(g);});
 // the billing link: every 4 seconds a tiny question; when the billing changed, the open stock page loads again (not while
 // someone types or a form is open: then right after)
 const LIVE_PAGES=['dash','parts','nophoto','part','reorder','moves','datacheck'];let LIVE_DIRTY=false;
@@ -123,7 +147,7 @@ async function liveTick(){if(document.hidden||BUSY)return;let d=null;
  const a=document.activeElement;if(!LIVE_DIRTY||OV||UI.nt||!LIVE_PAGES.includes(UI.route)||(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)))return;
  LIVE_DIRTY=false;await refreshState();await load();}
 if(LV().on)setInterval(liveTick,4000);
-{const _render=render;render=function(){_render.apply(this,arguments);priceNag();};}
+if(NAGR){setInterval(nagTick,30000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)nagTick();});setTimeout(nagTick,900);}
 // a change, then fresh state and the page again
 async function act(method,path,body,after){const d=await api(method,path,body);if(!d)return null;if(d.msg)toast(d.msg);OV=null;await refreshState();if(after)await after(d);else await load();return d;}
 function toast(t){const el=document.createElement('div');el.className='toast';el.textContent=t;el.setAttribute('role','status');document.body.appendChild(el);setTimeout(()=>el.remove(),3200);}
@@ -132,7 +156,7 @@ function toast(t){const el=document.createElement('div');el.className='toast';el
 const NAV=[
  ['STOCK',[['dash','Dashboard','dash'],['parts','Parts list','box'],['add','Add part','plus'],['stockin','Stock in (vendor bill)','truck'],['reorder','Low stock & reorder','alert',()=>(S.kpis[UI.store]||{}).alertLow],['orders','Daily order sheet','cal',()=>S.kpis.orders]]],
  ['CHECKS',[['counts','Rack checks','scan',()=>S.kpis.counts],['nophoto','Parts without photo','camera'],['datacheck','Data check','shield'],['moves','Stock log','list']]],
- [SUP?'INVENTORY LIST':'BIKE PHARMA RESTOCK',[['upload','Upload vendor bill','upload'],['myup',CASH?'My uploads':'Uploaded bills','doc'],['newstock','New stock','box',()=>(S.flow||{badges:{}}).badges.newStock,'blink'],['pricing','New stock · price','tag',()=>(S.flow||{badges:{}}).badges.pricing,'blink'],['counter',CTR?'My counter':'Counters','layers',()=>(S.flow||{badges:{}}).badges.counter],['tracker','Restock tracker','clock']]],
+ [SUP?'INVENTORY LIST':'BIKE PHARMA RESTOCK',[['upload','Upload vendor bill','upload'],['myup',CASH?'My uploads':'Uploaded bills','doc'],['newstock','New stock','box',()=>(S.flow||{badges:{}}).badges.newStock,'blink'],['pricing','New stock · price','tag',()=>(S.flow||{badges:{}}).badges.pricing,'blink'],['counter',CTR?'My counter':'Counters','layers',()=>(S.flow||{badges:{}}).badges.counter],['ctradd','Add inventory','plus'],['tracker','Restock tracker','clock']]],
  ['MONEY',[['dues','Dues & payments','wallet',()=>(S.flow||{badges:{}}).badges.dues],['paycal','Payment calendar','cal'],['vendors','Vendors','users'],['bills','Vendor bills','receipt',()=>S.kpis.vendors.lateBills]]],
  ['MORE',[['transfers','Transfers DVG ⇄ RNR','swap'],['reports','Reports & sheets','chart'],['settings',NEWROLE?'My PIN':'Settings','gear']]],
 ];
@@ -148,7 +172,7 @@ function topbar(title,sub,right='',pre=''){
  ${UI.nt?`<div class="notif">${ALERTS===null?'<div class="empty">Loading…</div>':ALERTS.length?ALERTS.slice(0,30).map(a=>`<button data-act="alert" data-k="${esc(a.kind)}" data-ref="${esc(a.ref)}"><b style="font-size:13px">${a.seen?'':'● '}${esc(dmy(a.at))}</b><br><small class="muted">${esc(a.text)}</small></button>`).join(''):'<div class="empty">No alerts</div>'}</div>`:''}</div></div>`;}
 function shell(page){
  root.innerHTML=`<div class="mobilebar">${logo('#FFFFFF','logo')}<div class="row"><button data-act="nt" aria-label="Alerts">${ic('bell')}</button><button data-act="menu" aria-label="Menu">${ic('menu')}</button></div></div><div class="app">${sidebar()}<main class="main">${page}</main></div>${overlay()}`;}
-function go(route,param){UI.route=route;UI.param=param??null;UI.menu=false;UI.nt=false;OV=null;UI.page=1;UI.sel=new Set();
+function go(route,param){{const nb=document.getElementById('invnag');if(nb)nb.remove();}if(route!==UI.route||String(param??'')!==String(UI.param??'')){KEEP={};UI.plink={};}UI.route=route;UI.param=param??null;UI.menu=false;UI.nt=false;OV=null;UI.page=1;UI.sel=new Set();
  try{history.replaceState(null,'','#'+route+(param!=null?'/'+encodeURIComponent(param):''))}catch(e){}
  load();window.scrollTo(0,0);}
 async function load(){
@@ -157,9 +181,14 @@ async function load(){
  const r=ROUTES[UI.route];
  try{DATA=r.data?await r.data():null;}catch(e){DATA=null;}
  render();}
-function render(){const f=document.activeElement&&document.activeElement.id;let pos=null;try{pos=f&&document.activeElement.selectionStart;}catch(e){}
+let KEEP={};   // 4 Dec: what is typed on New stock (data-keep) stays through a re-draw and a fresh load of the same page
+function render(){const f=document.activeElement&&document.activeElement.id;let pos=null,end=null;try{if(f){pos=document.activeElement.selectionStart;end=document.activeElement.selectionEnd;}}catch(e){}
+ document.querySelectorAll('[data-keep]').forEach(el=>{if(el.readOnly||el.disabled)return;KEEP[el.id]={v:el.type==='checkbox'?el.checked:el.value,d:el.dataset.dirty==='1'};});
  shell((ROUTES[UI.route]||ROUTES[HOME]).view(DATA));
- if(f){const el=document.getElementById(f);if(el&&(el.tagName==='INPUT'||el.tagName==='TEXTAREA')){el.focus();try{if(pos!=null)el.setSelectionRange(pos,pos)}catch(e){}}}}
+ for(const [id,k] of Object.entries(KEEP)){const el=document.getElementById(id);if(!el||!el.hasAttribute('data-keep')||el.readOnly||el.disabled)continue;if(el.type==='checkbox')el.checked=k.v;else el.value=k.v;if(k.d)el.dataset.dirty='1';}
+ if(UI.route==='pricing')document.querySelectorAll('[data-prow]').forEach(r=>priceLive(r.dataset.prow));
+ if(UI.route==='fbill')document.querySelectorAll('[data-arow]').forEach(r=>remChips(r.dataset.arow));
+ if(f){const el=document.getElementById(f);if(el&&(el.tagName==='INPUT'||el.tagName==='TEXTAREA')){el.focus();try{if(pos!=null)el.setSelectionRange(pos,end??pos)}catch(e){}}}}
 
 // ---- small blocks
 const kpi=(l,v,n,goTo)=>`<${goTo?`button class="kpi" data-go="${goTo}"`:'div class="kpi"'}><span class="l">${l}</span><span class="v${String(v).replace(/<[^>]*>/g,'').length>9?' long':''}">${v}</span>${n?`<span class="n">${n}</span>`:''}</${goTo?'button':'div'}>`;
@@ -186,6 +215,13 @@ function greet(){const h=new Date(S.clock.ms).getHours();return h<12?'Good morni
 const FILTERS=[['','All'],['instock','In stock'],['low','Low'],['out','Out / 0'],['neg','Below 0'],['nophoto','No photo'],['norack','No rack'],['noprice','No MRP'],['dead','Dead 90 days'],['removed','Removed']];
 ROUTES.parts={data:()=>api('GET',`/parts?${qs({store:UI.store,q:UI.q,f:UI.f,brand:UI.brand,sort:UI.sort,page:UI.page})}`),view:d=>partsView(d,'Parts list')};
 ROUTES.nophoto={data:()=>{UI.f='nophoto';return api('GET',`/parts?${qs({store:UI.store,q:UI.q,f:'nophoto',brand:UI.brand,sort:UI.sort,page:UI.page})}`);},view:d=>partsView(d,'Parts without photo')};
+// Sam 4 Dec 2026 (point 2): a part's pieces by vendor bill ("blocks"); the oldest go out first. View only, for everyone.
+const blkTitle=b=>[b.vendor,b.billNo||b.vno,b.date&&dmy(b.date),b.qty!=null&&`${b.qty} came`,`${b.left} left`,b.disc!=null&&`${b.disc} % off MRP`].filter(Boolean).join(' · ');
+function blkChips(x){if(!x)return '';const list=[...(x.old>0?[{old:1,left:x.old}]:[]),...(x.now||[])];if(!list.length)return '';
+ return `<span class="blks">${list.slice(0,3).map((b,i)=>`<span class="blk${i===0?' next':''}" title="${esc((b.old?`Old stock · ${b.left} left`:blkTitle(b))+(i===0?' · goes out next':''))}">${b.old?`Old stock · ${b.left}`:`${esc(String(b.vendor).slice(0,22))} · ${b.left}${b.disc!=null?` · ${esc(b.disc)}%`:''}`}</span>`).join('')}${list.length>3?`<span class="blk more">+${list.length-3} more</span>`:''}</span>`;}
+function blocksCard(x,p){if(!x)return '';const rows=[...(x.old>0?[{key:'old',vendor:'Old stock',left:x.old,old:1}]:[]),...(x.blocks||[])];if(!rows.length)return '';
+ const sub=b=>b.old?'Pieces from before the first vendor bill':[b.billNo||b.vno,b.date&&dmy(b.date),b.qty!=null&&`${b.qty} came`,b.disc!=null&&`${b.disc} % off MRP`,BOSS&&b.cost!=null&&`purchase ${inr(b.cost,2)}`].filter(Boolean).map(v=>esc(v)).join(' · ');
+ return card('Stock blocks',`<small class="muted">Each vendor bill's pieces of this part. The oldest go out first.</small><div class="blist">${rows.map(b=>`<div class="brow${b.left>0?'':' fdone'}"><span class="cell2"><b>${esc(b.vendor)}</b><small>${sub(b)}</small></span><span class="tags">${b.key===x.next?pill('Next out','yel'):''}${pill(`${b.left} left`,b.left>0?'green':'gray')}</span></div>`).join('')}</div>`,BOSS?`<button class="btn sm" data-act="phist" data-id="${p.id}">${ic('clock')} Full history</button>`:'','oldest out first');}
 function partsView(d,title){d=d||{rows:[],total:0,page:1,pages:1};
  const brands=S.lists.brands.filter(b=>b.store===UI.store);
  const sel=UI.sel.size;
@@ -197,7 +233,7 @@ function partsView(d,title){d=d||{rows:[],total:0,page:1,pages:1};
  ${title==='Parts list'&&routeOk('newstock')?(n=>`<button class="nsbar ${n?'blink':''}" data-go="newstock">${ic('box')} New stock <b>${n}</b><small>${n?'bills waiting for the Supervisor':'nothing waiting'}</small></button>`)((S.flow||{badges:{}}).badges.newStock||0):''}
  <div class="chips">${FILTERS.map(([k,l])=>`<button class="chip ${UI.f===k?'on':''}" data-act="pf" data-f="${k}">${l}</button>`).join('')}</div>
  ${sel?`<div class="demo between"><b>${sel} picked</b><span class="row"><button class="btn" data-act="stickers">${ic('printer')} Print stickers</button>${BOSS&&!lockedS(UI.store)?`<button class="btn" data-act="bulk">${ic('sliders')} Change together</button>`:''}<button class="btn" data-act="sel-none">Clear</button></span></div>`:''}
- ${table(['<input type="checkbox" data-act="sel-all" aria-label="Pick all on this page">','Part','Rack','Stock','Alert','MRP','Customer / Mech / Whole',...(COST?['Cost']:[]),'Photo'],d.rows.map(p=>`<tr class="click" data-act="part" data-id="${p.id}"><td data-stop><input type="checkbox" data-act="sel" data-id="${p.id}" ${UI.sel.has(p.id)?'checked':''} aria-label="Pick ${esc(p.name)}"></td><td>${partCell(p)}</td><td class="mono">${esc(p.rack||'—')}</td><td>${stockPill(p)}</td><td class="num">${p.alert||'—'}</td><td class="num"><b>${inr(p.mrp,p.mrp%1?2:0)}</b></td><td class="num"><small>${inr(p.prices.user)} / ${inr(p.prices.mech)} / ${inr(p.prices.whole)}</small></td>${COST?`<td class="num">${inr(p.cost)}</td>`:''}<td>${p.photos.length?`<img src="${esc(p.photos[0].url)}" alt="" loading="lazy" style="width:40px;height:40px;object-fit:cover;border-radius:8px">`:p.photoCount?pill(`${p.photoCount} old`,'gray'):pill('None','orange')}</td></tr>`),'No part matches. Check the spelling or clear the filter.')}
+ ${table(['<input type="checkbox" data-act="sel-all" aria-label="Pick all on this page">','Part','Rack','Stock','Alert','MRP','Customer / Mech / Whole',...(COST?['Cost']:[]),'Photo'],d.rows.map(p=>`<tr class="click" data-act="part" data-id="${p.id}"><td data-stop><input type="checkbox" data-act="sel" data-id="${p.id}" ${UI.sel.has(p.id)?'checked':''} aria-label="Pick ${esc(p.name)}"></td><td>${partCell(p)}${blkChips(p.bl)}</td><td class="mono">${esc(p.rack||'—')}</td><td>${stockPill(p)}</td><td class="num">${p.alert||'—'}</td><td class="num"><b>${inr(p.mrp,p.mrp%1?2:0)}</b></td><td class="num"><small>${inr(p.prices.user)} / ${inr(p.prices.mech)} / ${inr(p.prices.whole)}</small></td>${COST?`<td class="num">${inr(p.cost)}</td>`:''}<td>${p.photos.length?`<img src="${esc(p.photos[0].url)}" alt="" loading="lazy" style="width:40px;height:40px;object-fit:cover;border-radius:8px">`:p.photoCount?pill(`${p.photoCount} old`,'gray'):pill('None','orange')}</td></tr>`),'No part matches. Check the spelling or clear the filter.')}
  <div class="between"><span class="muted">Page ${d.page} of ${d.pages}</span><span class="row"><button class="btn" data-act="pg" data-p="${d.page-1}" ${d.page<=1?'disabled':''}>${ic('back')} Back</button><button class="btn" data-act="pg" data-p="${d.page+1}" ${d.page>=d.pages?'disabled':''}>Next ${ic('chev')}</button></span></div></section>`;}
 
 // one part
@@ -216,6 +252,7 @@ ROUTES.part={data:()=>api('GET',`/parts/${UI.param}`),view:d=>{if(!d)return `${t
  ${STAFF&&p.photoCount<6?`<label class="btn pri" style="align-self:flex-start">${ic('camera')} Add photo<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" data-act="photo" multiple hidden></label><small class="muted">Saved as taken, full quality. Up to 6 photos.</small>`:''}`)}
  ${card('Open orders',`<div class="list">${d.orders.map(o=>`<div class="between"><span>${esc(dmy(o.day))} · ${esc(o.vendor||'—')}</span>${pill(`${o.got}/${o.qty}`,'orange')}</div>`).join('')||'<div class="empty">Not on the order sheet</div>'}</div>`)}
  ${COST?card('Last buys',table(['Bill','Vendor','Qty','Rate','MRP'],d.buys.map(b=>`<tr><td><span class="cell2"><b class="mono">${esc(b.no)}</b><small>${esc(b.inv_no)} · ${esc(dmy(b.inv_date))}</small></span></td><td>${esc(b.vendor)}</td><td class="num">${b.qty}</td><td class="num">${inr(b.rate,2)}</td><td class="num">${inr(b.mrp)}</td></tr>`),'No vendor bill yet')):''}</div></div>
+ ${blocksCard(d.blocks,p)}
  ${card('Stock moves',table(['When','Move','Qty','Before → after','Ref','From','By','Note'],d.moves.map(m=>`<tr><td class="mono" style="white-space:nowrap">${esc(dmy(m.at))}</td><td>${whyPill(m.why)}</td><td class="num"><b>${m.qty>0?'+':''}${m.qty}</b></td><td class="num">${m.before} → ${m.after}</td><td class="mono">${esc(m.ref)}</td><td>${esc(m.src)}</td><td>${esc(m.who)}</td><td><small>${esc(m.note)}</small></td></tr>`),'No moves yet'),'','last 100')}
  ${card('Last sales',table(['Bill','Day','Qty','Rate','From'],d.sales.last.map(s=>`<tr><td class="mono">${esc(s.bill)}</td><td>${esc(dmy(s.day))}</td><td class="num">${s.qty}</td><td class="num">${inr(s.rate,2)}</td><td>${esc(s.src)}</td></tr>`),'No sale seen yet'))}`;}};
 
@@ -303,14 +340,19 @@ ROUTES.moves={data:()=>api('GET',`/moves?${qs({store:UI.store,q:UI.q2||'',why:UI
 
 // vendors
 ROUTES.vendors={data:()=>api('GET','/vendors'),view:d=>{const rows=(d||{}).vendors||[];
- return `${topbar('Vendors',`${rows.filter(v=>v.active).length} active · dues ${inr(rows.reduce((s,v)=>s+(v.active?v.due:0),0))}`,(STAFF||PAYS)?`<button class="btn pri" data-act="vendor-new">${ic('plus')} New vendor</button>`:'')}
- ${card('All vendors',table(['Vendor','GSTIN','Credit days','Pending bills','Late','Due','Last bill',''],rows.map(v=>`<tr class="click" data-act="vendor" data-id="${v.id}"><td><div class="cell2"><b>${esc(v.name)}</b><small>${esc(v.phone||'')}${v.brands?' · '+esc(v.brands):''}${v.address?' · '+esc(v.address.slice(0,50)):''}</small></div></td><td class="mono">${esc(v.gstin||'—')}</td><td class="num">${v.days}</td><td class="num">${v.pending}</td><td>${v.late?pill(v.late+' late','red'):'—'}</td><td class="num"><b>${inr(v.due)}</b></td><td>${esc(dmy(v.last))}</td><td>${v.active?'':pill('Off','gray')}${PAYS&&v.active&&!v.bankOk?pill('No bank details','orange'):''}</td></tr>`),'No vendor yet'))}`;}};
+ // Sam 4 Dec 2026 (point 6): how many bills each vendor has and the last one; the cashier sees the vendors view only
+ const bc=v=>`<td><div class="cell2"><b class="num">${v.bills||0}</b><small>${v.last?`last ${esc(dmy(v.last))}`:'no bill yet'}</small></div></td>`;
+ return `${topbar('Vendors',CASH?`${rows.filter(v=>v.active).length} active · open a vendor to see its bills`:`${rows.filter(v=>v.active).length} active · dues ${inr(rows.reduce((s,v)=>s+(v.active?v.due:0),0))}`,(STAFF||PAYS)?`<button class="btn pri" data-act="vendor-new">${ic('plus')} New vendor</button>`:'')}
+ ${card('All vendors',table(CASH?['Vendor','GSTIN','Credit days','Bills','']:['Vendor','GSTIN','Credit days','Bills','Pending bills','Late','Due',''],rows.map(v=>`<tr class="click" data-act="vendor" data-id="${v.id}"><td><div class="cell2"><b>${esc(v.name)}</b><small>${esc(v.phone||'')}${v.brands?' · '+esc(v.brands):''}${v.address?' · '+esc(v.address.slice(0,50)):''}</small></div></td><td class="mono">${esc(v.gstin||'—')}</td><td class="num">${v.days}</td>${bc(v)}${CASH?'':`<td class="num">${v.pending}</td><td>${v.late?pill(v.late+' late','red'):'—'}</td><td class="num"><b>${inr(v.due)}</b></td>`}<td>${v.active?'':pill('Off','gray')}${PAYS&&v.active&&!v.bankOk?pill('No bank details','orange'):''}</td></tr>`),'No vendor yet'))}`;}};
+// Sam 4 Dec 2026 (point 6): every bill of the vendor, newest first: bill no., date, items, amount, where it is now, paid or not, its photo
+const nowPill=b=>b.status==='CANCELLED'?pill('Cancelled','gray'):b.flow?stagePill(b.stage):b.posted?pill('In stock','green'):pill('Old bill','gray');
 ROUTES.vendor={data:()=>api('GET',`/vendors/${UI.param}`),view:d=>{if(!d)return topbar('Vendor','Not found');const v=d.vendor;
- return `${topbar(esc(v.name),`${esc(v.gstin||'No GSTIN')} · ${v.days} credit days · due ${inr(v.due)}${v.opening?` (opening ${inr(v.opening)})`:''}`,`<button class="btn" data-go="vendors">${ic('back')} Vendors</button>${STAFF||PAYS?`<button class="btn" data-act="vendor-edit">${ic('doc')} Edit</button>`:''}`)}
+ const rows=d.bills.map(b=>`<tr class="click" data-act="bill" data-id="${b.id}"><td><div class="cell2"><b class="mono">${esc(b.inv_no)}</b><small class="mono">${esc(b.no)}</small></div></td><td style="white-space:nowrap">${esc(dmy(b.inv_date))}</td><td class="num">${b.items}</td><td class="num">${inr(b.amount,2)}</td><td>${nowPill(b)}</td><td>${pill(payLbl(b),{PENDING:b.late?'red':'orange',CLEARED:'green',CANCELLED:'gray'}[b.status])}</td><td data-stop>${d.seesFiles&&b.files?bfBtn(b.id,b.files,false,1):'—'}</td></tr>`);
+ return `${topbar(esc(v.name),`${esc(v.gstin||'No GSTIN')} · ${v.days} credit days${CASH?'':` · due ${inr(v.due)}${v.opening?` (opening ${inr(v.opening)})`:''}`}`,`<button class="btn" data-go="vendors">${ic('back')} Vendors</button>${STAFF||PAYS?`<button class="btn" data-act="vendor-edit">${ic('doc')} Edit</button>`:''}`)}
  ${PAYS?card('Bank details for payment',v.bankOk?`<div class="grid g2e">${[['Account holder',v.acc_name],['Account number',v.acc_no],['IFSC',v.ifsc],['Bank',v.bank_name],['Branch',v.branch],['UPI',v.bank||'—']].map(([k,x])=>`<span class="cell2"><small class="muted">${k}</small><b class="${k==='Account number'||k==='IFSC'?'mono':''}">${esc(x)}</b></span>`).join('')}</div>`:`<div class="row">${pill('Bank details missing','orange')}<button class="btn sm" data-act="vendor-edit">Add bank details</button></div>`):''}
- ${card('Bills',billsTable(d.bills))}
- <div class="grid g2e">${card('Payments',table(['Day','Bill','Amount','Mode','Ref','By'],d.payments.map(p=>`<tr><td>${esc(dmy(p.day))}</td><td class="mono">${esc(p.inv_no)}</td><td class="num"><b>${inr(p.amount,2)}</b></td><td>${esc(p.mode)}</td><td>${esc(p.ref)}</td><td>${esc(p.by)}</td></tr>`),'No payment yet'))}
- ${card('Goods sent back',table(['No.','Part','Qty','Why','Status',''],d.returns.map(r=>`<tr><td class="mono">${esc(r.no)}</td><td>${esc(r.name)}</td><td class="num">${r.qty}</td><td>${esc(r.why)}</td><td>${pill(r.status,r.status==='Sent'?'orange':'green')}</td><td>${BOSS&&r.status==='Sent'?`<button class="btn sm" data-act="vr-done" data-no="${esc(r.no)}" data-s="Replaced">Replaced</button> <button class="btn sm" data-act="vr-done" data-no="${esc(r.no)}" data-s="Credit received">Credit</button>`:''}</td></tr>`),'Nothing sent back'))}</div>`;}};
+ ${card(`Bills · ${d.bills.length}`,table(['Bill','Date','Items','Amount','Now','Paid','Photo'],rows,'No bill from this vendor yet'),'','newest first')}
+ ${d.payments||d.returns?`<div class="grid g2e">${d.payments?card('Payments',table(['Day','Bill','Amount','Mode','Ref','By'],d.payments.map(p=>`<tr><td>${esc(dmy(p.day))}</td><td class="mono">${esc(p.inv_no)}</td><td class="num"><b>${inr(p.amount,2)}</b></td><td>${esc(p.mode)}</td><td>${esc(p.ref)}</td><td>${esc(p.by)}</td></tr>`),'No payment yet')):''}
+ ${d.returns?card('Goods sent back',table(['No.','Part','Qty','Why','Status',''],d.returns.map(r=>`<tr><td class="mono">${esc(r.no)}</td><td>${esc(r.name)}</td><td class="num">${r.qty}</td><td>${esc(r.why)}</td><td>${pill(r.status,r.status==='Sent'?'orange':'green')}</td><td>${BOSS&&r.status==='Sent'?`<button class="btn sm" data-act="vr-done" data-no="${esc(r.no)}" data-s="Replaced">Replaced</button> <button class="btn sm" data-act="vr-done" data-no="${esc(r.no)}" data-s="Credit received">Credit</button>`:''}</td></tr>`),'Nothing sent back')):''}</div>`:''}`;}};
 const payLbl=b=>b.status==='CANCELLED'?'Cancelled':b.status==='CLEARED'?'Full paid':b.paid>0?'Partial paid':'Not paid';   // same words as Dues & payments
 const billsTable=bills=>table(['No.','Vendor bill','Date','Due','Amount','Paid','Balance','Status'],bills.map(b=>`<tr class="click" data-act="bill" data-id="${b.id}"><td class="mono"><b>${esc(b.no)}</b></td><td><div class="cell2"><b>${esc(b.inv_no)}</b><small>${esc(b.vendor_name||'')}</small></div></td><td>${esc(dmy(b.inv_date))}</td><td>${b.late?pill(dmy(b.due),'red'):esc(dmy(b.due))}</td><td class="num">${inr(b.amount,2)}</td><td class="num">${inr(b.paid,2)}</td><td class="num"><b>${inr(b.balance,2)}</b></td><td>${pill(payLbl(b),{PENDING:b.late?'red':'orange',CLEARED:'green',CANCELLED:'gray'}[b.status])}</td></tr>`),'No bill');
 ROUTES.bills={data:()=>api('GET',`/bills?${qs({status:UI.bst||'',late:UI.blate?1:'',q:UI.bq||''})}`),view:d=>{const rows=(d||{}).bills||[];
@@ -318,10 +360,10 @@ ROUTES.bills={data:()=>api('GET',`/bills?${qs({status:UI.bst||'',late:UI.blate?1
  <section class="card"><form class="row" data-form="bfilter" style="flex-wrap:wrap"><input class="inp" id="bq" value="${esc(UI.bq||'')}" placeholder="Vendor, bill no." style="flex:1;min-width:200px"><button class="btn">${ic('search')} Search</button>${exportBtn('bills',{status:UI.bst,q:UI.bq})}</form>
  <div class="chips">${[['','All'],['PENDING','To pay'],['late','Late'],['CLEARED','Cleared'],['CANCELLED','Cancelled']].map(([k,l])=>`<button class="chip ${(k==='late'?UI.blate:(!UI.blate&&(UI.bst||'')===k))?'on':''}" data-act="bf" data-f="${k}">${l}</button>`).join('')}</div>${billsTable(rows)}</section>`;}};
 ROUTES.bill={data:()=>api('GET',`/bills/${UI.param}`),view:d=>{if(!d)return topbar('Vendor bill','Not found');const b=d.bill;
- return `${topbar(`${esc(b.no)} · ${esc(b.vendor_name)}`,`Bill ${esc(b.inv_no)} of ${esc(dmy(b.inv_date))} · due ${esc(dmy(b.due))} · entered by ${esc(b.by)}${b.posted?'':' · old bill (its stock was in the old site)'}`,`<button class="btn" data-go="bills">${ic('back')} Bills</button>`)}
+ return `${topbar(`${esc(b.no)} · ${esc(b.vendor_name)}`,`Bill ${esc(b.inv_no)} of ${esc(dmy(b.inv_date))} · due ${esc(dmy(b.due))} · entered by ${esc(b.by)}${b.posted?'':' · old bill (its stock was in the old site)'}`,`${d.files!=null?bfBtn(b.id,d.files,d.addFile):''}${CASH?`<button class="btn" data-act="vendor" data-id="${b.vendor}">${ic('back')} Vendor</button>`:`<button class="btn" data-go="bills">${ic('back')} Bills</button>`}`)}
  <div class="kpis">${kpi('Amount',inr(b.amount,2))}${kpi('Paid',inr(b.paid,2))}${kpi('Balance',inr(b.balance,2),b.late?'Late':'')}${kpi('Status',esc(payLbl(b)))}</div>
  ${card('Lines',table(['Part','HSN','GST','Qty','Rate','MRP','Total'],d.lines.map(l=>`<tr ${l.part?`class="click" data-act="part" data-id="${l.part}"`:''}><td><div class="cell2"><b>${esc(l.name)}</b><small class="mono">${esc(l.pno)}</small></div></td><td class="mono">${esc(l.hsn)}</td><td class="num">${l.gst} %</td><td class="num">${l.qty}</td><td class="num">${inr(l.rate,2)}</td><td class="num">${inr(l.mrp)}</td><td class="num"><b>${inr(l.amount,2)}</b></td></tr>`),'No lines'),`${PAYS&&b.status==='PENDING'?`<button class="btn pri" data-act="pay">${ic('wallet')} Pay</button>`:''}${BOSS&&b.status==='PENDING'&&!b.paid?`<button class="btn" data-act="bill-cancel">${ic('x')} Cancel bill</button>`:''}`)}
- ${card('Payments',table(['Day','Amount','Mode','Ref','By'],d.payments.map(p=>`<tr><td>${esc(dmy(p.day))}</td><td class="num"><b>${inr(p.amount,2)}</b></td><td>${esc(p.mode)}</td><td>${esc(p.ref)}</td><td>${esc(p.by)}</td></tr>`),'No payment yet'))}${b.notes?card('Note',`<p style="margin:0">${esc(b.notes)}</p>`):''}`;}};
+ ${CASH?'':card('Payments',table(['Day','Amount','Mode','Ref','By'],d.payments.map(p=>`<tr><td>${esc(dmy(p.day))}</td><td class="num"><b>${inr(p.amount,2)}</b></td><td>${esc(p.mode)}</td><td>${esc(p.ref)}</td><td>${esc(p.by)}</td></tr>`),'No payment yet'))}${b.notes?card('Note',`<p style="margin:0">${esc(b.notes)}</p>`):''}`;}};
 
 // transfers
 ROUTES.transfers={data:()=>api('GET','/transfers'),view:d=>{const rows=(d||{}).transfers||[];
@@ -368,8 +410,8 @@ const tatTag=t=>!t?'—':t.done?`<span class="tmr">${t.hours} h</span>`:`<span c
 const ctrOfB=b=>{const k=String(b||'').toUpperCase().replace(/[^A-Z]/g,'').replace(/^RE$/,'ROYALENFIELD');if(!k)return '';for(const [c,l] of Object.entries(FB().counters))if(l.some(x=>String(x).toUpperCase().replace(/[^A-Z]/g,'')===k))return c;return '';};
 const ctrLabel=c=>`${c} · ${(FB().counters[c]||[]).join(' + ')}`;
 const addDays=(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+(Number(n)||0));return d.toISOString().slice(0,10);};
-const FLOW_OK={upload:UPL,myup:UPL,dues:PAYS,paycal:PAYS,newstock:BOSS||SUP,fbill:true,pricing:BOSS,counter:BOSS||SUP||CTR,tracker:BOSS,stockadd:BOSS||SUP||CTR};
-const routeOk=r=>(r==='add'||r==='stockin')&&LV().on&&!freeStores().length?false:r in FLOW_OK?!!FLOW_OK[r]:(!NEWROLE||r==='settings'||(LOOK&&(r==='parts'||r==='part')));
+const FLOW_OK={upload:UPL,myup:UPL,dues:PAYS,paycal:PAYS,newstock:BOSS||SUP,fbill:true,pricing:BOSS,counter:BOSS||SUP||CTR,tracker:BOSS,stockadd:BOSS||SUP||CTR,ctradd:BOSS||CTR};
+const routeOk=r=>(r==='add'||r==='stockin')&&LV().on&&!freeStores().length?false:r in FLOW_OK?!!FLOW_OK[r]:(!NEWROLE||r==='settings'||(LOOK&&(r==='parts'||r==='part'))||(CASH&&['vendors','vendor','bill'].includes(r)));
 const HOME=CASH?'upload':SUP?'newstock':CTR?'counter':'dash';
 const subnav=(items,on,act)=>`<div class="subnav" role="tablist">${items.map(([k,l,n,cls])=>`<button class="${on===k?'on':''}" data-act="${act}" data-t="${esc(k)}" role="tab">${esc(l)}${n!=null?`<span class="sb ${cls||''}">${n}</span>`:''}</button>`).join('')}</div>`;
 
@@ -407,8 +449,8 @@ ROUTES.paycal={data:()=>api('GET',`/flow/calendar?${qs({month:UI.cm||''})}`),vie
  ${d.late.length?card('Late (due date passed)',rows(d.late),'',`${d.late.length} bills · ${inr(d.late.reduce((s,b)=>s+b.balance,0))}`):''}`;}};
 
 // ---- 2 · cashier: upload the vendor bill
-const FU={gstin:'',vname:'',vendor:'',invNo:'',invDate:'',amount:'',notes:'',lines:[],readId:null,readMsg:'',reading:false,dup:false,files:0,store:'',tax:'',pages:[]};
-const FU0={gstin:'',vname:'',vendor:'',invNo:'',invDate:'',amount:'',notes:'',lines:[],readId:null,readMsg:'',dup:false,files:0,tax:''};
+const FU={gstin:'',vname:'',vendor:'',invNo:'',invDate:'',amount:'',notes:'',lines:[],readId:null,readMsg:'',reading:false,dup:false,files:0,store:'',tax:'',pages:[],data:null};
+const FU0={gstin:'',vname:'',vendor:'',invNo:'',invDate:'',amount:'',notes:'',lines:[],readId:null,readMsg:'',dup:false,files:0,tax:'',data:null};
 function keepFu(){if(!document.getElementById('fuv'))return;FU.vendor=val('fuv');FU.invNo=val('funo');FU.invDate=val('fudate');FU.amount=val('fuamt');FU.notes=val('funote');FU.tax=val('fugst');if(document.getElementById('fustore'))FU.store=val('fustore');}
 const fuTotal=()=>R2(FU.lines.reduce((s,l)=>s+num(l.qty)*num(l.rate)*(1+num(l.gst)/100),0));
 const fuGst=()=>R2(FU.lines.reduce((s,l)=>s+num(l.qty)*num(l.rate)*num(l.gst)/100,0));
@@ -428,7 +470,7 @@ const lockMrp=l=>CASH&&(l.mrpFrom==='bill'||l.mrpFrom==='list');
 // Sam 6 Nov: a box the cashier must fill is orange, with what to type (MRP not on the bill, no real item name)
 const fuNeed=l=>{const k=x=>String(x||'').toUpperCase().replace(/[^A-Z0-9]/g,'');return {name:!!l.pno&&(!String(l.name||'').trim()||k(l.name)===k(l.pno)),mrp:!!l.pno&&!(num(l.mrp)>0)&&!lockMrp(l)};};
 const fuMark=i=>{const l=FU.lines[i];if(!l)return;const n=fuNeed(l);for(const k of ['name','mrp']){const el=document.getElementById(`fu-${i}-${k}`),w=document.getElementById(`fuw-${i}-${k}`);if(el)el.classList.toggle('need',n[k]);if(w)w.hidden=!n[k];}};
-// the bill pages stay only in this browser tab (never sent anywhere else, never saved), so Misba can open them while she checks the lines
+// the bill pages show here while Misba checks the lines; after Send they stay with the bill, full quality (Sam 4 Dec, point 5)
 const fuPages=()=>{for(const p of FU.pages||[])try{URL.revokeObjectURL(p.url);}catch(e){}FU.pages=[];};
 const fuReset=()=>{fuPages();Object.assign(FU,FU0,{lines:[],pages:[]});};
 ROUTES.upload={view:()=>{const v=S.lists.vendors.find(x=>String(x.id)===String(FU.vendor));const day=FU.invDate||S.clock.today;
@@ -442,10 +484,10 @@ ROUTES.upload={view:()=>{const v=S.lists.vendors.find(x=>String(x.id)===String(F
  const pick=(txt,cls,cam)=>`<label class="btn ${cls}" style="cursor:pointer">${txt}<input type="file" accept="${cam?'image/*':'image/jpeg,image/png,image/webp,application/pdf'}" ${cam?'capture="environment"':'multiple'} data-act="fu-file" hidden></label>`;
  // 1 · bill photo or PDF
  const zone=FU.reading?`<div class="fu-zone"><span class="fu-up wait">${ic('upload')}</span><b>Reading the bill…</b><small class="muted">This takes a few seconds.</small></div>`
-  :FU.files?`<div class="fu-ok">${ic('check')}<div><b>Bill read · ${FU.files} page${FU.files>1?'s':''}</b><small>${FU.lines.length} line${FU.lines.length===1?'':'s'} found${badN?` · ${badN} cell${badN>1?'s':''} to check`:''}</small></div></div>
+  :FU.files?`<div class="fu-ok">${ic('check')}<div><b>${FU.readId?'Bill read':'Bill photo kept'} · ${FU.files} page${FU.files>1?'s':''}</b><small>${FU.lines.length} line${FU.lines.length===1?'':'s'} found${badN?` · ${badN} cell${badN>1?'s':''} to check`:''}</small></div></div>
    <div class="fu-pages">${(FU.pages||[]).map((p,i)=>`<a class="fu-pg" href="${p.url}" target="_blank" rel="noopener" title="Open page ${i+1}">${p.img?`<img src="${p.url}" alt="">`:ic('doc')}<span>Page ${i+1}</span></a>`).join('')}<label class="fu-pg fu-more" style="cursor:pointer">${ic('upload')}<span>Read another bill</span><input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple data-act="fu-file" hidden></label></div>`
   :`<div class="fu-zone"><span class="fu-up">${ic('upload')}</span><b>Take a photo or pick the PDF</b><small class="muted">Up to 6 pages · JPG, PNG or PDF · 8 MB each</small><div class="row fu-picks">${pick(`${ic('cam')} Take a photo`,'fu-dark',1)}${pick('Pick files','',0)}</div></div>`;
- const c1=`${zone}<small class="fu-lock">${ic('lock')}<span>The photo is only read, never saved. After reading, check every line: part no., description, qty, rate and GST can be changed. MRP from the bill cannot.</span></small>${FU.readMsg?`<b class="fu-warn">${esc(FU.readMsg)}</b>`:''}`;
+ const c1=`${zone}<small class="fu-lock">${ic('lock')}<span>The photo or PDF stays with the bill, full quality: the Manager, the Supervisor, the accountant and the owner can open it. After reading, check every line: part no., description, qty, rate and GST can be changed. MRP from the bill cannot.</span></small>${FU.readMsg?`<b class="fu-warn">${esc(FU.readMsg)}</b>`:''}`;
  // 2 · vendor and bill
  const notIn=!FU.vendor&&FU.gstin&&!S.lists.vendors.some(x=>x.active&&x.gstin===FU.gstin);
  const ph4=p=>{const d=String(p||'').replace(/\D/g,'');return d.length>4?`•••••• ${d.slice(-4)}`:(p||'—');};
@@ -486,9 +528,9 @@ async function fuFiles(input){const files=[...input.files];if(!files.length)retu
  const data=await Promise.all(files.map(f=>new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.readAsDataURL(f);})));
  const d=await api('POST','/flow/read',{files:data,store:fuStore()||undefined});FU.reading=false;
  if(!d){render();return;}
+ fuPages();FU.pages=files.map(f=>({url:URL.createObjectURL(f),img:/^image\//.test(f.type)}));FU.data=data;FU.files=files.length;FU.readId=null;
  if(!d.ok){FU.readMsg=d.reason;if(!FU.lines.length)FU.lines.push({pno:'',name:'',brand:'',qty:1,rate:'',gst:18,mrp:''});render();return;}
- fuPages();FU.pages=files.map(f=>({url:URL.createObjectURL(f),img:/^image\//.test(f.type)}));
- FU.files=files.length;FU.readId=d.readId;FU.lines=d.lines;FU.readMsg=d.lines.length?'':'No lines found on the bill. Type them.';
+ FU.readId=d.readId;FU.lines=d.lines;FU.readMsg=d.lines.length?'':'No lines found on the bill. Type them.';
  FU.gstin=d.gstin||'';FU.vname=d.vendor||'';if(d.gstin&&!FU.vendor){const m=S.lists.vendors.find(x=>x.active&&x.gstin===d.gstin);if(m)FU.vendor=String(m.id);}if(d.no)FU.invNo=d.no;if(/^\d{4}-\d{2}-\d{2}$/.test(d.date||''))FU.invDate=d.date;if(d.total)FU.amount=d.total;if(d.tax)FU.tax=d.tax;
  const bn=d.lines.reduce((s,l)=>s+Object.keys(fuBad(l)).length,0);toast(`${d.lines.length} lines read.${bn?` ${bn} red cells to check.`:' Check them.'}`);render();}
 async function fuLook(i){const l=FU.lines[i];const d=await api('POST','/flow/look',{store:fuStore()||undefined,lines:[{pno:l.pno,name:l.name,brand:l.brand,qty:l.qty,rate:l.rate,gst:l.gst,mrp:l.mrpFrom==='bill'?l.mrp:0}]});
@@ -504,11 +546,12 @@ async function fuSend(){keepFu();
   lines:FU.lines.map(l=>({part:l.part||undefined,pno:l.pno,name:l.name,brand:l.brand,hsn:l.hsn,qty:num(l.qty),rate:num(l.rate),gst:num(l.gst),mrp:num(l.mrp)}))};
  const d=await api('POST','/flow/upload',body);
  if(!d){if(LASTERR&&LASTERR.dup){FU.dup=true;render();}return;}
- toast(d.msg);fuReset();await refreshState();go('myup');}
+ let kept=0;const pg=FU.data||[];for(const x of pg){if(await api('POST',`/flow/bills/${d.id}/files`,{data:x}))kept++;}
+ toast(kept<pg.length?`${d.msg} ${pg.length-kept} bill page${pg.length-kept>1?'s were':' was'} not kept: open the bill in Uploaded bills and press Add bill photo.`:d.msg);fuReset();await refreshState();go('myup');}
 
 ROUTES.myup={data:async()=>{const [u,s]=await Promise.all([api('GET','/flow/uploads'),PAYS||SUP?api('GET','/stk/log'):null]);return {rows:((u||{}).rows)||[],stk:s};},view:d=>{const rows=(d||{}).rows||[],sk=(d||{}).stk;
  return `${topbar(CASH?'My uploads':'Uploaded vendor bills','Bike Pharma bills and where each one is now',`<button class="btn pri" data-go="upload">${ic('upload')} Upload bill</button>`)}
- ${card('Bills',table(['Bill','Vendor','Bill date','Items','Amount','Now','Uploaded'],rows.map(b=>`<tr class="click" data-act="fbill" data-id="${b.id}"><td><div class="cell2"><b class="mono">${esc(b.inv_no)}</b><small class="mono">${esc(b.no)}</small></div></td><td>${esc(b.vendor_name)}</td><td>${esc(dmy(b.inv_date))}</td><td class="num">${b.items}</td><td class="num">${inr(b.amount)}</td><td>${stagePill(b.stage)}</td><td class="mono" style="white-space:nowrap">${esc(b.at)}</td></tr>`),'No bill uploaded yet'))}
+ ${card('Bills',table(['Bill','Vendor','Bill date','Items','Amount','Now','Uploaded','Photo'],rows.map(b=>`<tr class="click" data-act="fbill" data-id="${b.id}"><td><div class="cell2"><b class="mono">${esc(b.inv_no)}</b><small class="mono">${esc(b.no)}</small></div></td><td>${esc(b.vendor_name)}</td><td>${esc(dmy(b.inv_date))}</td><td class="num">${b.items}</td><td class="num">${inr(b.amount)}</td><td>${stagePill(b.stage)}</td><td class="mono" style="white-space:nowrap">${esc(b.at)}</td><td data-stop>${bfBtn(b.id,b.files,true,1)}</td></tr>`),'No bill uploaded yet'))}
  ${sk?card('Bought outside for job cards',table(['When','Job card','Part','Pieces','Bought from','Price paid','MRP','By'],(sk.rows||[]).map(r=>`<tr><td class="mono" style="white-space:nowrap">${esc(dmy(r.at))}</td><td><div class="cell2"><b>#${esc(r.jc||'—')}</b><small class="mono">${esc(r.plate)}${r.model?' · '+esc(r.model):''}</small></div></td><td><div class="cell2"><b>${esc(r.name)}</b><small class="mono">${esc(r.pno)}${r.brand?' · '+esc(r.brand):''}</small></div>${r.isNew?pill('New part','orange'):''}${r.told?'':pill('Not on the parts request','red')}</td><td class="num">${r.q}</td><td>${esc(r.src||'—')}</td><td class="num">${r.paid!=null?inr(r.paid,2):'—'}</td><td class="num">${r.mrp!=null?inr(r.mrp,2):'—'}</td><td>${esc(r.who)}</td></tr>`),'Nothing bought outside in the last '+(sk.days||60)+' days'),'',`parts requests added to stock · last ${sk.days||60} days`):''}`;}};
 
 // ---- 3 · supervisor: New stock
@@ -525,56 +568,102 @@ const isLiveSt=s=>s==='BS'||s==='ML';
 const bwPill=l=>!l.bw?'':l.bw==='done'?pill('In the parts list','green'):l.bw==='err'?pill('Not in the parts list','red'):l.bw==='unsure'?pill('Check the parts list','orange'):pill('Writing…','blue');
 const pcsNote=l=>l.rcv<l.qty||l.dmg?`<small class="fwarn">${[l.rcv<l.qty&&`${l.qty-l.rcv} short`,l.dmg&&`${l.dmg} damaged`].filter(Boolean).join(', ')} · ${l.good} go in</small>`:'';
 const mInfo=(m,store)=>!isLiveSt(store)?'':m?`<small class="fmatch">${ic('check','i sm')} In the list: ${esc(m.name)} · <span class="mono">${esc(m.pno)}</span> · stock ${m.stock} · MRP ${inr(m.mrp,2)}${m.rack?` · rack ${esc(m.rack)}`:''}</small>`:`<small>${pill('NEW part','orange')} <span class="muted">added to the ${esc(SWN[store])} at the approval</span></small>`;
-// the supervisor's typed values survive a re-render (part picker)
-function keepAsg(){const A=UI.asg||(UI.asg={});document.querySelectorAll('[data-asel]').forEach(c=>{const i=c.dataset.asel,g=k=>{const e=document.getElementById(`${k}-${i}`);return e?e.value:undefined;};
- A[i]={ck:c.checked,brand:g('ab'),ctr:g('ac'),disc:g('ad'),mrp:g('am'),rcv:g('ar'),dmg:g('ag')};});}
-ROUTES.fbill={data:()=>api('GET',`/flow/bills/${UI.param}`),view:d=>{if(!d)return topbar('Vendor bill','Not found');const b=d.bill;const canAsg=(BOSS||SUP)&&b.stage!=='done';
- const ctrs=Object.keys(d.counters),live=isLiveSt(b.store),ml=b.store==='ML',AS=UI.asg||{},AL=UI.alink||{};
- const v=(l,k,x)=>AS[l.id]&&AS[l.id][k]!=null?AS[l.id][k]:x;
- const mOf=l=>l.id in AL?AL[l.id]:l.match;
- const ro=l=>`<div class="frow"><div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${esc(l.pno)}</small>${CTR?'':mInfo(mOf(l),b.store)}</div><div class="fcell"><span class="fl">Brand</span>${esc(l.brand||'—')}</div>${ml?'':`<div class="fcell"><span class="fl">Counter</span>${esc(l.ctr||'—')}</div>`}<div class="fcell"><span class="fl">Qty</span><b class="num">${l.qty}</b>${pcsNote(l)}</div><div class="fcell"><span class="fl">MRP</span>${inr(l.mrp,2)}</div>
-  ${l.disc!=null?`<div class="fcell"><span class="fl">Purchase disc.</span>${l.disc} %</div>`:''}${l.rate!=null?`<div class="fcell"><span class="fl">Rate</span>${inr(l.rate,2)}</div>`:''}${l.sell?`<div class="fcell"><span class="fl">Selling</span>${inr(l.sell,2)}</div>`:''}<div class="fcell"><span class="fl">Status</span>${lstPill(l.st)}${bwPill(l)}${l.shelf?`<small>Shelf ${esc(l.shelf)}</small>`:''}${(l.bw==='err'||l.bw==='unsure')&&l.bwErr?`<small class="fwarn">${esc(l.bwErr)}</small>`:''}</div></div>`;
- const ed=l=>{if(l.st==='stocked'||['done','sending','unsure'].includes(l.bw))return ro(l);const m=mOf(l),mrp=num(v(l,'mrp',l.mrp)),br=v(l,'brand',l.brand),ct=v(l,'ctr',l.ctr);
-  return `<div class="frow"><label class="fcell fck"><input type="checkbox" data-asel="${l.id}" ${v(l,'ck',l.st==='pending')?'checked':''} aria-label="Pick ${esc(l.name)}"></label><div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${esc(l.pno)} · qty ${l.qty}${l.hsn?` · HSN ${esc(l.hsn)}`:''}</small>${mInfo(m,b.store)}${live?`<button type="button" class="btn sm" data-act="alink" data-id="${l.id}" style="align-self:flex-start">${ic('search')} ${m?'Another part?':'Same as a part in the list?'}</button>`:''}</div>
-  <label class="fcell"><span class="fl">Brand</span><select class="sel" id="ab-${l.id}" data-act="ab" data-id="${l.id}"><option value="">Pick</option>${[...new Set([...d.brands,...(br?[br]:[])])].map(x=>`<option ${x===br?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
-  ${ml?'':`<label class="fcell"><span class="fl">Counter</span><select class="sel" id="ac-${l.id}"><option value="">Pick</option>${ctrs.map(c=>`<option value="${c}" ${c===ct?'selected':''}>${esc(c)}</option>`).join('')}</select></label>`}
-  <label class="fcell"><span class="fl">MRP (₹)</span><input class="inp num" id="am-${l.id}" inputmode="decimal" value="${esc(v(l,'mrp',l.mrp))}">${live&&m&&Math.abs(num(m.mrp)-mrp)>0.004?`<small class="fneed">List has ${inr(m.mrp,2)}</small>`:''}${l.mrpBill&&Math.abs(l.mrpBill-mrp)>0.004?`<small class="muted">bill ${inr(l.mrpBill,2)}</small>`:''}</label>
-  <label class="fcell"><span class="fl">Received</span><input class="inp num" id="ar-${l.id}" inputmode="numeric" value="${esc(v(l,'rcv',l.rcv))}"><small class="muted">of ${l.qty}</small></label>
-  <label class="fcell"><span class="fl">Damaged</span><input class="inp num" id="ag-${l.id}" inputmode="numeric" value="${esc(v(l,'dmg',l.dmg))}"></label>
-  <label class="fcell"><span class="fl">Purchase disc. %</span><input class="inp num" id="ad-${l.id}" inputmode="decimal" value="${esc(v(l,'disc',l.disc??''))}">${l.discBill!=null&&l.discBill!==l.disc?`<small class="muted">bill says ${l.discBill} %</small>`:''}</label>
-  ${BOSS?`<div class="fcell"><span class="fl">Cost (with GST)</span>${inr(l.cost,2)}</div>`:''}<div class="fcell"><span class="fl">Status</span>${lstPill(l.st)}${bwPill(l)}${l.bw==='err'&&l.bwErr?`<small class="fwarn">${esc(l.bwErr)}</small>`:''}</div></div>`;};
- return `${topbar(`${esc(b.vendor)} · ${esc(b.invNo)}`,`${esc(b.no)} · bill date ${esc(dmy(b.invDate))} · uploaded by ${esc(b.by)}${live?` · for ${esc(b.storeName)}`:''} · ${esc(b.readNote||'')}`,`${stagePill(b.stage)} ${tatTag(d.tat)}`)}
- ${b.amount!=null?`<div class="kpis">${kpi('Bill amount',inr(b.amount,2))}${b.gstBill!=null?kpi('Bill GST',inr(b.gstBill,2)):''}${kpi('Due date',esc(dmy(b.due)))}${kpi('Items',d.lines.length)}</div>`:''}
- ${canAsg?card('Check and assign',`<small class="muted">Check each item: its part in the list (or NEW), the MRP and the pieces received. Short or damaged pieces tell the accountant (credit note). Discount is % off MRP (never in ₹); changing it tells the accountant.${ml?'':' The counter comes from the brand.'}</small>${d.lines.map(ed).join('')}
-  <div class="row"><button class="btn pri" data-act="asg" data-id="${b.id}">${ic('check')} ${ml?'Send picked items to the Manager':'Assign picked items'}</button><span class="muted">The Manager sees a popup and adds the selling price.</span></div>`):card('Items',d.lines.map(ro).join('')||'<div class="empty">No items for you on this bill</div>')}
- ${BOSS&&b.stage==='ganesh'?`<div class="row"><button class="btn pri" data-go="pricing">${ic('tag')} Set selling price</button></div>`:''}
+// Sam 4 Dec 2026 (point 1): the Supervisor changes nothing on the bill. Each item gets its counter (it comes from the brand: the
+// counter with that brand's 2 logos; a brand no counter has, he picks) and a remark where something is not right. Save keeps
+// them; Send to the Manager sends the whole bill. The Manager sees the remarks and changes what is needed (selling price page).
+const REMS=['Box MRP differs','Damaged','Missing piece','Qty different'];
+const ctrLogos=c=>(FB().counters[c]||[]).map(b=>blogo(b,'blg-chip')).join('');
+const remNote=l=>l.remark?`<small class="frem">${ic('msg')}<span>${esc(l.remark)}${l.remBy?` · ${esc(l.remBy)}`:''}</span></small>`:'';
+const bfBtn=(id,n,add,sm)=>n?`<button type="button" class="btn${sm?' sm':''}" data-act="bfiles" data-id="${id}">${ic('cam')} Bill photo${n>1?` · ${n}`:''}</button>`:add?`<button type="button" class="btn${sm?' sm':''}" data-act="bfiles" data-id="${id}">${ic('cam')} Add bill photo</button>`:'';
+function remChips(id){const el=document.getElementById('arm-'+id);if(!el)return;const p=el.value.split('·').map(x=>x.trim());
+ document.querySelectorAll(`[data-act="arem"][data-id="${id}"]`).forEach(c=>c.classList.toggle('on',p.includes(c.dataset.r)));
+ const s=document.getElementById('ac-'+id),lg=document.getElementById('acl-'+id);if(s){s.classList.toggle('need',!s.value);if(lg)lg.innerHTML=ctrLogos(s.value);}}
+const asgLines=()=>[...document.querySelectorAll('[data-arow]')].map(r=>{const i=+r.dataset.arow,c=document.getElementById('ac-'+i),m=document.getElementById('arm-'+i);return {id:i,...(c?{ctr:c.value}:{}),remark:m?m.value.trim():''};});
+ROUTES.fbill={data:()=>api('GET',`/flow/bills/${UI.param}`),view:d=>{if(!d)return topbar('Vendor bill','Not found');const b=d.bill;
+ const ctrs=Object.keys(d.counters),ml=b.store==='ML',cadd=b.kind==='counter',step=!!d.send;
+ const ro=l=>`<div class="frow"><div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${esc(l.pno)}</small>${CTR?'':mInfo(l.match,b.store)}${remNote(l)}</div><div class="fcell"><span class="fl">Brand</span><span>${blogo(l.brand,'blg-chip')}${esc(l.brand||'—')}</span></div>${ml?'':`<div class="fcell"><span class="fl">Counter</span><span>${ctrLogos(l.ctr)}${esc(l.ctr||'—')}</span></div>`}<div class="fcell"><span class="fl">Qty</span><b class="num">${l.qty}</b>${pcsNote(l)}</div><div class="fcell"><span class="fl">MRP</span>${inr(l.mrp,2)}</div>
+  ${l.disc!=null?`<div class="fcell"><span class="fl">Purchase disc.</span>${l.disc} %</div>`:''}${l.rate!=null&&!cadd?`<div class="fcell"><span class="fl">Rate</span>${inr(l.rate,2)}</div>`:''}${l.sell?`<div class="fcell"><span class="fl">Selling</span>${inr(l.sell,2)}</div>`:''}<div class="fcell"><span class="fl">Status</span>${lstPill(l.st)}${bwPill(l)}${l.shelf?`<small>Shelf ${esc(l.shelf)}</small>`:''}${(l.bw==='err'||l.bw==='unsure')&&l.bwErr?`<small class="fwarn">${esc(l.bwErr)}</small>`:''}</div></div>`;
+ const ed=l=>{if(l.st!=='pending')return ro(l);const hint=!ml&&!l.ctr?(ctrOfB(l.brand)?'':`No counter has ${esc(l.brand||'this brand')}: pick one`):'';
+  return `<div class="frow" data-arow="${l.id}"><div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${esc(l.pno)}${l.hsn?` · HSN ${esc(l.hsn)}`:''}</small>${mInfo(l.match,b.store)}</div>
+  <div class="fcell"><span class="fl">Brand</span><span>${blogo(l.brand,'blg-chip')}${esc(l.brand||'—')}</span></div><div class="fcell"><span class="fl">Qty</span><b class="num">${l.qty}</b></div><div class="fcell"><span class="fl">MRP (bill)</span>${inr(l.mrp,2)}</div>
+  ${ml?'':`<label class="fcell actr"><span class="fl">Counter</span><select class="sel ${l.ctr?'':'need'}" id="ac-${l.id}" data-keep data-act="actr" data-id="${l.id}"><option value="">Pick the counter</option>${ctrs.map(c=>`<option value="${c}" ${c===l.ctr?'selected':''}>${esc(ctrLabel(c))}</option>`).join('')}</select><span class="row actl" id="acl-${l.id}">${ctrLogos(l.ctr)}</span>${hint?`<small class="fneed">${hint}</small>`:''}</label>`}
+  <div class="fcell frm"><label class="fl" for="arm-${l.id}">Remark · only if something is not right</label><input class="inp" id="arm-${l.id}" data-keep data-arm="${l.id}" value="${esc(l.remark)}" maxlength="200" placeholder="All OK" autocomplete="off">
+  <span class="chips">${REMS.map(r=>`<button type="button" class="chip sm ${(l.remark||'').split('·').map(x=>x.trim()).includes(r)?'on':''}" data-act="arem" data-id="${l.id}" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</span></div></div>`;};
+ const pend=d.lines.filter(l=>l.st==='pending').length;
+ const photo=bfBtn(b.id,d.files,d.addFile);
+ return `${topbar(`${esc(b.vendor)}${cadd?'':` · ${esc(b.invNo)}`}`,`${esc(b.no)}${cadd?'':` · bill date ${esc(dmy(b.invDate))}`} · ${cadd?'added':'uploaded'} by ${esc(b.by)}${isLiveSt(b.store)?` · for ${esc(b.storeName)}`:''}${b.readNote&&!cadd?` · ${esc(b.readNote)}`:''}`,`${photo}${stagePill(b.stage)} ${tatTag(d.tat)}`)}
+ ${b.amount!=null&&!cadd?`<div class="kpis">${kpi('Bill amount',inr(b.amount,2))}${b.gstBill!=null?kpi('Bill GST',inr(b.gstBill,2)):''}${kpi('Due date',esc(dmy(b.due)))}${kpi('Items',d.lines.length)}</div>`:''}
+ ${step&&pend?card('Give counters, write remarks',`<small class="muted">Do not change anything on the bill. Give each item its counter${ml?'':' (it comes from the brand)'} and write a remark only where something is not right: the box MRP is different, a piece is damaged or missing, or the quantity is different. The Manager sees your remarks and changes what is needed.</small>${d.lines.map(ed).join('')}
+  <div class="row asg-bar"><button type="button" class="btn" data-act="asave" data-id="${b.id}">Save</button><button type="button" class="btn pri" data-act="asend" data-id="${b.id}">${ic('check')} Send to the Manager</button><span class="muted">${plural(pend,'item')} · the Manager gets a popup at once</span></div>`):card('Items',d.lines.map(ro).join('')||'<div class="empty">No items for you on this bill</div>')}
+ ${BOSS&&b.stage==='ganesh'?`<div class="row"><button class="btn pri" data-act="pbill" data-id="${b.id}">${ic('tag')} Check and set the selling price</button></div>`:''}
  ${(d.writes||[]).length?card('Changes in the parts list',table(['When','Who','Part','What','Old','New'],d.writes.map(w=>`<tr><td class="mono" style="white-space:nowrap"><small>${esc(w.at)}</small></td><td>${esc(w.who)}</td><td><div class="cell2"><b>${esc(w.name)}</b><small class="mono">${esc(w.pno)}</small></div></td><td>${esc(w.what)}</td><td class="num">${esc(w.old??'—')}</td><td class="num">${esc(w.new??'—')}</td></tr>`)),'',`${esc(SWN[b.store]||'')} · who, when, old → new`):''}`;}};
 
-// ---- 4 · manager: selling price
+// ---- 4 · manager: check and set the selling price
+// Sam 4 Dec 2026 (point 1): the Manager changes everything here: the MRP, the pieces received and damaged, the purchase
+// discount (% off MRP), the counter and the part in the list, then the selling price, the discounts, GST and the alert. The
+// Supervisor's remarks show on each item; each bill has its Bill photo. A counter's Add inventory has no bill price: the
+// purchase discount is typed.
+const pmOf=l=>UI.plink&&l.id in UI.plink?UI.plink[l.id]:l.match;
 ROUTES.pricing={data:()=>api('GET',`/flow/pricing?${qs({tab:UI.pt||''})}`),view:d=>{d=d||{tab:'waiting',rows:[],waiting:0,doneToday:0,notIn:0};const wait=d.tab==='waiting';
- const writes=d.rows.some(l=>l.write),handOnly=d.rows.some(l=>isLiveSt(l.store)&&!l.write);
- const row=l=>{const max=l.cost>0?Math.floor((l.mrp/l.cost-1)*10000)/100:0;return `<div class="frow" data-prow="${l.id}"><label class="fcell fck">${wait?`<input type="checkbox" data-psel="${l.id}" aria-label="Pick ${esc(l.name)}">`:''}</label>
-  <div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${esc(l.pno)} · ${esc(l.brand||'—')}${l.store==='ML'?'':` · ${esc(l.ctr)}`} · qty ${l.qty}</small><small>${esc(l.vendor)} ${esc(l.invNo)}${isLiveSt(l.store)?` · ${esc(l.storeName)}`:''}</small>${mInfo(l.match,l.store)}${pcsNote(l)}</div>
+ const one=UI.param?+UI.param:0,all=d.rows,rows=one?all.filter(l=>l.bill===one):all;
+ const writes=rows.some(l=>l.write),handOnly=rows.some(l=>isLiveSt(l.store)&&!l.write),ctrs=Object.keys(d.counters||FB().counters);
+ const row=l=>{const ml=l.store==='ML',c0=l.cost!=null&&l.cost>0?l.cost:null,m=pmOf(l);
+  if(!wait)return `<div class="frow" data-prow="${l.id}" data-cost="${c0??''}" data-mrp="${l.mrp}"><label class="fcell fck"></label>
+  <div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${esc(l.pno)} · ${esc(l.brand||'—')}${ml?'':` · ${esc(l.ctr)}`} · qty ${l.qty}</small><small>${esc(l.vendor)}${l.kind==='counter'?'':` ${esc(l.invNo)}`}${isLiveSt(l.store)?` · ${esc(l.storeName)}`:''}</small>${mInfo(l.match,l.store)}${remNote(l)}${pcsNote(l)}</div>
   <div class="fcell"><span class="fl">MRP</span><b class="num">${inr(l.mrp,2)}</b></div><div class="fcell"><span class="fl">Purchase</span><b class="num">${inr(l.cost,2)}</b><small class="muted">${l.disc} % off MRP</small></div>
-  <label class="fcell"><span class="fl">Selling % on purchase</span><input class="inp num" id="pp-${l.id}" data-pr="${l.id}" data-cost="${l.cost}" data-mrp="${l.mrp}" inputmode="decimal" value="${l.sellPct??''}" placeholder="max ${max}" ${wait?'':'readonly'}></label>
-  <div class="fcell"><span class="fl">Selling ₹ · margin</span><b class="num" id="ps-${l.id}">${l.sell?inr(l.sell,2):'—'}</b><small id="pm-${l.id}" class="muted">${l.sell?`+${inr(l.sell-l.cost,2)}`:''}</small></div>
-  ${l.store==='ML'?'<div class="fcell"><small class="muted">The Moto Lab sells at the selling price (no discounts)</small></div>':[['pu','Customer %','dUser'],['pmc','Mechanic %','dMech'],['pw','Wholesaler %','dWhole']].map(([k,t,f])=>`<label class="fcell"><span class="fl">${t}</span><input class="inp num" id="${k}-${l.id}" data-pr="${l.id}" inputmode="decimal" value="${l[f]??''}" placeholder="0" ${wait?'':'readonly'}></label>`).join('')}
-  <label class="fcell"><span class="fl">GST %</span><select class="sel" id="pg-${l.id}" ${wait?'':'disabled'}>${[...new Set([...S.lists.gst,Number(l.gst)])].map(g=>`<option ${Number(l.gst)===g?'selected':''}>${g}</option>`).join('')}</select></label>
-  <label class="fcell"><span class="fl">Alert at</span><input class="inp num" id="pa-${l.id}" inputmode="numeric" value="${esc(l.alert??l.alertNow??'')}" ${wait?'':'readonly'}><small class="muted">low stock</small></label>
-  <div class="fcell"><span class="fl">${wait?'Time':'Priced'}</span>${wait?tatTag(l.tat):`<small>${esc(l.prBy||'')} ${esc((l.prAt||'').slice(11,16))}</small>`}<label class="row" style="font-size:11.5px;font-weight:600" ${wait?'':'hidden'}><input type="checkbox" id="pl-${l.id}"> Sell below cost</label></div>
-  ${wait?'':`<div class="fcell">${bwPill(l)}${(l.bw==='err'||l.bw==='unsure')?`<button class="btn sm pri" data-act="bwagain" data-id="${l.id}" data-again="${l.bw==='unsure'?1:''}">Write again</button><button class="btn sm" data-act="bwdone" data-id="${l.id}">Already in</button>`:''}</div>`}
-  <small class="fwarn" id="pwn-${l.id}">${!wait&&(l.bw==='err'||l.bw==='unsure')&&l.bwErr?esc(l.bwErr):''}</small></div>`;};
- return `${topbar('New stock · selling price','Stage 4 · Manager · selling price = purchase + selling %, never above MRP · discounts are % off the selling price')}
+  <div class="fcell"><span class="fl">Selling ₹ · margin</span><b class="num">${l.sell?inr(l.sell,2):'—'}</b><small class="muted">${l.sell&&l.cost?`+${inr(l.sell-l.cost,2)} · ${l.sellPct} %`:''}</small></div>
+  ${ml?'':`<div class="fcell"><span class="fl">Customer / Mech / Whole</span><small>${l.dUser??0} / ${l.dMech??0} / ${l.dWhole??0} %</small></div>`}<div class="fcell"><span class="fl">GST · alert</span><small>${l.gst} % · ${esc(l.alert??'—')}</small></div>
+  <div class="fcell"><span class="fl">Priced</span><small>${esc(l.prBy||'')} ${esc((l.prAt||'').slice(11,16))}</small></div>
+  <div class="fcell">${bwPill(l)}${(l.bw==='err'||l.bw==='unsure')?`<button class="btn sm pri" data-act="bwagain" data-id="${l.id}" data-again="${l.bw==='unsure'?1:''}">Write again</button><button class="btn sm" data-act="bwdone" data-id="${l.id}">Already in</button>`:''}</div>
+  <small class="fwarn">${(l.bw==='err'||l.bw==='unsure')&&l.bwErr?esc(l.bwErr):''}</small></div>`;
+  return `<div class="frow prow" data-prow="${l.id}" data-cost="${c0??''}" data-mrp="${l.mrp}"><label class="fcell fck"><input type="checkbox" data-psel="${l.id}" id="psel-${l.id}" data-keep aria-label="Pick ${esc(l.name)}"></label>
+  <div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${esc(l.pno)} · ${esc(l.brand||'—')} · qty ${l.qty}${l.hsn?` · HSN ${esc(l.hsn)}`:''}</small>${one?'':`<small>${esc(l.vendor)}${l.kind==='counter'?'':` ${esc(l.invNo)}`}${isLiveSt(l.store)?` · ${esc(l.storeName)}`:''}</small>`}${mInfo(m,l.store)}${remNote(l)}${isLiveSt(l.store)?`<button type="button" class="btn sm" data-act="plink" data-id="${l.id}" style="align-self:flex-start">${ic('search')} ${m?'Another part?':'Same as a part in the list?'}</button>`:''}</div>
+  <label class="fcell"><span class="fl">MRP (₹)</span><input class="inp num" id="pm2-${l.id}" data-keep data-pr="${l.id}" inputmode="decimal" value="${esc(l.mrp)}">${l.mrpBill&&Math.abs(l.mrpBill-l.mrp)>0.004?`<small class="muted">bill ${inr(l.mrpBill,2)}</small>`:''}${m&&isLiveSt(l.store)&&Math.abs(num(m.mrp)-l.mrp)>0.004?`<small class="fneed">List has ${inr(m.mrp,2)}</small>`:''}</label>
+  <label class="fcell"><span class="fl">Received</span><input class="inp num" id="prc-${l.id}" data-keep data-pr="${l.id}" inputmode="numeric" value="${esc(l.rcv)}"><small class="muted">of ${l.qty}</small></label>
+  <label class="fcell"><span class="fl">Damaged</span><input class="inp num" id="pdm-${l.id}" data-keep data-pr="${l.id}" inputmode="numeric" value="${esc(l.dmg)}"><small class="muted" id="pgood-${l.id}"></small></label>
+  <label class="fcell"><span class="fl">Purchase disc. %</span><input class="inp num ${c0==null?'need':''}" id="pd-${l.id}" data-keep data-pr="${l.id}" inputmode="decimal" value="${esc(l.disc??'')}" placeholder="${c0==null?'Type it':''}">${l.discBill!=null&&l.disc!=null&&Math.abs(l.discBill-l.disc)>0.004?`<small class="muted">bill ${l.discBill} %</small>`:''}</label>
+  <div class="fcell"><span class="fl">Purchase ₹ (GST)</span><b class="num" id="pcost-${l.id}">${c0!=null?inr(c0,2):'—'}</b></div>
+  ${ml?'':`<label class="fcell"><span class="fl">Counter</span><select class="sel" id="pc-${l.id}" data-keep data-pr="${l.id}">${ctrs.includes(l.ctr)?'':'<option value="">Pick</option>'}${ctrs.map(c=>`<option value="${c}" ${c===l.ctr?'selected':''}>${esc(c)}</option>`).join('')}</select><span class="row actl" id="pcl-${l.id}">${ctrLogos(l.ctr)}</span></label>`}
+  <label class="fcell"><span class="fl">Selling % on purchase</span><input class="inp num" id="pp-${l.id}" data-keep data-pr="${l.id}" inputmode="decimal" value="${l.sellPct??''}"></label>
+  <div class="fcell"><span class="fl">Selling ₹ · margin</span><b class="num" id="ps-${l.id}">—</b><small id="pmg-${l.id}" class="muted"></small></div>
+  ${ml?'<div class="fcell"><small class="muted">The Moto Lab sells at the selling price (no discounts)</small></div>':[['pu','Customer %','dUser'],['pmc','Mechanic %','dMech'],['pw','Wholesaler %','dWhole']].map(([k,t,f])=>`<label class="fcell"><span class="fl">${t}</span><input class="inp num" id="${k}-${l.id}" data-keep data-pr="${l.id}" inputmode="decimal" value="${l[f]??''}" placeholder="0"></label>`).join('')}
+  <label class="fcell"><span class="fl">GST %</span><select class="sel" id="pg-${l.id}" data-keep data-pr="${l.id}">${[...new Set([...S.lists.gst,Number(l.gst)])].map(g=>`<option ${Number(l.gst)===g?'selected':''}>${g}</option>`).join('')}</select></label>
+  <label class="fcell"><span class="fl">Alert at</span><input class="inp num" id="pa-${l.id}" data-keep data-pr="${l.id}" inputmode="numeric" value="${esc(l.alert??l.alertNow??'')}"><small class="muted">low stock</small></label>
+  <div class="fcell"><span class="fl">Time</span>${tatTag(l.tat)}<label class="row" style="font-size:11.5px;font-weight:600"><input type="checkbox" id="pl-${l.id}" data-keep> Sell below cost</label></div>
+  <small class="fwarn" id="pwn-${l.id}"></small></div>`;};
+ // one block per bill: its vendor, bill no., the Supervisor's remarks and the Bill photo
+ const groups=[];for(const l of rows){let g=groups.find(x=>x.bill===l.bill);if(!g){g={bill:l.bill,l0:l,rows:[]};groups.push(g);}g.rows.push(l);}
+ const head=g=>{const l=g.l0,n=(d.files||{})[g.bill]||0,rem=g.rows.filter(x=>x.remark).length;
+  return `<div class="pgrp"><span class="cell2"><b>${esc(l.vendor)}${l.kind==='counter'?'':` · <span class="mono">${esc(l.invNo)}</span>`}</b><small>${plural(g.rows.length,'item')}${rem?` · ${plural(rem,'remark')}`:''}${isLiveSt(l.store)?` · ${esc(l.storeName)}`:''}${l.kind==='counter'?' · no vendor bill: type the purchase discount':''}</small></span><span class="row">${wait&&g.rows.length>1?`<button type="button" class="btn sm" data-act="ptick" data-id="${g.bill}">${ic('check')} Pick all</button>`:''}${l.kind==='counter'?'':bfBtn(g.bill,n,false,1)}<button type="button" class="btn sm" data-act="fbill" data-id="${g.bill}">Open bill</button></span></div>`;};
+ return `${topbar('New stock · selling price','Stage 4 · Manager · check the MRP, pieces, purchase discount and counter, then the selling price · discounts are % off the selling price')}
  ${subnav([['waiting','Waiting',d.waiting,d.waiting?'blink':''],['done',d.notIn?'Priced · not in the list yet':'Priced today',d.notIn||d.doneToday,d.notIn?'blink':'']],d.tab,'pt')}
  ${d.notIn&&wait?`<b style="color:var(--redT)">${d.notIn} approved item${d.notIn>1?'s are':' is'} not in the parts list yet. Open "Priced" to write again.</b>`:''}
- ${card(wait?'Waiting for price':'Priced today',d.rows.map(row).join('')||`<div class="empty">${wait?'Nothing waiting for a price':'Nothing priced today'}</div>`)}
- ${wait&&d.rows.length?`<div class="row"><button class="btn pri" data-act="price" style="padding:12px 22px">${ic('check')} ${writes?'Approve: stock + prices into the parts list':'Update picked items'}</button><span class="muted">${writes?'Picked items go into the parts list with stock, prices, GST and alert. New parts are added. Every change is logged.':'Counters can put them into stock after this.'}${handOnly?' Writing is off for some items: their pieces are added to the stock by hand.':''}</span></div>`:''}`;}};
-function priceLive(id){const p=document.getElementById('pp-'+id);if(!p)return;const cost=+p.dataset.cost,mrp=+p.dataset.mrp,pct=p.value.trim()===''?null:num(p.value);
- const out=document.getElementById('ps-'+id),mg=document.getElementById('pm-'+id),wn=document.getElementById('pwn-'+id);const ck=document.querySelector(`[data-psel="${id}"]`);
- if(pct==null){out.textContent='—';mg.textContent='';wn.textContent='';return;}
- const sell=R2(cost*(1+pct/100));out.textContent=inr(sell,2);mg.textContent=`+${inr(sell-cost,2)}`;if(ck)ck.checked=true;
- const big=Math.max(...['pu','pmc','pw'].map(k=>num(val(`${k}-${id}`))));const low=R2(sell*(1-big/100));
- wn.textContent=sell>mrp+0.005?`Above MRP ${inr(mrp,2)}. Lower the selling %.`:low<cost-0.005?`After ${big} % discount the price ${inr(low,2)} is below purchase ${inr(cost,2)}.`:'';}
+ ${one?`<div class="demo between"><span>Showing one bill${groups.length?'':': nothing on it waits here now'}.</span><button type="button" class="btn sm" data-go="pricing">Show all bills</button></div>`:''}
+ ${card(wait?'Waiting for price':'Priced today',groups.map(g=>head(g)+g.rows.map(row).join('')).join('')||`<div class="empty">${wait?'Nothing waiting for a price':'Nothing priced today'}</div>`)}
+ ${wait&&rows.length?`<div class="row"><button class="btn pri" data-act="price" style="padding:12px 22px">${ic('check')} ${writes?'Approve: stock + prices into the parts list':'Update picked items'}</button><span class="muted">${writes?'Picked items go into the parts list with stock, prices, GST and alert. New parts are added. Every change is logged.':'Counters can put them into stock after this.'}${handOnly?' Writing is off for some items: their pieces are added to the stock by hand.':''}</span></div>`:''}`;}};
+// the live sums of one item while the Manager types: purchase price, pieces that go in, selling price, margin, warnings
+function priceLive(id,src){const row=document.querySelector(`[data-prow="${id}"]`),g=k=>document.getElementById(`${k}-${id}`);if(!row||!g('pp'))return;
+ const c0=row.dataset.cost===''?null:+row.dataset.cost,mrpEl=g('pm2'),dEl=g('pd'),mrp=mrpEl?num(mrpEl.value):+row.dataset.mrp;
+ let cost=null,disc=null;
+ if(dEl&&(dEl.dataset.dirty==='1'||c0==null)){disc=dEl.value.trim()===''?null:num(dEl.value);cost=disc==null||!(mrp>0)?null:R2(mrp*(1-disc/100));}
+ else{cost=c0;disc=mrp>0&&cost!=null?R2((mrp-cost)/mrp*100):null;if(dEl&&src!=='pd'&&disc!=null)dEl.value=String(disc);}
+ const pc=g('pcost');if(pc)pc.textContent=cost!=null?inr(cost,2):'—';
+ const qty=+((DATA&&DATA.rows||[]).find(x=>x.id===+id)||{}).qty||0,rcv=g('prc')?num(g('prc').value):qty,dmg=g('pdm')?num(g('pdm').value):0,gd=g('pgood');
+ if(gd)gd.textContent=rcv<qty||dmg?`${Math.max(0,rcv-dmg)} go in`:'';
+ const cs=g('pc'),cl=g('pcl');if(cs&&cl)cl.innerHTML=ctrLogos(cs.value);
+ const p=g('pp'),out=g('ps'),mg=g('pmg'),wn=g('pwn'),pct=p.value.trim()===''?null:num(p.value);
+ if(src){const ck=document.querySelector(`[data-psel="${id}"]`);if(ck)ck.checked=true;}
+ p.placeholder=cost>0&&mrp>0?`max ${Math.floor((mrp/cost-1)*10000)/100}`:'';
+ const w=[];
+ if(!(mrp>0))w.push('Type the MRP.');
+ if(qty&&(!(Number.isInteger(rcv)&&rcv>=0&&rcv<=qty)))w.push(`Received must be 0 to ${qty}.`);else if(!(Number.isInteger(dmg)&&dmg>=0&&dmg<=rcv))w.push(`Damaged must be 0 to ${rcv}.`);
+ if(cost==null)w.push(c0==null?'Type the purchase discount % (no bill price).':'Type the purchase discount %.');
+ else if(!(disc>=0&&disc<100))w.push(disc<0?`The purchase price ${inr(cost,2)} is above the MRP. Check the MRP.`:'Purchase discount must be 0 to 99 %.');
+ if(pct==null||cost==null){out.textContent='—';mg.textContent='';}
+ else{const sell=R2(cost*(1+pct/100));out.textContent=inr(sell,2);mg.textContent=`+${inr(sell-cost,2)}`;
+  const big=Math.max(0,...['pu','pmc','pw'].map(k=>num(val(`${k}-${id}`))));const low=R2(sell*(1-big/100));
+  if(sell>mrp+0.005)w.push(`Above MRP ${inr(mrp,2)}. Lower the selling %.`);else if(low<cost-0.005&&!val('pl-'+id))w.push(`After ${big} % discount the price ${inr(low,2)} is below purchase ${inr(cost,2)}.`);}
+ if(wn)wn.textContent=w.join(' ');}
 
 // ---- 5 · counter: put into stock with the shelf no.
 // the 8 brand logos (Sam 4 Dec, the same files as the admin panel's counters): public/brand-*.png
@@ -586,7 +675,7 @@ ROUTES.counter={data:()=>api('GET',`/flow/counter?${qs({ctr:CTR?'':UI.ctr||'C1',
   <div class="fcell"><span class="fl">Qty</span><b class="num">${l.qty}</b></div><div class="fcell"><span class="fl">MRP</span>${inr(l.mrp,2)}</div><div class="fcell"><span class="fl">Selling</span>${l.sell?inr(l.sell,2):pill('No price yet','orange')}</div>
   ${l.st==='stocked'?`<div class="fcell"><span class="fl">Shelf</span><b>${esc(l.shelf)}</b></div><div class="fcell">${lstPill('stocked')}<small>${esc(l.skBy||'')}</small></div>`:
   `<label class="fcell"><span class="fl">Shelf no.</span><input class="inp mono" id="sh-${l.id}" value="${esc(l.shelf||l.rack||'')}" placeholder="A-12" autocapitalize="characters"></label><div class="fcell">${can&&l.wait?pill('Waiting for the parts list','orange'):can?`<button class="btn ${l.st==='priced'?'pri':''}" data-act="stk" data-id="${l.id}" data-st="${l.st}" data-n="${esc(l.name)}">${l.st==='priced'?ic('check')+' Submit':ic('lock')+' Submit'}</button>`:lstPill(l.st)}</div>`}</div>`;
- return `${topbar(CTR?`My counter · ${esc(d.ctr)}`:'Counters',`Stage 5 · Counter · ${esc((d.brands||[]).join(' + '))} · check the item, type the shelf no., submit to stock`,CTR?'':`<div class="seg" role="group" aria-label="Counter">${[...Object.keys(FB().counters),...((FB().stores||[]).some(x=>x.id==='ML')?['ML']:[])].map(c=>`<button class="${d.ctr===c?'on':''}" data-act="ctr" data-c="${c}">${c==='ML'?'Moto Lab':c}</button>`).join('')}</div>`)}
+ return `${topbar(CTR?`My counter · ${esc(d.ctr)}`:'Counters',`Stage 5 · Counter · ${esc((d.brands||[]).join(' + '))} · check the item, type the shelf no., submit to stock`,(routeOk('ctradd')?`<button class="btn pri" data-go="ctradd">${ic('plus')} Add inventory</button>`:'')+(CTR?'':`<div class="seg" role="group" aria-label="Counter">${[...Object.keys(FB().counters),...((FB().stores||[]).some(x=>x.id==='ML')?['ML']:[])].map(c=>`<button class="${d.ctr===c?'on':''}" data-act="ctr" data-c="${c}">${c==='ML'?'Moto Lab':c}</button>`).join('')}</div>`))}
  ${(d.brands||[]).some(b=>blogo(b))?`<div class="blg-row${CTR?' blg-mine':''}">${(d.brands||[]).map(b=>blogo(b,'blg-big')).join('')}</div>`:''}
  <div class="row" style="flex-wrap:wrap;gap:6px"><button class="chip ${!UI.cb?'on':''}" data-act="cb" data-b="">All brands</button>${(d.brands||[]).map(b=>`<button class="chip ${UI.cb===b?'on':''}" data-act="cb" data-b="${esc(b)}">${blogo(b,'blg-chip')}${esc(b)}</button>`).join('')}</div>
  ${card(`Items · ${waitN} ready`,d.rows.map(row).join('')||'<div class="empty">No new items for this counter</div>','','items without a selling price cannot go into stock')}`;}};
@@ -619,6 +708,20 @@ ROUTES.stockadd={data:()=>{const t=String(UI.param||'');if(STK.tok!==t){STK.tok=
  return `${head}${req}<form class="card" data-form="stkadd" novalidate style="display:flex;flex-direction:column;gap:12px"><h2 style="font-size:17px;margin:0">${p?'Add the pieces':'Add a new part'}</h2>${form}
   <div class="row" style="flex-wrap:wrap"><button class="btn pri" style="padding:12px 18px">${ic('box')} Add to stock</button>${back}</div><small class="muted">Next: send it to Saniya on the parts request. Only she puts it on the bill.</small></form>`;}};
 
+// ---- Sam 4 Dec 2026 (point 3): a counter's Add inventory. It goes to the Manager first (purchase discount, selling price,
+// discounts), then to the counter's own list for the shelf, like an item of a vendor bill (server/flow.js counterAdd).
+const CA={part:null,pno:'',name:'',brand:'',qty:'1',mrp:'',gst:18,hsn:'',from:'',note:'',ctr:''};
+const caStore=()=>LV().on?(isLive('BS')?'BS':'ML'):'BP';
+function keepCa(){if(!document.getElementById('cap'))return;Object.assign(CA,{pno:val('cap'),name:val('can'),brand:val('cab'),qty:val('caq'),mrp:val('cam'),gst:val('cag'),hsn:val('cah'),from:val('caf'),note:val('cano')});if(document.getElementById('cac'))CA.ctr=val('cac');}
+ROUTES.ctradd={view:()=>{const p=CA.part;
+ return `${topbar('Add inventory','It goes to the Manager first (purchase discount and selling price), then to your counter list for the shelf.',`<button class="btn" data-go="counter">${ic('back')} ${CTR?'My counter':'Counters'}</button>`)}
+ <form class="card" data-form="ctradd" novalidate style="display:flex;flex-direction:column;gap:14px">
+  <div class="row" style="flex-wrap:wrap;gap:10px"><button type="button" class="btn" data-act="ca-pick">${ic('search')} ${p?'Another part from the list':'Pick the part from the list'}</button>${p?`<span class="cell2"><b>${esc(p.name)}</b><small><span class="mono">${esc(p.pno)}</span> · stock ${esc(p.stock)} · MRP ${inr(p.mrp,2)}${p.rack?` · rack ${esc(p.rack)}`:''}</small></span><button type="button" class="btn sm" data-act="ca-clear">${ic('x')} A new part instead</button>`:'<small class="muted">Not in the list? Type the new part below.</small>'}</div>
+  ${grid(180,[field('cap','Part no. *',CA.pno),field('can','Part name *',CA.name),field('cab','Brand',CA.brand,{list:'dlbr2'}),field('caq','Pieces *',CA.qty,{num:1}),field('cam','MRP of 1 piece (₹) *',CA.mrp,{num:1}),field('cag','GST %',String(CA.gst),{type:'select',opts:S.lists.gst.map(g=>[g,g+' %'])}),field('cah','HSN',CA.hsn),field('caf','From where',CA.from,{ph:'Shop or person'}),...(CTR?[]:[field('cac','Counter *',CA.ctr,{type:'select',opts:[['','Pick the counter'],...Object.keys(FB().counters).map(c=>[c,ctrLabel(c)])]})])].join(''))}
+  ${field('cano','Note',CA.note,{ph:'Anything the Manager should know'})}
+  <datalist id="dlbr2">${FB().brands.map(b=>`<option value="${esc(b)}">`).join('')}</datalist>
+  <div class="row" style="flex-wrap:wrap"><button class="btn pri" style="padding:12px 18px">${ic('check')} Send to the Manager</button><small class="muted">No price here: the Manager sets the purchase discount and the selling price.</small></div></form>`;}};
+
 // ---- admin: where every bill is
 ROUTES.tracker={data:()=>api('GET','/flow/tracker'),view:d=>{d=d||{rows:[],kpi:{}};const k=d.kpi;
  return `${topbar('Restock tracker',`Bike Pharma · ${FB().tatHours||24} h for the Supervisor, then ${FB().tatHours||24} h for the Manager`)}
@@ -631,6 +734,26 @@ function flowOverlay(){
  if(OV.t==='fdue'){const b=OV.b;return modal(`Change due date · ${esc(b.inv_no)}`,`<span class="muted">${esc(b.vendor_name)} · balance ${inr(b.balance,2)} · now due ${esc(dmy(b.due))}</span>${field('fdnew','New due date *',b.due,{type:'date'})}${field('fdwhy','Reason *','',{type:'area',rows:2,ph:'Vendor gave 15 more days on call'})}
   <button class="btn pri" style="padding:12px">Save new date</button>${OV.hist&&OV.hist.length?`<b>Earlier changes</b>${OV.hist.map(h=>`<small>${esc(h.at)} · ${esc(dmy(h.old))} → ${esc(dmy(h.new))} · ${esc(h.by)}: ${esc(h.why)}</small>`).join('')}`:''}`,'fdue');}
  if(OV.t==='cmgr')return `<div class="scrim" data-act="close-ov"><div class="modal" data-stop role="alertdialog" aria-label="Contact your manager" style="text-align:center;align-items:center"><span class="avatar p-orange" style="width:56px;height:56px">${ic('lock')}</span><h2 style="font-size:20px">Contact your manager</h2><p class="muted" style="margin:0">${esc(OV.name)} has no selling price yet. It cannot go into stock or be sold until the manager sets the price.</p><button class="btn pri" data-act="close-ov" style="padding:12px 28px">OK</button></div></div>`;
+ // Sam 4 Dec 2026 (point 5): the bill photo, big, every page; the Manager sees the bill's price list beside it
+ if(OV.t==='bfiles'){const f=OV.files[OV.i]||null,b=OV.b,mine=x=>BOSS||x.who===ME_U.name;
+  const pages=OV.files.length?`<div class="row bf-tabs">${OV.files.map((x,i)=>`<button type="button" class="chip ${i===OV.i?'on':''}" data-act="bfi" data-i="${i}">${x.pdf?ic('doc'):''}Page ${i+1}</button>`).join('')}</div>`:'';
+  const view=f?(f.pdf?`<div class="bf-pdf">${ic('doc')}<b>PDF · page ${OV.i+1}</b><a class="btn pri" href="${esc(f.url)}" target="_blank" rel="noopener">${ic('download')} Open the PDF</a></div>`
+   :`<a class="bf-imgwrap" href="${esc(f.url)}" target="_blank" rel="noopener" title="Open full size"><img class="bf-img" src="${esc(f.url)}" alt="Bill page ${OV.i+1}"></a>`)
+   :`<div class="empty">No bill photo yet${OV.canAdd?': add the photo or the PDF of the bill.':'.'}</div>`;
+  const add=OV.canAdd&&OV.files.length<OV.max?`<label class="btn${OV.files.length?'':' pri'}" style="cursor:pointer">${ic('upload')} Add bill photo<input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple data-act="bf-add" hidden></label>`:'';
+  const ls=OV.lines&&OV.lines.length?`<div class="bf-list"><b>Price list of the bill</b>${table(['Part','Qty','MRP','Rate','Disc.'],OV.lines.map(l=>`<tr><td><div class="cell2"><b>${esc(l.name)}</b><small class="mono">${esc(l.pno)}</small></div></td><td class="num">${l.qty}</td><td class="num">${inr(l.mrp,2)}</td><td class="num">${inr(l.rate,2)}</td><td class="num">${l.disc!=null?esc(l.disc)+' %':'—'}</td></tr>`))}</div>`:'';
+  return `<div class="scrim" data-act="close-ov"><div class="modal wide bfbox" data-stop role="dialog" aria-label="Bill photo"><div class="between"><h2 style="font-size:18px">${ic('cam')} Bill photo${b?` · ${esc(b.vendor_name||'')} · <span class="mono">${esc(b.inv_no||'')}</span>`:''}</h2><button type="button" class="btn" data-act="close-ov" aria-label="Close">${ic('x')}</button></div>
+   <div class="between" style="flex-wrap:wrap;gap:8px">${pages}<span class="row">${f&&mine(f)?`<button type="button" class="btn sm" data-act="bfdel" data-id="${f.id}">${ic('x')} Remove this page</button>`:''}${add}</span></div>
+   <div class="bf-grid${ls?'':' one'}"><div class="bf-view">${view}${f?`<small class="muted">Added by ${esc(f.who)} · ${esc(dmy(f.at))}</small>`:''}</div>${ls}</div></div></div>`;}
+ // the Manager's history of a part: every block and the pieces sold from it, oldest out first
+ if(OV.t==='hist'){const h=OV.h,p=h.part;
+  const sold=s=>s.length?table(['Bill','Day','Pieces','Customer','Price each','Discount'],s.map(x=>`<tr><td class="mono">${esc(x.bill)}</td><td>${esc(dmy(x.day))}</td><td class="num">${x.qty}</td><td>${esc(x.type||'—')}</td><td class="num">${x.each!=null?inr(x.each,2):'—'}</td><td class="num">${x.disc!=null?esc(x.disc)+' %':'—'}</td></tr>`)):'<small class="muted">Nothing sold from it yet</small>';
+  const blk=(t,sub,left,s)=>`<section class="hblk"><div class="between"><span class="cell2"><b>${t}</b><small>${sub}</small></span>${pill(`${left} left`,left>0?'green':'gray')}</div>${sold(s)}</section>`;
+  return `<div class="scrim" data-act="close-ov"><div class="modal wide" data-stop role="dialog" aria-label="Full history"><div class="between"><h2 style="font-size:18px">Full history · ${esc(p.name)} <small class="mono muted">${esc(p.pno)}</small></h2><button type="button" class="btn" data-act="close-ov" aria-label="Close">${ic('x')}</button></div>
+   <small class="muted">Stock now ${p.stock}. The oldest pieces go out first: Old stock, then each block in the order it came.</small>${h.salesErr?`<div class="demo">${esc(h.salesErr)}</div>`:''}${h.note?`<div class="demo">${esc(h.note)}</div>`:''}
+   ${h.old.start>0||h.old.sold.length?blk('Old stock',`${h.old.start} pieces before the first block`,h.old.left,h.old.sold):''}
+   ${h.blocks.map(b=>blk(esc(b.vendor),[b.billNo||b.vno,dmy(b.date),`${b.qty} came`,b.disc!=null&&`${b.disc} % off MRP`,b.cost!=null&&`purchase ${inr(b.cost,2)}`].filter(Boolean).map(x=>esc(x)).join(' · '),b.left,b.sold)).join('')||'<div class="empty">No vendor bill block for this part yet</div>'}
+   ${h.notFrom.length?blk('Sold with no block left',`${h.notFrom.reduce((s,x)=>s+x.qty,0)} pieces`,0,h.notFrom):''}${h.before.bills?`<small class="muted">${plural(h.before.bills,'bill')} (${h.before.qty} pieces) before the first block are not shown.</small>`:''}</div></div>`;}
  return '';}
 async function flowClick(a,t,id){
  switch(a){
@@ -646,22 +769,40 @@ async function flowClick(a,t,id){
   case 'fu-clear':if(confirmBox('Clear this bill and start again?')){fuReset();render();}return true;
   case 'fbill':go('fbill',id);return true;
   case 'nst':UI.nst=t.dataset.t;await load();return true;
-  case 'asg':{const ids=[...document.querySelectorAll('[data-asel]:checked')].map(x=>+x.dataset.asel);if(!ids.length){toast('Tick the items to assign');return true;}
-   const ml=((DATA||{}).bill||{}).store==='ML',AL=UI.alink||{},o=k=>val(k)===''?undefined:num(val(k));
-   const lines=ids.map(i=>{const x={id:i,brand:val('ab-'+i),ctr:ml?undefined:val('ac-'+i),disc:o('ad-'+i),mrp:o('am-'+i),rcv:o('ar-'+i),dmg:o('ag-'+i)};if(i in AL)x.part=AL[i]?AL[i].id:null;return x;});
-   if(!ml&&lines.find(l=>!l.brand||!l.ctr)){toast('Every picked item needs a brand and a counter');return true;}
-   if(lines.find(l=>!(l.mrp>0))){toast('Type the MRP of every picked item');return true;}
-   const keepA=UI.asg,keepL=UI.alink;UI.asg={};UI.alink={};if(!await act('POST',`/flow/bills/${id}/assign`,{lines})){UI.asg=keepA;UI.alink=keepL;}return true;}
-  case 'alink':{keepAsg();const l=((DATA||{}).lines||[]).find(x=>x.id===+id);if(!l)return true;const store=DATA.bill.store;
-   OV={t:'pick',q:l.pno,rows:[],store,then:p=>{(UI.alink||(UI.alink={}))[l.id]={id:p.id,name:p.name,pno:p.pno,stock:p.stock,mrp:p.mrp,rack:p.rack||''};const A=UI.asg||(UI.asg={});A[l.id]={...(A[l.id]||{}),ck:true};OV=null;render();}};render();
-   const r=l.pno?await api('GET',`/parts?${qs({q:l.pno,store,size:30})}`):null;if(r&&OV&&OV.t==='pick'&&OV.q===l.pno){OV.rows=r.rows;render();}return true;}
+  case 'arem':{const el=document.getElementById('arm-'+id);if(!el)return true;const r=t.dataset.r;let p=el.value.split('·').map(x=>x.trim()).filter(Boolean);p=p.includes(r)?p.filter(x=>x!==r):[...p,r];el.value=p.join(' · ').slice(0,200);remChips(id);return true;}
+  case 'asave':act('POST',`/flow/bills/${id}/assign`,{lines:asgLines()});return true;
+  case 'asend':{const ls=asgLines(),ml=((DATA||{}).bill||{}).store==='ML';
+   if(!ml){const no=ls.filter(l=>!l.ctr);if(no.length){no.forEach(l=>{const s=document.getElementById('ac-'+l.id);if(s)s.classList.add('need');});const s=document.getElementById('ac-'+no[0].id);if(s)s.focus();toast(`Give a counter to every item (${no.length} without)`);return true;}}
+   const rem=ls.filter(l=>l.remark).length;if(!confirmBox(`Send this bill to the Manager? ${plural(ls.length,'item')}${rem?`, ${plural(rem,'remark')}`:''}. You cannot change it after.`))return true;
+   act('POST',`/flow/bills/${id}/assign`,{lines:ls,send:true},async()=>{if(SUP)go('newstock');else await load();});return true;}
+  case 'pbill':go('pricing',id);return true;
   case 'pt':UI.pt=t.dataset.t==='done'?'done':'';await load();return true;
+  case 'ptick':((DATA||{}).rows||[]).filter(l=>l.bill===+id).forEach(l=>{const c=document.querySelector(`[data-psel="${l.id}"]`);if(c)c.checked=true;});return true;
+  case 'plink':{const l=((DATA||{}).rows||[]).find(x=>x.id===+id);if(!l)return true;const store=l.store,tick=()=>{const c=document.querySelector(`[data-psel="${l.id}"]`);if(c)c.checked=true;};
+   const set=v=>{(UI.plink||(UI.plink={}))[l.id]=v;OV=null;render();tick();};
+   OV={t:'pick',q:l.pno,rows:[],store,then:p=>set({id:p.id,name:p.name,pno:p.pno,stock:p.stock,mrp:p.mrp,rack:p.rack||''})};render();
+   const r=l.pno?await api('GET',`/parts?${qs({q:l.pno,store,size:30})}`):null;if(r&&OV&&OV.t==='pick'&&OV.q===l.pno){OV.rows=r.rows;render();}return true;}
   case 'price':{const ids=[...document.querySelectorAll('[data-psel]:checked')].map(x=>+x.dataset.psel);if(!ids.length){toast('Tick the items to update');return true;}
-   const lines=ids.map(i=>({id:i,sellPct:val('pp-'+i),dUser:num(val('pu-'+i)),dMech:num(val('pmc-'+i)),dWhole:num(val('pw-'+i)),lossOk:!!val('pl-'+i),gst:num(val('pg-'+i)),alert:val('pa-'+i)===''?undefined:num(val('pa-'+i))}));
-   if(lines.some(l=>l.sellPct==='')){toast('Type the selling % of every picked item');return true;}
-   const w=((DATA||{}).rows||[]).filter(l=>ids.includes(l.id)&&l.write).length;
+   const rows=(DATA||{}).rows||[],o=k=>val(k)===''?undefined:num(val(k)),lines=[];
+   for(const i of ids){const l=rows.find(x=>x.id===i);if(!l)continue;const pd=document.getElementById('pd-'+i);
+    const x={id:i,sellPct:val('pp-'+i),dUser:num(val('pu-'+i)),dMech:num(val('pmc-'+i)),dWhole:num(val('pw-'+i)),lossOk:!!val('pl-'+i),gst:num(val('pg-'+i)),alert:o('pa-'+i),mrp:o('pm2-'+i),rcv:o('prc-'+i),dmg:o('pdm-'+i)};
+    if(document.getElementById('pc-'+i))x.ctr=val('pc-'+i);
+    if(pd&&(pd.dataset.dirty==='1'||!(l.cost>0)))x.disc=o('pd-'+i);
+    if(UI.plink&&i in UI.plink)x.part=UI.plink[i]?UI.plink[i].id:null;
+    const bad=!(x.mrp>0)?'type the MRP':x.sellPct===''?'type the selling %':!(l.cost>0)&&x.disc==null?'type the purchase discount %':l.store!=='ML'&&x.ctr===''?'pick the counter':'';
+    if(bad){toast(`${l.name}: ${bad}`);const el=document.getElementById((bad.includes('MRP')?'pm2-':bad.includes('selling')?'pp-':bad.includes('discount')?'pd-':'pc-')+i);if(el)el.focus();return true;}
+    lines.push(x);}
+   const w=rows.filter(l=>ids.includes(l.id)&&l.write).length;
    if(w&&!confirmBox(`${w} item${w>1?'s go':' goes'} into the parts list now: stock, selling price, discounts, GST and alert. Approve?`))return true;
-   lines.forEach(l=>l.sellPct=num(l.sellPct));act('POST','/flow/price',{lines});return true;}
+   lines.forEach(l=>l.sellPct=num(l.sellPct));act('POST','/flow/price',{lines},async()=>{for(const l of lines)if(UI.plink)delete UI.plink[l.id];await load();});return true;}
+  case 'bfiles':{const bid=+id;const [f,b]=await Promise.all([api('GET',`/flow/bills/${bid}/files`),BOSS?api('GET',`/bills/${bid}`):null]);if(!f)return true;
+   OV={t:'bfiles',bill:bid,files:f.files,canAdd:f.canAdd,max:f.max,i:0,b:b?b.bill:null,lines:b?b.lines:null};render();return true;}
+  case 'bfi':if(OV&&OV.t==='bfiles'){OV.i=+t.dataset.i;render();}return true;
+  case 'bfdel':{if(!OV||OV.t!=='bfiles'||!confirmBox('Remove this page of the bill photo?'))return true;const bid=OV.bill,d=await api('DELETE',`/flow/bills/${bid}/files/${id}`);if(!d)return true;toast(d.msg);
+   const f=await api('GET',`/flow/bills/${bid}/files`);if(f&&OV&&OV.t==='bfiles'){Object.assign(OV,{files:f.files,canAdd:f.canAdd,i:0,changed:true});render();}return true;}
+  case 'phist':{const d=await api('GET',`/parts/${id}/history`);if(d){OV={t:'hist',h:d};render();}return true;}
+  case 'ca-pick':keepCa();OV={t:'pick',q:'',rows:[],store:caStore(),then:p=>{CA.part=p;Object.assign(CA,{pno:p.pno,name:p.name,brand:p.brand||'',mrp:p.mrp,gst:p.gst,hsn:p.hsn||''});OV=null;render();}};render();return true;
+  case 'ca-clear':keepCa();CA.part=null;render();return true;
   case 'bwagain':{if(t.dataset.again&&!confirmBox('Open the part in the parts list first. Write again only if the new pieces are NOT there yet (else press Already in). Write again?'))return true;
    act('POST','/flow/lines/write',{ids:[+id],again:!!t.dataset.again});return true;}
   case 'bwdone':{if(!confirmBox('Mark as already in the parts list? Do this only after you see the new stock and prices there.'))return true;act('POST','/flow/lines/written',{ids:[+id]});return true;}
@@ -680,10 +821,24 @@ function flowChange(t,a){
  if(a==='fu-l'){keepFu();const l=FU.lines[+t.dataset.i];if(!l)return true;const k=t.dataset.k;l[k]=t.value;l.unsure=(l.unsure||[]).filter(x=>x!==k);if(['pno','name','mrp'].includes(k))fuMark(+t.dataset.i);if(k==='mrp'&&l.mrpFrom!=='bill'&&l.mrpFrom!=='list')l.mrpFrom='';
   if(k==='pno'&&t.value.trim())fuLook(+t.dataset.i);else setTimeout(render,0);return true;}
  if(a==='dv'){UI.dv=t.value;load();return true;}
- if(a==='ab'){const c=ctrOfB(t.value);const s=document.getElementById('ac-'+t.dataset.id);if(c&&s)s.value=c;const ck=document.querySelector(`[data-asel="${t.dataset.id}"]`);if(ck)ck.checked=true;return true;}
+ if(a==='actr'){remChips(t.dataset.id);return true;}
+ if(a==='bf-add'){bfAdd(t);return true;}
+ if(t.dataset.pr){priceLive(t.dataset.pr,'c');return true;}
  return false;}
-function flowInput(t){if(t.dataset.pr){priceLive(t.dataset.pr);return true;}if(t.dataset.act==='fu-l'&&['pno','name','mrp'].includes(t.dataset.k)){const l=FU.lines[+t.dataset.i];if(l){l[t.dataset.k]=t.value;fuMark(+t.dataset.i);}return true;}return false;}
+function flowInput(t){if(t.dataset.pr){if(t.id.startsWith('pd-'))t.dataset.dirty='1';priceLive(t.dataset.pr,t.id.split('-')[0]);return true;}if(t.dataset.arm){remChips(t.dataset.arm);return true;}if(t.dataset.act==='fu-l'&&['pno','name','mrp'].includes(t.dataset.k)){const l=FU.lines[+t.dataset.i];if(l){l[t.dataset.k]=t.value;fuMark(+t.dataset.i);}return true;}return false;}
+// Add bill photo (the viewer): each picked page goes up as it is, full quality
+const fileData=f=>new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.onerror=()=>r('');fr.readAsDataURL(f);});
+async function bfAdd(input){const files=[...input.files];if(!files.length||!OV||OV.t!=='bfiles')return;const bid=OV.bill;
+ if(files.length+OV.files.length>OV.max){toast(`A bill keeps at most ${OV.max} pages. Remove one first.`);return;}
+ for(const f of files){if(f.size>8*1024*1024){toast(`${f.name} is bigger than 8 MB`);return;}if(!/^(image\/(jpeg|png|webp)|application\/pdf)$/.test(f.type)){toast(`${f.name}: pick a JPG, PNG or WEBP photo, or a PDF`);return;}}
+ let ok=0;for(const f of files){const data=await fileData(f);if(!data||!await api('POST',`/flow/bills/${bid}/files`,{data}))break;ok++;}
+ if(ok)toast(ok>1?`${ok} pages added.`:'Bill photo added.');
+ const r=await api('GET',`/flow/bills/${bid}/files`);if(r&&OV&&OV.t==='bfiles'&&OV.bill===bid){Object.assign(OV,{files:r.files,canAdd:r.canAdd,i:Math.max(0,r.files.length-1),changed:OV.changed||ok>0});render();}}
 async function flowSubmit(f){
+ if(f==='ctradd'){keepCa();const b={part:CA.part?CA.part.id:undefined,pno:CA.pno,name:CA.name,brand:CA.brand,qty:num(CA.qty),mrp:num(CA.mrp),gst:num(CA.gst),hsn:CA.hsn,from:CA.from,note:CA.note};if(!CTR)b.ctr=CA.ctr;
+  const bad=!b.pno?['cap','Type the part no.']:!b.name?['can','Type the part name']:!(b.qty>=1)||!Number.isInteger(b.qty)?['caq','How many pieces? (whole pieces)']:!(b.mrp>0)?['cam','Type the MRP of one piece']:!CTR&&!b.ctr?['cac','Pick the counter']:null;
+  if(bad){toast(bad[1]);const el=document.getElementById(bad[0]);if(el)el.focus();return true;}
+  const d=await api('POST','/flow/counter-add',b);if(!d)return true;toast(d.msg);Object.assign(CA,{part:null,pno:'',name:'',brand:'',qty:'1',mrp:'',gst:18,hsn:'',from:'',note:'',ctr:''});await refreshState();go('counter');return true;}
  if(f==='stkadd'){const t=STK.tok,p=DATA&&DATA.part;const b={q:num(val('skq'))};if(!p)Object.assign(b,{name:val('skn'),pno:val('skp'),mrp:num(val('skm')),gst:num(val('skg')),cost:num(val('skc')),hsn:val('skh')});
   if(!(b.q>=1)){toast('How many pieces go into stock?');return true;}if(!p&&!(b.mrp>0)){toast('Write the MRP of one piece.');return true;}if(!p&&!(b.cost>0)){toast('Write the price paid for one piece.');return true;}
   const d=await api('POST',`/stk/${t}`,b);if(!d)return true;STK.done={msg:d.msg,warn:d.warn||''};if(d.warn)toast(d.warn);else toast(d.msg);await refreshState();render();return true;}
@@ -740,7 +895,7 @@ root.addEventListener('click',async e=>{
  const a=t.dataset.act,id=t.dataset.id;
  if(t.tagName==='INPUT'&&['sel','sel-all','photo','csvfile'].indexOf(a)<0&&t.type!=='checkbox')return;
  switch(a){
-  case 'close-ov':if(e.target===t||t.tagName==='BUTTON'){OV=null;render();}break;
+  case 'close-ov':if(e.target===t||t.tagName==='BUTTON'){const ch=OV&&OV.changed;OV=null;if(ch)await load();else render();}break;
   case 'menu':UI.menu=!UI.menu;render();break;
   case 'logout':await fetch('/api/logout',{method:'POST'}).catch(()=>{});location.reload();break;
   case 'nt':UI.nt=!UI.nt;if(UI.nt){ALERTS=null;render();const d=await api('GET','/alerts');ALERTS=d?d.alerts:[];if(S.unseen){api('POST','/alerts/seen',{});S.unseen=0;}}render();break;
@@ -812,7 +967,7 @@ root.addEventListener('change',async e=>{const t=e.target;const a=t.dataset.act;
 });
 root.addEventListener('input',async e=>{const t=e.target;
  if(flowInput(t))return;
- if(t.id==='pk'){OV.q=t.value;const q=t.value.trim();if(q.length<2){OV.rows=[];render();return;}clearTimeout(OV.tm);OV.tm=setTimeout(async()=>{const d=await api('GET',`/parts?${qs({q,store:OV.store||UI.store,size:30})}`);if(d&&OV&&OV.t==='pick'&&OV.q===t.value){OV.rows=d.rows;render();}},220);}});
+ if(t.id==='pk'){OV.q=t.value;const q=t.value.trim();if(q.length<2){OV.rows=[];render();return;}clearTimeout(OV.tm);const st=OV.store||UI.store;OV.tm=setTimeout(async()=>{if(!OV||OV.t!=='pick'||OV.q!==t.value)return;const d=await api('GET',`/parts?${qs({q,store:st,size:30})}`);if(d&&OV&&OV.t==='pick'&&OV.q===t.value){OV.rows=d.rows;render();}},220);}});
 function keepSi(){SI.vendor=val('sv')||SI.vendor;SI.invNo=val('sinv')||SI.invNo;SI.invDate=val('sdate')||SI.invDate;SI.store=val('sstore')||SI.store;SI.amount=val('samt');SI.notes=val('snotes');}
 async function saveStockIn(){keepSi();if(!SI.vendor){toast('Pick the vendor');return;}if(!SI.invNo){toast("Type the vendor's bill number");return;}
  const body={vendor:+SI.vendor,invNo:SI.invNo,invDate:SI.invDate||S.clock.today,store:SI.store,amount:num(SI.amount)||undefined,notes:SI.notes,dupOk:!!val('sdup'),
@@ -855,7 +1010,7 @@ root.addEventListener('submit',async e=>{e.preventDefault();const f=e.target.dat
  if(f==='acc'){act('POST','/accounts',{name:val('aname'),phone:val('aphone'),role:val('arole'),pin:val('apin'),ctr:val('actr')||undefined});return;}
  if(f==='accpin'){act('PATCH',`/accounts/${OV.id}`,{pin:val('npin')});return;}
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&OV){OV=null;render();}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&OV){const ch=OV.changed;OV=null;if(ch)load();else render();}});
 
 // start on the page in the address (#parts, #part/12 …)
 const fromHash=()=>{const sk=location.hash.slice(1).match(/^stock-add-([0-9a-f]{24})$/);if(sk)return ['stockadd',sk[1]];const h=location.hash.slice(1).split('/').map(x=>{try{return decodeURIComponent(x)}catch(e){return x}});return h[0]&&ROUTES[h[0]]?h:null;};

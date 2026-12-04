@@ -26,6 +26,7 @@ let RV = null, RVERR = '', RVAT = 0;                   // Reviews
 let BK = null, BKERR = '', BKAT = 0;                   // Booking calls
 let FU = null, FUERR = '', FUAT = 0;                   // Booking follow-ups
 let PP = null, PPAT = 0, PPSEEN = null;                // Ready for pickup (the parts login)
+let CK = [], CKSEEN = null;                            // For checking: the parts out with the parts login, a return due
 const JI = {}, JIAT = {};                              // job card -> GET /api/wf/jc/:id
 let JISEQ = 0, SAVING = '', BOX = null, SL = null, SLERR = '';
 const UIW = { ct: '', ft: '', rq: '', note: {}, hist: new Set() };
@@ -63,7 +64,7 @@ async function fuLoad() {
 }
 async function ppLoad() {
   PPAT = Date.now();
-  try { const d = await get('/wf/pp'); const was = JSON.stringify(PP); PP = d.list || []; ppFresh(); if (JSON.stringify(PP) !== was) R(); }
+  try { const d = await get('/wf/pp'); const was = JSON.stringify([PP, CK]); PP = d.list || []; CK = Array.isArray(d.chk) ? d.chk : []; ppFresh(); ckFresh(); if (JSON.stringify([PP, CK]) !== was) R(); }
   catch { /* the next try */ }
 }
 async function jiLoad(id) {
@@ -126,6 +127,17 @@ function ppFresh() {
   const x = added[0];
   bell();
   nag('Parts ready for pickup', ppText(x), 'Open Parts push', 'parts');
+}
+// For checking (Sam 4 Dec): Saniya tapped Part ready: take it from her (a bell once); a return is due to the counter
+function ckFresh() {
+  const ids = new Set(CK.map(x => x.rid + '|' + x.k));
+  if (CKSEEN === null) { CKSEEN = ids; return; }
+  const added = CK.filter(x => !CKSEEN.has(x.rid + '|' + x.k));
+  CKSEEN = ids;
+  if (!added.length) return;
+  const x = added[0];
+  bell();
+  nag('Part ready for checking', `${plate(x.plate) || 'Job card #' + x.jc}: take ${x.name} from Saniya. It must come back to the counter.`, 'Open Parts push', 'parts');
 }
 const ppText = x => `${plate(x.plate) || 'Job card #' + x.jc}: the ${x.n === 1 ? 'part' : x.n + ' parts'} you pushed ${x.n === 1 ? 'is' : 'are'} on the bill. Collect ${x.n === 1 ? 'it' : 'them'} from the counter.`;
 
@@ -193,6 +205,15 @@ function ppBanner(x) {
   return `<section class="wf-ready" role="status"><span class="wf-ri">${ic('box')}</span><div class="grow"><b>Ready for pickup</b><span>${esc(ppText(x))}</span><small>Job card #${x.jc}${x.model ? ' · ' + esc(x.model) : ''} · on the bill ${esc(W(x.done))}</small></div>
   ${x.can ? `<button class="btn pri" data-wf="picked" data-rid="${x.rid}" data-p="${esc(plate(x.plate))}" ${SAVING ? 'disabled' : ''}>${ic('check')}Collected</button>` : ''}</section>`;
 }
+// a part out for checking: Return due to the counter; Given to the counter only after Saniya's Received back
+function ckCard(x) {
+  const back = !!x.back;
+  return `<section class="wf-chk${back ? ' back' : ''}" role="status"><span class="wf-chkt">FOR CHECKING</span><div class="grow"><b>${back ? 'Saniya received it back: tap Given to the counter' : 'Return due to the counter'}</b>
+  <span>${esc(plate(x.plate) || 'Job card #' + x.jc)} · ${esc(x.name)}${x.q > 1 ? ' ×' + x.q : ''}</span>
+  <small>Job card #${x.jc}${x.model ? ' · ' + esc(x.model) : ''} · ready at Saniya ${esc(W(x.out))}${back ? ` · back with Saniya ${esc(W(x.back.at))}` : ''}</small>
+  ${back ? '' : '<small>Take it from Saniya for the mechanic. If it fits, tell Saniya: she puts it on the job card. If not, bring it back to her.</small>'}</div>
+  <span class="wf-chka"><button class="btn${back ? ' pri' : ''}" data-wf="given" data-rid="${x.rid}" data-k="${esc(x.k)}" data-n="${esc(x.name)}" ${back && !SAVING ? '' : 'disabled'}>${ic('check')}Given to the counter</button>${back ? '' : '<small>After Saniya taps Received back</small>'}</span></section>`;
+}
 function l3Line(l) {
   if (!l || !l.known) return '<span class="wf-l3 gray">Level 3 check (test ride): cannot be read just now.</span>';
   if (!l.req) return '<span class="wf-l3 gray">No Level 3 check needed: no General Service points on this job card.</span>';
@@ -222,7 +243,7 @@ function doneBox(d) {
 B.wfJc = id => {
   const d = JI[id];
   if (!d || d.err || d.jc !== id) return '';
-  return ((d.pp || []).filter(x => !x.pick).map(ppBanner).join('')) + (B.isPP() ? '' : doneBox(d));
+  return ((d.ck || []).map(ckCard).join('')) + ((d.pp || []).filter(x => !x.pick).map(ppBanner).join('')) + (B.isPP() ? '' : doneBox(d));
 };
 B.wfPic = JCd => {
   if (!JCd || !JCd.jc) return '';
@@ -474,6 +495,11 @@ document.addEventListener('click', e => {
       post('jc' + id, `/wf/jc/${id}/complete`, { note: UIW.note[id] || '' }).then(r => { if (r) { delete UIW.note[id]; jiLoad(id); meLoad(); if (RV) rvLoad(); } });
       break;
     }
+    case 'given': {
+      if (!confirm(`Given ${t.dataset.n || 'the part'} back to the counter?`)) break;
+      post('ck', '/wf/chk/given', { rid: +t.dataset.rid, k: t.dataset.k || '' }).then(r => { if (r) { ppLoad(); if (B.ui.route === 'jc') jiLoad(+B.ui.param); meLoad(); } });
+      break;
+    }
     case 'picked': {
       if (!confirm(`Collected the parts of ${t.dataset.p || 'this job card'} from the counter?`)) break;
       post('pp', `/wf/pp/${+t.dataset.rid}/picked`).then(r => { if (r) { ppLoad(); if (B.ui.route === 'jc') jiLoad(+B.ui.param); meLoad(); } });
@@ -493,9 +519,9 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && BOX) close
 // ---------------- the parts login's page: Ready for pickup on top ----------------------------------------------------------------
 const parts0 = B.routes.parts;
 if (parts0) B.routes.parts = () => {
-  const h = parts0(), open = B.isPP() ? (PP || []).filter(x => !x.pick) : [];
-  if (!open.length) return h;
-  const box = `<div class="wf-readys">${open.map(ppBanner).join('')}</div>`, i = h.indexOf('<section');
+  const h = parts0(), open = B.isPP() ? (PP || []).filter(x => !x.pick) : [], ck = B.isPP() ? CK : [];
+  if (!open.length && !ck.length) return h;
+  const box = `<div class="wf-readys">${ck.map(ckCard).join('')}${open.map(ppBanner).join('')}</div>`, i = h.indexOf('<section');
   return i < 0 ? h + box : h.slice(0, i) + box + h.slice(i);
 };
 

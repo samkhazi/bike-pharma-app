@@ -51,8 +51,8 @@ function ctrOf(id) {
 B.ppTag = id => { const c = ctrOf(id); return c.n ? `<span class="pp-tag">${logo(c.b, 'pp-lg')}${pill(`${c.b} · goes to Counter ${c.n}`, 'gray')}</span>` : pill('No brand · every counter', 'orange'); };
 
 // ---------------- one job card's part push ------------------------------------------------------------------------------------
-const S = {};   // job card -> { cart: [{ k, n, pn, q, ref, sec, st, rack, src: dg | ours | typed }], sending }
-const st = id => S[id] || (S[id] = { cart: [], sending: false });
+const S = {};   // job card -> { cart: [{ k, n, pn, q, ref, sec, st, rack, src: dg | ours | typed }], sending: '' | inv | chk }
+const st = id => S[id] || (S[id] = { cart: [], sending: '' });
 const stockPill = c => (c.src !== 'typed' && typeof c.st === 'number' ? (c.st > 0 ? pill(`In stock ${c.st}`, 'green') : pill('Out of stock', 'red')) : pill('Not in inventory', 'gray'));
 function rowHtml(id, c, i) {
   const tag = c.ref ? `Ref ${c.ref}` : c.src === 'ours' ? 'Our stock' : c.src === 'typed' ? 'Typed' : 'No Ref';
@@ -71,10 +71,18 @@ function box(id) {
   const to = c.n ? `Goes to Counter ${c.n} · ${c.lab}` : 'Goes to every counter';
   const why = c.n ? `Every counter and Saniya see it. Only Counter ${c.n} attends. Their 15 min starts when you push.`
     : 'The job card has no brand the counters know: every counter and Saniya see it, and any counter can attend. The 15 min starts when you push.';
-  const bar = `<div class="pp-bar">${c.n ? `<span class="pp-ctrlg">${CTRS[c.n - 1][2].map(b => logo(b, b === c.b ? 'on' : '')).join('')}</span>` : ''}<span class="grow"><b>${esc(to)}</b><small>${esc(why)}</small></span><button class="btn pri" data-pp="send" data-id="${id}" ${n && !s.sending ? '' : 'disabled'}>${ic('box')}${s.sending ? 'Pushing…' : `Push ${n ? n + ' ' : ''}part${n === 1 ? '' : 's'}`}</button></div>`;
-  return `<div class="pp">${tile}${head}${list}${bar}</div>`;
+  const bar = `<div class="pp-bar">${c.n ? `<span class="pp-ctrlg">${CTRS[c.n - 1][2].map(b => logo(b, b === c.b ? 'on' : '')).join('')}</span>` : ''}<span class="grow"><b>${esc(to)}</b><small>${esc(why)}</small></span>${pushBtns(id, 'send', 'sendchk')}</div>`;
+  // Sam 4 Dec (inventory points, 4): two choices: For invoice (as always) or For checking (the part goes out and must come back)
+  const note = '<p class="pp-two"><b>For invoice:</b> as always, the part goes on the job card\'s invoice. <b>For checking:</b> the mechanic only tries it; it must come back to the counter and nothing goes on the invoice (if it fits, Saniya puts it on: Use on this job card).</p>';
+  return `<div class="pp">${tile}${head}${list}${bar}${note}</div>`;
 }
 B.ppBox = box;
+// the two pushes: For invoice and For checking
+function pushBtns(id, inv, chk) {
+  const s = st(id), n = s.cart.length, dis = n && !s.sending ? '' : 'disabled';
+  return `<span class="pp-push2"><button class="btn pri" data-pp="${inv}" data-id="${id}" ${dis}>${ic('box')}${s.sending === 'inv' ? 'Pushing…' : `Push ${n ? n + ' ' : ''}part${n === 1 ? '' : 's'} · For invoice`}</button>`
+    + `<button class="btn pp-chkb" data-pp="${chk}" data-id="${id}" ${dis}>${ic('search')}${s.sending === 'chk' ? 'Pushing…' : 'For checking'}</button></span>`;
+}
 
 // ---------------- Find Part (the bike's sections and diagrams, and Our stock) over the page ---------------------------------------
 const FP = { el: null, frame: null, jc: 0, src: '', last: '' };
@@ -86,7 +94,7 @@ function fpHead() {
   FP.el.querySelector('.pp-fp-h').innerHTML = `<span class="grow"><b>Find Part · job card #${id}${plate ? ` · <span class="mono">${esc(String(plate).toUpperCase())}</span>` : ''}</b>
     <small>${FP.last ? `${ic('check')} ${esc(FP.last)} added · ` : ''}${n ? `${n} part${n === 1 ? '' : 's'} ready to push` : 'Open a section, then Add'}</small></span>
     <span class="pp-fp-a"><button class="btn" data-pp="fpclose" data-id="${id}">Back to job card</button>
-    <button class="btn pri" data-pp="fppush" data-id="${id}" ${n && !s.sending ? '' : 'disabled'}>${ic('box')}${s.sending ? 'Pushing…' : `Push ${n ? n + ' ' : ''}part${n === 1 ? '' : 's'}`}</button></span>`;
+    ${pushBtns(id, 'fppush', 'fppushchk')}</span>`;
 }
 // the parts already picked: their buttons in Find Part show "Added"
 function fpHave() {
@@ -153,16 +161,18 @@ function pParts() {
 B.routes.parts = pParts;
 
 // ---------------- events ------------------------------------------------------------------------------------------------------
-async function push(id) {
+async function push(id, chk) {
   const s = st(id);
   if (!s.cart.length || s.sending) return;
-  s.sending = true; R(); if (FP.jc === id) fpHead();
+  const n = s.cart.length;
+  if (chk && !confirm(`Push ${n === 1 ? s.cart[0].n : n + ' parts'} For checking? The mechanic only tries ${n === 1 ? 'it' : 'them'}: ${n === 1 ? 'it comes' : 'they come'} back to the counter, nothing goes on the invoice.`)) return;
+  s.sending = chk ? 'chk' : 'inv'; R(); if (FP.jc === id) fpHead();
   try {
-    const r = await B.api('POST', `/mm/jc/${id}/parts`, { parts: s.cart.map(c => ({ n: c.n, pn: c.pn, q: c.q })) });
-    toast(r.msg || 'Parts request pushed.'); s.cart = [];
+    const r = await B.api('POST', `/mm/jc/${id}/parts`, { parts: s.cart.map(c => ({ n: c.n, pn: c.pn, q: c.q })), purpose: chk ? 'check' : 'invoice' });
+    toast([r.msg || 'Parts request pushed.', r.warn].filter(Boolean).join(' ')); s.cart = [];
     B.poll(); if (B.loadJc) setTimeout(() => B.loadJc(), 600); if (B.onJc) setTimeout(() => B.onJc(id), 600);
   } catch (e) { toast(e.message); }
-  finally { s.sending = false; R(); if (FP.jc === id) { fpHead(); fpHave(); } }
+  finally { s.sending = ''; R(); if (FP.jc === id) { fpHead(); fpHave(); } }
 }
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-pp]');
@@ -174,9 +184,11 @@ document.addEventListener('click', e => {
     case 'qp': { const c = s.cart[+t.dataset.i]; if (c && c.q < 99) { c.q++; R(); } break; }
     case 'del': s.cart.splice(+t.dataset.i, 1); R(); if (FP.jc === id) { fpHead(); fpHave(); } break;
     case 'send': push(id); break;
+    case 'sendchk': push(id, true); break;
     case 'fp': fpOpen(id); break;
     case 'fpclose': fpClose(); break;
     case 'fppush': if (s.cart.length && !s.sending) push(id).then(() => { if (!s.cart.length) fpClose(); }); break;
+    case 'fppushchk': if (s.cart.length && !s.sending) push(id, true).then(() => { if (!s.cart.length) fpClose(); }); break;
   }
 });
 document.addEventListener('input', e => {

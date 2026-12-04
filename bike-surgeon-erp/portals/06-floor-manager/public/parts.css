@@ -36,8 +36,9 @@ html.pp-fp-on,html.pp-fp-on body{overflow:hidden}
 @media (max-width:700px){
  .pp-fp-h{flex-wrap:wrap;gap:8px;padding:8px 10px}
  .pp-fp-h .grow{flex-basis:100%}
- .pp-fp-a{flex:1}
+ .pp-fp-a{flex:1;flex-wrap:wrap}
  .pp-fp-a .btn{flex:1;justify-content:center}
+ .pp-fp-a .pp-push2{flex:2 1 260px}
 }
 
 /* the box (Sam 2 Dec, Figma 514:7): the yellow Find Part tile, the parts picked there with their Ref and stock, the push bar */
@@ -70,6 +71,11 @@ html.pp-fp-on,html.pp-fp-on body{overflow:hidden}
 .pp-bar .grow{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .pp-bar small{color:var(--muted);font-size:12px}
 .pp-bar .btn{flex:none}
+/* Sam 4 Dec: the two pushes, For invoice and For checking */
+.pp-push2{display:flex;gap:8px;flex-wrap:wrap;flex:none}
+.btn.pp-chkb{background:#111;border-color:#111;color:var(--yel)}
+.btn.pp-chkb:disabled{background:var(--soft);border-color:var(--line);color:var(--muted)}
+.pp-two{margin:0;font-size:12.5px;color:var(--muted);line-height:1.45}.pp-two b{color:var(--fg)}
 @media (max-width:700px){
  .pp-fpt{padding:12px}
  .pp-pk{flex-wrap:wrap;gap:6px 10px}
@@ -77,6 +83,7 @@ html.pp-fp-on,html.pp-fp-on body{overflow:hidden}
  .pp-pks2{flex-basis:100%;justify-content:flex-end;flex-wrap:wrap}
  .pp-bar{flex-direction:column;align-items:stretch}
  .pp-bar .btn{justify-content:center}
+ .pp-bar .pp-push2{flex-direction:column}
 }
 /* the brand logos (Sam 4 Dec): the bike's brand on the card's pill, the counter's 2 brands on the push bar (the bike's one lit) */
 .pp-tag{display:inline-flex;align-items:center;gap:6px}

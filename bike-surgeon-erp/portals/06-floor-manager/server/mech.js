@@ -230,6 +230,10 @@ function partLine(x) {
 }
 async function parts(user, id, b) {
   if (!canPush(user)) throw fail(403, 'Only the parts login, the mechanic manager or the owner can push parts.');
+  // Sam 4 Dec (inventory points, 4): For checking: the part goes out to the mechanic and must come back; nothing goes on the invoice
+  // (the admin panel's parts flow keeps the loop: server/wf.js chkAdd, 01-admin-panel/server/billwrite.js)
+  const check = b.purpose === 'check', W = check ? require('./wf') : null;
+  if (check && !W.chkOn()) throw fail(409, 'For checking needs the admin panel\'s update first: the owner runs the update.');
   return one(id, async () => {
     const j = await jcOf(id), seen = new Set(), list = [];
     for (const x of (Array.isArray(b.parts) ? b.parts : []).slice(0, 60)) {
@@ -240,9 +244,14 @@ async function parts(user, id, b) {
     }
     if (!list.length) throw fail(422, 'Add at least one part');
     // products = the page's own JSON.stringify of the parts typed
-    await mysql('INSERT INTO `service_parts_request` (`job_card_id`,`bike_number`,`products`,`status`,`pushed_at`,`request_type`) ' +
-      `VALUES (${q(j.id)},${q(plateOf(j))},${q(JSON.stringify(list))},'pending',${q(ymdHis(C.now()))},'request');`);
-    return { ok: true, msg: 'Parts request pushed.' };
+    const sql = 'INSERT INTO `service_parts_request` (`job_card_id`,`bike_number`,`products`,`status`,`pushed_at`,`request_type`) ' +
+      `VALUES (${q(j.id)},${q(plateOf(j))},${q(JSON.stringify(list))},'pending',${q(ymdHis(C.now()))},'request');`;
+    if (!check) { await mysql(sql); return { ok: true, msg: 'Parts request pushed.' }; }
+    const spr = await NJ.db.insertId(sql);
+    let ok = false;
+    try { ok = W.chkAdd(spr, user, ymdHis(C.now())); } catch (e) { console.error('Mechanic manager, for checking:', e.message); }
+    if (!ok) return { ok: true, msg: 'Parts request pushed.', warn: 'It went as For invoice: the admin panel did not take For checking. Tell the counter it comes back.' };
+    return { ok: true, msg: `Pushed For checking: ${list.length === 1 ? 'the part comes' : 'the parts come'} back to the counter.` };
   });
 }
 async function giveBack(user, id, b) {

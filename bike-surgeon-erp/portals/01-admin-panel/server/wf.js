@@ -428,7 +428,7 @@ async function reportTick() {
         const r = await X.postJson(c.url, { apiKey: X.waKey(), campaignName: tpl, destination: '+91' + phone, userName: S(j.name) || 'Customer', source: 'erp-report',
           templateParams: [S(j.name) || 'Customer', S(j.vehicle_number).toUpperCase(), String(jc)], media: { url: `${c.pub}/${file}`, filename: `Service report ${S(j.vehicle_number).toUpperCase()}.pdf` } });
         if (!(r.code >= 200 && r.code < 300)) throw new Error(`SmartPing answered ${r.code}`);
-      } catch (e) { st = 'not sent'; why = String(e.message).slice(0, 160); }
+      } catch (e) { st = 'not sent'; why = e.code ? 'the report file could not be saved on the server (the bills folder)' : String(e.message).slice(0, 160); if (e.code) console.error('Service report:', e.message); }
       db.run('UPDATE wf_jc SET rep_at = ?, rep_st = ?, rep_why = ? WHERE jc = ?', t, st, why || null, jc);
     }
   } catch (e) { console.error('Service report:', e.message); } finally { REP = false; }

@@ -47,6 +47,16 @@ function migrate() {
     ['mrp_bill', 'REAL'], ['rcv', 'INTEGER'], ['dmg', 'INTEGER NOT NULL DEFAULT 0'], ['alert', 'INTEGER'],
     ['bw', "TEXT NOT NULL DEFAULT ''"], ['bw_id', 'INTEGER'], ['bw_at', 'TEXT'], ['bw_by', 'TEXT'], ['bw_err', 'TEXT']]);
   add('vendor_bills', [['gst_bill', 'REAL']]);   // update 26: the GST amount printed on the bill (read or typed)
+  // Sam 4 Dec (inventory restructure): Nagaraj's remark on an item (box MRP differs, damaged, missing, qty different) for Ganesh;
+  // a bill of a counter's Add inventory (kind 'counter': no vendor bill to pay, straight to Ganesh); the hidden vendor of those;
+  // Misba's bill photos kept with the bill (bill_files, the files in BILL_DIR or <the database's folder>/bills)
+  add('vendor_bill_lines', [['remark', "TEXT NOT NULL DEFAULT ''"], ['rem_by', 'TEXT'], ['rem_at', 'TEXT']]);
+  add('vendor_bills', [['kind', "TEXT NOT NULL DEFAULT ''"]]);
+  add('vendors', [['internal', 'INTEGER NOT NULL DEFAULT 0']]);
+  db.exec(`CREATE TABLE IF NOT EXISTS bill_files (id INTEGER PRIMARY KEY, bill INTEGER NOT NULL REFERENCES vendor_bills(id), file TEXT NOT NULL, mime TEXT NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL, who TEXT NOT NULL DEFAULT '');
+    CREATE INDEX IF NOT EXISTS bill_files_bill ON bill_files(bill);
+    CREATE INDEX IF NOT EXISTS vbl_part ON vendor_bill_lines(part);`);
   db.exec('CREATE INDEX IF NOT EXISTS vbills_stage ON vendor_bills(flow, stage)');
   // Sam 6 Nov: bills with no due date (old imported bills) get bill date + the vendor's credit days
   db.exec(`UPDATE vendor_bills SET due = date(inv_date, '+' || coalesce((SELECT days FROM vendors v WHERE v.id = vendor_bills.vendor), 0) || ' days')

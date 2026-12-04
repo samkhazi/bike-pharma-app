@@ -56,7 +56,8 @@ function createApp() {
     const requireUser = (req, res, next) => auth.requireUser(req, res, () => {
       mech.flag(req.user); pickup.flag(req.user); wf.flag(req.user);
       if (req.user.pick && req.method !== 'GET' && !req.path.startsWith('/api/pk/') && !req.path.startsWith('/api/wf/bk/')) return res.status(403).json({ error: 'The pickup login can only do the pickups and the booking calls.' });
-      if (req.user.pp && req.method !== 'GET' && !/^\/api\/mm\/jc\/\d+\/parts$/.test(req.path) && !/^\/api\/wf\/pp\/\d+\/picked$/.test(req.path)) return res.status(403).json({ error: 'The parts login can only push parts.' });
+      // (Sam 4 Dec: and Given to the counter of a part For checking)
+      if (req.user.pp && req.method !== 'GET' && !/^\/api\/mm\/jc\/\d+\/parts$/.test(req.path) && !/^\/api\/wf\/pp\/\d+\/picked$/.test(req.path) && req.path !== '/api/wf/chk/given') return res.status(403).json({ error: 'The parts login can only push parts.' });
       // Misba's login (the setting followup): only the booking follow-ups
       if (req.user.fu && req.method !== 'GET' && !req.path.startsWith('/api/wf/fu/')) return res.status(403).json({ error: 'This login can only follow up the bookings.' });
       next();

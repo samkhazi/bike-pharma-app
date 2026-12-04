@@ -862,6 +862,9 @@ const PARTS_ACTS = {
   // Sam 4 Dec, the workflow: Nagaraj confirms he arranges it; the counter sends the parts in stock to Saniya, adds an arranged part
   // to stock (the Inventory's form, or by hand), and Saniya puts them on the bill (5 minutes)
   fsan: (me, b) => bw.prfSan(me, b), fcf: (me, b) => bw.prfConfirm(me, b), fstk: (me, b) => bw.prfStkTok(me, b), fstkman: (me, b) => bw.prfStkMan(me, b),
+  // Sam 4 Dec (inventory points, 4): a push For checking: Saniya's Part ready, Received back, Given back; the counter's Received back
+  // (Use on this job card is fadd / fmark with use)
+  fready: (me, b) => bw.prfReady(me, b), fback: (me, b) => bw.prfBack(me, b), fgive: (me, b) => bw.prfGiveBack(me, b), fctrback: (me, b) => bw.prfCtrBack(me, b),
 };
 router.post('/bill/parts/:act', bwRun(async (req, b) => {
   const f = Object.hasOwn(PARTS_ACTS, req.params.act) ? PARTS_ACTS[req.params.act] : null;

@@ -32,8 +32,8 @@ function createApp() {
     catch (e) { return res.status(403).json({ error: 'Cross-site request blocked.' }); }
     next();
   });
-  // photo uploads and sheet imports carry their own bigger limit (routes.js)
-  app.use('/api', (req, res, next) => (/^\/(parts\/\d+\/photos|import\/|flow\/read$)/.test(req.path) ? next() : express.json({ limit: '2mb' })(req, res, next)));
+  // photo uploads, sheet imports and the bill photos (4 Dec) carry their own bigger limit (routes.js)
+  app.use('/api', (req, res, next) => (/^\/(parts\/\d+\/photos|import\/|flow\/read$|flow\/bills\/\d+\/files$)/.test(req.path) ? next() : express.json({ limit: '2mb' })(req, res, next)));
   app.get('/healthz', (req, res) => res.json({ ok: true, billing: billing.health() }));
   app.use('/api', router);
   app.use('/photos', express.static(inv.PHOTO_DIR(), { maxAge: '30d', fallthrough: false }));

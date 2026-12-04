@@ -172,7 +172,11 @@
     }
     if (e.origin !== location.origin || !e.data || !e.data.bsNag) return;
     const g = G.find(x => x.frame && x.frame.contentWindow === e.source); if (!g || g.key === cur) return;
-    const n = e.data.bsNag, old = document.getElementById('bsnag'); if (old) old.remove();
+    const n = e.data.bsNag;
+    nagPop(n, () => { show(g.key); try { g.frame.contentWindow.postMessage({ bsGo: n.route }, location.origin); } catch { /* frame gone */ } });
+  });
+  function nagPop(n, go) {
+    const old = document.getElementById('bsnag'); if (old) old.remove();
     const el = document.createElement('div'); el.id = 'bsnag';
     el.style.cssText = 'position:fixed;inset:0;background:rgba(15,15,15,.5);display:flex;align-items:flex-start;justify-content:center;padding:80px 16px 16px;z-index:9999';
     el.innerHTML = `<div role="alertdialog" aria-labelledby="bsnag-h" style="background:#fff;color:#111;border-radius:20px;width:480px;max-width:100%;padding:22px;box-shadow:0 24px 60px rgba(0,0,0,.3);font:15px/1.45 system-ui,sans-serif">
@@ -181,8 +185,33 @@
       <button type="button" id="bsnag-x" style="background:#fff;border:1px solid #ccc;border-radius:10px;padding:10px 16px;margin-left:8px;cursor:pointer">Later</button></div>`;
     document.body.appendChild(el);
     el.querySelector('#bsnag-x').onclick = () => el.remove();
-    el.querySelector('#bsnag-go').onclick = () => { el.remove(); show(g.key); try { g.frame.contentWindow.postMessage({ bsGo: n.route }, location.origin); } catch { /* frame gone */ } };
-  });
+    el.querySelector('#bsnag-go').onclick = () => { el.remove(); go(); };
+  }
+  // Sam 4 Dec 2026 (inventory, point 1): the big New stock popup for the Supervisor and the Manager on any page. Once the
+  // Inventory is open it asks the server itself (and asks for the popup above while another panel is on screen); until then
+  // (a phone opens a panel only when its menu is used) the front door asks for it: once a minute, a tiny question.
+  const invG = byKey('inventory');
+  if (invG) {
+    const seen = new Set(); let nagAt = 0, off = false;
+    const pl = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+    const invAsk = async () => {
+      if (off || invG.frame || document.hidden) return;
+      let d = null;
+      try { const r = await fetch('/p/inventory/api/flow/nag', { cache: 'no-store' }); if (r.status === 401 || r.status === 403) { off = true; return; } if (!r.ok) return; d = await r.json(); } catch { return; }
+      if (!d || typeof d !== 'object' || !Array.isArray(d.bills)) return;
+      if (!d.who) { off = true; return; }   // not the Supervisor or the Manager: nothing to ask
+      const fresh = d.bills.some(b => !seen.has(b.id)); d.bills.forEach(b => seen.add(b.id));
+      if (!d.bills.length || invG.frame || (!fresh && Date.now() - nagAt < 30 * 60000)) return;
+      nagAt = Date.now();
+      const sup = d.who === 'supervisor', n = d.bills.length, it = Number(d.items) || 0;
+      const route = sup && n === 1 ? `fbill/${Number(d.bills[0].id)}` : sup ? 'newstock' : 'pricing';
+      nagPop(sup ? { title: `Inventory · New stock: ${pl(n, 'bill')} to check`, text: `${pl(it, 'item')} came. Give each item its counter, write a remark where something is not right, then send it to the Manager.`, button: 'Open New stock' }
+        : { title: `Inventory · New stock: ${pl(it, 'item')} for your price`, text: `${pl(n, 'bill')} waiting. Check the MRP, the pieces and the purchase discount, then set the selling price today.`, button: 'Open New stock · price' },
+      () => { if (invG.frame) { show('inventory'); try { invG.frame.contentWindow.postMessage({ bsGo: route.replace('/', '-') }, location.origin); } catch { /* frame gone */ } } else { invG.go = route; show('inventory'); } });
+    };
+    setTimeout(invAsk, 4000); setInterval(invAsk, 60000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) invAsk(); });
+  }
 
   // ---- the counter strip (Sam 4 Dec 13:38 IST: "i need to in top every where that thing"): a counter's login sees its
   // counter (number, its 2 brand logos, its people) on top of every page, as on the Parts requests. The Admin panel knows the

@@ -14,6 +14,8 @@ const reader = require('./reader');
 const billing = require('./billing');
 const SW = require('./stockwrite');
 const stk = require('./stkadd');
+const BF = require('./billfiles');
+const blocks = require('./blocks');
 
 const router = express.Router();
 const { httpError } = inv;
@@ -94,7 +96,7 @@ router.get('/state', can(EVERY, m => ({
     stores: inv.STORES, gst: inv.gstSlabs(), reduceWhy: inv.REDUCE_WHY, payModes: inv.PAY_MODES, mlCats: inv.ML_CATS,
     brands: db.all("SELECT store, brand, count(*) n FROM parts WHERE active = 1 AND brand != '' GROUP BY store, brand ORDER BY brand"),
     racks: db.all("SELECT store, rack, count(*) n FROM parts WHERE active = 1 AND rack != '' GROUP BY store, rack ORDER BY rack"),
-    vendors: db.all('SELECT id, name, active, days, gstin, phone FROM vendors ORDER BY name'),
+    vendors: db.all('SELECT id, name, active, days, gstin, phone FROM vendors WHERE internal = 0 ORDER BY name'),
   },
   settings: { reduceAlert: Number(db.setting('reduce_alert', 2000)), ...(m.role === 'owner' ? { alertPhones: inv.alertPhones() } : {}), oldPhotos: !!process.env.OLD_PHOTO_URL },
   push: process.env.ONESIGNAL_APP_ID ? { appId: process.env.ONESIGNAL_APP_ID } : null,
@@ -108,6 +110,8 @@ router.get('/live', can(EVERY, m => billing.view(m)));
 router.get('/parts', can(EVERY, (m, req) => inv.listParts(m, req.query)));
 router.get('/parts/code/:code', can(EVERY, (m, req) => inv.findByCode(m, req.params.code, req.query.store)));
 router.get('/parts/:id', can(EVERY, (m, req) => inv.getPart(m, req.params.id)));
+// Sam 4 Dec (point 2): the manager's history of a part: every piece sold from each vendor block, with the customer's discount
+router.get('/parts/:id/history', can(BOSS, (m, req) => blocks.history(m, inv.partRow(req.params.id))));
 router.post('/parts', change(STAFF, (m, b) => inv.addPart(m, b)));
 router.patch('/parts/:id', change(STAFF, (m, b, req) => inv.editPart(m, req.params.id, b)));
 router.post('/parts/:id/active', change(BOSS, (m, b, req) => inv.setActive(m, req.params.id, !!b.active)));
@@ -119,13 +123,14 @@ router.delete('/parts/:id/photos/:pid', change(STAFF, (m, b, req) => inv.delPhot
 router.post('/import/parts-csv', express.json({ limit: '30mb' }), change(BOSS, (m, b) => csv.importParts(m, b)));
 
 // ---- vendors, stock in, payments -----------------------------------------------------------------------------------
-router.get('/vendors', can(ALL, m => ({ vendors: inv.vendorsList(m) })));
-router.get('/vendors/:id', can(ALL, (m, req) => inv.vendorPage(m, req.params.id)));
+// Sam 4 Dec (point 6): the cashier (Misba) sees the vendors and their bills too, view only
+router.get('/vendors', can([...ALL, 'cashier'], m => ({ vendors: inv.vendorsList(m) })));
+router.get('/vendors/:id', can([...ALL, 'cashier'], (m, req) => inv.vendorPage(m, req.params.id)));
 // the cashier (Misba) adds a new vendor right on Upload vendor bill (Sam 3 Dec); changing a vendor stays with the others
 router.post('/vendors', change([...STAFF, 'accountant', 'cashier'], (m, b) => inv.saveVendor(m, null, b)));
 router.patch('/vendors/:id', change([...STAFF, 'accountant'], (m, b, req) => inv.saveVendor(m, req.params.id, b)));
 router.get('/bills', can(ALL, (m, req) => ({ bills: inv.listBills(m, req.query) })));
-router.get('/bills/:id', can(ALL, (m, req) => inv.billPage(m, req.params.id)));
+router.get('/bills/:id', can([...ALL, 'cashier'], (m, req) => inv.billPage(m, req.params.id)));
 router.post('/stock-in', change(STAFF, (m, b) => inv.stockIn(m, b)));
 router.post('/bills/:id/pay', change(['owner', 'manager', 'accountant'], (m, b, req) => inv.pay(m, req.params.id, b)));
 router.post('/bills/:id/cancel', change(BOSS, (m, b, req) => inv.cancelBill(m, req.params.id, b)));
@@ -149,6 +154,19 @@ router.post('/flow/look', can(UPLOAD, (m, req) => ({ lines: flow.lookLines((req.
 router.post('/flow/upload', change(UPLOAD, (m, b) => flow.uploadBill(m, b)));
 router.get('/flow/uploads', can(UPLOAD, m => ({ rows: flow.myUploads(m) })));
 router.get('/flow/new-stock', can(['owner', 'manager', 'supervisor'], (m, req) => flow.newStock(m, req.query)));
+// Sam 4 Dec: the big New stock popup (supervisor, manager), a counter's Add inventory, and the bill photos
+router.get('/flow/nag', can(EVERY, m => flow.nag(m)));
+router.post('/flow/counter-add', change(['owner', 'manager', 'counter'], (m, b) => flow.counterAdd(m, b)));
+router.get('/flow/bills/:id/files', can(BF.VIEW, (m, req) => BF.list(m, req.params.id)));
+router.post('/flow/bills/:id/files', express.json({ limit: '12mb' }), change(BF.VIEW, (m, b, req) => BF.add(m, req.params.id, b.data)));
+router.delete('/flow/bills/:id/files/:fid', change(BF.VIEW, (m, b, req) => BF.del(m, req.params.id, req.params.fid)));
+router.get('/bill-files/:fid', can(BF.VIEW, (m, req, res) => {
+  const f = BF.fileOf(req.params.fid);
+  res.setHeader('Content-Type', f.mime);
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.setHeader('Content-Disposition', `inline; filename="${f.name}"`);
+  res.sendFile(f.path, e => { if (e && !res.headersSent) res.status(404).json({ error: 'This bill photo file is not on the server.' }); });
+}));
 router.get('/flow/bills/:id', can(['owner', 'manager', 'supervisor', 'accountant', 'cashier', 'counter'], (m, req) => flow.flowBill(m, req.params.id)));
 router.post('/flow/bills/:id/assign', change(['owner', 'manager', 'supervisor'], (m, b, req) => flow.assign(m, req.params.id, b)));
 router.get('/flow/pricing', can(BOSS, (m, req) => flow.pricing(m, req.query)));
@@ -269,6 +287,15 @@ router.patch('/accounts/:id', change(['owner'], (m, b, req) => {
   return 'Login saved.';
 }));
 router.get('/audit', can(['owner'], (m, req) => ({ log: db.all('SELECT * FROM audit_log ORDER BY id DESC LIMIT ?', Math.min(1000, Number(req.query.limit) || 200)) })));
+
+// ---- Sam 4 Dec (point 2): the admin panel's parts requests show each part's vendor blocks (view only, no prices). Only the
+// admin panel on this server asks (127.0.0.1, never through the front door, which always adds X-Forwarded-For).
+const localOnly = req => /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(String(req.socket.remoteAddress || '')) && !req.headers['x-forwarded-for'] && !req.headers['x-real-ip'] && !req.headers.forwarded;
+router.get('/pub/blocks', (req, res) => {
+  if (!localOnly(req)) return res.status(403).json({ error: 'Only the admin panel on this server reads this.' });
+  const ids = String(req.query.ids || '').split(',').map(Number).filter(n => Number.isInteger(n) && n > 0).slice(0, 300);
+  res.json({ blocks: blocks.byProd(String(req.query.store || 'BS'), ids) });
+});
 
 // ---- the other portals (X-Feed-Key) --------------------------------------------------------------------------------
 // A bill made at the cashier, a counter, the workshop desk or The Moto Lab takes its parts out of stock (same bill again = only the difference)

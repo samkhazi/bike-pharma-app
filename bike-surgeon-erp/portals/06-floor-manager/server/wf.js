@@ -259,7 +259,7 @@ async function jcInfo(user, id) {
   if (out.need && out.sc && out.adv) { try { out.l3 = await level3(n); } catch (e) { out.l3 = { req: false, known: false }; console.error('Workflow, level 3:', e.message); } }
   if (!user.pick && !user.fu) out.next = await nextOf(c, n);
   out.ret = retsOf(n);
-  if (canPP(user)) out.pp = ppList(n);
+  if (canPP(user)) { out.pp = ppList(n); out.ck = chkList(n); }
   return out;
 }
 
@@ -308,7 +308,9 @@ function ppList(jc) {
     const R = d.prepare(`SELECT id, jc, plate, model, done_at${pk ? ', pick_at, pick_by' : ''} FROM prf_req WHERE gone = 0 AND jc > 0 AND done_at IS NOT NULL AND done_at >= ?${jc ? ' AND jc = ?' : ''} ORDER BY done_at DESC LIMIT 100`)
       .all(...(jc ? [since, jc] : [since]));
     if (!R.length) return [];
-    const cnt = new Map(d.prepare(`SELECT rid, SUM(CASE WHEN add_at IS NOT NULL THEN 1 ELSE 0 END) AS b FROM prf_item WHERE rid IN (${R.map(r => int(r.id)).join(',')}) GROUP BY rid`).all().map(x => [int(x.rid), int(x.b)]));
+    // a part For checking that fits went on the bill while it was on the bike already (Sam 4 Dec): nothing to collect
+    const used = tbl('prf_item', 'rd_at') ? ' AND rd_at IS NULL' : '';
+    const cnt = new Map(d.prepare(`SELECT rid, SUM(CASE WHEN add_at IS NOT NULL${used} THEN 1 ELSE 0 END) AS b FROM prf_item WHERE rid IN (${R.map(r => int(r.id)).join(',')}) GROUP BY rid`).all().map(x => [int(x.rid), int(x.b)]));
     return R.filter(r => (cnt.get(int(r.id)) || 0) > 0).map(r => ({ rid: int(r.id), jc: int(r.jc), plate: S(r.plate), model: S(r.model), n: cnt.get(int(r.id)) || 0, done: S(r.done_at).slice(0, 16),
       pick: r.pick_at ? { at: S(r.pick_at).slice(0, 16), by: S(r.pick_by) } : null, can: pk }));
   } catch (e) { console.error('Workflow, ready for pickup:', e.message); return []; }
@@ -322,6 +324,41 @@ function picked(user, rid) {
   if (r.pick_at) throw fail(409, 'Collected already.');
   d.prepare('UPDATE prf_req SET pick_at = ?, pick_by = ? WHERE id = ? AND pick_at IS NULL').run(stamp(), who(user), int(rid));
   return { msg: `${S(r.plate) || 'The parts'}: collected from the counter.` };
+}
+
+// ---------------- For checking (Sam 4 Dec, inventory points, 4): Prasad's push of a part only to try it on the bike ------------
+// The billing row is a request as always; prf_chk tells the admin panel's parts flow it is For checking (billwrite.js). After
+// Saniya's Part ready the part is out: Prasad sees Return due to the counter; after her Received back he taps Given to the counter.
+const chkOn = () => !!(tbl('prf_chk') && tbl('prf_req', 'chk') && tbl('prf_item', 'cr_at'));
+function chkAdd(spr, user, at) {
+  const d = chkOn() ? adb() : null;
+  if (!d || !(int(spr) > 0)) return false;
+  d.prepare('INSERT OR IGNORE INTO prf_chk (spr, by, at) VALUES (?, ?, ?)').run(int(spr), who(user), S(at));
+  d.prepare('UPDATE prf_req SET chk = 1 WHERE id = ? AND chk = 0').run(int(spr));
+  return true;
+}
+// the parts out for checking not given to the counter yet (none back at the counter, none on the job card)
+function chkList(jc) {
+  if (!chkOn()) return [];
+  try {
+    const L = adb().prepare(`SELECT r.id AS rid, r.jc, r.plate, r.model, i.k, i.name, i.pn, i.q, i.san_by, i.rd_at, i.rd_by, i.rb_at, i.rb_by, i.gb_at
+        FROM prf_item i JOIN prf_req r ON r.id = i.rid WHERE r.chk = 1 AND r.gone = 0 AND i.rd_at IS NOT NULL AND i.add_at IS NULL AND i.nf_at IS NULL
+        AND i.gv_at IS NULL AND i.cr_at IS NULL${jc ? ' AND r.jc = ?' : ''} ORDER BY i.rd_at, r.id LIMIT 100`).all(...(jc ? [int(jc)] : []));
+    return L.map(x => ({ rid: int(x.rid), k: String(x.k ?? ''), jc: int(x.jc), plate: S(x.plate), model: S(x.model), name: S(x.name), pn: S(x.pn), q: int(x.q) || 1,
+      to: S(x.san_by), out: S(x.rd_at).slice(0, 16), back: x.rb_at ? { at: S(x.rb_at).slice(0, 16), by: S(x.rb_by) } : null }));
+  } catch (e) { console.error('Workflow, for checking:', e.message); return []; }
+}
+function given(user, b) {
+  if (!canPP(user)) throw fail(403, 'Only the parts login (Prasad) taps Given to the counter.');
+  if (!chkOn()) throw fail(409, 'The admin panel does not have this yet: the owner runs the update first.');
+  const rid = int(b.rid), k = String(b.k ?? '');
+  const it = adb().prepare('SELECT i.name, i.rb_at, i.gv_at, i.add_at, i.cr_at FROM prf_item i JOIN prf_req r ON r.id = i.rid WHERE i.rid = ? AND i.k = ? AND r.chk = 1').get(rid, k);
+  if (!it) throw fail(404, 'This part is not out for checking.');
+  if (it.add_at) throw fail(409, `${S(it.name)} went on the job card: nothing to give back.`);
+  if (it.gv_at || it.cr_at) throw fail(409, `${S(it.name)} is given to the counter already.`);
+  if (!it.rb_at) throw fail(409, `Give ${S(it.name)} to Saniya first: she taps Received back, then you tap Given to the counter.`);
+  adb().prepare('UPDATE prf_item SET gv_at = ?, gv_by = ? WHERE rid = ? AND k = ? AND rb_at IS NOT NULL AND gv_at IS NULL').run(stamp(), who(user), rid, k);
+  return { msg: `${S(it.name)}: given to the counter.` };
 }
 
 // ---------------- the customer's app (its integration API, as server/partask.js) --------------------------------------------
@@ -424,7 +461,7 @@ function counts(user) {
       if (canFu(user)) out.fu = list.filter(b => dueFu(b, nowS)).length;
     }
     if (isAdv(user)) { const r = reviews(); out.rev = r.ready ? r.list.length : null; }
-    if (canPP(user)) out.pp = ppList().filter(x => !x.pick).length;
+    if (canPP(user)) out.pp = ppList().filter(x => !x.pick).length + chkList().length;
   } catch (e) { if (e.status !== 409) console.error('Workflow, counts:', e.message); }
   return out;
 }
@@ -592,8 +629,9 @@ function routes(app, requireUser) {
   app.post('/api/wf/bk/:id/slot', requireUser, wrap(req => moveSlot(req.user, req.params.id, body(req))));
   app.post('/api/wf/fu/:id/slot', requireUser, wrap(req => moveSlot(req.user, req.params.id, body(req))));
   app.post('/api/wf/fu/:id/:act', requireUser, wrap(req => fuAct(req.user, req.params.id, req.params.act, body(req))));
-  app.get('/api/wf/pp', requireUser, wrap(req => { if (!canPP(req.user)) throw fail(403, 'For the parts login.'); return { list: ppList() }; }));
+  app.get('/api/wf/pp', requireUser, wrap(req => { if (!canPP(req.user)) throw fail(403, 'For the parts login.'); return { list: ppList(), chk: chkList(), chkOn: chkOn() }; }));
   app.post('/api/wf/pp/:rid/picked', requireUser, wrap(req => picked(req.user, req.params.rid)));
+  app.post('/api/wf/chk/given', requireUser, wrap(req => given(req.user, body(req))));
 }
 function start() {
   if (!on()) return [];
@@ -602,4 +640,4 @@ function start() {
   return [t];
 }
 
-module.exports = { on, flag, routes, start, retAdd, RET_WHY, pending, reviews, _: { waitOf, slotLabel, localSlots, slotText, lockFrom, tbl, retSync, NOT_COMING, RES } };
+module.exports = { on, flag, routes, start, retAdd, RET_WHY, pending, reviews, chkOn, chkAdd, _: { waitOf, slotLabel, localSlots, slotText, lockFrom, tbl, retSync, NOT_COMING, RES } };

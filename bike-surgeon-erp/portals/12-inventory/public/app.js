@@ -577,6 +577,9 @@ function priceLive(id){const p=document.getElementById('pp-'+id);if(!p)return;co
  wn.textContent=sell>mrp+0.005?`Above MRP ${inr(mrp,2)}. Lower the selling %.`:low<cost-0.005?`After ${big} % discount the price ${inr(low,2)} is below purchase ${inr(cost,2)}.`:'';}
 
 // ---- 5 · counter: put into stock with the shelf no.
+// the 8 brand logos (Sam 4 Dec, the same files as the admin panel's counters): public/brand-*.png
+const BLOGO={hero:'brand-hero.png',honda:'brand-honda.png',bajaj:'brand-bajaj.png',tvs:'brand-tvs.png',suzuki:'brand-suzuki.png',royalenfield:'brand-re.png',re:'brand-re.png',enfield:'brand-re.png',yamaha:'brand-yamaha.png',ktm:'brand-ktm.png'};
+const blogo=(b,cls='blg')=>{const f=BLOGO[String(b||'').toLowerCase().replace(/[^a-z]/g,'')];return f?`<img class="${cls}" src="${f}" alt="${esc(b)}" title="${esc(b)}">`:'';};
 ROUTES.counter={data:()=>api('GET',`/flow/counter?${qs({ctr:CTR?'':UI.ctr||'C1',brand:UI.cb||''})}`),view:d=>{d=d||{ctr:'',brands:[],rows:[]};const can=BOSS||CTR;
  const waitN=d.rows.filter(l=>l.st==='priced').length;
  const row=l=>`<div class="frow ${l.st==='stocked'?'fdone':''}"><div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${esc(l.pno)} · ${esc(l.brand)}</small><small>${esc(l.vendor)} ${esc(l.invNo)}</small></div>
@@ -584,7 +587,8 @@ ROUTES.counter={data:()=>api('GET',`/flow/counter?${qs({ctr:CTR?'':UI.ctr||'C1',
   ${l.st==='stocked'?`<div class="fcell"><span class="fl">Shelf</span><b>${esc(l.shelf)}</b></div><div class="fcell">${lstPill('stocked')}<small>${esc(l.skBy||'')}</small></div>`:
   `<label class="fcell"><span class="fl">Shelf no.</span><input class="inp mono" id="sh-${l.id}" value="${esc(l.shelf||l.rack||'')}" placeholder="A-12" autocapitalize="characters"></label><div class="fcell">${can&&l.wait?pill('Waiting for the parts list','orange'):can?`<button class="btn ${l.st==='priced'?'pri':''}" data-act="stk" data-id="${l.id}" data-st="${l.st}" data-n="${esc(l.name)}">${l.st==='priced'?ic('check')+' Submit':ic('lock')+' Submit'}</button>`:lstPill(l.st)}</div>`}</div>`;
  return `${topbar(CTR?`My counter · ${esc(d.ctr)}`:'Counters',`Stage 5 · Counter · ${esc((d.brands||[]).join(' + '))} · check the item, type the shelf no., submit to stock`,CTR?'':`<div class="seg" role="group" aria-label="Counter">${[...Object.keys(FB().counters),...((FB().stores||[]).some(x=>x.id==='ML')?['ML']:[])].map(c=>`<button class="${d.ctr===c?'on':''}" data-act="ctr" data-c="${c}">${c==='ML'?'Moto Lab':c}</button>`).join('')}</div>`)}
- <div class="row" style="flex-wrap:wrap;gap:6px"><button class="chip ${!UI.cb?'on':''}" data-act="cb" data-b="">All brands</button>${(d.brands||[]).map(b=>`<button class="chip ${UI.cb===b?'on':''}" data-act="cb" data-b="${esc(b)}">${esc(b)}</button>`).join('')}</div>
+ ${(d.brands||[]).some(b=>blogo(b))?`<div class="blg-row">${(d.brands||[]).map(b=>blogo(b,'blg-big')).join('')}</div>`:''}
+ <div class="row" style="flex-wrap:wrap;gap:6px"><button class="chip ${!UI.cb?'on':''}" data-act="cb" data-b="">All brands</button>${(d.brands||[]).map(b=>`<button class="chip ${UI.cb===b?'on':''}" data-act="cb" data-b="${esc(b)}">${blogo(b,'blg-chip')}${esc(b)}</button>`).join('')}</div>
  ${card(`Items · ${waitN} ready`,d.rows.map(row).join('')||'<div class="empty">No new items for this counter</div>','','items without a selling price cannot go into stock')}`;}};
 
 // ---- 4 Dec (Flow 4): a part bought outside for a job card goes into stock from its parts request. The admin panel opens this
@@ -596,7 +600,7 @@ ROUTES.stockadd={data:()=>{const t=String(UI.param||'');if(STK.tok!==t){STK.tok=
  if(STK.done)return `${topbar('Add to stock','Parts request')}${card(`${ic('check')} In stock`,`<p style="margin:0;font-size:15px"><b>${esc(STK.done.msg)}</b></p>${STK.done.warn?`<div class="demo">${ic('alert')} ${esc(STK.done.warn)}</div>`:''}<div class="row">${back}</div>`)}`;
  if(!d)return `${topbar('Add to stock','Parts request')}${card('This link is old',`<p class="muted" style="margin:0">Open Add to stock again from the parts request.</p><div class="row">${back}</div>`)}`;
  const cell=(l,v)=>`<div class="cell2"><small class="muted">${l}</small><b>${v}</b></div>`;
- const req=card('From the parts request',`<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">${cell('Part',esc(d.name))}${cell('Part no.',`<span class="mono">${esc(d.pno||'—')}</span>`)}${cell('Pieces',d.q)}${cell('Bought from',esc(d.from||'—'))}${cell('Price paid (1 piece)',d.paid!=null?inr(d.paid,2):'—')}${cell('Brand',esc(d.brand||'—'))}${cell('Counter',esc(d.lab||'—'))}</div>`);
+ const req=card('From the parts request',`<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">${cell('Part',esc(d.name))}${cell('Part no.',`<span class="mono">${esc(d.pno||'—')}</span>`)}${cell('Pieces',d.q)}${cell('Bought from',esc(d.from||'—'))}${cell('Price paid (1 piece)',d.paid!=null?inr(d.paid,2):'—')}${cell('Brand',`${blogo(d.brand,'blg-chip')}${esc(d.brand||'—')}`)}${cell('Counter',esc(d.lab||'—'))}</div>`);
  const head=topbar('Add to stock',`Job card #${esc(d.jc||'—')} · ${esc(d.plate||'')}${d.model?' · '+esc(d.model):''} · ${esc(d.storeName)}`);
  const stop=t=>`${head}${req}${card('Add to stock',`<div class="demo">${t}</div><div class="row">${back}</div>`)}`;
  if(d.st==='stk')return stop(`${esc(d.name)} is added to stock already: send it to Saniya on the parts request.`);

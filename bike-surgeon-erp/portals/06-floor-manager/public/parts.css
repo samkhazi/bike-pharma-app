@@ -78,3 +78,10 @@ html.pp-fp-on,html.pp-fp-on body{overflow:hidden}
  .pp-bar{flex-direction:column;align-items:stretch}
  .pp-bar .btn{justify-content:center}
 }
+/* the brand logos (Sam 4 Dec): the bike's brand on the card's pill, the counter's 2 brands on the push bar (the bike's one lit) */
+.pp-tag{display:inline-flex;align-items:center;gap:6px}
+.pp-lg{height:24px;max-width:64px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:6px;padding:2px}
+.pp-ctrlg{display:flex;gap:6px;flex:none;align-items:center}
+.pp-ctrlg img{height:36px;max-width:88px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:8px;padding:3px;opacity:.4}
+.pp-ctrlg img.on{opacity:1;border-color:var(--fg)}
+@media (max-width:700px){.pp-ctrlg img{height:30px;max-width:72px}}

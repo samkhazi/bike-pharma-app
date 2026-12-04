@@ -60,11 +60,30 @@ function lockStart() {
 const BRANDS = ['Hero', 'Honda', 'Bajaj', 'TVS', 'Suzuki', 'Royal Enfield', 'Yamaha', 'KTM'];
 const ctrNames = () => { const m = J('wf_ctr_names', {}); return m && typeof m === 'object' ? m : {}; };
 const ctrLab = n => { const c = X.PRF_CTR.find(x => x.n === n); return c ? c.lab : ''; };
+// the 8 brand logos are built in (Sam 4 Dec: his files, the white background taken out): public/brand-*.png, logo 1 and 2 of a
+// counter are its 2 brands' (Counter 1 Hero, Honda; 2 Bajaj, TVS; 3 Suzuki, Royal Enfield; 4 Yamaha, KTM); a logo the owner
+// uploads in Settings > Workflow > Counters is used in its place, and taking it out brings the built-in one back
+const BRAND_FILE = { hero: 'brand-hero.png', honda: 'brand-honda.png', bajaj: 'brand-bajaj.png', tvs: 'brand-tvs.png', suzuki: 'brand-suzuki.png',
+  'royal enfield': 'brand-re.png', yamaha: 'brand-yamaha.png', ktm: 'brand-ktm.png' };
+const PUB = path.join(__dirname, '..', 'public');
+const BUILT = new Map();   // file -> { type, data, v }
+function builtIn(n, i) {
+  const c = X.PRF_CTR.find(x => x.n === iv(n)), b = c && c.brands[iv(i) - 1], f = b && BRAND_FILE[b.toLowerCase()];
+  if (!f) return null;
+  if (!BUILT.has(f)) {
+    let x = null;
+    try { const data = fs.readFileSync(path.join(PUB, f)); x = { type: 'image/png', data, v: 'b' + crypto.createHash('sha1').update(data).digest('hex').slice(0, 7) }; } catch { x = null; }
+    BUILT.set(f, x);
+  }
+  return BUILT.get(f);
+}
 function logoInfo() {
   tables();
   const have = new Map(db.all('SELECT ctr, i, at FROM wf_logo').map(r => [`${r.ctr}.${r.i}`, r.at]));
-  return X.PRF_CTR.map(c => ({ n: c.n, lab: c.lab, who: c.who, name: S(ctrNames()[c.n]) || `Counter ${c.n}`,
-    logos: [1, 2].map(i => (have.has(`${c.n}.${i}`) ? crypto.createHash('sha1').update(have.get(`${c.n}.${i}`)).digest('hex').slice(0, 8) : '')) }));
+  const own = (n, i) => have.has(`${n}.${i}`);
+  return X.PRF_CTR.map(c => ({ n: c.n, lab: c.lab, who: c.who, brands: c.brands, name: S(ctrNames()[c.n]) || `Counter ${c.n}`,
+    logos: [1, 2].map(i => (own(c.n, i) ? crypto.createHash('sha1').update(have.get(`${c.n}.${i}`)).digest('hex').slice(0, 8) : (builtIn(c.n, i) || {}).v || '')),
+    def: [1, 2].map(i => !own(c.n, i) && !!builtIn(c.n, i)) }));
 }
 // the showroom's spot of the customer app's map: the range counts from it until the owner saves a pin here (default 40 km)
 const PIN = { lat: 14.4734864, lng: 75.8880148 };
@@ -135,7 +154,7 @@ function saveLogo(me, ctr, i, b) {
   db.setSetting('revision', Number(db.setting('revision', '0')) + 1);
   return settings(me);
 }
-function logo(ctr, i) { tables(); return db.one('SELECT type, data FROM wf_logo WHERE ctr = ? AND i = ?', iv(ctr), iv(i)) || null; }
+function logo(ctr, i) { tables(); return db.one('SELECT type, data FROM wf_logo WHERE ctr = ? AND i = ?', iv(ctr), iv(i)) || builtIn(ctr, i); }
 
 /* ============================== the Service floor's lists (this machine) ============================== */
 const FLOOR = () => env('FLOOR_URL') || 'http://127.0.0.1:3026';

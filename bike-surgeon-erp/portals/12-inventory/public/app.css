@@ -361,3 +361,8 @@ tr.grp td{background:var(--soft);padding-top:9px;padding-bottom:9px}
  .fu-c{flex:1 1 110px}.fu-tr>.fu-c:nth-child(2),.fu-tr>.fu-c:nth-child(3){flex-basis:100%}.fu-c>.fl{display:flex}.fu-amt{align-items:flex-start;padding-top:0}.fu-x{margin-left:auto}.fu-tr .fbad{flex-basis:100%}.fu-tbl .fu-th{display:none}}
 @media (max-width:900px){.fu-bar{margin:auto -16px -40px;padding:12px 16px}}
 @media (max-width:560px){.fu-bar .fu-sp{display:none}.btn.fu-send{flex:1 1 100%}}
+/* the brand logos (Sam 4 Dec): a counter's brands on My counter / Counters, small in the brand chips */
+.blg-row{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 12px}
+.blg-big{height:64px;max-width:160px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:12px;padding:6px}
+.blg-chip{height:18px;max-width:46px;object-fit:contain;margin-right:6px;vertical-align:middle}
+@media (max-width:600px){.blg-big{height:48px;max-width:120px}}

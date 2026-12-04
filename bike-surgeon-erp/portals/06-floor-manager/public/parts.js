@@ -27,6 +27,10 @@ const line = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().sl
 // the bike's brand from the job card's make, else its model, as the admin's server reads it (billwrite.js dosBrand, PRF_CTR)
 const BRANDS = ['Hero', 'Honda', 'Bajaj', 'TVS', 'Suzuki', 'Royal Enfield', 'Yamaha', 'KTM'];
 const CTRS = [[1, 'Hero/Honda', ['Hero', 'Honda']], [2, 'Bajaj/TVS', ['Bajaj', 'TVS']], [3, 'Suzuki/RE', ['Suzuki', 'Royal Enfield']], [4, 'Yamaha/KTM', ['Yamaha', 'KTM']]];
+// the 8 brand logos (Sam 4 Dec, the same files as the admin panel's counters): public/brand-*.png
+const LOGO = { Hero: 'brand-hero.png', Honda: 'brand-honda.png', Bajaj: 'brand-bajaj.png', TVS: 'brand-tvs.png', Suzuki: 'brand-suzuki.png', 'Royal Enfield': 'brand-re.png', Yamaha: 'brand-yamaha.png', KTM: 'brand-ktm.png' };
+const logo = (b, cls) => (LOGO[b] ? `<img class="${cls}" src="${LOGO[b]}" alt="${esc(b)}" title="${esc(b)}">` : '');
+B.brandLogo = logo;
 function brandOf(...txt) {
   for (const t of txt) {
     const s = String(t == null ? '' : t).toLowerCase().replace(/[^a-z]/g, '');
@@ -44,7 +48,7 @@ function ctrOf(id) {
   return { b, n: c ? c[0] : 0, lab: c ? c[1] : '' };
 }
 // the card's pill: "Bajaj · goes to Counter 2"
-B.ppTag = id => { const c = ctrOf(id); return c.n ? pill(`${c.b} · goes to Counter ${c.n}`, 'gray') : pill('No brand · every counter', 'orange'); };
+B.ppTag = id => { const c = ctrOf(id); return c.n ? `<span class="pp-tag">${logo(c.b, 'pp-lg')}${pill(`${c.b} · goes to Counter ${c.n}`, 'gray')}</span>` : pill('No brand · every counter', 'orange'); };
 
 // ---------------- one job card's part push ------------------------------------------------------------------------------------
 const S = {};   // job card -> { cart: [{ k, n, pn, q, ref, sec, st, rack, src: dg | ours | typed }], sending }
@@ -67,7 +71,7 @@ function box(id) {
   const to = c.n ? `Goes to Counter ${c.n} · ${c.lab}` : 'Goes to every counter';
   const why = c.n ? `Every counter and Saniya see it. Only Counter ${c.n} attends. Their 15 min starts when you push.`
     : 'The job card has no brand the counters know: every counter and Saniya see it, and any counter can attend. The 15 min starts when you push.';
-  const bar = `<div class="pp-bar"><span class="grow"><b>${esc(to)}</b><small>${esc(why)}</small></span><button class="btn pri" data-pp="send" data-id="${id}" ${n && !s.sending ? '' : 'disabled'}>${ic('box')}${s.sending ? 'Pushing…' : `Push ${n ? n + ' ' : ''}part${n === 1 ? '' : 's'}`}</button></div>`;
+  const bar = `<div class="pp-bar">${c.n ? `<span class="pp-ctrlg">${CTRS[c.n - 1][2].map(b => logo(b, b === c.b ? 'on' : '')).join('')}</span>` : ''}<span class="grow"><b>${esc(to)}</b><small>${esc(why)}</small></span><button class="btn pri" data-pp="send" data-id="${id}" ${n && !s.sending ? '' : 'disabled'}>${ic('box')}${s.sending ? 'Pushing…' : `Push ${n ? n + ' ' : ''}part${n === 1 ? '' : 's'}`}</button></div>`;
   return `<div class="pp">${tile}${head}${list}${bar}</div>`;
 }
 B.ppBox = box;

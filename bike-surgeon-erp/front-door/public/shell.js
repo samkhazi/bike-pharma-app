@@ -66,7 +66,7 @@
   function watch(g) {
     const d = docOf(g);
     if (!d || !d.location || d.location.pathname.startsWith('/__gate/')) return toLogin();
-    if (d.documentElement) d.documentElement.classList.toggle('bs-no-gaadi', !toolOf('gaadi'));
+    if (d.documentElement) { d.documentElement.classList.toggle('bs-no-gaadi', !toolOf('gaadi')); d.documentElement.classList.toggle('bs-ctr', !!window.__bsCtr); }
     if (g.obs) g.obs.disconnect();
     g.state = 'load'; read(g);
     g.obs = new MutationObserver(() => { clearTimeout(g.t); g.t = setTimeout(() => read(g), 120); });
@@ -184,6 +184,43 @@
     el.querySelector('#bsnag-go').onclick = () => { el.remove(); show(g.key); try { g.frame.contentWindow.postMessage({ bsGo: n.route }, location.origin); } catch { /* frame gone */ } };
   });
 
+  // ---- the counter strip (Sam 4 Dec 13:38 IST: "i need to in top every where that thing"): a counter's login sees its
+  // counter (number, its 2 brand logos, its people) on top of every page, as on the Parts requests. The Admin panel knows the
+  // login's counter and the logos (built in, or the owner's own from Settings > Workflow > Counters). The pages' own counter
+  // logos hide under it (bs-ctr, inshell.css).
+  window.__bsCtr = false;
+  let ctrSig = '';
+  function ctrBar(c) {
+    const sig = JSON.stringify(c); if (sig === ctrSig) return; ctrSig = sig;
+    const box = $('frames'); let el = $('ctrbar');
+    window.__bsCtr = !!c; box.classList.toggle('has-ctr', !!c);
+    G.forEach(g => { const d = docOf(g); if (d && d.documentElement) d.documentElement.classList.toggle('bs-ctr', !!c); });
+    if (!c) { if (el) el.remove(); return; }
+    if (!el) { el = document.createElement('div'); el.id = 'ctrbar'; el.className = 'ctrbar'; box.prepend(el); }
+    el.textContent = '';
+    if (c.logos.length) {
+      const lg = document.createElement('span'); lg.className = 'lgs';
+      c.logos.forEach(x => { const i = document.createElement('img'); i.src = x.src; i.alt = x.alt; i.title = x.alt; lg.append(i); });
+      el.append(lg);
+    }
+    const tx = document.createElement('span'), b = document.createElement('b'), sm = document.createElement('small');
+    tx.className = 'tx'; b.textContent = 'Counter ' + c.n; sm.textContent = c.sub; tx.append(b, sm); el.append(tx);
+  }
+  async function ctrLoad() {
+    if (!byKey('admin')) return;
+    try {
+      const r = await fetch('/p/admin/api/wf/settings', { cache: 'no-store' });
+      if (!r.ok) return;   // keep what is shown
+      const s = await r.json(), n = Number(s && s.mine) || 0;
+      const c = n >= 1 && n <= 9 && Array.isArray(s.counters) ? s.counters.find(x => x && x.n === n) : null;
+      if (!c) return ctrBar(null);
+      const brands = Array.isArray(c.brands) ? c.brands : [], logos = Array.isArray(c.logos) ? c.logos : [];
+      const name = String(c.name || '').slice(0, 40), who = (Array.isArray(c.who) ? c.who : []).map(String).join(', ').slice(0, 120);
+      ctrBar({ n, sub: [name !== 'Counter ' + n ? name : '', String(c.lab || '').slice(0, 40), who].filter(Boolean).join(' · '),
+        logos: [0, 1].filter(i => /^[A-Za-z0-9]{1,16}$/.test(String(logos[i] || ''))).map(i => ({ src: `/p/admin/api/wf/logo/${n}/${i + 1}?v=${logos[i]}`, alt: String(brands[i] || '').slice(0, 30) })) });
+    } catch { /* no internet just now: keep what is shown */ }
+  }
+
   // ---- the menu --------------------------------------------------------------------------------------------------------
   const num = s => { const m = String(s).match(/\d+/); return m && !/\//.test(s) ? Number(m[0]) : 0; };
   function draw() {
@@ -253,6 +290,7 @@
   // start: the last page first, the other panels a moment later (their menus fill in as they load)
   if (toolOf(cur)) show(cur);
   draw();
+  ctrLoad(); setInterval(ctrLoad, 300000);   // the owner may change a counter's logo: seen within 5 minutes
   const first = byKey(cur);
   if (first) {
     makeFrame(first);

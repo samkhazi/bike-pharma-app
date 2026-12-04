@@ -90,9 +90,13 @@ const PIN = { lat: 14.4734864, lng: 75.8880148 };
 const rangeOf = () => { const r = J('wf_range', {}) || {}, ok = v => v !== null && v !== undefined && v !== '' && Number.isFinite(+v), set = ok(r.lat) && ok(r.lng);
   return { lat: set ? +r.lat : PIN.lat, lng: set ? +r.lng : PIN.lng, km: +r.km > 0 ? +r.km : 40, set }; };
 const directors = () => { const l = J('wf_directors', []); return Array.isArray(l) ? l.filter(mail.okAddr).slice(0, 4) : []; };
-function settings(me) {
+async function settings(me) {
   tables();
   const out = { counters: logoInfo(), range: rangeOf(), brands: BRANDS, lockFrom: S(db.setting('wf_lock_from', '')) };
+  // mine = this login's counter (0 = none, or the owner), found the same way as on the parts requests: the front door shows
+  // its strip (number, 2 logos, people) on top of every page of a counter's login (Sam 4 Dec 13:38 IST)
+  let st = null; try { st = await X.staffOf(me); } catch { st = null; }
+  const w = X.prfMe(me, st); out.mine = w.owner ? 0 : w.ctr;
   if (isOwner(me)) Object.assign(out, { brandDisc: bw.brandDiscAll(), directors: directors(), tpl: S(db.setting('wf_tpl_report', '')), mail: { ready: mail.ready(), from: mail.ready() ? (env('MAIL_FROM') || env('MAIL_USER')).replace(/^(.).*(@.*)$/, '$1…$2') : '' } });
   return out;
 }

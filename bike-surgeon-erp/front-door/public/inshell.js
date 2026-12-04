@@ -8,6 +8,8 @@
     document.documentElement.classList.add('in-shell', 'p-' + key);
     // 30 Nov: a login without the Vehicle number page (Logins) does not get the panels' buttons to it
     try { if (window.top.__bsTools && !window.top.__bsTools.gaadi) document.documentElement.classList.add('bs-no-gaadi'); } catch { /* not the one screen */ }
+    // 4 Dec: a counter's login has its counter strip on top of the one screen (shell.js): this page's own big counter logos hide
+    try { if (window.top.__bsCtr) document.documentElement.classList.add('bs-ctr'); } catch { /* not the one screen */ }
     // 28 Nov (Sam: "overall white"): light inside the one screen, also on a phone or computer set to dark mode
     document.documentElement.setAttribute('data-theme', 'light');
   }

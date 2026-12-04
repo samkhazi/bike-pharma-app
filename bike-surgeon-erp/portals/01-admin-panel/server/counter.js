@@ -74,6 +74,16 @@ function tables() {
       token TEXT NOT NULL DEFAULT '', wa TEXT NOT NULL DEFAULT '');
     CREATE INDEX IF NOT EXISTS mech_wallet_m ON mech_wallet (mech_id);
     CREATE INDEX IF NOT EXISTS mech_wallet_b ON mech_wallet (bill_id);`);
+  // Mechanic onboarding (Sam 4 Dec 2026 18:52 IST, Figma P1-P4): where each mechanic came from (app = the Bike Pharma app,
+  // panel = added here, bill = with a Customer with Mechanic bill), the app's onboarding id (BPMO-n), the full address, the map point
+  const have = new Set(db.all('PRAGMA table_info(mechanics)').map(c => c.name));
+  for (const [c, ty] of [['src', "TEXT NOT NULL DEFAULT ''"], ['ext_id', 'TEXT'], ['address', "TEXT NOT NULL DEFAULT ''"], ['lat', 'REAL'], ['lng', 'REAL']]) {
+    if (!have.has(c)) db.get().exec(`ALTER TABLE mechanics ADD COLUMN ${c} ${ty}`);
+  }
+  db.get().exec('CREATE UNIQUE INDEX IF NOT EXISTS mechanics_ext ON mechanics (ext_id) WHERE ext_id IS NOT NULL');
+  // the mechanics added before: with a bill when a Customer with Mechanic bill was made within 5 minutes of the add
+  db.run(`UPDATE mechanics SET src = CASE WHEN EXISTS (SELECT 1 FROM mech_bills b WHERE b.mech_id = mechanics.id
+    AND ABS(strftime('%s', b.at) - strftime('%s', mechanics.added_at)) <= 300) THEN 'bill' ELSE 'panel' END WHERE src = ''`);
   T0 = true;
 }
 const tok = () => crypto.randomBytes(16).toString('hex');
@@ -644,7 +654,8 @@ function mlOrders(list) {
 const M_ST = { waiting: 'Waiting for Ganesh', verified: 'Verified', blocked: 'Blocked' };
 const mechOut = (m, bal) => ({ id: m.id, phone: m.phone, name: m.name, shop: m.shop, gstin: m.gstin, city: m.city, status: m.status, label: M_ST[m.status] || m.status,
   added: { at: m.added_at, by: m.added_by }, checked: m.checked_at ? { at: m.checked_at, by: m.checked_by } : null, note: m.note, balance: bal == null ? balance(m.id) : bal,
-  app: { at: m.app_at || '', err: m.app_err || '' } });
+  app: { at: m.app_at || '', err: m.app_err || '' }, src: SRC_L[m.src] ? m.src : 'panel', address: m.address || '' });
+const SRC_L = { app: 'Bike Pharma app', panel: 'Added here', bill: 'First bill' };
 const balance = mid => R2((db.one('SELECT COALESCE(SUM(amount), 0) AS s FROM mech_wallet WHERE mech_id = ?', mid) || {}).s || 0);
 const mechById = id => db.one('SELECT * FROM mechanics WHERE id = ?', iv(id));
 const mechByPhone = ph => db.one('SELECT * FROM mechanics WHERE phone = ?', PH(ph));
@@ -655,20 +666,40 @@ function cleanMech(b, need) {
   const gstin = txt(b.gstin, 15).toUpperCase().replace(/\s/g, ''); if (gstin && !/^[0-9A-Z]{15}$/.test(gstin)) throw fail(400, 'GSTIN must be 15 letters/digits.');
   return { phone, name, shop, city, gstin };
 }
-// add (from the bill or the Mechanic wallets page): a new number waits for Ganesh; a known number keeps its status
+// add (the Onboard mechanic form, the Mechanic wallets page or the bill): a number already in the list is not added again, only
+// its empty details are filled in (Sam 4 Dec, Figma P2). Added by Ganesh or the owner (canCheck) = verified at once; added by
+// anyone else = waits for Ganesh's check.
+const fillEmpty = (id, x) => db.run(`UPDATE mechanics SET shop = CASE WHEN shop = '' THEN ? ELSE shop END, gstin = CASE WHEN gstin = '' THEN ? ELSE gstin END,
+  city = CASE WHEN city = '' THEN ? ELSE city END, address = CASE WHEN address = '' THEN ? ELSE address END, note = CASE WHEN note = '' THEN ? ELSE note END,
+  lat = COALESCE(lat, ?), lng = COALESCE(lng, ?), app_dirty = 1 WHERE id = ?`, x.shop || '', x.gstin || '', x.city || '', x.address || '', x.note || '',
+  x.lat ?? null, x.lng ?? null, id);
 function mechAdd(me, b) {
   tables();
   if (me.business === 'ml') throw fail(403, 'Your login is for The Moto Lab.');
-  const x = cleanMech(b, true), ex = mechByPhone(x.phone), t = nowT();
+  const x = { ...cleanMech(b, true), address: txt(b.address, 200), note: txt(b.note, 160) }, t = nowT();
+  if (b.from === 'onb' && !x.shop) throw fail(400, "Type the mechanic's garage name.");
+  if (b.from === 'onb' && !x.city) throw fail(400, 'Type the area or town.');
+  const ex = mechByPhone(x.phone);
   if (ex) {
-    db.run('UPDATE mechanics SET name = ?, shop = CASE WHEN ? <> \'\' THEN ? ELSE shop END, gstin = CASE WHEN ? <> \'\' THEN ? ELSE gstin END, city = CASE WHEN ? <> \'\' THEN ? ELSE city END, app_dirty = 1 WHERE id = ?',
-      x.name, x.shop, x.shop, x.gstin, x.gstin, x.city, x.city, ex.id);
-    return { mech: mechOut(mechById(ex.id)), msg: `${x.name} is already on the list (${M_ST[ex.status] || ex.status}).` };
+    fillEmpty(ex.id, x);
+    bump(); pushSoon();
+    return { mech: mechOut(mechById(ex.id)), status: 'exists', msg: `${ex.name} is already in the list (${M_ST[ex.status] || ex.status}): not added again, empty details filled in.` };
   }
-  const r = db.run('INSERT INTO mechanics (phone, name, shop, gstin, city, status, added_at, added_by) VALUES (?,?,?,?,?,?,?,?)', x.phone, x.name, x.shop, x.gstin, x.city, 'waiting', t.ymdHis, meName(me));
-  X.audit(me, 'mechanic added', `${x.name} (${x.shop || 'no shop'}) waits for Ganesh`);
-  bump();
-  return { mech: mechOut(mechById(Number(r.lastInsertRowid))), msg: `${x.name} added. Ganesh checks the details on Mechanic wallets.` };
+  const ok = canCheck(me), src = b.from === 'bill' ? 'bill' : 'panel';
+  const r = db.run(`INSERT INTO mechanics (phone, name, shop, gstin, city, address, note, src, status, added_at, added_by, checked_at, checked_by)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, x.phone, x.name, x.shop, x.gstin, x.city, x.address, x.note, src, ok ? 'verified' : 'waiting', t.ymdHis, meName(me),
+    ok ? t.ymdHis : null, ok ? meName(me) : null);
+  X.audit(me, 'mechanic added', `${x.name} (${x.shop || 'no shop'})${ok ? ', verified' : ' waits for Ganesh'}`);
+  bump(); if (ok) pushSoon();
+  return { mech: mechOut(mechById(Number(r.lastInsertRowid))), status: 'added', msg: ok ? `${x.name} added and verified.` : `${x.name} added. It waits for Ganesh's check.` };
+}
+// the Onboard mechanic form: is this mobile in the list already?
+function mechPh(me, phone) {
+  tables();
+  const ph = PH(phone);
+  if (!/^[6-9]\d{9}$/.test(ph)) return { found: null };
+  const m = mechByPhone(ph);
+  return { found: m ? { id: m.id, name: m.name, shop: m.shop, status: m.status, label: M_ST[m.status] || m.status } : null };
 }
 const canCheck = me => me.role === 'owner' || /^ganesh\b/i.test(String(me.name || '')) || (me.role === 'manager' && !!me.rep);
 function mechSet(me, id, b) {
@@ -736,13 +767,103 @@ function mechOne(me, id) {
   const bills = db.all('SELECT bill_id, at FROM mech_bills WHERE mech_id = ? ORDER BY at DESC LIMIT 100', m.id);
   return { mech: mechOut(m), wallet: w, bills, canCheck: canCheck(me) };
 }
+// ---- Mechanic onboarding (Sam 4 Dec 2026 18:52 IST, Figma P1): today / this month / the list, who added each one and from where,
+// their bills and what they bought (paid bills: their own Mechanic bills on their mobile + the Customer with Mechanic bills they
+// brought), Verify for Ganesh or the owner
+const srcOf = m => (SRC_L[m.src] ? m.src : 'panel');
+async function mechMoney(L) {
+  if (!L.length) return new Map();
+  try {
+    const S = await B.snapshot(60000);   // a copy up to a minute old is fine for these numbers (the page opens at once)
+    if (!S || !S.bs || !S.bs.size) return null;   // the billing is not read on this server: no numbers rather than wrong ones
+    const byPh = new Map(L.map(m => [m.phone, m.id])), out = new Map(L.map(m => [m.id, { n: 0, amt: 0 }]));
+    const cm = new Map(db.all('SELECT bill_id, mech_id FROM mech_bills').map(r => [Number(r.bill_id), r.mech_id]));
+    for (const c of S.bs.values()) {
+      if (!c.paid && !c.credit) continue;
+      const mid = cm.get(c.id) || (c.kind === 'mechanic' ? byPh.get(PH(c.invoice && c.invoice.customer_phone)) : 0);
+      const o = mid && out.get(mid);
+      if (o) { o.n++; o.amt = R2(o.amt + (Number(c.net_payable) || 0)); }
+    }
+    return out;
+  } catch (e) { console.error('Mechanic onboarding, the bills:', e.message); return null; }
+}
+async function mechOnb(me, qy) {
+  tables();
+  const t = nowT(), today = t.ymd, month = today.slice(0, 7);
+  const all = db.all('SELECT * FROM mechanics ORDER BY added_at DESC, id DESC');
+  const count = { all: all.length, waiting: 0, verified: 0, blocked: 0 }, td = { n: 0, app: 0, panel: 0, bill: 0 }, by = new Map();
+  let mo = 0;
+  for (const m of all) {
+    count[m.status] = (count[m.status] || 0) + 1;
+    const day = String(m.added_at || '').slice(0, 10), src = srcOf(m);
+    if (day === today) { td.n++; td[src]++; }
+    if (day.slice(0, 7) === month) { mo++; const k = src === 'app' ? 'Bike Pharma app' : m.added_by || 'Not known'; by.set(k, (by.get(k) || 0) + 1); }
+  }
+  const st = String(qy.st || ''), from = String(qy.from || ''), q = txt(qy.q, 40).toLowerCase(), d = q.replace(/\D/g, '');
+  let L = all;
+  if (M_ST[st]) L = L.filter(m => m.status === st);
+  if (SRC_L[from]) L = L.filter(m => srcOf(m) === from);
+  if (q) L = L.filter(m => m.name.toLowerCase().includes(q) || m.shop.toLowerCase().includes(q) || m.city.toLowerCase().includes(q) || (d.length >= 3 && m.phone.includes(d)));
+  const page = L.slice(0, 300), money = await mechMoney(page);
+  return {
+    canCheck: canCheck(me), day: today, today: td, month: { n: mo, by: [...by].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 8) }, count,
+    list: page.map(m => { const x = money && money.get(m.id); return { id: m.id, name: m.name, phone: m.phone, shop: m.shop, city: m.city, address: m.address || '',
+      gstin: m.gstin, note: m.note, src: srcOf(m), by: m.added_by, at: m.added_at, status: m.status, label: M_ST[m.status] || m.status,
+      checked: m.checked_at ? { at: m.checked_at, by: m.checked_by } : null, bills: x ? x.n : null, bought: x ? x.amt : null }; }),
+    shown: page.length, total: L.length, money: money !== null,
+  };
+}
+// From the Bike Pharma app (front-door/server/mechob.js checks Bike Pharma's signature, then hands it to this panel on this
+// server only): a mechanic Ganesh or other Bike Pharma staff onboarded for the Bike Surgeon branch. The same id again = the same
+// answer (the app retries until it has one); a mobile already in the list = "exists" with its empty details filled in. by.mobile
+// of Ganesh's or the owner's login here = verified at once (the same rule as the Onboard form); anyone else = waits for Ganesh.
+const repPhones = () => { try { const l = JSON.parse(db.setting('report_view', '[]') || '[]'); return new Set(Array.isArray(l) ? l.map(String) : []); } catch { return new Set(); } };
+function checkerOf(phone) {
+  const ph = PH(phone);
+  if (!/^[6-9]\d{9}$/.test(ph)) return null;
+  const a = db.one('SELECT id, name, role, phone FROM accounts WHERE phone = ? AND active = 1', ph);
+  return a && canCheck({ role: a.role, name: a.name, rep: a.role === 'manager' && repPhones().has(ph) }) ? a : null;
+}
+const pad2 = n => String(n).padStart(2, '0');
+function appAt(v) {
+  const ms = Date.parse(String(v || '')), d = new Date(ms);
+  if (!Number.isFinite(ms) || ms > Date.now() + 5 * 60000 || ms < Date.now() - 4 * 864e5) return nowT().ymdHis;   // queued up to 3 days in the app
+  return `${C.ymd(d)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+const coord = (v, max) => { if (v === null || v === undefined || v === '') return null; const n = Number(v); return Number.isFinite(n) && Math.abs(n) <= max && n !== 0 ? Math.round(n * 1e6) / 1e6 : null; };
+function mechFromApp(b) {
+  tables();
+  const id = String(b && b.id || '').trim();
+  if (!/^BPMO-\d{1,12}$/.test(id)) throw fail(400, 'The onboarding id must look like BPMO-12.');
+  const had = db.one('SELECT * FROM mechanics WHERE ext_id = ?', id);
+  if (had) return { ok: true, status: 'exists', panel_id: had.id, name: had.name, verified: had.status === 'verified' };
+  const m = b.mech && typeof b.mech === 'object' ? b.mech : {}, by = b.by && typeof b.by === 'object' ? b.by : {};
+  const x = { ...cleanMech({ phone: m.mobile, name: m.name, shop: m.garage, city: m.area, gstin: m.gstin }, true), address: txt(m.address, 200), note: txt(m.note, 160),
+    lat: coord(m.lat, 90), lng: coord(m.lng, 180) };
+  const who = checkerOf(by.mobile), byName = who ? who.name : txt(by.name, 60) || 'Bike Pharma app';
+  const ex = mechByPhone(x.phone);
+  if (ex) {
+    fillEmpty(ex.id, x);
+    if (!ex.ext_id) db.run('UPDATE mechanics SET ext_id = ? WHERE id = ?', id, ex.id);
+    X.audit(null, 'mechanic onboarding (Bike Pharma app)', `${id}: ${ex.name} is already in the list; empty details filled in (by ${byName})`);
+    bump(); pushSoon();
+    return { ok: true, status: 'exists', panel_id: ex.id, name: ex.name, verified: ex.status === 'verified' };
+  }
+  const t = nowT(), at = appAt(b.at), st = who ? 'verified' : 'waiting';
+  const r = db.run(`INSERT INTO mechanics (phone, name, shop, gstin, city, address, note, lat, lng, src, ext_id, status, added_at, added_by, checked_at, checked_by)
+    VALUES (?,?,?,?,?,?,?,?,?,'app',?,?,?,?,?,?)`, x.phone, x.name, x.shop, x.gstin, x.city, x.address, x.note, x.lat, x.lng, id, st, at, byName,
+    who ? t.ymdHis : null, who ? who.name : null);
+  X.audit(null, 'mechanic onboarding (Bike Pharma app)', `${id}: ${x.name} (${x.shop || 'no garage'}) by ${byName}${who ? ', verified' : ', waits for Ganesh'}`);
+  bump(); if (who) pushSoon();
+  return { ok: true, status: 'added', panel_id: Number(r.lastInsertRowid), name: x.name, verified: !!who };
+}
 // a Customer with Mechanic bill: its mechanic (made with the bill, or set on it while it is open)
 const cmOf = id => { tables(); const r = db.one('SELECT mech_id FROM mech_bills WHERE bill_id = ?', iv(id)); return r ? mechById(r.mech_id) : null; };
 const isCm = id => { tables(); return !!db.one('SELECT 1 AS x FROM mech_bills WHERE bill_id = ?', iv(id)); };
 async function cmCreate(me, b) {
   tables();
   let m = iv(b.mech) > 0 ? mechById(b.mech) : null;
-  if (!m && b.phone) { const r = mechAdd(me, b); m = mechById(r.mech.id); }
+  if (!m && b.phone) { const r = mechAdd(me, { ...b, from: 'bill' }); m = mechById(r.mech.id); }
   if (!m) throw fail(400, 'Pick the mechanic who brought the customer (or add the mechanic).');
   if (m.status === 'blocked') throw fail(409, `${m.name} is blocked: make a Customer bill instead.`);
   const r = await BW.create(me, 'U');
@@ -941,11 +1062,13 @@ function counts(me) {
   const today = nowT().ymd;
   const po = db.one("SELECT SUM(status = 'open') AS o, SUM(status = 'arrived') AS a, SUM(status IN ('open', 'ordered') AND due < ?) AS l FROM preorders", today) || {};
   const mw = db.one("SELECT COUNT(*) AS n FROM mechanics WHERE status = 'waiting'") || {};
-  return { po: { open: po.o || 0, arrived: po.a || 0, late: po.l || 0 }, mech: { waiting: mw.n || 0 }, canCheck: canCheck(me) };
+  const mo = db.one('SELECT COUNT(*) AS n, SUM(substr(added_at, 1, 10) = ?) AS d, SUM(substr(added_at, 1, 7) = ?) AS m FROM mechanics', today, today.slice(0, 7)) || {};
+  return { po: { open: po.o || 0, arrived: po.a || 0, late: po.l || 0 }, mech: { waiting: mw.n || 0 }, mob: { today: mo.d || 0, month: mo.m || 0, total: mo.n || 0 },
+    canCheck: canCheck(me) };
 }
 const bump = () => { try { db.setSetting('revision', Number(db.setting('revision', '0')) + 1); } catch { /* the pages ask again later */ } };
 
 module.exports = { pubMl, tables, takeAdvance, removeAdvance, billAdv, afterPay, poList, poCreate, poAct, poLink, poFor, poGet: id => poOut(poGet(id), true), poPrint, pubPo, pubMw, mwPrint,
-  advances, mlOrders, mechAdd, mechSet, mechFind, mechList, mechOne, cmCreate, isCm, cmOf, billMech, walletUse, walletRelease, reconcile, pushAll, counts, tplMap, saveTpl,
+  advances, mlOrders, mechAdd, mechSet, mechFind, mechList, mechOne, mechOnb, mechPh, mechFromApp, cmCreate, isCm, cmOf, billMech, walletUse, walletRelease, reconcile, pushAll, counts, tplMap, saveTpl,
   // for the tests
   cmLines, poOut, ymdOf, hm };

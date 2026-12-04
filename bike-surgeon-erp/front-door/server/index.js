@@ -19,6 +19,7 @@ const findpart = require('./findpart');   // Find Part, Bike Surgeon's own page:
 const attendance = require('./attendance');   // the attendance app on /attendance (no ERP sign-in; it has its own): attendance.js
 const appdb = require('./appdb');   // the customer app's database for the owners, like phpMyAdmin (Sam 2 Dec 20:22 IST): appdb.js
 const partbot = require('./partbot');   // Find Part in the website's chatbot + Website enquiries (Sam 2 Dec 22:22 IST): partbot.js
+const mechob = require('./mechob');   // Mechanic onboarding from the Bike Pharma app (Sam 4 Dec 18:52 IST): mechob.js
 
 const COOKIE = 'bs_gate';
 const DAYS = 14;
@@ -645,6 +646,7 @@ async function handle(req, res) {
     if (u.pathname === '/attendance' || u.pathname.startsWith('/attendance/')) return attendance.handle(req, res, u, fail);
     if (u.pathname === '/.well-known/assetlinks.json') return attendance.assetlinks(req, res);   // the attendance's Android app
     if (u.pathname.startsWith('/__gate/cat/t/')) return await catalogue.handle(req, res, u);   // the Catalogue page: its ticket, no cookie (sealed off)
+    if (u.pathname === '/__pub/mech-onboard') return await mechob.handle(req, res);   // Bike Pharma's server (its own signature check)
     if (u.pathname.startsWith('/__pub/')) return await partbot.handle(req, res, u);   // the website's chatbot (no sign in; its own origin check)
     if (u.pathname.startsWith('/__gate/')) return await gateRoute(req, res, u);
     if (req.method === 'GET' && (u.pathname === '/appdb' || u.pathname === '/appdb/')) return redirect(res, '/__gate/appdb');   // easy to type

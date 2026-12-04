@@ -460,6 +460,14 @@ router.get('/pub/ml/:token', pubPage(t => ctr.pubMl(t)));
 // app's booking range, Attendance's return fines, the service report), from this machine only
 const wf = require('./wf');
 wf.pub(router, localOnly);
+// Mechanic onboarding from the Bike Pharma app (Sam 4 Dec 18:52 IST): the front door checks Bike Pharma's signature and hands the
+// mechanic over here, on this server only. 4xx = the app shows the sentence and stops; 5xx = the app tries again later.
+router.post('/pub/mech-onboard', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!localOnly(req)) return res.status(404).json({ ok: false, error: 'Not found.' });
+  try { res.json(ctr.mechFromApp(req.body || {})); }
+  catch (e) { if (!e.status) console.error('mechanic onboarding:', e.message); res.status(e.status || 500).json({ ok: false, error: e.status ? e.message : 'The panel could not save it just now.' }); }
+});
 router.post('/feed/motolab-orders', (req, res) => {
   if (!spareKey(req, res)) return;
   try { res.json(ctr.mlOrders((req.body || {}).orders)); } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
@@ -932,6 +940,8 @@ router.post('/po/:id/:act', ctrRun(async (req, b) => ctr.poAct(req.me, ctrId(req
 router.get('/advances', ctrRun(req => ctr.advances(req.me, req.query), ['owner', 'accountant', 'manager']));
 router.get('/mech', ctrRun(req => ctr.mechList(req.me, req.query)));
 router.get('/mech/find', ctrRun(req => ctr.mechFind(req.me, String(req.query.q || ''))));
+router.get('/mech/onb', ctrRun(req => ctr.mechOnb(req.me, req.query)));   // Mechanic onboarding (Sam 4 Dec): the page
+router.get('/mech/ph', ctrRun(req => ctr.mechPh(req.me, String(req.query.phone || ''))));   // the Onboard form: in the list already?
 router.get('/mech/slip/:id', ctrHtml((req, n) => ctr.mwPrint(ctrId(req.params.id), n)));
 router.post('/mech', ctrRun((req, b) => ctr.mechAdd(req.me, b)));
 router.get('/mech/:id', ctrRun(req => ctr.mechOne(req.me, ctrId(req.params.id))));

@@ -16,6 +16,7 @@ import { counterBillsDb, counterBillsOf } from "../services/counter-bills.js";
 import { listNotifications, markRead } from "../services/notifications.js";
 import * as vehicles from "../services/vehicles.js";
 import { bearer, body, errors, json, type App, type Deps } from "./shared.js";
+import { bookingRange } from "../services/range.js";
 
 const IdParam = z.object({ id: z.uuid() });
 
@@ -171,7 +172,7 @@ export function registerCustomerRoutes(app: App, { db, config, providers, shop }
 
   app.openapi(
     createRoute({ method: "get", path: "/v1/workshop", tags: ["Catalogue"], summary: "Workshop contact details, advisor and roadside number", responses: { 200: json(S.Workshop, "Workshop"), ...errors } }),
-    async (c) => c.json(await getWorkshop(db, config), 200),
+    async (c) => c.json({ ...(await getWorkshop(db, config)), bookingRange: await bookingRange(config) }, 200),
   );
 
   app.openapi(

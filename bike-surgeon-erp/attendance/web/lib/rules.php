@@ -305,12 +305,60 @@ function salary_month(array $u, string $month, ?array $sum = null, ?array $rows 
     $woPay = round($perDay * $sum['week_off_worked'], 2);
     $extraDays = (int)($sal['extra_work_days'] ?? 0);
     $extraPay = $extraDays > 0 ? round($perDay * $extraDays, 2) : (float)($sal['extra_work_pay'] ?? 0);
-    $net = $base > 0 ? max(0, round($base - $absentCut - $fine - $pf + $woPay + $extraPay, 2)) : 0.0;
+    $ret = (float)(bs_erp_fines($month)['by'][$uid]['total'] ?? 0);   // the service manager's return fines (ERP)
+    $net = $base > 0 ? max(0, round($base - $absentCut - $fine - $ret - $pf + $woPay + $extraPay, 2)) : 0.0;
     return ['salary_set' => $base > 0, 'base' => $base, 'per_day' => $perDay, 'absent' => $sum['absent'], 'half_days' => $sum['half_days'],
-        'leaves' => $sum['leaves'], 'sick_free' => $sickFree, 'eff_absent' => $effAbsent, 'absent_cut' => $absentCut, 'fine' => round($fine, 2),
+        'leaves' => $sum['leaves'], 'sick_free' => $sickFree, 'eff_absent' => $effAbsent, 'absent_cut' => $absentCut, 'fine' => round($fine + $ret, 2),
+        'late_fine' => round($fine, 2), 'ret_fine' => round($ret, 2),
         'fine_waived' => round($waived, 2), 'pf' => $pf, 'week_off_worked' => $sum['week_off_worked'], 'week_off_pay' => $woPay,
         'extra_days' => $extraDays, 'extra_pay' => $extraPay, 'net' => $net, 'present' => $sum['present'], 'late' => $sum['late'],
         'working_days' => $sum['working_days'], 'week_off_days' => $sum['week_off_days']];
+}
+
+/* ---------------- return fines (Sam 4 Dec 2026, Flow 9) ----------------
+ * The service manager fines a mechanic for a part damaged in a return (ERP > Return orders). The ERP's admin panel on this
+ * server lists a month's fines (local only); each is matched to a staff member by name and cut from that month's salary.
+ * Returns ['by' => [user_id => ['total', 'list']], 'unmatched' => [...], 'ok' => bool]. */
+function bs_erp_fines_url(): string { return (string)(app_config()['erp_fines_url'] ?? 'http://127.0.0.1:3040/api/pub/fines'); }
+function bs_erp_fines(string $month): array {
+    static $cache = [];
+    if (isset($cache[$month])) return $cache[$month];
+    $from = $month . '-01'; $to = date('Y-m-t', strtotime($from));
+    $url = bs_erp_fines_url() . '?from=' . $from . '&to=' . $to;
+    $body = null;
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 8, CURLOPT_CONNECTTIMEOUT => 3, CURLOPT_PROXY => '', CURLOPT_HTTPHEADER => ['Accept: application/json']]);
+        $b = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+        if ($b !== false && $code === 200) $body = (string)$b;
+    } else {
+        $b = @file_get_contents($url, false, stream_context_create(['http' => ['timeout' => 8]]));
+        if ($b !== false) $body = (string)$b;
+    }
+    $j = $body !== null ? json_decode($body, true) : null;
+    $out = ['by' => [], 'unmatched' => [], 'ok' => is_array($j)];
+    if (!is_array($j)) { error_log('return fines: the admin panel did not answer'); return $cache[$month] = $out; }
+    $list = is_array($j['list'] ?? null) ? $j['list'] : [];
+    if (!$list) return $cache[$month] = $out;
+    $cands = [];
+    foreach (qall("SELECT id, name FROM users WHERE status = 'active' OR id IN (SELECT DISTINCT user_id FROM attendance WHERE attendance_date BETWEEN ? AND ?)", [$from, $to]) as $u)
+        $cands[(int)$u['id']] = (string)$u['name'];
+    foreach ($list as $f) {
+        if (!is_array($f)) continue;
+        $amt = round((float)($f['amount'] ?? 0), 2); $name = trim((string)($f['name'] ?? ''));
+        if ($amt <= 0) continue;
+        $row = ['ref' => mb_substr((string)($f['ref'] ?? ''), 0, 20), 'date' => mb_substr((string)($f['date'] ?? ''), 0, 10), 'amount' => $amt,
+            'reason' => mb_substr((string)($f['reason'] ?? ''), 0, 300), 'by' => mb_substr((string)($f['by'] ?? ''), 0, 60), 'name' => mb_substr($name, 0, 80)];
+        $uid = null;
+        if ($name !== '') {
+            if (function_exists('bs_best_match')) $uid = bs_best_match($name, $cands);
+            else { $k = array_search(strtolower($name), array_map('strtolower', $cands), true); $uid = $k === false ? null : $k; }
+        }
+        if (!$uid) { $out['unmatched'][] = $row; continue; }
+        $out['by'][$uid]['total'] = round(($out['by'][$uid]['total'] ?? 0) + $amt, 2);
+        $out['by'][$uid]['list'][] = $row;
+    }
+    return $cache[$month] = $out;
 }
 
 function status_text(array $day): string { return bs_status_label($day['status']); }

@@ -1,0 +1,109 @@
+/* The workflow of 4 Dec 2026 on the Service floor (wf.js): Reviews, Booking calls, Booking follow-ups, the bike picture,
+   Complete job card, Ready for pickup. White page, black text, the logo's yellow as the accent (live.css). */
+/* the bike picture */
+.wf-pic{display:flex;flex-direction:column;gap:10px}
+.wf-bike{width:100%;max-width:520px;height:auto;align-self:center;display:block}
+.wf-bike .ln{fill:none;stroke:#55565C;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+.wf-bike .w1{fill:#EDEDEF;stroke:#55565C;stroke-width:1.2;stroke-linejoin:round}
+.wf-bike .w2{fill:#F7F7F7;stroke:#55565C;stroke-width:1.2}
+.wf-bike text{font:700 9.5px var(--mono,ui-monospace,monospace);pointer-events:none}
+.wf-legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--muted);justify-content:center}
+.wf-legend span{display:inline-flex;align-items:center;gap:6px}
+.wf-legend i{width:11px;height:11px;border-radius:99px;display:inline-block}
+.wf-legend b{color:var(--fg)}
+.wf-plist{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px 12px;border-top:1px solid var(--line);padding-top:10px}
+.wf-plist div{display:flex;align-items:center;gap:8px;font-size:13px;min-width:0}
+.wf-plist span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wf-plist i{width:22px;height:22px;border-radius:99px;display:inline-flex;align-items:center;justify-content:center;font:700 11px var(--mono,ui-monospace,monospace);font-style:normal;flex:none}
+.wf-plist small{color:var(--muted);margin-left:auto;white-space:nowrap}
+/* Complete job card */
+.wf-cj{display:flex;flex-direction:column;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px 18px}
+.wf-cj.ready{border:2px solid var(--yel);background:color-mix(in srgb,var(--yel) 7%,var(--card))}
+.wf-cj.done{border-color:color-mix(in srgb,var(--green) 45%,var(--line));background:color-mix(in srgb,var(--green) 6%,var(--card))}
+.wf-cjh{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.wf-cjh b{font-size:17px;font-weight:800}
+.wf-cjh small{color:var(--muted)}
+.wf-ck{width:30px;height:30px;border-radius:99px;display:inline-flex;align-items:center;justify-content:center;background:var(--yel);color:var(--onYel);font-weight:800;flex:none}
+.wf-ck .i{width:16px;height:16px}
+.wf-cj.done .wf-ck{background:var(--green);color:#fff}
+.wf-cj.wait .wf-ck{background:var(--soft);color:var(--muted)}
+.wf-l3{font-size:13px;font-weight:700}
+.wf-l3.ok{color:var(--greenT)}.wf-l3.bad{color:var(--redT)}.wf-l3.gray{color:var(--muted);font-weight:600}
+.wf-cj textarea.inp{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:9px 12px;font:inherit;font-weight:500;resize:vertical}
+/* Ready for pickup (the parts login) */
+.wf-readys{display:flex;flex-direction:column;gap:10px}
+.wf-ready{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:2px solid var(--green);background:color-mix(in srgb,var(--green) 7%,var(--card));border-radius:18px;padding:14px 16px}
+.wf-ready .grow{display:flex;flex-direction:column;gap:2px;flex:1;min-width:220px}
+.wf-ready b{font-size:16px;font-weight:800;color:var(--greenT)}
+.wf-ready small{color:var(--muted)}
+.wf-ri{width:38px;height:38px;border-radius:12px;background:var(--green);color:#fff;display:inline-flex;align-items:center;justify-content:center;flex:none}
+/* rows of a list (Reviews) */
+.wf-bar{flex-wrap:wrap;gap:10px}
+.wf-q{width:260px}
+.wf-list{display:flex;flex-direction:column}
+.wf-row{display:grid;grid-template-columns:minmax(170px,1.3fr) minmax(110px,1fr) minmax(110px,1fr) minmax(150px,1.1fr) auto;gap:12px;align-items:center;padding:12px 10px;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;width:100%;color:var(--fg);font:inherit;cursor:pointer}
+.wf-row:last-child{border-bottom:0}
+.wf-row:hover{background:color-mix(in srgb,var(--yel) 7%,transparent)}
+.wf-m{display:flex;flex-direction:column;gap:2px;min-width:0}
+.wf-m small{color:var(--muted);font-size:12px}
+.wf-m b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wf-go{font-weight:800;font-size:13px;color:var(--link)}
+/* the online bookings */
+.wf-bks{display:flex;flex-direction:column;gap:10px}
+.wf-bk{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 16px;border:1px solid var(--line);border-radius:16px;padding:14px 16px;background:var(--card)}
+.wf-bk.due{border-color:color-mix(in srgb,var(--red) 45%,var(--line));box-shadow:inset 4px 0 0 var(--red)}
+.wf-bk.new{box-shadow:inset 4px 0 0 var(--yel)}
+.wf-bk.cancel{opacity:.75}
+.wf-bkh{grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.wf-bkh b{font-size:16px;font-weight:800}
+.wf-bkb{display:flex;flex-direction:column;gap:3px;min-width:0}
+.wf-bkb small{color:var(--muted);font-size:12.5px;line-height:1.45}
+.wf-bkb small b{color:var(--fg)}
+.wf-bkb .i{width:13px;height:13px;vertical-align:-2px}
+.wf-pre{white-space:pre-wrap;color:var(--fg)!important}
+.wf-hb{align-self:flex-start;font-size:12.5px}
+.wf-hist{display:flex;flex-direction:column;gap:4px;border-left:2px solid var(--line);padding:4px 0 4px 10px}
+.wf-hist div{display:flex;gap:8px;flex-wrap:wrap;font-size:12.5px;align-items:baseline}
+.wf-hist small{color:var(--muted)}
+.wf-bka{display:flex;flex-direction:column;gap:6px;align-items:stretch;justify-content:flex-start;min-width:190px}
+.wf-bka .btn{justify-content:center}
+.wf-call{font-weight:800}
+/* the box */
+.wf-modal{gap:14px;max-height:calc(100vh - 32px);overflow:auto;width:560px}
+.wf-modal h2{font-size:19px;font-weight:800;margin:0}
+.wf-who{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border:1.5px solid color-mix(in srgb,var(--yel) 55%,var(--line));border-radius:14px;padding:12px}
+.wf-who b{font-size:16px}
+.wf-who a{font-weight:800;color:var(--link)}
+.wf-who small{flex-basis:100%;color:var(--muted)}
+.wf-choice{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.wf-choice button{border:1.5px solid var(--line);background:var(--card);border-radius:12px;padding:12px;font:inherit;font-weight:700;font-size:13.5px;text-align:left;color:var(--fg);cursor:pointer}
+.wf-choice button:hover{border-color:var(--yel)}
+.wf-choice button.on{border-color:var(--fg);background:var(--fg);color:var(--bg)}
+.wf-choice .r-confirmed.on{background:var(--green);border-color:var(--green);color:#fff}
+.wf-choice .r-cancel.on{background:var(--red);border-color:var(--red);color:#fff}
+.wf-days{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
+.wf-days button{flex:none;display:flex;flex-direction:column;align-items:center;gap:1px;min-width:62px;border:1.5px solid var(--line);background:var(--card);border-radius:12px;padding:8px 6px;font:inherit;color:var(--fg);cursor:pointer}
+.wf-days button b{font-size:18px;font-weight:800}
+.wf-days button small{font-size:11px;color:var(--muted)}
+.wf-days button.on{border-color:var(--fg);background:var(--fg);color:var(--bg)}
+.wf-days button.on small{color:color-mix(in srgb,var(--bg) 75%,transparent)}
+.wf-days button[aria-disabled="true"]{opacity:.5}
+.wf-slots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.wf-slots button{display:flex;flex-direction:column;gap:2px;border:1.5px solid var(--line);background:var(--card);border-radius:12px;padding:10px;font:inherit;font-weight:700;font-size:13px;color:var(--fg);cursor:pointer;text-align:left}
+.wf-slots button small{font-weight:600;font-size:11.5px;color:var(--greenT)}
+.wf-slots button.on{border-color:var(--yel);background:color-mix(in srgb,var(--yel) 18%,var(--card))}
+.wf-slots button:disabled{cursor:not-allowed;background:var(--soft);color:var(--muted)}
+.wf-slots button:disabled small{color:var(--muted)}
+@media (max-width:860px){
+ .wf-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px 12px}
+ .wf-go{display:none}
+ .wf-bk{grid-template-columns:minmax(0,1fr)}
+ .wf-bka{min-width:0;flex-direction:row;flex-wrap:wrap}
+ .wf-bka .btn{flex:1 1 auto}
+ .wf-q{width:100%}
+}
+@media (max-width:520px){.wf-choice{grid-template-columns:minmax(0,1fr)}.wf-slots{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* the reason of a return (mech.js, Flow 9) */
+.mm-ret{display:grid;grid-template-columns:minmax(160px,230px) minmax(0,1fr);gap:8px 10px;align-items:end;border:1px dashed color-mix(in srgb,var(--orange) 50%,var(--line));border-radius:12px;padding:10px;margin:4px 0 8px}
+.mm-ret .row,.mm-ret .note{grid-column:1/-1}
+@media (max-width:600px){.mm-ret{grid-template-columns:minmax(0,1fr)}}

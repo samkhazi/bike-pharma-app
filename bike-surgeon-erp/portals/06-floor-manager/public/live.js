@@ -146,7 +146,8 @@ async function load() {
   try { const st = await api('GET', '/state'); ME = st.me || null; NJON = !!st.newjc; MMON = !!st.mm; PKON = !!st.pk; UI.authed = true; } catch { UI.authed = false; }
   // the mechanic manager's login opens on his own floor (it has no Today, bookings or New job card), the pickup login on its pickups
   if (UI.authed && isMech() && !MECH_ROUTES.includes(UI.route)) { UI.route = 'mm'; UI.param = ''; }
-  if (UI.authed && isPick() && UI.route !== 'pickups') { UI.route = 'pickups'; UI.param = ''; }
+  if (UI.authed && isPick() && !PICK_ROUTES.includes(UI.route)) { UI.route = 'pickups'; UI.param = ''; }
+  if (UI.authed && isFu() && UI.route !== 'fu') { UI.route = 'fu'; UI.param = ''; }
   if (UI.authed && isPP() && !PP_ROUTES.includes(UI.route)) { UI.route = 'parts'; UI.param = ''; }
   UI.ready = true; render();
   if (UI.authed) { await poll(); routeLoad(); }
@@ -216,7 +217,7 @@ function fromHash() {
   let m = h.match(/^jc-(\d{1,9})$/); if (m) { UI.route = 'jc'; UI.param = m[1]; return true; }
   m = h.match(/^new(?:-(\d{1,9}|bk\d{1,9}))?$/); if (m) { UI.route = 'new'; UI.param = m[1] || ''; return true; }
   m = h.match(/^jobs(?:-([poncx]|all))?$/); if (m) { UI.route = 'jobs'; UI.param = ''; if (m[1]) UI.tab = m[1]; return true; }
-  if (['today', 'bookings', 'mechanics', 'mm', 'trays', 'bays', 'pickups', 'parts', 'pa'].includes(h)) { UI.route = h; UI.param = ''; return true; }
+  if (['today', 'bookings', 'mechanics', 'mm', 'trays', 'bays', 'pickups', 'parts', 'pa', 'reviews', 'calls', 'fu'].includes(h)) { UI.route = h; UI.param = ''; return true; }
   return false;
 }
 function toast(t) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = t; document.body.appendChild(el); setTimeout(() => el.remove(), 2600); }
@@ -240,12 +241,21 @@ function nav() {
   // the pickups (pickup.js): the advisors and the owner see them after the online bookings; the pickup login has only them
   const pkB = PKON && window.BSF.pkBadge ? BSF.pkBadge() : ['', false];
   if (PKON && !mech) items.splice(items.findIndex(x => x[0] === 'bookings') + 1, 0, ['pickups', 'Pickups', 'bike', pkB[0], pkB[1]]);
+  { const w = window.BSF.wfNav && !mech ? BSF.wfNav() : {}, at = r => items.findIndex(x => x[0] === r) + 1;
+    if (w.rev) items.splice(at(items.some(x => x[0] === 'pa') ? 'pa' : 'jobs'), 0, w.rev);
+    if (w.fu) items.splice(at(items.some(x => x[0] === 'pickups') ? 'pickups' : 'bookings'), 0, w.fu);
+    if (w.calls) items.splice(at('bookings'), 0, w.calls); }
   // the service manager's Bays page (mech.js): every running bay with its job card and camera (Sam, 1 Dec)
   const mb = D && D.mm;
   if (ME && ME.role === 'service_manager' && !mech && !isPick() && mb) items.push(['bays', 'Live bays', 'dash', `${mb.bays.filter(b => b.now.length).length}/${mb.bays.length}`]);
-  if (isPick()) return `<aside class="side ${UI.menu ? 'open' : ''}" id="side"><button class="brand" data-go="pickups">${logo('#FFFFFF')}<small>Service floor · Pickup</small></button>
- <nav class="navg" aria-label="PICKUP"><h4>PICKUP</h4><button class="nav ${UI.route === 'pickups' ? 'on' : ''}" data-go="pickups">${ic('bike')}<span>Pickups</span>${pkB[0] !== '' ? `<span class="badge${pkB[1] ? ' blink' : ''}">${esc(pkB[0])}</span>` : ''}</button></nav>
+  // the workflow's pages (wf.js, Sam 4 Dec): Reviews after the job cards; the booking calls and follow-ups after the bookings
+  const wfN = window.BSF.wfNav ? BSF.wfNav() : {};
+  if (isPick() || isFu()) {
+    const own = isFu() ? [wfN.fu || ['fu', 'Booking follow-ups', 'cal', '']] : [...(wfN.calls ? [wfN.calls] : []), ['pickups', 'Pickups', 'bike', pkB[0], pkB[1]]];
+    return `<aside class="side ${UI.menu ? 'open' : ''}" id="side"><button class="brand" data-go="${own[0][0]}">${logo('#FFFFFF')}<small>Service floor · ${isFu() ? 'Follow-ups' : 'Pickup'}</small></button>
+ <nav class="navg" aria-label="BOOKINGS"><h4>${isFu() ? 'BOOKINGS' : 'PICKUP'}</h4>${own.map(([r, l, i, b, hot]) => `<button class="nav ${UI.route === r ? 'on' : ''}" data-go="${r}">${ic(i)}<span>${l}</span>${b !== '' && b !== undefined ? `<span class="badge${hot ? ' blink' : ''}">${esc(b)}</span>` : ''}</button>`).join('')}</nav>
  <button class="me" data-act="logout" title="Sign out"><span class="avatar">${esc(initials(ME ? ME.name : ''))}</span><span><b>${esc(ME ? ME.name : '')}</b><span>Sign out</span></span></button></aside>`;
+  }
   // the mechanic manager's own pages (mech.js): his login and the owner's
   const m = D && D.mm, mmItems = mech || (ME && ME.role === 'owner' && m) ? [
     ['mm', 'Mechanic floor', 'wrench', m ? String(m.counts.n) : '', !!(m && m.counts.n)],
@@ -273,7 +283,7 @@ function chipHtml() { const [c, t, title] = chipTxt(); return `<span class="live
 function chip() { const el = document.getElementById('chip'); if (el) el.outerHTML = chipHtml(); }
 function top(title, sub, crumb, extra = '') {
   return `<div class="top"><div>${crumb ? `<button class="crumb" data-go="${crumb[0]}">‹ ${esc(crumb[1])}</button>` : ''}<h1>${title}</h1>${sub ? `<p>${sub}</p>` : ''}</div>
- <div class="tools">${isPick() ? '' : `<label class="sbox">${ic('search')}<input id="q" autocomplete="off" enterkeyhint="search" aria-label="Search job cards" placeholder="Vehicle no., name, phone or job card no." value="${esc(UI.q)}">${UI.q ? '<button type="button" data-act="clearq" aria-label="Clear the search">×</button>' : ''}</label>`}
+ <div class="tools">${isPick() || isFu() ? '' : `<label class="sbox">${ic('search')}<input id="q" autocomplete="off" enterkeyhint="search" aria-label="Search job cards" placeholder="Vehicle no., name, phone or job card no." value="${esc(UI.q)}">${UI.q ? '<button type="button" data-act="clearq" aria-label="Clear the search">×</button>' : ''}</label>`}
  ${chipHtml()}${extra}${canMake() ? (UI.route === 'new' ? '' : `<button class="btn pri" data-go="new">${ic('plus')}New job card</button>`)
     : ''}</div></div>`;
 }
@@ -457,7 +467,7 @@ function pJc() {
   const extra = (cont ? `<button class="btn pri" data-go="new" data-param="${j.id}">${ic('doc')}Continue job card</button>` : '')
     + '';
   return top(`Job card #${j.id} ${pill(sl, sc)}`, `<span class="mono">${esc(j.p || '—')}</span>${model ? ' · ' + esc(model) : ''} · made ${esc(when(j.at) || '—')}${j.by ? ' by ' + esc(j.by) : ''}`, ['jobs', 'Job cards'], extra)
-    + track + tiles + (window.BSF.paJc ? BSF.paJc(j.id) : '') + ext.html + `<div class="grid g2"><div class="grid" style="align-content:start">${comp}${lab}${parts}${reqs}</div><div class="grid" style="align-content:start">${cust}${bills}${qc}${chk}${quo}</div></div>`;
+    + track + tiles + (window.BSF.wfJc ? BSF.wfJc(j.id) : '') + (window.BSF.paJc ? BSF.paJc(j.id) : '') + ext.html + `<div class="grid g2"><div class="grid" style="align-content:start">${comp}${lab}${parts}${reqs}</div><div class="grid" style="align-content:start">${window.BSF.wfPic && !isPP() ? BSF.wfPic(JC) : ''}${cust}${bills}${qc}${chk}${quo}</div></div>`;
 }
 
 // ---------------- Online bookings ------------------------------------------------------------------------------------------------
@@ -495,6 +505,9 @@ function pMechanics() {
   return top('Mechanics', `<b>${busy}</b> of <b>${all.length}</b> have an ongoing job card · status as saved`) + (window.BSF.mechTop ? BSF.mechTop() : '') + `<div class="mgrid">${cards}</div>`;
 }
 
+// Misba's login before wf.js has loaded
+function pFuWait() { return top('Booking follow-ups', '') + '<div class="card"><div class="empty">Reading…</div></div>'; }
+
 // ---------------- sign in (only when opened by itself, outside the one screen) ---------------------------------------------------
 function pLogin() {
   return `<div class="login"><div class="box"><div class="logo">${logo('var(--char)')}</div>
@@ -511,9 +524,12 @@ const ROUTES = { today: pToday, jobs: pJobs, jc: pJc, bookings: pBookings, mecha
 function isMech() { return !!(ME && ME.mech); }
 // the pickup login (the server marks it): only the pickups page (pickup.js)
 function isPick() { return !!(ME && ME.pick); }
+// the booking calls (wf.js, Sam 4 Dec): the pickup login calls the new online bookings too; Misba's login only follows them up
+const PICK_ROUTES = ['pickups', 'calls'];
+function isFu() { return !!(ME && ME.fu); }
 // New job cards are made only by the service advisors and the owners (Sam, 1 Dec: "Sultan will not make job card"): not the
 // service manager, the mechanic manager or the pickup login (server/newjc.js says the same)
-function canMake() { return NJON && !!ME && !ME.mech && !ME.pick && !ME.pp && ['service_advisor', 'owner'].includes(ME.role); }
+function canMake() { return NJON && !!ME && !ME.mech && !ME.pick && !ME.pp && !ME.fu && ['service_advisor', 'owner'].includes(ME.role); }
 const MECH_ROUTES = ['mm', 'trays', 'bays', 'jobs', 'jc', 'bookings', 'mechanics'];
 // the parts login (the server marks it): the Parts push page and the job cards, nothing else (parts.js)
 function isPP() { return !!(ME && ME.pp); }
@@ -525,7 +541,7 @@ function render() {
   if (!UI.ready) { root.innerHTML = ''; return; }
   if (!UI.authed) { root.innerHTML = pLogin(); const p = document.getElementById('lp'); if (p) p.focus(); return; }
   if (isPP() && !PP_ROUTES.includes(UI.route)) { UI.route = 'parts'; UI.param = ''; }
-  const page = ((isPick() ? ROUTES.pickups : ROUTES[UI.route]) || (isMech() ? ROUTES.mm : null) || pToday)();
+  const page = ((isPick() ? (PICK_ROUTES.includes(UI.route) && ROUTES[UI.route]) || ROUTES.pickups : isFu() ? ROUTES.fu || pFuWait : ROUTES[UI.route]) || (isMech() ? ROUTES.mm : null) || pToday)();
   const keep = [...root.querySelectorAll('[data-keep]')].map(el => [el.dataset.keep, el.scrollTop]);
   root.innerHTML = `<div class="mobilebar">${logo('#FFFFFF', 'logo')}<div class="row"><button data-act="menu" aria-label="Menu">${ic('menu')}</button></div></div><div class="app">${nav()}<main class="main">${page}</main></div>`;
   for (const [k, y] of keep) { const el = root.querySelector(`[data-keep="${CSS.escape(k)}"]`); if (el) el.scrollTop = y; }
@@ -574,14 +590,18 @@ document.addEventListener('click', e => {
 });
 window.addEventListener('hashchange', () => { if (fromHash()) { UI.menu = false; render(); window.scrollTo(0, 0); routeLoad(); } });
 // the one screen asks for a page of this panel
-window.addEventListener('message', e => { if (e.origin === location.origin && e.data && typeof e.data.bsGo === 'string' && ROUTES[e.data.bsGo]) go(e.data.bsGo); });
+window.addEventListener('message', e => {
+  if (e.origin !== location.origin || !e.data || typeof e.data.bsGo !== 'string') return;
+  const g = e.data.bsGo, m = g.match(/^jc-(\d{1,9})$/);
+  if (m) go('jc', m[1]); else if (ROUTES[g]) go(g);
+});
 document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 // for newjc.js (New job card): the frame and the helpers of this page
 window.BSF = { api, esc, ic, pill, inr, toast, go, render: () => render(), top, card, routes: ROUTES, ui: UI, me: () => ME, jcOn: () => NJON, canMake, inShell,
   // for mech.js (the mechanic manager's pages)
   data: () => D, jc: () => JC, mmOn: () => MMON, isMech,
   // for pickup.js (the pickups)
-  pkOn: () => PKON, isPick, isPP, njOn: () => canMake(), poll: () => poll(true), loadJc, when, dur, since, left, stat, plural, initials, waiting, warnings,
+  pkOn: () => PKON, isPick, isPP, isFu, loadMe: () => load(), njOn: () => canMake(), poll: () => poll(true), loadJc, when, dur, since, left, stat, plural, initials, waiting, warnings,
   ms, nowMs, ymdOf, todayYmd, DAYS, MONTHS };
 fromHash();
 load();

@@ -21,6 +21,9 @@ const pickup = require('./pickup');
 const partask = require('./partask');
 // 1 Dec 2026 (Sam: Sultan's and the owner's portal show every running bay with its camera): the bay cameras (server/cams.js)
 const cams = require('./cams');
+// 4 Dec 2026 (Sam, the workflow plan he said yes to, 10:19 IST): Reviews and Complete job card, the returns, Rihan's booking calls,
+// Misba's follow-ups, Ready for pickup, the next service items, the admin panel's Pending vehicles (server/wf.js)
+const wf = require('./wf');
 
 function createApp() {
   const app = express();
@@ -43,7 +46,7 @@ function createApp() {
   });
   // newjc: New job card is switched on, mm: the mechanic manager's buttons, pk: the pickups, pa: the customer's OK of a part from
 // outside, app: the customer's app linked (update.sh asks)
-  app.get('/healthz', (req, res) => res.json({ ok: true, newjc: newjc.on(), mm: mech.on(), pk: pickup.on(), pa: partask.on(), app: partask.appOn() }));
+  app.get('/healthz', (req, res) => res.json({ ok: true, newjc: newjc.on(), mm: mech.on(), pk: pickup.on(), pa: partask.on(), app: partask.appOn(), wf: true }));
   if (live.on()) {
     // the pages read the billing (server/billing.js); the design's sample floor (its own tables) is never shown or sent
     const wrapA = fn => (req, res, next) => Promise.resolve().then(() => fn(req, res)).then(v => { if (!res.headersSent) res.json(v); }, next);
@@ -51,9 +54,11 @@ function createApp() {
     // login (parts_push) or the pickup's (the setting pickup); the pickup login changes nothing but its pickups, the parts login
     // nothing but its part push
     const requireUser = (req, res, next) => auth.requireUser(req, res, () => {
-      mech.flag(req.user); pickup.flag(req.user);
-      if (req.user.pick && req.method !== 'GET' && !req.path.startsWith('/api/pk/')) return res.status(403).json({ error: 'The pickup login can only do the pickups.' });
-      if (req.user.pp && req.method !== 'GET' && !/^\/api\/mm\/jc\/\d+\/parts$/.test(req.path)) return res.status(403).json({ error: 'The parts login can only push parts.' });
+      mech.flag(req.user); pickup.flag(req.user); wf.flag(req.user);
+      if (req.user.pick && req.method !== 'GET' && !req.path.startsWith('/api/pk/') && !req.path.startsWith('/api/wf/bk/')) return res.status(403).json({ error: 'The pickup login can only do the pickups and the booking calls.' });
+      if (req.user.pp && req.method !== 'GET' && !/^\/api\/mm\/jc\/\d+\/parts$/.test(req.path) && !/^\/api\/wf\/pp\/\d+\/picked$/.test(req.path)) return res.status(403).json({ error: 'The parts login can only push parts.' });
+      // Misba's login (the setting followup): only the booking follow-ups
+      if (req.user.fu && req.method !== 'GET' && !req.path.startsWith('/api/wf/fu/')) return res.status(403).json({ error: 'This login can only follow up the bookings.' });
       next();
     });
     app.get('/api/live', requireUser, wrapA(req => live.live(req.user, (req.query || {}).rev)));
@@ -69,6 +74,7 @@ function createApp() {
     if (pickup.on()) pickup.routes(app, requireUser);
     if (partask.on()) partask.routes(app, requireUser);
     cams.routes(app, requireUser);
+    wf.routes(app, requireUser);
     // read only until switch day: approvals, bookings and mechanics are changed in the service app (the billing); a new job
     // card is made above (/api/newjc). Sign in, sign out, a PIN change and the other panels' feeds still work.
     app.use('/api', (req, res, next) => {
@@ -111,7 +117,7 @@ function start(port = Number(process.env.PORT || 3000)) {
   backupTick(); setInterval(backupTick, 5 * 60 * 1000).unref();
   // mechanic / bay to the Spares Maintainer portal and QC to the cashier, every minute until they go (round 7); LIVE: off
   // (they would send the sample floor), the billing's job cards are read every few seconds instead
-  if (live.on()) { live.start().forEach(t => t.unref()); partask.start().forEach(t => t.unref()); }
+  if (live.on()) { live.start().forEach(t => t.unref()); partask.start().forEach(t => t.unref()); wf.start().forEach(t => t.unref()); }
   else require('./links').start().forEach(t => t.unref());
   return createApp().listen(port, () => console.log(`Service Manager Portal on http://localhost:${port}${live.on() ? ' (LIVE: the billing\'s job cards)' : ''}`));
 }

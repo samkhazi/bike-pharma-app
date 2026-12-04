@@ -206,6 +206,9 @@ type SavedAddress = {
   phone: string;
   /** Real data: the address has its map pin (the pickup person goes to that exact spot). */
   pinned?: boolean;
+  /** Real data: the pin itself (the online booking range is checked from it for a pickup). */
+  lat?: number | null;
+  lng?: number | null;
 };
 
 type ProfileInfo = {
@@ -283,13 +286,13 @@ function offerFits(offer: (typeof offerList)[number], cart: string[]) {
   return cart.includes(offer.needs) && (!(offer.withOther ?? offer.needs === "wash") || cart.length > 1);
 }
 
-const stages = ["Booked", "Rider assigned", "Picked up", "Checked in", "Being serviced", "Job card closed", "Delivered"];
+const stages = ["Booked", "Rider assigned", "Picked up", "Job card created", "Being serviced", "Job card closed", "Delivered"];
 
 const stageHeadline = [
   "Booking confirmed",
   "Arjun is on his way",
   "Your bike is with Arjun",
-  "Checked in at the workshop",
+  "Job card created at the workshop",
   "Being serviced in Bay 03",
   "Service complete",
   "Delivered to your door",
@@ -413,7 +416,7 @@ function headlineFor(item: ServiceBooking) {
     "Booking confirmed",
     rider ? `${rider} is on the way` : "A rider is on the way",
     rider ? `Your bike is with ${rider}` : "Your bike is with our rider",
-    "Checked in at the workshop",
+    "Job card created at the workshop",
     people.bay ? `Being serviced in ${people.bay}` : "Being serviced",
     "Service complete",
     item.mode === "pickup" ? "Delivered to your door" : "Delivered",
@@ -1154,6 +1157,7 @@ function BillCard({ item }: { item: ServiceBooking }) {
         <span>{bill.kind === "estimate" ? "Estimated total" : "Total"}</span>
         <b>{inr(bill.total)}</b>
       </div>
+      {bill.kind === "estimate" && !item.paid && <p className="cx-estimate-note cx-estimate-note-bill">This is an estimated invoice. You pay after the service, when we deliver your bike. No payment is taken now. Advance payment is optional.</p>}
       {item.paid && <div className="cx-stamp">Paid</div>}
     </section>
   );
@@ -2092,7 +2096,7 @@ function BookingCard({ item, onOpen, onAction, compact = false }: { item: Servic
   const homeTrack = compact && item.stage >= 2;
   const trackSteps = [
     { label: "Booked", stage: 0 },
-    { label: "Checked in", stage: 3 },
+    { label: "Job card created", stage: 3 },
     { label: "Servicing", stage: 4 },
     { label: "Closed", stage: 5 },
     { label: "Delivered", stage: 6 },
@@ -2312,7 +2316,7 @@ const offerTones = ["y", "d", "s"] as const;
 
 const homeSteps = [
   { label: "Booked", stage: 0 },
-  { label: "Checked in", stage: 3 },
+  { label: "Job card created", stage: 3 },
   { label: "Servicing", stage: 4 },
   { label: "Job closed", stage: 5 },
   { label: "Delivered", stage: 6 },
@@ -2604,6 +2608,7 @@ function BookingScreen({ state, setState, open, firstTime, theme, setTheme }: Ap
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
   const [createdId, setCreatedId] = useState<string | null>(null);
+  const [outOfArea, setOutOfArea] = useState(false);
   const vehicle = vehicles[bike];
   const bikeChoices = onServer ? liveGarage : (firstTime ? ["guerrilla"] : ["guerrilla", "classic", "access"]) as VehicleId[];
   const [category, setCategory] = useState("All");
@@ -2712,10 +2717,25 @@ function BookingScreen({ state, setState, open, firstTime, theme, setTheme }: Ap
   const timeOk = !onServer || (Boolean(chosen) && (mode === "visit" || Boolean(pickupAddress)));
   const when = `${day === 0 ? "Today" : `${days[day]?.[0] ?? ""} ${days[day]?.[1] ?? ""}`}, ${slotName}`;
   const titles = ["What does it need?", "When should we come?", "Check and confirm"];
-  const confirm = () => {
+  const confirm = async () => {
     if (onServer) {
       if (!chosen) return;
       setBusy(true);
+      // the location is needed to book (Sam 4 Dec 2026): the pickup address's pin, or where the customer is now
+      let point: { latitude: number; longitude: number } | null = mode === "pickup" && pickupAddress?.lat != null && pickupAddress?.lng != null
+        ? { latitude: pickupAddress.lat, longitude: pickupAddress.lng } : null;
+      if (!point) {
+        try { point = await hereNow(); } catch {
+          setBusy(false);
+          toast.error("Turn on location for Bike Surgeon, then confirm again. Online booking needs your location.");
+          return;
+        }
+      }
+      if (shopRange.on && kmBetween(shopRange, point) > shopRange.km) {
+        setBusy(false);
+        setOutOfArea(true);
+        return;
+      }
       api<{ id: string; number: string }>("/v1/bookings", {
         body: {
           vehicleId: bike,
@@ -2725,6 +2745,8 @@ function BookingScreen({ state, setState, open, firstTime, theme, setTheme }: Ap
           slotEnd: chosen.end,
           pickupAddressId: mode === "pickup" ? pickupAddress?.id ?? null : null,
           offerId: discount > 0 ? applied : null,
+          latitude: Number(point.latitude.toFixed(6)),
+          longitude: Number(point.longitude.toFixed(6)),
         },
       })
         .then(async (created) => {
@@ -2737,6 +2759,10 @@ function BookingScreen({ state, setState, open, firstTime, theme, setTheme }: Ap
           setStep(3);
         })
         .catch((error) => {
+          if (error instanceof ApiError && error.code === "out_of_area") {
+            setOutOfArea(true);
+            return;
+          }
           toast.error(messageOf(error));
           // the slot filled up meanwhile: back to the times, with the places as they are now
           if (error instanceof ApiError && (error.code === "slot_full" || error.code === "invalid_slot")) {
@@ -2799,6 +2825,28 @@ function BookingScreen({ state, setState, open, firstTime, theme, setTheme }: Ap
           if (id) setAddressId(id);
         }}
       />
+    );
+  }
+
+  if (outOfArea) {
+    return (
+      <PhoneFrame
+        tone="white"
+        footer={
+          <div className="cx-stack">
+            <a className="cx-btn cx-btn-primary" href={workshopTel.href}><PhoneIcon />Call Bike Surgeon</a>
+            <button className="cx-btn cx-btn-quiet" onClick={() => window.open(shopDirections(), "_blank", "noopener,noreferrer")}><Navigation />Directions</button>
+            <button className="cx-btn cx-btn-quiet" onClick={() => setOutOfArea(false)}>Back</button>
+          </div>
+        }
+      >
+        <div className="cx-done cx-out-area">
+          <span><MapPin /></span>
+          <h1>Out of service area</h1>
+          <p>{OUT_OF_AREA}</p>
+          {shopRange.on && <p className="cx-out-area-note">We take online bookings within {shopRange.km} km of Bike Surgeon.</p>}
+        </div>
+      </PhoneFrame>
     );
   }
 
@@ -2929,7 +2977,7 @@ function BookingScreen({ state, setState, open, firstTime, theme, setTheme }: Ap
                     value={<button className="cx-link" onClick={() => (state.addresses.length ? setAddressSheet(true) : setAddingAddress(true))}>{pickupAddress ? "Change" : "Add"}</button>}
                   />
                 : <Row lead={<MapPin />} title="Home" detail="BTM 2nd Stage, Bengaluru" value={<button className="cx-link">Change</button>} />
-              : <Row lead={<Warehouse />} title="Bike Surgeon, Davangere" detail={onServer ? "Open 10 AM to 7 PM" : "Open till 8 PM, 2.4 km away"} value={<button className="cx-link" onClick={() => window.open("https://www.google.com/maps/dir/?api=1&destination=14.4734864,75.8880148", "_blank", "noopener,noreferrer")}>Map</button>} />}
+              : <Row lead={<Warehouse />} title="Bike Surgeon, Davangere" detail={onServer ? "Open 10 AM to 7 PM" : "Open till 8 PM, 2.4 km away"} value={<button className="cx-link" onClick={() => window.open(shopDirections(), "_blank", "noopener,noreferrer")}>Map</button>} />}
           </Group>
           {onServer && (
             <Sheet open={addressSheet} onOpenChange={setAddressSheet}>
@@ -3055,6 +3103,7 @@ function BookingScreen({ state, setState, open, firstTime, theme, setTheme }: Ap
             {discount > 0 && offer && <Line label={offer.title} value={`−${inr(discount)}`} />}
             <Line label="GST 18%" value={inr(taxNow)} />
             <Line label="Estimated total" value={inr(estimatedNow)} total />
+            <p className="cx-estimate-note">This is an estimated invoice. You pay after the service, when we deliver your bike. No payment is taken now. Advance payment is optional.</p>
             <p>The package price is fixed. Extra parts are a separate approval, then they join the invoice.</p>
           </section>
           <Sheet open={couponsOpen} onOpenChange={setCouponsOpen}>
@@ -3406,13 +3455,13 @@ function Tracker({ state, setState, open }: AppProps) {
         "Booking confirmed",
         riderFirst ? `${riderFirst} is on the way` : "A rider is on the way",
         riderFirst ? `${riderFirst} has your bike` : "Our rider has your bike",
-        "Checked in at Bike Surgeon",
+        "Job card created at Bike Surgeon",
         inBay ? (crew.mechanic || crew.bay ? `${crew.mechanic ? firstName(crew.mechanic) : "The mechanic"} is working on it${crew.bay ? ` in ${crew.bay}` : ""}` : "Being serviced") : "Work done",
         "Job card closed",
         "Back with you",
       ][index];
     }
-    if (index <= item.stage) return ["Booking confirmed", "Arjun is on his way", "Arjun has your bike", "Checked in at Bike Surgeon", inBay ? "Rahul is working on it in Bay 03" : "Work done", "Job card closed", "Back with you"][index];
+    if (index <= item.stage) return ["Booking confirmed", "Arjun is on his way", "Arjun has your bike", "Job card created at Bike Surgeon", inBay ? "Rahul is working on it in Bay 03" : "Work done", "Job card closed", "Back with you"][index];
     if (index === 5) return ready ? `Expected ${ready}` : item.eta;
     if (index === 6) return item.mode === "pickup" ? "We bring it to your door" : "Collect it at the workshop";
     return "Next";
@@ -5633,6 +5682,27 @@ function PhoneSheet(props: React.ComponentProps<typeof SheetContent>) {
 
 const advisor = { name: "Amit Patil", phone: "+91 98450 11223", tel: "tel:+919845011223", wa: "919845011223" };
 const workshopTel = { href: advisor.tel };
+// The online booking range (Sam 4 Dec 2026): pickups and visits only within km of the showroom's pin (set in the ERP).
+// The booking asks for the location first; the server checks it again.
+const SHOP_PIN = { latitude: 14.4734864, longitude: 75.8880148 };
+const shopRange: { on: boolean; km: number; latitude: number; longitude: number } = { on: false, km: 40, ...SHOP_PIN };
+const OUT_OF_AREA = "Online booking is not available at your location. Please visit or call Bike Surgeon.";
+function kmBetween(a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }) {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const h = Math.sin(rad(b.latitude - a.latitude) / 2) ** 2 + Math.cos(rad(a.latitude)) * Math.cos(rad(b.latitude)) * Math.sin(rad(b.longitude - a.longitude) / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+function hereNow(): Promise<{ latitude: number; longitude: number }> {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error("no_location"));
+    navigator.geolocation.getCurrentPosition(
+      (position) => resolve({ latitude: position.coords.latitude, longitude: position.coords.longitude }),
+      () => reject(new Error("no_location")),
+      { enableHighAccuracy: false, timeout: 15000, maximumAge: 120000 },
+    );
+  });
+}
+const shopDirections = () => `https://www.google.com/maps/dir/?api=1&destination=${(shopRange.on ? shopRange.latitude : SHOP_PIN.latitude).toFixed(7)},${(shopRange.on ? shopRange.longitude : SHOP_PIN.longitude).toFixed(7)}`;
 
 function AdvisorSheet({ open, onOpenChange, note = "Service advisor for your bikes and bookings." }: { open: boolean; onOpenChange: (open: boolean) => void; note?: string }) {
   return (
@@ -6762,7 +6832,7 @@ async function loadLiveState(): Promise<Omit<DemoState, "selectedBookingId" | "o
     api<{ items: { id: string; kind: string; title: string; body: string; bookingNumber: string | null; vehicleLabel: string | null; targetScreen: string | null; read: boolean; createdAt: string }[] }>("/v1/notifications"),
     api<{ id: string; name: string; detail: string; category: string; price: number }[]>("/v1/services"),
     api<{ id: string; title: string; shortLabel: string; detail: string; discountAmount: number; firstBookingOnly: boolean; requiresServiceId: string | null; requiresOtherService: boolean; validUntil: string | null }[]>("/v1/offers"),
-    api<{ name: string; phone: string | null; whatsapp: string | null; roadsidePhone: string | null; advisor: ApiPerson }>("/v1/workshop"),
+    api<{ name: string; phone: string | null; whatsapp: string | null; roadsidePhone: string | null; advisor: ApiPerson; bookingRange?: { km: number; latitude: number; longitude: number } | null }>("/v1/workshop"),
     api<{ code: string; rewardAmount: number; shareText: string; referrals: { name: string; status: string }[] }>("/v1/referral"),
   ]);
   const extrasByBike = await Promise.all(bikes.map((bike) => Promise.all([
@@ -6792,6 +6862,7 @@ async function loadLiveState(): Promise<Omit<DemoState, "selectedBookingId" | "o
     wa: `91${plainPhone(workshop.whatsapp ?? contact)}`,
   });
   workshopTel.href = workshop.phone ? `tel:+91${plainPhone(workshop.phone)}` : advisor.tel;
+  Object.assign(shopRange, workshop.bookingRange ? { on: true, ...workshop.bookingRange } : { on: false });
   const sos = workshop.roadsidePhone ?? workshop.phone;
   Object.assign(roadside, { phone: spacedPhone(sos), tel: sos ? `tel:+91${plainPhone(sos)}` : "tel:" });
   referralCode = referral.code;
@@ -6993,6 +7064,8 @@ async function loadLiveState(): Promise<Omit<DemoState, "selectedBookingId" | "o
       contact: address.contactName ?? me.name,
       phone: spaced(plainPhone(address.contactPhone ?? me.phone)),
       pinned: address.latitude !== null && address.longitude !== null,
+      lat: address.latitude,
+      lng: address.longitude,
     })),
     wallet: wallet.balance,
     txns: wallet.transactions.map((txn) => ({ id: txn.id, title: txn.title, detail: txn.detail, amount: txn.amount, when: shortDay(txn.createdAt) })),

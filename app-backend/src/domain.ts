@@ -18,7 +18,7 @@ export const STATUS_MESSAGES: Record<JobStatus, { title: string; body: (bike: st
   booked: { title: "You’re booked", body: (bike) => `Your ${bike} is booked in.`, screen: "Track + live view" },
   rider_assigned: { title: "A rider is on the way", body: (bike) => `A rider is coming to collect your ${bike}.`, screen: "Track + live view" },
   picked_up: { title: "Bike picked up", body: (bike) => `Your ${bike} is on its way to the workshop.`, screen: "Track + live view" },
-  at_workshop: { title: "Checked in", body: (bike) => `Your ${bike} is checked in at Bike Surgeon. We will tell you when the mechanic starts work.`, screen: "Track + live view" },
+  at_workshop: { title: "Job card created", body: (bike) => `The job card of your ${bike} is created at Bike Surgeon. We will tell you when the mechanic starts work.`, screen: "Track + live view" },
   in_service: { title: "Service has started", body: (bike) => `Work on your ${bike} has started.`, screen: "Track + live view" },
   job_closed: { title: "Service complete", body: (bike) => `Your ${bike} is ready. The invoice is in the app.`, screen: "Job card closed + pay" },
   delivered: { title: "Delivered", body: (bike) => `Your ${bike} is back with you.`, screen: "Track + live view" },

@@ -110,7 +110,8 @@ function priceNag(){if(ROLE!=='manager')return;const n=(S.flow||{badges:{}}).bad
  el.innerHTML=`<div class="modal" role="alertdialog" aria-labelledby="pnag-h"><h2 id="pnag-h" style="font-size:18px">${ic('tag')} New stock waiting for your price</h2><p><b class="blink" style="padding:2px 8px;border-radius:8px">${n}</b> item${n>1?'s':''} assigned by the Supervisor. Counters cannot put ${n>1?'them':'it'} into stock until you add the selling price (1 day).</p><div class="row"><button class="btn pri" id="pnag-go">${ic('check')} Open New stock · price</button><button class="btn" id="pnag-x">Later</button></div></div>`;
  try{if(window.parent!==window)window.parent.postMessage({bsNag:{title:'Inventory: new stock waiting for your price',text:`${n} item${n>1?'s':''} assigned by the Supervisor. Counters cannot put ${n>1?'them':'it'} into stock until you add the selling price (1 day).`,button:'Open New stock · price',route:'pricing'}},location.origin);}catch(e){}
  document.body.appendChild(el);el.querySelector('#pnag-go').onclick=()=>{el.remove();go('pricing');};el.querySelector('#pnag-x').onclick=()=>el.remove();}
-addEventListener('message',e=>{if(e.origin===location.origin&&e.data&&e.data.bsGo&&ROUTES[e.data.bsGo]&&routeOk(e.data.bsGo))go(e.data.bsGo);});
+addEventListener('message',e=>{if(e.origin!==location.origin||!e.data||typeof e.data.bsGo!=='string')return;const k=e.data.bsGo.match(/^stock-add-([0-9a-f]{24})$/);
+ if(k){if(routeOk('stockadd'))go('stockadd',k[1]);return;}if(ROUTES[e.data.bsGo]&&routeOk(e.data.bsGo))go(e.data.bsGo);});
 if(ROLE==='manager')setInterval(async()=>{if(document.hidden)return;await refreshState();priceNag();},120000);
 // the billing link: every 4 seconds a tiny question; when the billing changed, the open stock page loads again (not while
 // someone types or a form is open: then right after)
@@ -367,7 +368,7 @@ const tatTag=t=>!t?'—':t.done?`<span class="tmr">${t.hours} h</span>`:`<span c
 const ctrOfB=b=>{const k=String(b||'').toUpperCase().replace(/[^A-Z]/g,'').replace(/^RE$/,'ROYALENFIELD');if(!k)return '';for(const [c,l] of Object.entries(FB().counters))if(l.some(x=>String(x).toUpperCase().replace(/[^A-Z]/g,'')===k))return c;return '';};
 const ctrLabel=c=>`${c} · ${(FB().counters[c]||[]).join(' + ')}`;
 const addDays=(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+(Number(n)||0));return d.toISOString().slice(0,10);};
-const FLOW_OK={upload:UPL,myup:UPL,dues:PAYS,paycal:PAYS,newstock:BOSS||SUP,fbill:true,pricing:BOSS,counter:BOSS||SUP||CTR,tracker:BOSS};
+const FLOW_OK={upload:UPL,myup:UPL,dues:PAYS,paycal:PAYS,newstock:BOSS||SUP,fbill:true,pricing:BOSS,counter:BOSS||SUP||CTR,tracker:BOSS,stockadd:BOSS||SUP||CTR};
 const routeOk=r=>(r==='add'||r==='stockin')&&LV().on&&!freeStores().length?false:r in FLOW_OK?!!FLOW_OK[r]:(!NEWROLE||r==='settings'||(LOOK&&(r==='parts'||r==='part')));
 const HOME=CASH?'upload':SUP?'newstock':CTR?'counter':'dash';
 const subnav=(items,on,act)=>`<div class="subnav" role="tablist">${items.map(([k,l,n,cls])=>`<button class="${on===k?'on':''}" data-act="${act}" data-t="${esc(k)}" role="tab">${esc(l)}${n!=null?`<span class="sb ${cls||''}">${n}</span>`:''}</button>`).join('')}</div>`;
@@ -505,9 +506,10 @@ async function fuSend(){keepFu();
  if(!d){if(LASTERR&&LASTERR.dup){FU.dup=true;render();}return;}
  toast(d.msg);fuReset();await refreshState();go('myup');}
 
-ROUTES.myup={data:()=>api('GET','/flow/uploads'),view:d=>{const rows=(d||{}).rows||[];
+ROUTES.myup={data:async()=>{const [u,s]=await Promise.all([api('GET','/flow/uploads'),PAYS||SUP?api('GET','/stk/log'):null]);return {rows:((u||{}).rows)||[],stk:s};},view:d=>{const rows=(d||{}).rows||[],sk=(d||{}).stk;
  return `${topbar(CASH?'My uploads':'Uploaded vendor bills','Bike Pharma bills and where each one is now',`<button class="btn pri" data-go="upload">${ic('upload')} Upload bill</button>`)}
- ${card('Bills',table(['Bill','Vendor','Bill date','Items','Amount','Now','Uploaded'],rows.map(b=>`<tr class="click" data-act="fbill" data-id="${b.id}"><td><div class="cell2"><b class="mono">${esc(b.inv_no)}</b><small class="mono">${esc(b.no)}</small></div></td><td>${esc(b.vendor_name)}</td><td>${esc(dmy(b.inv_date))}</td><td class="num">${b.items}</td><td class="num">${inr(b.amount)}</td><td>${stagePill(b.stage)}</td><td class="mono" style="white-space:nowrap">${esc(b.at)}</td></tr>`),'No bill uploaded yet'))}`;}};
+ ${card('Bills',table(['Bill','Vendor','Bill date','Items','Amount','Now','Uploaded'],rows.map(b=>`<tr class="click" data-act="fbill" data-id="${b.id}"><td><div class="cell2"><b class="mono">${esc(b.inv_no)}</b><small class="mono">${esc(b.no)}</small></div></td><td>${esc(b.vendor_name)}</td><td>${esc(dmy(b.inv_date))}</td><td class="num">${b.items}</td><td class="num">${inr(b.amount)}</td><td>${stagePill(b.stage)}</td><td class="mono" style="white-space:nowrap">${esc(b.at)}</td></tr>`),'No bill uploaded yet'))}
+ ${sk?card('Bought outside for job cards',table(['When','Job card','Part','Pieces','Bought from','Price paid','MRP','By'],(sk.rows||[]).map(r=>`<tr><td class="mono" style="white-space:nowrap">${esc(dmy(r.at))}</td><td><div class="cell2"><b>#${esc(r.jc||'—')}</b><small class="mono">${esc(r.plate)}${r.model?' · '+esc(r.model):''}</small></div></td><td><div class="cell2"><b>${esc(r.name)}</b><small class="mono">${esc(r.pno)}${r.brand?' · '+esc(r.brand):''}</small></div>${r.isNew?pill('New part','orange'):''}${r.told?'':pill('Not on the parts request','red')}</td><td class="num">${r.q}</td><td>${esc(r.src||'—')}</td><td class="num">${r.paid!=null?inr(r.paid,2):'—'}</td><td class="num">${r.mrp!=null?inr(r.mrp,2):'—'}</td><td>${esc(r.who)}</td></tr>`),'Nothing bought outside in the last '+(sk.days||60)+' days'),'',`parts requests added to stock · last ${sk.days||60} days`):''}`;}};
 
 // ---- 3 · supervisor: New stock
 ROUTES.newstock={data:()=>api('GET',`/flow/new-stock?${qs({tab:UI.nst||'Pending'})}`),view:d=>{d=d||{tab:'Pending',counts:{},rows:[]};
@@ -585,6 +587,34 @@ ROUTES.counter={data:()=>api('GET',`/flow/counter?${qs({ctr:CTR?'':UI.ctr||'C1',
  <div class="row" style="flex-wrap:wrap;gap:6px"><button class="chip ${!UI.cb?'on':''}" data-act="cb" data-b="">All brands</button>${(d.brands||[]).map(b=>`<button class="chip ${UI.cb===b?'on':''}" data-act="cb" data-b="${esc(b)}">${esc(b)}</button>`).join('')}</div>
  ${card(`Items · ${waitN} ready`,d.rows.map(row).join('')||'<div class="empty">No new items for this counter</div>','','items without a selling price cannot go into stock')}`;}};
 
+// ---- 4 Dec (Flow 4): a part bought outside for a job card goes into stock from its parts request. The admin panel opens this
+// page with a one-time key (2 hours). A part already in the list gets only the pieces; a new part gets the brand's Customer /
+// Mechanic / Wholesaler discounts of Admin > Settings > Workflow > Brand discounts (locked here). Then the counter sends it to Saniya.
+const STK={tok:'',done:null};
+ROUTES.stockadd={data:()=>{const t=String(UI.param||'');if(STK.tok!==t){STK.tok=t;STK.done=null;}return /^[0-9a-f]{24}$/.test(t)&&!STK.done?api('GET',`/stk/${t}`):null;},view:d=>{
+ const back=`<button type="button" class="btn" data-act="stkback">${ic('back')} Back to the parts request</button>`;
+ if(STK.done)return `${topbar('Add to stock','Parts request')}${card(`${ic('check')} In stock`,`<p style="margin:0;font-size:15px"><b>${esc(STK.done.msg)}</b></p>${STK.done.warn?`<div class="demo">${ic('alert')} ${esc(STK.done.warn)}</div>`:''}<div class="row">${back}</div>`)}`;
+ if(!d)return `${topbar('Add to stock','Parts request')}${card('This link is old',`<p class="muted" style="margin:0">Open Add to stock again from the parts request.</p><div class="row">${back}</div>`)}`;
+ const cell=(l,v)=>`<div class="cell2"><small class="muted">${l}</small><b>${v}</b></div>`;
+ const req=card('From the parts request',`<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">${cell('Part',esc(d.name))}${cell('Part no.',`<span class="mono">${esc(d.pno||'—')}</span>`)}${cell('Pieces',d.q)}${cell('Bought from',esc(d.from||'—'))}${cell('Price paid (1 piece)',d.paid!=null?inr(d.paid,2):'—')}${cell('Brand',esc(d.brand||'—'))}${cell('Counter',esc(d.lab||'—'))}</div>`);
+ const head=topbar('Add to stock',`Job card #${esc(d.jc||'—')} · ${esc(d.plate||'')}${d.model?' · '+esc(d.model):''} · ${esc(d.storeName)}`);
+ const stop=t=>`${head}${req}${card('Add to stock',`<div class="demo">${t}</div><div class="row">${back}</div>`)}`;
+ if(d.st==='stk')return stop(`${esc(d.name)} is added to stock already: send it to Saniya on the parts request.`);
+ if(d.st!=='arr')return stop(`${esc(d.name)} does not wait to be added to stock.`);
+ if(!d.on)return stop(`Writing into the ${esc(d.storeName)} is off. Add the part there by hand, then tap <b>Added by hand</b> on the parts request.`);
+ const p=d.part,dc=p?{du:p.du,dm:p.dm,dw:p.dw}:d.disc||{};
+ const locked=`<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr))">${[['Customer','du'],['Mechanic','dm'],['Wholesaler','dw']].map(([l,k])=>`<label class="field">${l} discount %<input class="inp" value="${esc(String(Number(dc[k]||0)))}" readonly aria-readonly="true" tabindex="-1" style="background:var(--soft,#f2f2f2)"></label>`).join('')}</div>
+  <small class="muted">${ic('lock')} ${p?'The part keeps its own discounts.':`Locked: the ${esc(d.brand||'brand')} discounts of Admin › Settings › Workflow (Brand discounts).`}</small>`;
+ const form=p?`<div class="between" style="flex-wrap:wrap;gap:8px"><span class="cell2"><b>${esc(p.name)}</b><small class="mono">${esc(p.pno)}${p.brand?' · '+esc(p.brand):''}</small></span>${pill(`In stock ${p.stock}`,p.stock>0?'green':'gray')}</div>
+  <small class="muted">MRP ${inr(p.mrp,2)} · GST ${esc(p.gst)}% · rack ${esc(p.rack||'—')}</small>
+  <div class="demo">This part is in the parts list already: only the pieces are added. Its prices stay as they are.</div>
+  ${field('skq','Pieces into stock *',d.q,{type:'number',num:true})}${locked}`
+  :`<div class="demo">A new part: it goes into the ${esc(d.storeName)} with these details.</div>
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">${field('skn','Part name *',d.name)}${field('skp','Part no. *',d.pno)}${field('skq','Pieces into stock *',d.q,{type:'number',num:true})}
+  ${field('skm','MRP of 1 piece (₹) *','',{num:true,ph:'0.00'})}${field('skg','GST % *','18',{type:'select',opts:(d.gsts||[0,5,12,18,28]).map(g=>[g,g+'%'])})}${field('skc','Price paid for 1 piece (₹) *',d.paid!=null?d.paid:'',{num:true})}${field('skh','HSN','',{ph:'Optional'})}</div>${locked}`;
+ return `${head}${req}<form class="card" data-form="stkadd" novalidate style="display:flex;flex-direction:column;gap:12px"><h2 style="font-size:17px;margin:0">${p?'Add the pieces':'Add a new part'}</h2>${form}
+  <div class="row" style="flex-wrap:wrap"><button class="btn pri" style="padding:12px 18px">${ic('box')} Add to stock</button>${back}</div><small class="muted">Next: send it to Saniya on the parts request. Only she puts it on the bill.</small></form>`;}};
+
 // ---- admin: where every bill is
 ROUTES.tracker={data:()=>api('GET','/flow/tracker'),view:d=>{d=d||{rows:[],kpi:{}};const k=d.kpi;
  return `${topbar('Restock tracker',`Bike Pharma · ${FB().tatHours||24} h for the Supervisor, then ${FB().tatHours||24} h for the Manager`)}
@@ -600,6 +630,7 @@ function flowOverlay(){
  return '';}
 async function flowClick(a,t,id){
  switch(a){
+  case 'stkback':try{if(window.parent!==window){parent.postMessage({bsOpen:{panel:'admin',route:'parts-requests'}},location.origin);return true;}}catch(e){}toast('Open the parts request in the Admin panel.');return true;
   case 'dshow':UI.dshow=t.dataset.t;await load();return true;
   case 'fpay':{const b=(DATA.bills||UI.calRows||[]).find(x=>x.id===+id)||(UI.calRows||[]).find(x=>x.id===+id);if(b){OV={t:'pay',b:{id:b.id,no:b.inv_no,balance:b.balance,bank:{acc_name:b.acc_name,acc_no:b.acc_no,ifsc:b.ifsc,bank_name:b.bank_name,branch:b.branch,upi:b.vendor_upi}}};render();}return true;}
   case 'fdue':{const b=(DATA.bills||[]).find(x=>x.id===+id)||(UI.calRows||[]).find(x=>x.id===+id);if(!b)return true;const h=await api('GET',`/flow/due-history?bill=${b.id}`);OV={t:'fdue',b,hist:(h||{}).rows||[]};render();return true;}
@@ -649,6 +680,9 @@ function flowChange(t,a){
  return false;}
 function flowInput(t){if(t.dataset.pr){priceLive(t.dataset.pr);return true;}if(t.dataset.act==='fu-l'&&['pno','name','mrp'].includes(t.dataset.k)){const l=FU.lines[+t.dataset.i];if(l){l[t.dataset.k]=t.value;fuMark(+t.dataset.i);}return true;}return false;}
 async function flowSubmit(f){
+ if(f==='stkadd'){const t=STK.tok,p=DATA&&DATA.part;const b={q:num(val('skq'))};if(!p)Object.assign(b,{name:val('skn'),pno:val('skp'),mrp:num(val('skm')),gst:num(val('skg')),cost:num(val('skc')),hsn:val('skh')});
+  if(!(b.q>=1)){toast('How many pieces go into stock?');return true;}if(!p&&!(b.mrp>0)){toast('Write the MRP of one piece.');return true;}if(!p&&!(b.cost>0)){toast('Write the price paid for one piece.');return true;}
+  const d=await api('POST',`/stk/${t}`,b);if(!d)return true;STK.done={msg:d.msg,warn:d.warn||''};if(d.warn)toast(d.warn);else toast(d.msg);await refreshState();render();return true;}
  if(f==='fdue'){act('POST',`/flow/bills/${OV.b.id}/due`,{due:val('fdnew'),why:val('fdwhy')});return true;}
  if(f==='fctr'){const c={};document.querySelectorAll('[data-fctr]').forEach(i=>{const v=i.value.split(',').map(x=>x.trim()).filter(Boolean);if(v.length)c[i.dataset.fctr]=v;});act('POST','/flow/counters',{counters:c});return true;}
  if(f==='fmail'){act('POST','/flow/price-mail',{to:val('fmto')});return true;}
@@ -820,7 +854,7 @@ root.addEventListener('submit',async e=>{e.preventDefault();const f=e.target.dat
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&OV){OV=null;render();}});
 
 // start on the page in the address (#parts, #part/12 …)
-const fromHash=()=>{const h=location.hash.slice(1).split('/').map(x=>{try{return decodeURIComponent(x)}catch(e){return x}});return h[0]&&ROUTES[h[0]]?h:null;};
+const fromHash=()=>{const sk=location.hash.slice(1).match(/^stock-add-([0-9a-f]{24})$/);if(sk)return ['stockadd',sk[1]];const h=location.hash.slice(1).split('/').map(x=>{try{return decodeURIComponent(x)}catch(e){return x}});return h[0]&&ROUTES[h[0]]?h:null;};
 // a typed address or a pasted link (#part/12) opens that page
 window.addEventListener('hashchange',()=>{const h=fromHash();if(h&&(h[0]!==UI.route||(h[1]||null)!==(UI.param==null?null:String(UI.param))))go(h[0],h[1]||null);});
 (function(){const h=fromHash();if(h){UI.route=h[0];UI.param=h[1]||null;}load();})();

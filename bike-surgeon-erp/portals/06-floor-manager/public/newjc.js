@@ -451,7 +451,7 @@ function p2() {
    ${prev}
   </section>
   <section class="card nj-card"><button class="card-h nj-fold" data-nj="pts"><h2>Bike check<span class="sub">${doneN} / ${P.length}</span></h2><span class="nj-pbar"><i style="width:${Math.round(doneN / P.length * 100)}%"></i></span>${S.showPts ? '▴' : '▾'}</button>
-   ${S.showPts ? `<p class="note">Walk round the bike in this order, from the front tyre to the rear tyre.</p><div class="nj-pts">${pts}</div>` : ''}
+   ${S.showPts ? `<p class="note">Walk round the bike in this order, from the front tyre to the rear tyre.</p>${B.bikePic ? B.bikePic(P.map(p => ({ label: p, st: (S.points[p] || {}).status || 'not_checked', date: (S.points[p] || {}).date || '' }))) : ''}<div class="nj-pts">${pts}</div>` : ''}
   </section>
   <section class="card nj-card"><div class="card-h"><h2>Expected delivery</h2></div>
    <div class="nj-dl"><input id="nj-dl" type="datetime-local" value="${esc(S.delivery)}">${S.delivery ? `<b>${esc(showDT(S.delivery))}</b>` : ''}</div>

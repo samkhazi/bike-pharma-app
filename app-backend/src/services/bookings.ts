@@ -9,6 +9,7 @@ import { emit } from "./events.js";
 import { notify } from "./notifications.js";
 import { quotePart } from "../bridge/inventory.js";
 import { takeSlot } from "./slots.js";
+import { checkRange } from "./range.js";
 import { decodeCursor, pageOf } from "./paging.js";
 
 type BookingRow = {
@@ -252,9 +253,21 @@ type CreateInput = {
   pickupAddressId?: string | null;
   offerId?: string | null;
   note?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
 };
 
 export async function createBooking(db: Db, config: Config, customerId: string, input: CreateInput, source: BookingRow["source"] = "app") {
+  // the app: within the online booking range of the showroom (the customer's location, or the pickup address's pin)
+  if (source === "app") {
+    let point: { latitude?: number | null; longitude?: number | null } | null = input.latitude != null && input.longitude != null ? { latitude: input.latitude, longitude: input.longitude } : null;
+    if (!point && input.mode === "pickup" && input.pickupAddressId) {
+      const a = await one<{ latitude: string | number | null; longitude: string | number | null }>(
+        db, "SELECT latitude, longitude FROM customer_addresses WHERE id = $1 AND customer_id = $2 AND deleted_at IS NULL", [input.pickupAddressId, customerId]);
+      if (a && a.latitude != null && a.longitude != null) point = { latitude: Number(a.latitude), longitude: Number(a.longitude) };
+    }
+    await checkRange(config, point);
+  }
   const id = await tx(db, async (client) => {
     const vehicle = await one<{ id: string; model: string }>(
       client, "SELECT id, model FROM vehicles WHERE id = $1 AND customer_id = $2 AND archived_at IS NULL", [input.vehicleId, customerId]);
@@ -489,6 +502,13 @@ export async function updateStatus(db: Db, config: Config, ref: string, input: {
   return getBookingByRef(db, id);
 }
 
+/** The app's job card of an online booking on the old site (bridge_booking_requests.old_booking_id). */
+export async function getBookingByOldId(db: Queryable, oldId: number) {
+  const row = await one<{ job_card_id: string }>(db, "SELECT job_card_id FROM bridge_booking_requests WHERE old_booking_id = $1 ORDER BY created_at DESC LIMIT 1", [oldId]);
+  if (!row) throw notFound("Booking");
+  return getBookingByRef(db, row.job_card_id);
+}
+
 export async function assign(
   db: Db,
   config: Config,
@@ -529,7 +549,7 @@ export async function assign(
         jobCardId: id,
         kind: "rescheduled",
         title: booking.mode === "pickup" ? "Pickup moved" : "Visit moved",
-        body: `Your ${booking.vehicle.model} is now booked for ${slotLabel(booking.slotStart, booking.slotEnd, config.TIMEZONE)}.`,
+        body: `Your booking moved to ${slotLabel(booking.slotStart, booking.slotEnd, config.TIMEZONE)}.`,
         targetScreen: "Track + live view",
       });
     }

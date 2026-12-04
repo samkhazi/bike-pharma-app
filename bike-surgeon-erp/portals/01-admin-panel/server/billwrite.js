@@ -558,6 +558,19 @@ async function removeItem(me, id, itemId) {
   return {};
 }
 
+// Sam 4 Dec (Flow 9, Return orders): a damaged part written off goes off the bill, its stock not back
+async function writeOff(me, id, itemId) {
+  await need(me, 'edit');
+  const inv = await invRow(id); guard(inv);
+  const item = iv(itemId);
+  const r = item > 0 ? await one(`SELECT ${J(['id', 'invoice_id'])} FROM \`invoice_items\` where id=${item};`) : null;
+  if (!r || iv(r.invoice_id) !== id) throw fail(404, 'Item not found');
+  await mysql(`DELETE FROM invoice_items WHERE id = ${q(String(item))};`);
+  await totals(id);
+  soon();
+  return {};
+}
+
 /* ============================== the customer ============================== */
 // fetch_user.php: the name of a known mobile number (customers first, then the user table)
 async function nameOf(me, phone) {
@@ -624,11 +637,26 @@ async function billTo(me, id, b) {
 }
 
 /* ============================== pay.php ============================== */
+// Sam 4 Dec (workflow plan, Flow 8): a job card made after the flow started is paid and its memo finalized only after its
+// advisor (or Sultan, or the owner) taps Complete job card on the Service floor (06-floor-manager writes wf_jc.done_at here);
+// the job cards made before keep going as they did
+async function wfLock(inv) {
+  const jid = jcOf(inv), from = String(db.setting('wf_lock_from', '') || '');
+  if (!(jid > 0) || !/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(from)) return;
+  let done = null;
+  try { done = db.one('SELECT done_at FROM wf_jc WHERE jc = ?', jid); } catch { return; }   // no table yet: the floor's update is not in
+  if (done && done.done_at) return;
+  const jc = await one(`SELECT ${J(['created_at', 'created_by_name'])} FROM job_card WHERE id=${jid};`);
+  if (!jc || String(jc.created_at ?? '') < from) return;
+  const adv = ptrim(String(jc.created_by_name ?? ''));
+  throw fail(409, `Complete the job card first. Ask the advisor${adv ? ` (${adv})` : ''} to complete it.`);
+}
 async function pay(me, id, b) {
   const st = await need(me, 'pay');
   const type = String(b.type ?? '');
   if (!['cash', 'upi', 'card', 'split'].includes(type)) throw fail(400, 'Invalid payment request.');
   let inv = await invRow(id); guard(inv);
+  await wfLock(inv);
   // the bill page saves the customer first (update-user.php), then pays
   const phone = PHONE(b.phone ?? inv.customer_phone), name = ptrim(b.name ?? inv.customer_name ?? '');
   if (!/^[0-9]{10}$/.test(phone)) throw fail(400, 'Enter a valid 10-digit phone number and save the customer first.');
@@ -734,6 +762,7 @@ async function finalize(me, id) {
   const st = await need(me, 'finalize');
   const inv = await invRow(id), jid = jcOf(inv);
   if (!(jid > 0)) throw fail(409, 'This bill has no job card.');
+  await wfLock(inv);
   const jc = await one(`SELECT ${J(['name', 'phone'])} FROM job_card WHERE id=${jid};`) || {};
   const ex = iv(cells(await mysql(`SELECT id FROM service_invoice WHERE invoice_id=${id} AND job_card_id=${jid} LIMIT 1;`))[0]);
   if (ex > 0) {
@@ -798,14 +827,16 @@ async function partsCount(me) {
   const start = prfStart();
   try { await prfSync(false); prfObserve(false); } catch (e) { console.error('bill: parts request flow', e.message); }
   const show = !!st && (['manager', 'owner'].includes(st.r) || await assignedToday(st, now()));
-  const fc = flow || can(st, 'see') ? prfCounts(w) : { n: 0, nag: 0, ap: null };
+  const fc = flow || can(st, 'see') ? prfCounts(w) : { n: 0, nag: 0, ap: null, san: 0, stk: 0 };
   const r = await rows(`SELECT JSON_OBJECT('id', id, 'bike', CAST(bike_number AS CHAR), 'p', CAST(SUBSTRING(products, 1, 300) AS CHAR),
       'old', IF(pushed_at < ${q(start)} OR request_type = 'return', 1, 0)) FROM service_parts_request WHERE status='pending' ORDER BY id DESC;`);
   const n = (show ? r.filter(x => iv(x.old) === 1).length : 0) + fc.n, nag = w.sup || w.owner ? fc.nag : 0;
   const last = r.find(x => iv(x.old) !== 1 || show);
   // the newest request's counter (null: an older request, not of the flow), so its own counter gets the big alert
   const lr = last && iv(last.old) !== 1 ? db.one('SELECT ctr FROM prf_req WHERE id = ?', iv(last.id)) : null;
-  return { on: true, n, nag, ap: w.sup || w.owner ? fc.ap : null, today: now().ymd, me: { ctr: w.ctr, sup: w.sup, owner: w.owner },
+  // Sam 4 Dec: Saniya's parts to put on the bill (her 5 minutes), a counter's arranged parts to add to stock and send to her
+  return { on: true, n, nag, ap: w.sup || w.owner ? fc.ap : null, san: w.san || w.owner ? fc.san || 0 : 0, stk: w.ctr || w.owner ? fc.stk || 0 : 0,
+    today: now().ymd, me: { ctr: w.ctr, sup: w.sup, san: w.san, owner: w.owner },
     last: last ? { id: iv(last.id), bike: String(last.bike ?? ''), parts: prodList(last.p).slice(0, 4), ctr: lr ? lr.ctr : iv(last.old) === 1 ? null : 0 } : null };
 }
 const prodList = raw => { let l; try { l = JSON.parse(String(raw ?? '')); } catch { l = null; } if (!Array.isArray(l)) l = [raw];
@@ -1080,7 +1111,7 @@ async function requests(me, missedDate) {
         total: its.length, resolved: done, allDone: its.length > 0 && done === its.length, bill: b ? { id: iv(b.id), no: str(b.no) || '#' + iv(b.id), st: str(b.st) } : null };
     }),
     missedDates: md2.map(x => ({ d: str(x.d), n: iv(x.n) })),
-    flow: { start, me: { name: w.name, ctr: w.ctr, sup: w.sup, owner: w.owner }, ctrs: PRF_CTR.map(c => ({ n: c.n, lab: c.lab, who: c.who })), nf: PRF_NF },
+    flow: { start, me: { name: w.name, ctr: w.ctr, sup: w.sup, san: w.san, owner: w.owner, mgr: w.mgr }, ctrs: PRF_CTR.map(c => ({ n: c.n, lab: c.lab, who: c.who })), nf: PRF_NF },
   };
   // each requested part on its job card's bill, so the page tracks it (a problem there leaves the requests as they are)
   try { const ob = await prOnBill(out.list); for (const r of out.list) r.onBill = ob[r.id] || {}; }
@@ -1220,6 +1251,8 @@ const PRF_CTR = [
   { n: 3, brands: ['Suzuki', 'Royal Enfield'], lab: 'Suzuki/RE', who: ['Taslim', 'Yaseen Khatib'], keys: ['taslim', 'thaslim', 'yaseenkhatib', 'khatib'] },
   { n: 4, brands: ['Yamaha', 'KTM'], lab: 'Yamaha/KTM', who: ['Nazneen', 'Nagaraj'], keys: ['nazneen', 'nazeen', 'nagaraj', 'nagaraja'] }];
 const PRF_SUP = ['nagaraj', 'nagaraja'];
+// Sam 4 Dec (workflow plan, Flow 4): only Saniya puts the parts on the bill (5 minutes from the counter's Send to Saniya)
+const PRF_SAN = ['saniya', 'sania', 'saniyabanu'];
 const PRF_NF = ['Supplier does not have it', 'Wrong part number', 'Discontinued', 'Other'];
 const PRF_M = 60000;
 const prfCtrOf = brand => (PRF_CTR.find(c => c.brands.includes(brand)) || { n: 0 }).n;
@@ -1229,9 +1262,10 @@ const prfKeys = s => { const w = String(s || '').trim(); return [nk(w), nk(w.spl
 function prfMe(me, st) {
   const ks = [...prfKeys(me && me.name), ...prfKeys(st && st.n)], c = PRF_CTR.find(x => x.keys.some(k => ks.includes(k)));
   return { name: String((me && me.name) || (st && st.n) || 'Staff').slice(0, 60), ctr: c ? c.n : 0, sup: ks.some(k => PRF_SUP.includes(k)),
-    owner: (!!me && me.role === 'owner') || (!!st && st.r === 'owner') };
+    san: ks.some(k => PRF_SAN.includes(k)), owner: (!!me && me.role === 'owner') || (!!st && st.r === 'owner'),
+    mgr: !!me && me.role === 'service' };   // Sultan (Sam 4 Dec): sees the requests and their timers, does none of the steps
 }
-const prfFlow = w => !!(w.ctr || w.sup || w.owner);
+const prfFlow = w => !!(w.ctr || w.sup || w.san || w.owner || w.mgr);
 // the shop's clock (IST) as text "YYYY-MM-DD HH:MM:SS" <-> a moment
 const prfMs = s => { const m = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d)(?::(\d\d))?/.exec(String(s || '')); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)) - 19800000 : NaN; };
 const prfStr = ms => (Number.isFinite(ms) ? new Date(ms + 19800000).toISOString().slice(0, 19).replace('T', ' ') : '');
@@ -1246,7 +1280,10 @@ function prfTables() {
       q INTEGER NOT NULL DEFAULT 1, add_at TEXT, add_by TEXT, add_n INTEGER NOT NULL DEFAULT 0, add_man INTEGER NOT NULL DEFAULT 0, sent_at TEXT, sent_by TEXT,
       arr_at TEXT, arr_by TEXT, nf_at TEXT, nf_by TEXT, nf_why TEXT, nf_note TEXT, nf_ord TEXT, PRIMARY KEY (rid, k));`);
   const have = new Set(db.all('PRAGMA table_info(prf_item)').map(c => c.name));
-  for (const [c, t] of PRF_AP_COLS) if (!have.has(c)) db.get().exec(`ALTER TABLE prf_item ADD COLUMN ${c} ${t}`);
+  for (const [c, t] of [...PRF_AP_COLS, ...PRF_WF_COLS]) if (!have.has(c)) db.get().exec(`ALTER TABLE prf_item ADD COLUMN ${c} ${t}`);
+  const hr = new Set(db.all('PRAGMA table_info(prf_req)').map(c => c.name));
+  for (const [c, t] of PRF_REQ_COLS) if (!hr.has(c)) db.get().exec(`ALTER TABLE prf_req ADD COLUMN ${c} ${t}`);
+  db.get().exec(`CREATE TABLE IF NOT EXISTS prf_tok (tok TEXT PRIMARY KEY, rid INTEGER NOT NULL, k TEXT NOT NULL, by TEXT, exp INTEGER NOT NULL)`);
   PRF_T = true;
 }
 // Sam 2 Dec 18:14 IST, the customer's OK for a part Nagaraj has to get from outside: Nagaraj asks it with the day it comes
@@ -1259,6 +1296,17 @@ function prfTables() {
 //   told_at                         the app was told the end (the part came, or could not be found)
 const PRF_AP_COLS = [['ap_at', 'TEXT'], ['ap_by', 'TEXT'], ['ap_eta', 'TEXT'], ['ap_amt', 'REAL'], ['cs_at', 'TEXT'], ['cs_by', 'TEXT'], ['cs_j', 'TEXT'],
   ['cs_c', 'TEXT'], ['cs_x', 'TEXT'], ['ok', 'TEXT'], ['ok_at', 'TEXT'], ['ok_via', 'TEXT'], ['ok_by', 'TEXT'], ['told_at', 'TEXT']];
+// Sam 4 Dec, the workflow plan (Flow 4 and 5, Figma "Workflow (4 Dec)" B and A, his OK 10:19 IST):
+//   ok_note                    the advisor's note with Approved / Not approved (the advisor calls; nothing goes to the customer's phone)
+//   cf_at, cf_by               Nagaraj confirmed the part (his 30 minutes still run from the counter's send)
+//   arr_from, arr_paid         where Nagaraj got it and the price he paid (with Arranged, send to <the counter person>)
+//   stk_at, stk_by, stk_q,     the counter added it to the parts list's stock (the Inventory form, discounts locked), how many,
+//   stk_prod, stk_man          the part's id there, 1 = written by hand (the Inventory link was off)
+//   san_at, san_by             the counter sent it to Saniya: her 5 minutes to put it on the bill start
+const PRF_WF_COLS = [['ok_note', 'TEXT'], ['cf_at', 'TEXT'], ['cf_by', 'TEXT'], ['arr_from', 'TEXT'], ['arr_paid', 'REAL'], ['stk_at', 'TEXT'], ['stk_by', 'TEXT'],
+  ['stk_q', 'INTEGER'], ['stk_prod', 'INTEGER'], ['stk_man', 'INTEGER'], ['san_at', 'TEXT'], ['san_by', 'TEXT']];
+//   pick_at, pick_by           every part on the bill: the parts login (Prasad) collected them at the counter (06-floor-manager)
+const PRF_REQ_COLS = [['pick_at', 'TEXT'], ['pick_by', 'TEXT']];
 // the flow's start: the requests pushed from then on follow it (set once, when this update first runs)
 function prfStart() {
   let s = String(db.setting('prf_start', '') || '');
@@ -1382,15 +1430,19 @@ function prfDoneCheck(rid) {
   }
   return true;
 }
-// a part: new, with Nagaraj (nag), the customer's OK asked (ask) or given (yes), said no (no), arranged (arr), on the bill, not found
-const prfSt = it => (it.nf_at ? 'nf' : it.add_at ? 'bill' : it.arr_at ? 'arr' : it.ok === 'no' ? 'no' : it.ap_at ? (it.ok === 'yes' ? 'yes' : 'ask') : it.sent_at ? 'nag' : 'new');
+// a part: new, with Nagaraj (nag; confirmed: cf), with the advisor for the customer's OK (ask) or approved (yes), not approved
+// (no), arranged (arr), added to stock (stk), with Saniya (san), on the bill, not found
+const prfSt = it => (it.nf_at ? 'nf' : it.add_at ? 'bill' : it.san_at ? 'san' : it.arr_at ? (it.stk_at ? 'stk' : 'arr') : it.ok === 'no' ? 'no'
+  : it.ap_at ? (it.ok === 'yes' ? 'yes' : 'ask') : it.sent_at ? (it.cf_at ? 'cf' : 'nag') : 'new');
 // a part's clocks: the counter's 15 minutes from the push (done = on the bill or sent to Nagaraj), Nagaraj's 30 minutes from the
 // send (done = Arranged, Not found or the customer's OK asked; a part the counter put on the bill meanwhile is not his), the day
 // Nagaraj said the part comes when he asked the customer (done = Arranged or Not found; the customer's no ends it, not counted),
 // the counter's 15 minutes again from Arranged (done = on the bill)
+// Sam 4 Dec: the counter's first 15 minutes end at Send to Saniya too, the counter's again 15 minutes (from Arranged) at Send to
+// Saniya after Add to stock, and Saniya has 5 minutes from the send to put it on the bill
 function prfSteps(r, it) {
-  const P = prfMs(r.pushed), out = [];
-  out.push({ s: 'ctr', from: P, due: P + 15 * PRF_M, at: prfMs(it.sent_at || it.add_at), by: (it.sent_at ? it.sent_by : it.add_by) || '', what: it.sent_at ? 'sent' : 'bill' });
+  const P = prfMs(r.pushed), out = [], first = it.sent_at ? 'sent' : it.san_at ? 'san' : 'bill';
+  out.push({ s: 'ctr', from: P, due: P + 15 * PRF_M, at: prfMs(it.sent_at || it.san_at || it.add_at), by: (it.sent_at ? it.sent_by : it.san_at ? it.san_by : it.add_by) || '', what: first });
   if (it.sent_at) {
     const S = prfMs(it.sent_at);
     out.push({ s: 'nag', from: S, due: S + 30 * PRF_M, at: prfMs(it.ap_at || it.arr_at || it.nf_at || it.add_at), by: (it.ap_at ? it.ap_by : it.arr_at ? it.arr_by : it.nf_at ? it.nf_by : it.add_by) || '',
@@ -1402,7 +1454,8 @@ function prfSteps(r, it) {
       by: (it.arr_at ? it.arr_by : it.nf_at ? it.nf_by : no ? it.ok_by : it.add_by) || '', what: it.arr_at ? 'arr' : it.nf_at ? 'nf' : no ? 'no' : 'bill',
       skip: no || (!it.arr_at && !it.nf_at && !!it.add_at) });
   }
-  if (it.arr_at) { const A = prfMs(it.arr_at); out.push({ s: 'again', from: A, due: A + 15 * PRF_M, at: prfMs(it.add_at), by: it.add_by || '', what: 'bill' }); }
+  if (it.arr_at) { const A = prfMs(it.arr_at); out.push({ s: 'again', from: A, due: A + 15 * PRF_M, at: prfMs(it.san_at || it.add_at), by: (it.san_at ? it.san_by : it.add_by) || '', what: it.san_at ? 'san' : 'bill' }); }
+  if (it.san_at) { const N = prfMs(it.san_at); out.push({ s: 'san', from: N, due: N + 5 * PRF_M, at: prfMs(it.add_at), by: it.add_by || '', what: 'bill' }); }
   return out;
 }
 function prfView(r, its, T) {
@@ -1415,10 +1468,12 @@ function prfView(r, its, T) {
     });
     return { k: it.k, name: it.name, pn: it.pn, q: it.q, st: prfSt(it), n: it.add_n,
       add: it.add_at ? { at: it.add_at, by: it.add_by || '', man: !!it.add_man } : null, sent: it.sent_at ? { at: it.sent_at, by: it.sent_by || '' } : null,
-      arr: it.arr_at ? { at: it.arr_at, by: it.arr_by || '' } : null,
+      arr: it.arr_at ? { at: it.arr_at, by: it.arr_by || '', from: it.arr_from || '', paid: it.arr_paid ?? null } : null,
+      cf: it.cf_at ? { at: it.cf_at, by: it.cf_by || '' } : null, stk: it.stk_at ? { at: it.stk_at, by: it.stk_by || '', q: it.stk_q || 0, man: !!it.stk_man } : null,
+      san: it.san_at ? { at: it.san_at, by: it.san_by || '' } : null,
       nf: it.nf_at ? { at: it.nf_at, by: it.nf_by || '', why: it.nf_why || '', note: it.nf_note || '', ord: it.nf_ord || '' } : null,
       ap: it.ap_at ? { at: it.ap_at, by: it.ap_by || '', eta: it.ap_eta || '', amt: it.ap_amt ?? null, told: it.told_at || '',
-        cs: it.cs_at ? { at: it.cs_at, by: it.cs_by || '', app: !!it.cs_x } : null, ok: it.ok ? { v: it.ok, at: it.ok_at || '', via: it.ok_via || '', by: it.ok_by || '' } : null } : null, steps };
+        cs: it.cs_at ? { at: it.cs_at, by: it.cs_by || '', app: !!it.cs_x } : null, ok: it.ok ? { v: it.ok, at: it.ok_at || '', via: it.ok_via || '', by: it.ok_by || '', note: it.ok_note || '' } : null } : null, steps };
   });
   const box = s => {
     const L = items.flatMap(x => x.steps.filter(y => y.s === s && !y.skip));
@@ -1428,7 +1483,8 @@ function prfView(r, its, T) {
       at: open.length ? '' : L.map(y => y.at).sort().pop(), late: L.filter(y => y.late).length };
   };
   return { ctr: r.ctr, lab: c ? c.lab : '', who: c ? c.who : [], brand: r.brand, pushed: r.pushed, att: r.att_at ? { at: r.att_at, by: r.att_by || '' } : null,
-    done: r.done_at || '', on: items.filter(x => x.st === 'bill').length, nf: items.filter(x => x.st === 'nf').length, items, t1: box('ctr'), t2: box('nag'), t3: box('again'), t4: box('eta') };
+    done: r.done_at || '', on: items.filter(x => x.st === 'bill').length, nf: items.filter(x => x.st === 'nf').length, items, t1: box('ctr'), t2: box('nag'), t3: box('again'), t4: box('eta'),
+    t5: box('san'), pick: r.pick_at ? { at: r.pick_at, by: r.pick_by || '' } : null };
 }
 // the flow's requests for a page: every open one, and the ones pushed or done today
 function prfLoad(ymd) {
@@ -1451,7 +1507,11 @@ function prfCounts(w) {
     if (x.ok === 'yes') { ap.yes++; if (String(x.ap_eta || '') < today) ap.late++; } else ap.ask++;
     if (String(x.ap_at) < today) ap.old++;
   }
-  return { n: mine.length, nag, ap };
+  // Sam 4 Dec: the parts with Saniya (her 5 minutes), the arranged parts my counter adds to stock and sends to her
+  const san = open.length ? Number(db.one(`SELECT COUNT(*) AS n FROM prf_item WHERE rid IN (${ids}) AND san_at IS NOT NULL AND add_at IS NULL AND nf_at IS NULL`).n) || 0 : 0;
+  const mids = mine.map(r => r.id).join(',');
+  const stk = mine.length ? Number(db.one(`SELECT COUNT(*) AS n FROM prf_item WHERE rid IN (${mids}) AND arr_at IS NOT NULL AND san_at IS NULL AND add_at IS NULL AND nf_at IS NULL`).n) || 0 : 0;
+  return { n: mine.length, nag, ap, san, stk };
 }
 async function prfGet(me, rid, kind) {
   if (!isOn()) throw fail(409, 'Bills in the ERP are switched off.');
@@ -1464,7 +1524,8 @@ async function prfGet(me, rid, kind) {
     const c = prfCtr(r.ctr);
     throw fail(403, c ? `Only Counter ${c.n} (${c.who.join(', ')}) works on this request.` : 'Only a counter works on this request.');
   }
-  if (kind === 'nag' && !w.owner && !w.sup) throw fail(403, 'Only Nagaraj (the supervisor) marks a part Arranged or Not found, or asks the customer for it.');
+  if (kind === 'nag' && !w.owner && !w.sup) throw fail(403, 'Only Nagaraj (the supervisor) confirms a part, marks it Arranged or Not found, or sends it to the advisor.');
+  if (kind === 'san' && !w.owner && !w.san) throw fail(403, 'Only Saniya puts the parts on the bill. The counter sends them to her.');
   return { st, w, r };
 }
 function prfItemOf(r, k) {
@@ -1495,17 +1556,18 @@ async function prfAttend(me, b) {
 // the bill's own search adds it; a part already on that bill is not added again
 const PRF_BUSY = new Set();
 async function prfAdd(me, b) {
-  const { st, w, r } = await prfGet(me, b.id, 'ctr');
+  const { st, w, r } = await prfGet(me, b.id, 'san');
   const it = prfItemOf(r, b.k);
   if (!st) throw fail(403, 'Your login is not linked to a staff name of the bills yet. The owner links it in Settings > Bills.');
   if (prfNo(it) || prfWait(it)) throw fail(409, prfNo(it) || prfWait(it));
+  if (!it.san_at && !w.owner) throw fail(409, `${it.name} is not sent to you yet: the counter sends it.`);
   if (!(r.jc > 0)) throw fail(409, 'This request has no job card.');
   if (PRF_BUSY.has(r.jc) || TO_BILL.has(r.jc)) throw fail(409, 'A part of this job card is going on its bill just now. Wait a second.');
   PRF_BUSY.add(r.jc);
   try {
     const p = { t: it.k, name: it.name, pn: it.pn, q: it.q };
     const m = (await prProducts([p])).get(p.t) || { hit: [], one: false };
-    if (!m.hit.length) throw fail(409, p.pn ? `${it.name} is not in our stock list: send it to Nagaraj, or add it on the bill yourself and tap Mark added.`
+    if (!m.hit.length) throw fail(409, p.pn ? `${it.name} is not in our stock list: add it on the bill yourself and tap Mark added.`
       : `${it.name} is typed: add it on the bill yourself, then tap Mark added.`);
     if (!m.one) throw fail(409, `${m.hit.length} parts in our stock have the name ${it.name}: add the right one on the bill yourself, then tap Mark added.`);
     const x = m.hit[0];
@@ -1518,7 +1580,7 @@ async function prfAdd(me, b) {
     let n;
     if (there) n = iv(there.q);
     else {
-      if (x.st <= 0) throw fail(409, it.arr_at ? `${it.name} shows no stock: enter the arranged part in the stock first, then Add to invoice.` : `${it.name} is out of stock: send it to Nagaraj.`);
+      if (x.st <= 0) throw fail(409, it.arr_at ? `${it.name} shows no stock yet: the counter adds the arranged part to stock first (it shows here within a minute).` : `${it.name} is out of stock: send it back to the counter for Nagaraj.`);
       await addItem(me, c.id, x.id, false);
       n = 1;
       const want = Math.min(it.q, x.st);
@@ -1528,7 +1590,6 @@ async function prfAdd(me, b) {
       }
     }
     const t = now().ymdHis;
-    await prfAttend1(r, w, st, t);
     db.run('UPDATE prf_item SET add_at = ?, add_by = ?, add_n = ?, add_man = 0 WHERE rid = ? AND k = ? AND add_at IS NULL', t, w.name, n, r.id, it.k);
     audit(me, 'parts request: part to bill', `request ${r.id} -> ${no}: ${it.name} x${n} as ${st.n}`);
     prfDoneCheck(r.id);
@@ -1542,10 +1603,10 @@ async function prfSend(me, b) {
   const ks = [...new Set((Array.isArray(b.ks) ? b.ks : []).map(x => String(x ?? '')))].slice(0, 60);
   if (!ks.length) throw fail(400, 'Pick the parts for Nagaraj.');
   const its = ks.map(k => prfItemOf(r, k));
-  const bad = its.find(it => prfNo(it) || it.sent_at);
-  if (bad) throw fail(409, prfNo(bad) || `${bad.name} is with Nagaraj already.`);
+  const bad = its.find(it => prfNo(it) || it.sent_at || it.san_at);
+  if (bad) throw fail(409, prfNo(bad) || (bad.san_at ? `${bad.name} is with Saniya already.` : `${bad.name} is with Nagaraj already.`));
   const t = now().ymdHis;
-  db.tx(() => { for (const it of its) db.run('UPDATE prf_item SET sent_at = ?, sent_by = ? WHERE rid = ? AND k = ? AND sent_at IS NULL AND add_at IS NULL AND nf_at IS NULL', t, w.name, r.id, it.k); });
+  db.tx(() => { for (const it of its) db.run('UPDATE prf_item SET sent_at = ?, sent_by = ? WHERE rid = ? AND k = ? AND sent_at IS NULL AND san_at IS NULL AND add_at IS NULL AND nf_at IS NULL', t, w.name, r.id, it.k); });
   await prfAttend1(r, w, st, t);
   audit(me, 'parts request: to Nagaraj', `${r.id}: ${its.map(x => x.name).join(', ')} as ${w.name}`);
   return { msg: `${its.length === 1 ? its[0].name : its.length + ' parts'} sent to Nagaraj: the 30 minutes start now.` };
@@ -1553,19 +1614,101 @@ async function prfSend(me, b) {
 // why a part is not Nagaraj's to arrange (or to mark not found) now; '' = it is
 function prfNotNag(it, arr) {
   const s = prfSt(it);
-  if (s === 'nag' || s === 'yes' || (!arr && s === 'ask')) return '';
-  if (s === 'ask') return `Wait for the customer's OK for ${it.name}: the advisor of the job card sends it from the Service floor.`;
-  if (s === 'no') return `The customer said no to ${it.name}.`;
+  if (s === 'nag' || s === 'cf' || s === 'yes' || (!arr && s === 'ask')) return '';
+  if (s === 'ask') return `Wait for the customer's OK for ${it.name}: the advisor of the job card calls the customer.`;
+  if (s === 'no') return `The customer did not approve ${it.name}.`;
   return prfNo(it) || (it.arr_at ? `${it.name} is arranged already.` : `${it.name} is not with Nagaraj.`);
 }
+// Arranged, send to <the counter person who sent it> (Sam 4 Dec): where Nagaraj got it and the price he paid; his 30 minutes stop,
+// the counter's 15 minutes to add it to stock and send it to Saniya start
 async function prfArranged(me, b) {
   const { w, r } = await prfGet(me, b.id, 'nag');
   const it = prfItemOf(r, b.k), bad = prfNotNag(it, true);
   if (bad) throw fail(409, bad);
-  db.run('UPDATE prf_item SET arr_at = ?, arr_by = ? WHERE rid = ? AND k = ? AND arr_at IS NULL', now().ymdHis, w.name, r.id, it.k);
-  audit(me, 'parts request: arranged', `${r.id}: ${it.name} as ${w.name}`);
+  const from = mbCut(ptrim(String(b.from ?? '').replace(WS, ' ')), 120), raw = String(b.paid ?? '').replace(/[₹,\s]/g, ''), paid = Number(raw);
+  if (!from) throw fail(400, 'Write where you got the part (the shop or vendor).');
+  if (raw === '' || !(Number.isFinite(paid) && paid > 0 && paid <= 500000)) throw fail(400, 'Write the price you paid for the part (₹).');
+  db.run('UPDATE prf_item SET arr_at = ?, arr_by = ?, arr_from = ?, arr_paid = ? WHERE rid = ? AND k = ? AND arr_at IS NULL', now().ymdHis, w.name, from, Math.round(paid * 100) / 100, r.id, it.k);
+  audit(me, 'parts request: arranged', `${r.id}: ${it.name} from ${from} ₹${paid} as ${w.name}`);
+  const c = prfCtr(r.ctr), to = String(it.sent_by || '').trim() || (c ? 'Counter ' + c.n : 'the counter');
+  return { msg: `Arranged: give ${it.name} to ${to}. Their 15 minutes to add it to stock and send it to Saniya start now.` };
+}
+// Confirm (Nagaraj): he has seen the part and is getting it; his 30 minutes still run
+async function prfConfirm(me, b) {
+  const { w, r } = await prfGet(me, b.id, 'nag');
+  const it = prfItemOf(r, b.k), s = prfSt(it);
+  if (s !== 'nag' && s !== 'yes') throw fail(409, s === 'cf' ? `${it.name} is confirmed already.` : prfNotNag(it, true) || `${it.name} is not with Nagaraj.`);
+  db.run('UPDATE prf_item SET cf_at = ?, cf_by = ? WHERE rid = ? AND k = ? AND cf_at IS NULL', now().ymdHis, w.name, r.id, it.k);
+  audit(me, 'parts request: confirmed', `${r.id}: ${it.name} as ${w.name}`);
+  return { msg: `${it.name} confirmed. Arrange it and tap Arranged with where you got it and the price.` };
+}
+// Send to Saniya (the counter): a part in stock, or an arranged part after Add to stock; her 5 minutes start
+async function prfSan(me, b) {
+  const { st, w, r } = await prfGet(me, b.id, 'ctr');
+  const ks = [...new Set((Array.isArray(b.ks) ? b.ks : [b.k]).map(x => String(x ?? '')).filter(Boolean))].slice(0, 60);
+  if (!ks.length) throw fail(400, 'Which part?');
+  const its = ks.map(k => prfItemOf(r, k));
+  for (const it of its) {
+    const s = prfSt(it);
+    if (s === 'arr') throw fail(409, `Add ${it.name} to stock first (Add to stock), then send it to Saniya.`);
+    if (s !== 'new' && s !== 'stk') throw fail(409, prfNo(it) || (s === 'san' ? `${it.name} is with Saniya already.` : `${it.name} is with Nagaraj or the advisor now.`));
+  }
+  const t = now().ymdHis;
+  db.tx(() => { for (const it of its) db.run('UPDATE prf_item SET san_at = ?, san_by = ? WHERE rid = ? AND k = ? AND san_at IS NULL AND add_at IS NULL AND nf_at IS NULL', t, w.name, r.id, it.k); });
+  await prfAttend1(r, w, st, t);
+  audit(me, 'parts request: to Saniya', `${r.id}: ${its.map(x => x.name).join(', ')} as ${w.name}`);
+  return { msg: `${its.length === 1 ? its[0].name : its.length + ' parts'} sent to Saniya: her 5 minutes to put ${its.length === 1 ? 'it' : 'them'} on the bill start now.` };
+}
+// Add to stock (the counter, an arranged part): a one-time key for the Inventory's form (prefilled: part no., name, brand, quantity,
+// the price Nagaraj paid; the discounts locked). The Inventory saves it in the parts list and tells this panel (prfStkDone).
+async function prfStkTok(me, b) {
+  const { w, r } = await prfGet(me, b.id, 'ctr');
+  const it = prfItemOf(r, b.k);
+  if (prfSt(it) !== 'arr') throw fail(409, it.stk_at ? `${it.name} is added to stock already: send it to Saniya.` : prfNo(it) || `${it.name} is not arranged yet.`);
+  const tok = require('node:crypto').randomBytes(12).toString('hex');
+  db.run('DELETE FROM prf_tok WHERE exp < ?', Date.now());
+  db.run('INSERT INTO prf_tok (tok, rid, k, by, exp) VALUES (?,?,?,?,?)', tok, r.id, it.k, w.name, Date.now() + 2 * 3600e3);
+  return { tok };
+}
+// the Inventory asks the part of a key (local only: 127.0.0.1, routes.js), and says when the stock is in
+function prfStkInfo(tok) {
+  prfTables();
+  const t = db.one('SELECT * FROM prf_tok WHERE tok = ? AND exp >= ?', String(tok || ''), Date.now());
+  if (!t) return null;
+  const r = db.one('SELECT * FROM prf_req WHERE id = ?', t.rid), it = r && db.one('SELECT * FROM prf_item WHERE rid = ? AND k = ?', t.rid, t.k);
+  if (!r || !it) return null;
   const c = prfCtr(r.ctr);
-  return { msg: `Arranged: bring ${it.name} to ${c ? 'Counter ' + c.n : 'the counter'}. Their 15 minutes to add it start now.${it.cs_c ? ' The customer\'s app says the part has come.' : ''}` };
+  return { tok: t.tok, by: t.by || '', rid: r.id, jc: r.jc, plate: r.plate, model: r.model, brand: r.brand, ctr: r.ctr, lab: c ? c.lab : '',
+    name: it.name, pn: it.pn || '', q: it.q || 1, from: it.arr_from || '', paid: it.arr_paid ?? null, st: prfSt(it), disc: brandDisc(r.brand) };
+}
+function prfStkDone(tok, b) {
+  prfTables();
+  const t = db.one('SELECT * FROM prf_tok WHERE tok = ? AND exp >= ?', String(tok || ''), Date.now());
+  if (!t) throw fail(404, 'This Add to stock link is old: open it again from the parts request.');
+  const qn = Math.max(1, Math.min(9999, iv(b.q))), prod = iv(b.prod), by = mbCut(ptrim(String(b.by ?? t.by ?? '')), 60) || t.by || 'Counter';
+  const ch = db.run('UPDATE prf_item SET stk_at = ?, stk_by = ?, stk_q = ?, stk_prod = ?, stk_man = 0 WHERE rid = ? AND k = ? AND arr_at IS NOT NULL AND stk_at IS NULL AND add_at IS NULL',
+    now().ymdHis, by, qn, prod > 0 ? prod : null, t.rid, t.k).changes;
+  db.run('DELETE FROM prf_tok WHERE tok = ?', t.tok);
+  soon();
+  return { ok: true, changed: ch > 0 };
+}
+// the Inventory's link is off: the counter wrote the stock in the parts list by hand and says so here
+async function prfStkMan(me, b) {
+  const { w, r } = await prfGet(me, b.id, 'ctr');
+  const it = prfItemOf(r, b.k);
+  if (prfSt(it) !== 'arr') throw fail(409, it.stk_at ? `${it.name} is added to stock already.` : prfNo(it) || `${it.name} is not arranged yet.`);
+  db.run('UPDATE prf_item SET stk_at = ?, stk_by = ?, stk_q = ?, stk_man = 1 WHERE rid = ? AND k = ? AND stk_at IS NULL', now().ymdHis, w.name, it.q || 1, r.id, it.k);
+  audit(me, 'parts request: added to stock by hand', `${r.id}: ${it.name} as ${w.name}`);
+  return { msg: `${it.name}: marked as added to stock. Now send it to Saniya.` };
+}
+// Admin > Settings > Brand discounts (Sam 4 Dec): the Customer / Mechanic / Wholesaler % off MRP of a new part of the brand,
+// locked in the Inventory's Add to stock form (a part already in the list keeps its own)
+const BRAND_DISC_DEF = {};
+function brandDiscAll() { try { const m = JSON.parse(db.setting('brand_disc', '{}') || '{}'); return m && typeof m === 'object' && !Array.isArray(m) ? m : {}; } catch { return {}; } }
+function brandDisc(brand) {
+  const m = brandDiscAll(), k = Object.keys(m).find(x => x.toLowerCase() === String(brand || '').toLowerCase());
+  const d = (k && m[k]) || BRAND_DISC_DEF[brand] || null;
+  return d ? { du: +d.du || 0, dm: +d.dm || 0, dw: +d.dw || 0 } : { du: 0, dm: 0, dw: 0 };
 }
 // Send for customer approval (Nagaraj, Sam 2 Dec 18:14 IST): a part he has to get from outside, with the day it comes (in 1, 2
 // or 3 days, or a date) and the price for the customer if he knows it; the job card's advisor then sends it to the customer from
@@ -1573,21 +1716,23 @@ async function prfArranged(me, b) {
 async function prfAsk(me, b) {
   const { w, r } = await prfGet(me, b.id, 'nag');
   const it = prfItemOf(r, b.k), s = prfSt(it);
-  if (!['nag', 'ask', 'yes'].includes(s)) throw fail(409, prfNotNag(it, false) || prfNotNag(it, true));
+  if (!['nag', 'cf', 'ask', 'yes'].includes(s)) throw fail(409, prfNotNag(it, false) || prfNotNag(it, true));
   const t = now(), days = iv(b.days), d0 = prfMs(t.ymd + ' 12:00:00');
   const eta = days >= 1 && days <= 3 ? prfStr(d0 + days * 864e5).slice(0, 10) : String(b.eta ?? '').trim();
   if (!/^\d{4}-\d\d-\d\d$/.test(eta) || !Number.isFinite(prfMs(eta + ' 12:00:00'))) throw fail(400, 'Pick when the part comes: in 1, 2 or 3 days, or a date.');
   if (eta < t.ymd) throw fail(400, 'The day the part comes cannot be before today.');
   if (eta > prfStr(d0 + 90 * 864e5).slice(0, 10)) throw fail(400, 'Pick a day within 90 days.');
   const raw = String(b.amt ?? '').replace(/[₹,\s]/g, ''), amt = raw === '' ? null : Number(raw);
-  if (amt !== null && !(Number.isFinite(amt) && amt > 0 && amt <= 500000)) throw fail(400, 'Write the price for the customer in rupees, or leave it empty.');
+  if (amt !== null && !(Number.isFinite(amt) && amt > 0 && amt <= 500000)) throw fail(400, 'Write the price for the customer in rupees.');
+  // Sam 4 Dec (Flow 5, Send to the advisor): the advisor tells the customer the price, so a new ask needs it
+  if (amt === null && (s === 'nag' || s === 'cf')) throw fail(400, 'Write the price for the customer (₹): the advisor tells it to the customer.');
   const dd = `${eta.slice(8, 10)}-${eta.slice(5, 7)}-${eta.slice(0, 4)}`;
-  if (s === 'nag') {
+  if (s === 'nag' || s === 'cf') {
     const ch = db.run(`UPDATE prf_item SET ap_at = ?, ap_by = ?, ap_eta = ?, ap_amt = ? WHERE rid = ? AND k = ? AND ap_at IS NULL AND arr_at IS NULL AND nf_at IS NULL
         AND add_at IS NULL`, t.ymdHis, w.name, eta, amt === null ? null : Math.round(amt * 100) / 100, r.id, it.k).changes;
     if (!ch) throw fail(409, `${it.name} changed just now. Look again.`);
     audit(me, 'parts request: customer approval asked', `${r.id}: ${it.name} comes ${eta}${amt === null ? '' : ' ₹' + amt} as ${w.name}`);
-    return { msg: `${it.name}: the customer's OK is asked (comes by ${dd}). The advisor of job card #${r.jc} sends it to the customer.` };
+    return { msg: `${it.name} sent to the advisor of job card #${r.jc}: the advisor calls the customer (comes by ${dd}).` };
   }
   db.run('UPDATE prf_item SET ap_eta = ? WHERE rid = ? AND k = ?', eta, r.id, it.k);
   if (!it.cs_at && amt !== null) db.run('UPDATE prf_item SET ap_amt = ? WHERE rid = ? AND k = ? AND cs_at IS NULL', Math.round(amt * 100) / 100, r.id, it.k);
@@ -1628,13 +1773,13 @@ async function prfNotFound(me, b) {
 // Mark added: a part our stock list cannot tell (typed, not in the list, or two parts of that name) that the counter put on the
 // bill by hand
 async function prfMark(me, b) {
-  const { st, w, r } = await prfGet(me, b.id, 'ctr');
+  const { w, r } = await prfGet(me, b.id, 'san');
   const it = prfItemOf(r, b.k);
   if (prfNo(it) || prfWait(it)) throw fail(409, prfNo(it) || prfWait(it));
+  if (!it.san_at && !w.owner) throw fail(409, `${it.name} is not sent to you yet: the counter sends it.`);
   const m = (await prProducts([{ t: it.k, name: it.name, pn: it.pn, q: it.q }])).get(it.k) || { hit: [], one: false };
   if (m.hit.length && m.one) throw fail(409, `${it.name} is in our stock list: tap Add to invoice.`);
   const t = now().ymdHis;
-  await prfAttend1(r, w, st, t);
   db.run('UPDATE prf_item SET add_at = ?, add_by = ?, add_n = ?, add_man = 1 WHERE rid = ? AND k = ? AND add_at IS NULL', t, w.name, it.q, r.id, it.k);
   audit(me, 'parts request: marked on the bill', `${r.id}: ${it.name} as ${w.name}`);
   prfDoneCheck(r.id);
@@ -1942,9 +2087,10 @@ const state = () => ({ on: isOn(), ready: ready() });
 
 module.exports = { isOn, ready, state, settings, saveSettings, create, view, addItem, scan, search, setQty, removeItem, nameOf, customer, billTo, pay, lock, today,
   createJc, jcSearch, finalize, ongoing, pending, pendingParts, svcSearch, partsCount, requests, orderPart, toBill, attend, markDone, approveReturn, delRequest, prHistory, assign, unassign, weekly, itemAct, trayPush, trayHistory,
-  prfAttend, prfAdd, prfSend, prfArranged, prfAsk, prfNotFound, prfMark, prfOverview,
+  prfAttend, prfAdd, prfSend, prfArranged, prfAsk, prfNotFound, prfMark, prfOverview, prfConfirm, prfSan, prfStkTok, prfStkInfo, prfStkDone, prfStkMan,
+  brandDiscAll, brandDisc,
   // for the tests
   gstSplit, unitOf, le0, R, ps, prPart, prTwins, dosBrand, prOnBill, prfMe, prfSteps, prfMs, prfStr,
   // for counter.js and reports.js (update 26)
   _: { mysql, rows, one, cells, q, J, sqlMode, invRow, calcOf, need, staffOf, now, audit, cols, unitOf, PCOLS, R, ps, guard, editable, waReady, WAC, postJson, waKey, waOn,
-    customerSql, isCounter, jcOf, soon, settle, TYPE } };
+    customerSql, isCounter, jcOf, soon, settle, TYPE, totals, removeItem, writeOff, approveReturn, prfTables, prfMe, prfCtr, prfSt, prfDoneCheck, PRF_CTR, fail, iv, ptrim, mbCut, WS } };

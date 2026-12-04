@@ -788,6 +788,9 @@ button.cx-row:hover, label.cx-row:hover, a.cx-row:hover { background: var(--hove
 .cx-phone.white .cx-receipt { background: var(--surface); box-shadow: 0 0 0 1px var(--hairline) inset; }
 .cx-phone.white .cx-receipt { background: var(--sunken); }
 .cx-receipt p { margin: 2px 0 0; color: var(--graphite); font-size: 13px; line-height: 1.45; }
+/* the estimate note under the total (Sam 4 Dec 2026): no payment is taken when booking */
+.cx-receipt p.cx-estimate-note, .cx-estimate-note { margin: 8px 0 2px; padding: 9px 11px; border-radius: 10px; background: color-mix(in srgb, #FFC400 14%, transparent); color: var(--ink, #111); font-size: 12.5px; font-weight: 600; line-height: 1.45; }
+.cx-estimate-note-bill { margin: 10px 16px 4px; }
 
 .cx-coupon { overflow: hidden; border-radius: 20px; background: var(--panel); }
 .cx-phone.white .cx-coupon { box-shadow: 0 0 0 1px var(--hairline) inset; }
@@ -3021,3 +3024,7 @@ button.cx-booking-card:hover .cx-chevron { color: var(--ink); }
 
 /* Cancel an app booking before pickup (Tracker) */
 .cx-phone .trk-cancel { margin-top: 14px; width: 100%; color: var(--red); }
+
+/* Out of service area (Sam 4 Dec 2026): online booking only within the range of the showroom */
+.cx-out-area > span { background: color-mix(in srgb, #d64545 14%, transparent); color: #b42318; }
+.cx-out-area-note { font-size: 13px; color: var(--graphite); }

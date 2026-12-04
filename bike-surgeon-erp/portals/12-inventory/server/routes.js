@@ -13,6 +13,7 @@ const flow = require('./flow');
 const reader = require('./reader');
 const billing = require('./billing');
 const SW = require('./stockwrite');
+const stk = require('./stkadd');
 
 const router = express.Router();
 const { httpError } = inv;
@@ -172,6 +173,11 @@ router.post('/flow/write-switch', change(['owner'], (m, b) => {
 router.get('/flow/counter', can(['owner', 'manager', 'supervisor', 'counter'], (m, req) => flow.counterList(m, req.query)));
 router.post('/flow/lines/:id/stock', flowAsync(['owner', 'manager', 'counter'], (m, b, req) => flow.stockLine(m, req.params.id, b)));
 router.get('/flow/tracker', can(BOSS, m => flow.tracker(m)));
+// 4 Dec (Flow 4): a part arranged from outside for a job card goes into stock from its parts request (one-time key from the
+// admin panel); the manager's Uploaded vendor bills page lists these adds
+router.get('/stk/log', can(['owner', 'manager', 'accountant', 'supervisor'], (m, req) => stk.log(req.query)));
+router.get('/stk/:tok', can(['owner', 'manager', 'supervisor', 'counter'], (m, req) => stk.info(m, req.params.tok)));
+router.post('/stk/:tok', flowAsync(['owner', 'manager', 'supervisor', 'counter'], (m, b, req) => stk.save(m, req.params.tok, b)));
 router.post('/flow/counters', change(['owner'], (m, b) => flow.setCounters(m, b.counters)));
 router.post('/flow/price-mail', change(['owner'], (m, b) => {
   const list = String(b.to || '').split(',').map(x => x.trim()).filter(Boolean);

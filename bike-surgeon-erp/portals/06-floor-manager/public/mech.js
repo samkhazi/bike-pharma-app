@@ -29,6 +29,7 @@ const F = {};         // job card -> what is typed in its boxes
 const MF = { name: '', phone: '', address: '' };   // a new mechanic
 const OPEN = { p: false, o: false };               // the older new / ongoing job cards shown
 let SEQ = 0, SAVING = '', TT = 'PENDING';
+const RET_WHY = ['Wrong part', 'Not fitting', 'Not needed', 'Damaged in box', 'Other'];   // server/wf.js RET_WHY
 // a box of these pages is in use: live.js then draws only the chip, so nothing typed or picked is lost
 B.hold = () => { const a = document.activeElement; return !!(a && a.closest && a.closest('.mmf') && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)); };
 
@@ -242,8 +243,13 @@ function partsHtml(d, f) {
   <button class="btn" data-mm="padd" data-id="${j.id}">${ic('plus')}Add</button></div>
   ${f.parts.length ? `<div class="tags">${f.parts.map((p, i) => `<span class="chip">${esc(p)} <button class="x" data-mm="pdel" data-id="${j.id}" data-k="${i}" aria-label="Remove">×</button></span>`).join('')}</div>` : ''}
   <div><button class="btn pri" data-mm="psend" data-id="${j.id}" ${f.parts.length ? busy('psend') : 'disabled'}>${ic('box')}Send parts request${f.parts.length ? ` (${f.parts.length})` : ''}</button></div></div>`;
-  const back = d.parts.length ? `<div class="mm-sec"><b>Parts on the latest bill</b>${d.parts.map(p => `<div class="chk"><span class="c">${ic('box')}</span><span class="grow"><b>${esc(p.n)}</b><br><small class="muted mono">${esc(p.pn)} · qty ${esc(p.q)}</small></span>
-    ${p.back ? pill('Return waiting', 'orange') : `<button class="btn" data-mm="ret" data-id="${j.id}" data-k="${esc(p.n)}" ${busy('ret')}>↩ Return</button>`}</div>`).join('')}</div>` : '';
+  // a return needs its reason (Sam 4 Dec, Flow 9): Saniya sees it on Return orders; damaged in the box goes to Sultan
+  const rf = f.ret, back = d.parts.length ? `<div class="mm-sec"><b>Parts on the latest bill</b>${d.parts.map(p => { const open = !p.back && rf && rf.k === p.n; return `<div class="chk"><span class="c">${ic('box')}</span><span class="grow"><b>${esc(p.n)}</b><br><small class="muted mono">${esc(p.pn)} · qty ${esc(p.q)}</small></span>
+    ${p.back ? pill('Return waiting', 'orange') : open ? '' : `<button class="btn" data-mm="ret" data-id="${j.id}" data-k="${esc(p.n)}" ${busy('ret')}>↩ Return</button>`}</div>
+    ${open ? `<div class="mmf mm-ret"><label class="field">Why it goes back<select class="sel" data-mmi="rwhy" data-id="${j.id}"><option value="" ${rf.why ? '' : 'selected'} disabled>Pick the reason</option>${RET_WHY.map(w => `<option value="${esc(w)}" ${rf.why === w ? 'selected' : ''}>${esc(w)}</option>`).join('')}</select></label>
+    <label class="field">${rf.why === 'Other' ? 'The reason (required)' : 'Note (optional)'}<input class="inp" data-mmi="rnote" data-id="${j.id}" maxlength="300" value="${esc(rf.note)}" placeholder="${rf.why === 'Damaged in box' ? 'What is damaged?' : 'A short note for Saniya'}"></label>
+    <div class="row"><button class="btn pri" data-mm="rsend" data-id="${j.id}" ${busy('ret')}>↩ Send back</button><button class="btn" data-mm="rclose" data-id="${j.id}">Cancel</button></div>
+    <p class="note">Saniya sees it on Return orders. A part damaged in the box goes to Sultan with its photo.</p></div>` : ''}`; }).join('')}</div>` : '';
   const rets = d.returns.length ? `<div class="mm-sec"><b>Returns asked</b>${d.returns.map(r => `<div class="chk"><span class="c">↩</span><span class="grow"><b>${esc(r.names.join(', ') || '—')}</b><br><small class="muted">${esc(B.when(r.at) || '')}</small></span>${r.st === 'done' ? pill('Done', 'green') : pill(r.st ? r.st.replace(/_/g, ' ') : 'Waiting', 'orange')}</div>`).join('')}</div>` : '';
   return est + req + back + rets;
 }
@@ -265,7 +271,7 @@ function issuesHtml(d, f) {
 }
 function pointsHtml(d, f) {
   const j = d.j, n = d.points.filter(p => p.st !== 'not_checked').length;
-  return `<p class="note"><b>${n}</b> of <b>${d.points.length}</b> checked</p><div class="pts">${d.points.map(p => {
+  return `${B.bikePic ? B.bikePic(d.points) : ''}<p class="note"><b>${n}</b> of <b>${d.points.length}</b> checked</p><div class="pts">${d.points.map(p => {
     const t = f.pt[p.label], st = t ? t.st : p.st;
     return `<div class="pt ${PT_TONE[p.st] || ''}"><span class="grow"><b>${esc(p.label)}</b>${p.st !== 'not_checked' ? `<small class="tone-${PT_TONE[p.st] || 'gray'}">${esc((PT.find(x => x[0] === p.st) || ['', ''])[1])}${p.date ? ' · ' + esc(p.date) : ''}</small>` : ''}</span>
     <span class="mmf"><select class="sel" data-mmpt="${esc(p.label)}" data-id="${j.id}" aria-label="${esc(p.label)}" ${SAVING ? 'disabled' : ''}>${PT.map(([v, l]) => `<option value="${v}" ${st === v ? 'selected' : ''}>${l}</option>`).join('')}</select></span>
@@ -294,7 +300,7 @@ function qcHtml(d, f, id) {
     const s = f.qc;
     if (!s.typed && fm.by) s.by = fm.by;   // the mechanic given after the form was first drawn
     body = `<div class="qcform mmf"><b class="t">${esc(fm.title)}</b><span class="note">${esc(fm.when)} — mark every point. Any issue needs a short note.${fm.level === 3 ? ' <b>Test ride is mandatory.</b>' : ''}</span>
-    <div><button class="btn" data-mm="qall" data-id="${id}">✓ Mark all OK</button>${fm.level === 3 ? ' <span class="note">(the test ride is ticked on its own)</span>' : ''}</div>
+    ${fm.level === 2 ? '<div class="note">Level 2: tick every point OK or Issue by hand.</div>' : `<div><button class="btn" data-mm="qall" data-id="${id}">✓ Mark all OK</button>${fm.level === 3 ? ' <span class="note">(the test ride is ticked on its own)</span>' : ''}</div>`}
     ${fm.points.map(p => { const a = s.ans[p.key] || {}; return `<div class="qcpt ${a.s || ''} ${p.must ? 'must' : ''}"><span class="grow"><b>${esc(p.label)}</b>${p.last !== null && p.last !== undefined ? `<small class="tone-red">Last check: issue — ${esc(p.last)}</small>` : ''}</span>
       <span class="qseg"><button class="${a.s === 'ok' ? 'sel o' : ''}" data-mm="qset" data-id="${id}" data-k="${esc(p.key)}" data-v="ok">✓ OK</button><button class="${a.s === 'issue' ? 'sel i' : ''}" data-mm="qset" data-id="${id}" data-k="${esc(p.key)}" data-v="issue">✕ Issue</button></span>
       ${a.s === 'issue' ? `<input class="inp" data-mmi="qn" data-id="${id}" data-k="${esc(p.key)}" maxlength="300" value="${esc(a.n || '')}" placeholder="What is the issue?">` : ''}</div>`; }).join('')}
@@ -379,7 +385,15 @@ document.addEventListener('click', e => {
     case 'psend': if (f.partIn.trim()) addPart(id); if (!f.parts.length) { toast('Add at least one part'); break; }
       send('psend', `/mm/jc/${id}/parts`, { parts: f.parts }, id).then(r => { if (r) { f.parts = []; R(); } });
       break;
-    case 'ret': if (confirm(`Return "${k}"? It goes to the parts requests as a return.`)) send('ret', `/mm/jc/${id}/return`, { item: k }, id); break;
+    case 'ret': f.ret = { k, why: '', note: '' }; R(); { const el = document.querySelector('[data-mmi="rwhy"]'); if (el) el.focus(); } break;
+    case 'rclose': f.ret = null; R(); break;
+    case 'rsend': {
+      const r = f.ret; if (!r) break;
+      if (!RET_WHY.includes(r.why)) { toast('Pick why the part goes back.'); break; }
+      if (r.why === 'Other' && !r.note.trim()) { toast('Write the reason.'); break; }
+      send('ret', `/mm/jc/${id}/return`, { item: r.k, why: r.why, note: r.note.trim() }, id).then(x => { if (x) { f.ret = null; R(); } });
+      break;
+    }
     case 'idone': send('i' + k, `/mm/jc/${id}/issue`, { item: +k, status: 'done', reason: '' }, id); break;
     case 'iopen': f.open = +k; R(); { const el = document.querySelector('[data-mmi="why"]'); if (el) el.focus(); } break;
     case 'iclose': f.open = 0; R(); break;
@@ -389,7 +403,7 @@ document.addEventListener('click', e => {
     case 'ptsave': { const p = f.pt[k]; if (!p || !p.date) { toast('Please select a date'); break; }
       send('pt', `/mm/jc/${id}/point`, { label: k, status: 'scheduled', date: p.date }, id).then(r => { if (r) { delete f.pt[k]; R(); } }); break; }
     case 'qset': { const s = f.qc; if (!s) break; s.ans[k] = { ...(s.ans[k] || {}), s: t.dataset.v }; R(); if (t.dataset.v === 'issue') { const el = document.querySelector(`[data-mmi="qn"][data-k="${CSS.escape(k)}"]`); if (el) el.focus(); } break; }
-    case 'qall': { const s = f.qc, fm = MD[id] && MD[id].qc.form; if (!s || !fm) break; for (const p of fm.points) if (!p.must) s.ans[p.key] = { ...(s.ans[p.key] || {}), s: 'ok' }; R(); break; }
+    case 'qall': { const s = f.qc, fm = MD[id] && MD[id].qc.form; if (!s || !fm || fm.level === 2) break; for (const p of fm.points) if (!p.must) s.ans[p.key] = { ...(s.ans[p.key] || {}), s: 'ok' }; R(); break; }
     case 'qsave': {
       const s = f.qc, fm = MD[id] && MD[id].qc.form; if (!s || !fm) break;
       const miss = fm.points.find(p => !['ok', 'issue'].includes((s.ans[p.key] || {}).s));
@@ -421,11 +435,14 @@ document.addEventListener('input', e => {
     case 'qn': if (f.qc) f.qc.ans[t.dataset.k] = { ...(f.qc.ans[t.dataset.k] || {}), n: v }; break;
     case 'qby': if (f.qc) { f.qc.by = v; f.qc.typed = true; } break;
     case 'qnotes': if (f.qc) f.qc.notes = v; break;
+    case 'rwhy': if (f.ret) f.ret.why = v; break;
+    case 'rnote': if (f.ret) f.ret.note = v; break;
   }
 });
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.dataset && (t.dataset.mmi === 'mech' || t.dataset.mmi === 'bay')) { const f = form(Math.floor(+t.dataset.id)); f[t.dataset.mmi] = t.value; return; }
+  if (t.dataset && t.dataset.mmi === 'rwhy') { const f = form(Math.floor(+t.dataset.id)); if (f.ret) { f.ret.why = t.value; t.blur(); R(); const el = document.querySelector('[data-mmi="rnote"]'); if (el && t.value === 'Other') el.focus(); } return; }
   const label = t.dataset && t.dataset.mmpt;
   if (label === undefined) return;
   const id = Math.floor(+t.dataset.id), f = form(id), v = t.value;
@@ -441,6 +458,7 @@ document.addEventListener('keydown', e => {
   if (k === 'part') { e.preventDefault(); addPart(id); }
   else if (k === 'est') { e.preventDefault(); document.querySelector(`[data-mm="est"][data-id="${id}"]`)?.click(); }
   else if (k === 'why') { e.preventDefault(); document.querySelector(`[data-mm="inot"][data-k="${CSS.escape(t.dataset.k)}"]`)?.click(); }
+  else if (k === 'rnote') { e.preventDefault(); document.querySelector(`[data-mm="rsend"][data-id="${id}"]`)?.click(); }
 });
 
 B.routes.mm = pFloor;

@@ -320,7 +320,7 @@ test("app booking goes to the old booking list, and reception's job card links b
   assert.equal(started.mechanic.name, "Irfan Test");
   assert.equal(started.cameraAvailable, true);
   const told: Json[] = ((d) => d.notifications ?? d.items ?? d)((await call("GET", "/v1/notifications", { token: state.token })).data);
-  assert.ok(told.some((n) => n.title === "Checked in"), "checked in message at the job card");
+  assert.ok(told.some((n) => n.title === "Job card created"), "checked in message at the job card");
   assert.ok(told.some((n) => /Irfan Test is working on your Pulsar 150 in Bay 2/.test(n.body)), "service started message with the mechanic");
   state.pulsar = same;
 });

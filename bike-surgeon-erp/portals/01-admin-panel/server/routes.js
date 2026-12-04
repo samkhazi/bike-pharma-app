@@ -456,6 +456,10 @@ const pubPage = fn => (req, res) => { res.setHeader('Cache-Control', 'no-store')
 router.get('/pub/po/:token', pubPage(t => ctr.pubPo(t)));
 router.get('/pub/mw/:token', pubPage(t => ctr.pubMw(t)));
 router.get('/pub/ml/:token', pubPage(t => ctr.pubMl(t)));
+// Sam 4 Dec, the workflow (server/wf.js): what this server's other parts read here (the Inventory's Add to stock, the customer
+// app's booking range, Attendance's return fines, the service report), from this machine only
+const wf = require('./wf');
+wf.pub(router, localOnly);
 router.post('/feed/motolab-orders', (req, res) => {
   if (!spareKey(req, res)) return;
   try { res.json(ctr.mlOrders((req.body || {}).orders)); } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
@@ -469,7 +473,8 @@ router.use(requireUser);
 // Their page gets empty lists, and every other route is refused.
 const deskSet = () => { try { const l = JSON.parse(db.setting('bill_desk', '[]') || '[]'); return new Set(Array.isArray(l) ? l.map(String) : []); } catch { return new Set(); } };
 const DESK_OK = [/^\/me$/, /^\/me\/pin$/, /^\/state$/, /^\/rev$/, /^\/bill(\/|$)/, /^\/billing\/print\/(bill|invoice|service|thermal)$/, /^\/billing\/invoices$/,   // + All invoices (Sam 30 Nov)
-  /^\/po(\/|$)/, /^\/mech(\/|$)/, /^\/ctr\/counts$/];   // + Pre-orders and the mechanics of Customer with Mechanic (Sam 3 Dec)
+  /^\/po(\/|$)/, /^\/mech(\/|$)/, /^\/ctr\/counts$/,   // + Pre-orders and the mechanics of Customer with Mechanic (Sam 3 Dec)
+  /^\/wf\/(settings|logo\/\d+\/\d|returns(\/\d+\/[a-z]+)?|pending)$/];   // + Sam 4 Dec: the counters' logos, Saniya's Return orders, Nagaraj's Pending vehicles
 router.use((req, res, next) => {
   if (!req.me || req.me.role !== 'reception' || !deskSet().has(String(req.me.phone))) return next();
   req.me.desk = true; req.me.roleLabel = 'Reception (bills)';
@@ -490,8 +495,18 @@ const REP_OK = [/^\/me$/, /^\/me\/pin$/, /^\/state$/, /^\/rev$/, /^\/billing\/sa
 // Sam 1 Dec: Sultan (the service manager, whose reports login has the role service) also sees the Live floor: every bay with
 // its camera and the job card in it
 const REP_SVC_OK = [/^\/billing\/bays$/, /^\/live\/cam\/\d+\/(index\.m3u8|sub\.m3u8|seg)$/, /^\/live\/player(\/\d+|\.js)$/];
+// Sam 4 Dec 10:19 IST: Sultan's portal. His login (the role service) sees every workshop page of the panel again, with the
+// features of his portal (Overview, Vehicles, Mechanics, Live floor, Delivery, Spares, Customers, Reports, Daily closing, Settings
+// to look at) and the workflow's pages (Pending vehicles, Reviews, Return orders, Customer approvals); he changes only the lists
+// of his role (the server's rules in store.js), his decisions on the returns, the customers' team notes and the day's close.
+const SVC_W = [/^\/me\/pin$/, /^\/sync$/, /^\/wf\/(returns\/\d+\/(fine|noissue)|notes|day|approve)$/];
 router.use((req, res, next) => {
   if (!req.me || req.me.desk || ['owner', 'accountant'].includes(req.me.role) || !repSet().has(String(req.me.phone))) return next();
+  if (req.me.role === 'service') {
+    req.me.svc = true; req.me.roleLabel = 'Service manager';
+    if (req.method === 'GET' || SVC_W.some(r => r.test(req.path))) return next();
+    return res.status(403).json({ error: 'Your login looks at this: the counters, the billing or the owner change it.' });
+  }
   req.me.rep = true; req.me.roleLabel = 'Reports';
   // the pre-orders are only looked at from a reports login (Sam 3 Dec): none is made, changed or put on a bill there
   if (req.method !== 'GET' && /^\/po(\/|$)/.test(req.path)) return res.status(403).json({ error: 'Your login looks at the pre-orders only: the counter makes and changes them.' });
@@ -500,6 +515,8 @@ router.use((req, res, next) => {
 });
 
 router.get('/me', (req, res) => res.json({ me: req.me, clock: clock() }));
+wf.routes(router);
+wf.start();
 
 router.post('/me/pin', (req, res) => {
   const { old, pin } = req.body || {};
@@ -787,11 +804,11 @@ router.get('/live/player.js', (req, res) => {
 router.get('/billing/:what', async (req, res) => {
   const what = req.params.what;
   if (!Object.hasOwn(BILL_ROLES, what)) return res.status(404).json({ error: 'No such report.' });
-  if (!BILL_ROLES[what].includes(req.me.role) && !(req.me.rep && what === 'sales')) return res.status(403).json({ error: 'Your login cannot see this.' });
+  if (!BILL_ROLES[what].includes(req.me.role) && !((req.me.rep || req.me.svc) && what === 'sales')) return res.status(403).json({ error: 'Your login cannot see this.' });
   if (!billing.on()) return res.json({ off: true });
   try {
     const out = await billing.api(what, req.query, { role: req.me.role, nextPay: db.setting('zoho_next_payment_no', '') });
-    if (req.me.rep && out && typeof out === 'object') {   // the Zoho files stay with the owner and the accounts
+    if ((req.me.rep || req.me.svc) && out && typeof out === 'object') {   // the Zoho files stay with the owner and the accounts
       if ('zoho' in out) { out.zoho = false; out.zoho_next_pay = ''; }
       if (Array.isArray(out.rows)) for (const r of out.rows) if (r && typeof r === 'object') r.zoho = false;
     }
@@ -842,6 +859,9 @@ const PARTS_ACTS = {
   fattend: (me, b) => bw.prfAttend(me, b), fadd: (me, b) => bw.prfAdd(me, b), fsend: (me, b) => bw.prfSend(me, b), fmark: (me, b) => bw.prfMark(me, b),
   farr: (me, b) => bw.prfArranged(me, b), fnf: (me, b) => bw.prfNotFound(me, b),
   fask: (me, b) => bw.prfAsk(me, b),   // Sam 2 Dec 18:14 IST: Nagaraj sends a part for the customer's approval (the day it comes)
+  // Sam 4 Dec, the workflow: Nagaraj confirms he arranges it; the counter sends the parts in stock to Saniya, adds an arranged part
+  // to stock (the Inventory's form, or by hand), and Saniya puts them on the bill (5 minutes)
+  fsan: (me, b) => bw.prfSan(me, b), fcf: (me, b) => bw.prfConfirm(me, b), fstk: (me, b) => bw.prfStkTok(me, b), fstkman: (me, b) => bw.prfStkMan(me, b),
 };
 router.post('/bill/parts/:act', bwRun(async (req, b) => {
   const f = Object.hasOwn(PARTS_ACTS, req.params.act) ? PARTS_ACTS[req.params.act] : null;
@@ -849,6 +869,7 @@ router.post('/bill/parts/:act', bwRun(async (req, b) => {
   const r = await f(req.me, b);
   const out = await bw.requests(req.me, String(b.missed || '').slice(0, 10));
   if (r && typeof r.msg === 'string') out.msg = r.msg;
+  if (r && typeof r.tok === 'string') out.tok = r.tok;   // Add to stock: the Inventory form's one-time key
   return out;
 }));
 // Sam 1 Dec (Saniya): Add to invoice: a request's parts go on its job card's bill (made when it has none), then the bill opens
@@ -876,7 +897,7 @@ router.post('/bill/:id/:act', bwRun(async (req, b) => {
 const ctrRun = (fn, roles) => async (req, res) => {
   try {
     if (req.me.business === 'ml') return res.status(403).json({ error: 'Your login is for The Moto Lab: its customer orders are in The Moto Lab panel.' });
-    if (roles && !roles.includes(req.me.role) && !req.me.rep) return res.status(403).json({ error: 'Your login cannot see this.' });
+    if (roles && !roles.includes(req.me.role) && !req.me.rep && !req.me.svc) return res.status(403).json({ error: 'Your login cannot see this.' });
     res.setHeader('Cache-Control', 'no-store');
     res.json(await fn(req, req.body || {}));
   } catch (e) {
@@ -917,7 +938,7 @@ router.post('/mech/:id', ctrRun((req, b) => ctr.mechSet(req.me, ctrId(req.params
 // Export invoices (a ZIP: a PDF of every paid or dealer credit bill of the dates, a folder for each business, an Excel list).
 // Who sees the Sales report sees these (the same numbers).
 const rep = require('./reports');
-const repCan = me => BILL_ROLES.sales.includes(me.role) || !!me.rep;
+const repCan = me => BILL_ROLES.sales.includes(me.role) || !!me.rep || !!me.svc;
 const repFail = (res, e, json) => {
   if (!e.status) console.error('reports:', e.message);
   const msg = e.status ? e.message : 'The bills could not be read: ' + String(e.message).slice(0, 160);

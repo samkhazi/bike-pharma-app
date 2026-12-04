@@ -56,17 +56,20 @@ function ready() {
   }
   return d;
 }
+// the admin panel adds ok_note with its update (looked at again each minute until it is there)
+let NOTE = false, NOTE_AT = 0;
+const hasNote = () => { if (!NOTE && Date.now() - NOTE_AT > 60000) { NOTE_AT = Date.now(); try { NOTE = ready().prepare('PRAGMA table_info(prf_item)').all().some(c => c.name === 'ok_note'); } catch { NOTE = false; } } return NOTE; };
 const q = (sql, ...a) => ready().prepare(sql).all(...a);
 const q1 = (sql, ...a) => ready().prepare(sql).get(...a);
 const run = (sql, ...a) => ready().prepare(sql).run(...a);
 
 // a part: send (asked, the advisor has not sent it), wait (with the customer), yes, no, arr (arranged), bill (on the bill), nf
 const stOf = it => (it.nf_at ? 'nf' : it.add_at ? 'bill' : it.arr_at ? 'arr' : it.ok === 'no' ? 'no' : it.ok === 'yes' ? 'yes' : it.cs_at ? 'wait' : 'send');
-const COLS = `i.rid, i.k, i.name, i.pn, i.q, i.ap_at, i.ap_by, i.ap_eta, i.ap_amt, i.cs_at, i.cs_by, i.cs_j, i.cs_c, i.cs_x, i.ok, i.ok_at, i.ok_via, i.ok_by,
-  i.told_at, i.arr_at, i.nf_at, i.nf_why, i.add_at, r.jc, r.plate, r.model, r.brand, r.ctr, r.done_at`;
+const COLS = () => `i.rid, i.k, i.name, i.pn, i.q, i.ap_at, i.ap_by, i.ap_eta, i.ap_amt, i.cs_at, i.cs_by, i.cs_j, i.cs_c, i.cs_x, i.ok, i.ok_at, i.ok_via, i.ok_by,
+  i.told_at, i.arr_at, i.nf_at, i.nf_why, i.add_at, ${hasNote() ? 'i.ok_note,' : ''} r.jc, r.plate, r.model, r.brand, r.ctr, r.done_at`;
 const view = it => ({ rid: it.rid, k: it.k, name: it.name, pn: it.pn || '', q: it.q || 1, jc: it.jc, plate: it.plate || '', model: it.model || '', ctr: it.ctr || 0,
   st: stOf(it), at: it.ap_at, by: it.ap_by || '', eta: it.ap_eta || '', amt: it.ap_amt ?? null,
-  cs: it.cs_at ? { at: it.cs_at, by: it.cs_by || '', app: !!it.cs_x } : null, ok: it.ok ? { v: it.ok, at: it.ok_at || '', via: it.ok_via || '', by: it.ok_by || '' } : null,
+  cs: it.cs_at ? { at: it.cs_at, by: it.cs_by || '', app: !!it.cs_x } : null, ok: it.ok ? { v: it.ok, at: it.ok_at || '', via: it.ok_via || '', by: it.ok_by || '', note: it.ok_note || '' } : null,
   arr: it.arr_at || '', nf: it.nf_at ? it.nf_why || 'Not found' : '', told: it.told_at || '' });
 
 // the parts asked: the open ones and the ones of the last 3 days
@@ -74,7 +77,7 @@ function list(user) {
   if (!on()) return { on: false, list: [] };
   if (!ready()) return { on: true, ready: false, app: appOn(), adv: isAdv(user), list: [], today: ymd(), now: stamp() };
   const since = stamp(new Date(Date.now() - 3 * 864e5));
-  const L = q(`SELECT ${COLS} FROM prf_item i JOIN prf_req r ON r.id = i.rid WHERE i.ap_at IS NOT NULL AND r.gone = 0
+  const L = q(`SELECT ${COLS()} FROM prf_item i JOIN prf_req r ON r.id = i.rid WHERE i.ap_at IS NOT NULL AND r.gone = 0
     AND ((i.arr_at IS NULL AND i.nf_at IS NULL AND i.add_at IS NULL AND (i.ok IS NULL OR i.ok = 'yes')) OR i.ap_at >= ? OR i.ok_at >= ? OR i.arr_at >= ? OR i.nf_at >= ?)
     ORDER BY i.ap_at DESC LIMIT 300`, since, since, since, since);
   return { on: true, ready: true, app: appOn(), adv: isAdv(user), list: L.map(view), today: ymd(), now: stamp() };
@@ -83,7 +86,7 @@ function itemOf(b) {
   const rid = Math.floor(Number(b && b.rid)), k = String((b && b.k) ?? '');
   if (!(rid > 0) || !k) throw fail(400, 'Which part?');
   if (!ready()) throw fail(409, 'The admin panel does not have the customer approvals yet: the owner runs the update first.');
-  const it = q1(`SELECT ${COLS} FROM prf_item i JOIN prf_req r ON r.id = i.rid WHERE i.rid = ? AND i.k = ? AND i.ap_at IS NOT NULL`, rid, k);
+  const it = q1(`SELECT ${COLS()} FROM prf_item i JOIN prf_req r ON r.id = i.rid WHERE i.rid = ? AND i.k = ? AND i.ap_at IS NOT NULL`, rid, k);
   if (!it) throw fail(404, 'This part is not waiting for a customer\'s OK.');
   return it;
 }
@@ -113,6 +116,8 @@ const istOf = iso => { const t = Date.parse(String(iso || '')); return Number.is
 const SENDING = new Set();
 async function send(user, b) {
   if (!isAdv(user)) throw fail(403, 'Only a service advisor, the service manager or the owner sends a part to the customer.');
+  // Sam 4 Dec (Flow 5, his OK 10:19 IST): nothing goes to the customer's phone; the advisor calls and taps the answer
+  if (process.env.PA_APP_SEND !== '1') throw fail(410, 'Nothing goes to the customer\'s phone now: call the customer, then tap Approved or Not approved.');
   const it = itemOf(b), s = stOf(it), key = it.rid + '|' + it.k;
   if (s !== 'send') throw fail(409, s === 'wait' ? `${it.name} is with the customer already.` : `${it.name} does not wait for the customer's OK any more.`);
   const amt = Math.round(Number(String(b.amt ?? '').replace(/[₹,\s]/g, '')) * 100) / 100;
@@ -144,6 +149,9 @@ async function decide(user, b) {
   if (!v) throw fail(400, 'Yes or no?');
   const it = itemOf(b), s = stOf(it);
   if (s !== 'send' && s !== 'wait') throw fail(409, s === 'yes' || s === 'no' ? `The customer said ${s} already.` : `${it.name} does not wait for the customer's OK any more.`);
+  // the advisor's note (Sam 4 Dec, Flow 5): why not approved (needed), or anything for Nagaraj; the admin panel's column ok_note
+  const note = String(b.note ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  if (v === 'no' && !note) throw fail(400, 'Write why the customer did not approve.');
   if (it.cs_x && appOn()) {
     try { await call('PUT', `/integration/v1/job-cards/${encodeURIComponent(it.cs_j)}/extras/${encodeURIComponent(it.cs_x)}`, { status: v === 'yes' ? 'approved' : 'declined', via: 'advisor' }); }
     catch (e) {
@@ -155,7 +163,8 @@ async function decide(user, b) {
   const ch = run(`UPDATE prf_item SET cs_at = COALESCE(cs_at, ?), cs_by = COALESCE(cs_by, ?), cs_j = COALESCE(cs_j, ''), cs_c = COALESCE(cs_c, ''), cs_x = COALESCE(cs_x, ''),
       ok = ?, ok_at = ?, ok_via = 'advisor', ok_by = ? WHERE rid = ? AND k = ? AND ok IS NULL AND arr_at IS NULL AND nf_at IS NULL AND add_at IS NULL`, t, by, v, t, by, it.rid, it.k).changes;
   if (!ch) throw fail(409, 'Someone else did this just now. Look again.');
-  return { msg: v === 'yes' ? `${it.name}: the customer said yes. Nagaraj sees it and arranges the part.` : `${it.name}: the customer said no. Nothing is fitted; the request closes.` };
+  if (note && hasNote()) run('UPDATE prf_item SET ok_note = ? WHERE rid = ? AND k = ?', note, it.rid, it.k);
+  return { msg: v === 'yes' ? `${it.name}: approved. Nagaraj sees it and arranges the part.` : `${it.name}: not approved. Nothing is fitted; it shows on the bike's next job card.` };
 }
 
 // ---------------- every 30 s: the answers in the app, "your part has come", "not found" ------------------------------------
@@ -168,7 +177,7 @@ function sync() {
 async function sync1() {
   if (!on() || !appOn() || !ready()) return;
   const since = stamp(new Date(Date.now() - 30 * 864e5));
-  const L = q(`SELECT ${COLS} FROM prf_item i JOIN prf_req r ON r.id = i.rid WHERE i.cs_x IS NOT NULL AND i.cs_x <> '' AND r.gone = 0 AND i.ap_at >= ?
+  const L = q(`SELECT ${COLS()} FROM prf_item i JOIN prf_req r ON r.id = i.rid WHERE i.cs_x IS NOT NULL AND i.cs_x <> '' AND r.gone = 0 AND i.ap_at >= ?
     AND ((i.ok IS NULL AND i.arr_at IS NULL AND i.nf_at IS NULL AND i.add_at IS NULL) OR (i.told_at IS NULL AND (i.arr_at IS NOT NULL OR i.nf_at IS NOT NULL)))
     ORDER BY i.ap_at LIMIT 100`, since);
   const jobs = new Map();

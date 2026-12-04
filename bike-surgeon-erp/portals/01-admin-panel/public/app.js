@@ -141,18 +141,21 @@ function nextNo(b){const pre=b==='bs'?'BS-':'ML-';const n=Math.max(0,...S.invoic
 let CT={po:{open:0,arrived:0,late:0},mech:{waiting:0},canCheck:false};
 const NAV_ALL=[
  ['Today',[['today','Today','home']]],
- ['Sales',[['invoices','All invoices','receipt',()=>todays().filter(v=>v.st==='pending'||v.st==='draft').length],['ongoing','Ongoing invoices','clock'],['invoice-new','New invoice','plus'],['preorders','Pre-orders','cart',()=>CT.po.arrived+CT.po.late],['finalize','Finalize job card','check'],['quotations','Quotations','doc'],['returns','Returns','undo'],['coupons','Coupons','tag'],['closing','Daily closing','wallet',()=>S.closings.some(x=>x.date===TODAY)?0:1]],'receipt'],
- ['Workshop',[['service','Service floor','wrench',()=>S.jobs.filter(j=>j.st==='delayed').length],['live-floor','Live floor','cam'],['mechanics','Mechanics','users'],['delivery','Delivery','check',()=>S.jobs.filter(j=>j.st==='done'&&!jx(j.jc).del).length],['spares-wait','Waiting for spares','clock',()=>S.spareWait.filter(s=>s.overdue).length],['parts-requests','Parts requests','bell',()=>bwOn()?BWN.n:S.partsReq.filter(p=>p.st==='overdue').length],['to-arrange','To arrange','truck',()=>bwOn()?BWN.nag||0:0],['part-approvals','Customer approvals','user',()=>bwOn()&&BWN.ap?BWN.ap.yes||0:0],['parts-overview','Parts overview','chart'],['free-service','Free service','star'],['calls','Feedback calls','phone',()=>S.feedback.filter(f=>f.st==='pending').length],['whatsapp','WhatsApp','msg']],'wrench'],
+ ['Sales',[['invoices','All invoices','receipt',()=>todays().filter(v=>v.st==='pending'||v.st==='draft').length],['ongoing','Ongoing invoices','clock'],['invoice-new','New invoice','plus'],['preorders','Pre-orders','cart',()=>CT.po.arrived+CT.po.late],['orders','Orders','cart',()=>CT.po.arrived+CT.po.late],['finalize','Finalize job card','check'],['quotations','Quotations','doc'],['returns','Returns','undo'],['coupons','Coupons','tag'],['closing','Daily closing','wallet',()=>S.closings.some(x=>x.date===TODAY)?0:1]],'receipt'],
+ ['Workshop',[['service','Service floor','wrench',()=>S.jobs.filter(j=>j.st==='delayed').length],['pending','Pending vehicles','clock'],['reviews','Reviews','check'],['ret-orders','Return orders','undo'],['live-floor','Live floor','cam'],['mechanics','Mechanics','users'],['delivery','Delivery','check',()=>S.jobs.filter(j=>j.st==='done'&&!jx(j.jc).del).length],['spares-wait','Waiting for spares','clock',()=>S.spareWait.filter(s=>s.overdue).length],['parts-requests','Parts requests','bell',()=>bwOn()?BWN.n:S.partsReq.filter(p=>p.st==='overdue').length],['to-arrange','To arrange','truck',()=>bwOn()?BWN.nag||0:0],['part-approvals','Customer approvals','user',()=>bwOn()&&BWN.ap?BWN.ap.yes||0:0],['parts-overview','Parts overview','chart'],['free-service','Free service','star'],['calls','Feedback calls','phone',()=>S.feedback.filter(f=>f.st==='pending').length],['whatsapp','WhatsApp','msg']],'wrench'],
  ['Customers',[['customers','Customers','users'],['mechanic-sales','Mechanic sales','wallet'],['mech-wallet','Mechanic wallets','wallet',()=>CT.canCheck?CT.mech.waiting:0],['credit','Credit','wallet',()=>LIVE?dlBadge():S.credit.filter(c=>credDue(c)>0.5&&credOld(c)>30).length]],'users'],
  ['Stock',[['inventory','Inventory','box'],['low-stock','Low stock','alert',()=>lowStock().length],['dead-stock','Dead stock','clock'],['item-new','Add item','plus'],['order-sheet','Order sheet','cart'],['vendors','Vendors','truck'],['transfer','Transfer','swap'],['pending-images','Photos','page'],['catalogue','Catalogue','search'],['export','Export','download'],['gst','GST rates','shield']],'box'],
  ['Reports',[['sales','Sales report','chart'],['cust-adv','Customer advances','wallet'],['targets','Manager targets','target',()=>tgtAll().filter(t=>t.status[1]!=='green').length],['daily-report','Daily meeting','cal'],['expenses','Profit & loss','chart'],['ca-export','Export for CA','download'],['counter-reports','Bike Pharma counter','box',()=>ctrOpen()+offWait().length],['history','Change history','clock']],'chart'],
  ['The Moto Lab',[['motolab','The Moto Lab','tag',()=>mlLate()]],'tag'],
  ['Staff',[['attendance','Attendance','cal'],['salary','Salary report','receipt'],['advances','Advances','wallet'],['commission','Mechanic commission','star'],['staff-report','Staff report','user']],'user'],
- ['Settings',[['alerts','Counter alerts','alert',()=>openAl().length],['bill-settings','Bills in the ERP','receipt'],['part-info','Part names import','upload'],['approvals','Approvals','shield',()=>pendAp().length+pendRq()],['users','Users and roles','lock'],['all-options','All options','menu']],'gear']];
+ ['Settings',[['alerts','Counter alerts','alert',()=>openAl().length],['bill-settings','Bills in the ERP','receipt'],['part-info','Part names import','upload'],['approvals','Approvals','shield',()=>pendAp().length+pendRq()],['wf-settings','Workflow','gear'],['users','Users and roles','lock'],['all-options','All options','menu']],'gear']];
 // Pages only some logins see (the server also leaves their data out for the others): stock transfer for the owner and
 // the spares manager; salaries, advances, commission, vendor bills, expenses & profit and the CA export for the owner and
 // the accountant; gadbad alerts and users for the owner
-const NAV_ROLES={'part-info':['owner'],'to-arrange':['owner'],'part-approvals':['owner'],'parts-overview':['owner'],transfer:['owner','manager'],salary:['owner','accountant'],advances:['owner','accountant'],commission:['owner','accountant'],vendors:['owner','accountant'],vendor:['owner','accountant'],credit:['owner','accountant','manager','reception'],dealers:['owner','accountant','manager','reception'],dealer:['owner','accountant','manager','reception'],expenses:['owner','accountant','manager'],'ca-export':['owner','accountant'],alerts:['owner'],users:['owner'],'bill-settings':['owner'],
+const NAV_ROLES={'part-info':['owner'],
+ // the workflow (Sam 4 Dec): Orders is the counters' menu; Pending vehicles for the managers; Reviews for the owner (and Sultan's own menu)
+ orders:['-'],pending:['owner','manager','accountant'],reviews:['owner'],'ret-orders':['owner','manager','accountant'],'wf-settings':['owner'],'svc-home':['-'],'svc-reports':['-'],'svc-closing':['-'],'svc-settings':['-'],
+'to-arrange':['owner'],'part-approvals':['owner'],'parts-overview':['owner'],transfer:['owner','manager'],salary:['owner','accountant'],advances:['owner','accountant'],commission:['owner','accountant'],vendors:['owner','accountant'],vendor:['owner','accountant'],credit:['owner','accountant','manager','reception'],dealers:['owner','accountant','manager','reception'],dealer:['owner','accountant','manager','reception'],expenses:['owner','accountant','manager'],'ca-export':['owner','accountant'],alerts:['owner'],users:['owner'],'bill-settings':['owner'],
  // The Moto Lab report (its own page, Sam 16 Oct): the logins that see sales; not the service manager
  motolab:['owner','accountant','manager'],
  // update 26 (Sam 3 Dec): the advances by day and the mechanics' wallets for the logins that see the money
@@ -160,7 +163,7 @@ const NAV_ROLES={'part-info':['owner'],'to-arrange':['owner'],'part-approvals':[
 // The service manager (Sultan Yattina Halli) has the workshop pages only: no Stock section, transfers or Bike Pharma counter reports (Sam, 16 Oct)
 const NO_SVC=new Set(['inventory','low-stock','dead-stock','item-new','order-sheet','vendors','vendor','transfer','pending-images','catalogue','export','gst','counter-reports','mechanic-sales','preorders','mech-wallet']);
 // A bill desk login (Saniya and the counter staff, Sam 29 Nov) has only the bills and the parts requests; the server sends it empty lists
-const DESK=new Set(['invoice-new','bill','jc','finalize','parts-requests','invoices','ongoing','to-arrange','part-approvals','preorders']);   // + Pre-orders (Sam 3 Dec)
+const DESK=new Set(['invoice-new','bill','jc','finalize','parts-requests','invoices','ongoing','to-arrange','part-approvals','preorders','orders','pending','ret-orders']);   // + Pre-orders (Sam 3 Dec)
 // the managers' reports (Ganesh and Sultan, Sam 30 Nov): the Sales report, and All invoices + Ongoing invoices to look at;
 // Sultan (the service manager) also the Live floor: every bay with its camera and job card (Sam 1 Dec)
 const REP_LF=ME.role==='service'?['live-floor']:[];
@@ -168,7 +171,15 @@ const REP_LF=ME.role==='service'?['live-floor']:[];
 const REP_CT=ME.role==='service'?['cust-adv']:['cust-adv','preorders','mech-wallet'];
 const REP=new Set(['sales','invoices','ongoing',...REP_LF,...REP_CT]);
 const CTR_P=new Set(['preorders','mech-wallet','cust-adv']);   // not for a Moto Lab login (its orders are in its own panel)
-const navOk=r=>!(ME.business==='ml'&&CTR_P.has(r))&&(ME.desk?DESK.has(r):ME.rep?REP.has(r):(!NAV_ROLES[r]||NAV_ROLES[r].includes(ME.role))&&!(ME.role==='service'&&NO_SVC.has(r)));
+// Sultan's portal (Sam 4 Dec 10:19 IST): his login (the role service, a reports login on the server) has its own menu: the features
+// of his portal, the workflow's pages and his earlier pages (Sales report, All invoices, Ongoing invoices, Customer advances, Live floor)
+const SVC=!!ME.svc;
+const SVC_NAV=[
+ ['Workshop',[['svc-home','Overview','home'],['service','Vehicles','wrench',()=>S.jobs.filter(j=>j.st==='delayed').length],['pending','Pending vehicles','clock'],['mechanics','Mechanics','users'],['live-floor','Live floor','cam'],['delivery','Delivery','check',()=>S.jobs.filter(j=>j.st==='done'&&!jx(j.jc).del).length],['spares-wait','Spares','box',()=>(S.spareWait||[]).filter(s=>s.overdue).length],['parts-requests','Parts timers','bell'],['reviews','Reviews','check'],['ret-orders','Return orders','undo'],['part-approvals','Customer approvals','user']],'wrench'],
+ ['Business',[['customers','Customers','users'],['svc-reports','Reports','chart'],['sales','Sales report','chart'],['invoices','All invoices','receipt'],['ongoing','Ongoing invoices','clock'],['cust-adv','Customer advances','wallet'],['targets','Manager targets','target'],['svc-closing','Daily closing','wallet']],'chart'],
+ ['Account',[['svc-settings','Settings','gear']],'gear']];
+const SVC_R=new Set([...SVC_NAV.flatMap(g=>g[1].map(i=>i[0])),'customer','jc']);
+const navOk=r=>!(ME.business==='ml'&&CTR_P.has(r))&&(SVC?SVC_R.has(r):ME.desk?DESK.has(r):ME.rep?REP.has(r):(!NAV_ROLES[r]||NAV_ROLES[r].includes(ME.role))&&!(ME.role==='service'&&NO_SVC.has(r)));
 // cost prices are not shown to reception (round 4; the server leaves them out of its data too). Reception may still type a cost on a new item.
 const CP=()=>ME.role!=='reception';
 const NAV0=NAV_ALL.map(g=>[g[0],g[1].filter(i=>navOk(i[0])),...g.slice(2)]).filter(g=>g[1].length);
@@ -176,12 +187,15 @@ const NAV0=NAV_ALL.map(g=>[g[0],g[1].filter(i=>navOk(i[0])),...g.slice(2)]).filt
 // (Sam 30 Nov: All invoices and Ongoing invoices must be seen at once, not behind "Sales")
 // Nagaraj (the supervisor, Sam 2 Dec) also has To arrange: the parts the counters sent
 const PF_SUP=/^nagaraja?\b/i.test(String(ME.name||''));
-const FLAT=ME.desk?['invoice-new','preorders','invoices','ongoing','finalize','parts-requests',...(PF_SUP?['to-arrange','part-approvals']:[])]:ME.rep?['invoices','ongoing','sales',...REP_CT,...REP_LF]:null;
-const NAV=FLAT?FLAT.map(r=>NAV0.flatMap(g=>g[1]).find(i=>i[0]===r)).filter(Boolean).map(i=>[i[1],[i]]):NAV0;
+// the workflow (Sam 4 Dec): Orders (Pre-orders | Customer approvals) for every counter; Nagaraj also Pending vehicles; Saniya Return orders
+const WF_SAN=['saniya','sania'].some(k=>String(ME.name||'').toLowerCase().replace(/[^a-z]/g,'').startsWith(k));
+const FLAT=ME.desk?['invoice-new','orders','invoices','ongoing','finalize','parts-requests',...(PF_SUP?['to-arrange','pending']:[]),...(WF_SAN?['ret-orders']:[])]:ME.rep?['invoices','ongoing','sales',...REP_CT,...REP_LF]:null;
+const NAV=SVC?SVC_NAV:FLAT?FLAT.map(r=>NAV0.flatMap(g=>g[1]).find(i=>i[0]===r)).filter(Boolean).map(i=>[i[1],[i]]):NAV0;
 const ACTIVE={bill:'invoice-new',invoice:'invoices',customer:'customers',quote:'quotations',vendor:'vendors',dealers:'credit',dealer:'credit'};
+if(ME.desk)Object.assign(ACTIVE,{preorders:'orders','part-approvals':'orders'});
 const secOf=r=>NAV.find(([,items])=>items.some(x=>x[0]===r))||NAV[0];
 function sidebar(){const a=ACTIVE[UI.route]||UI.route;const cur=secOf(a);
- return `<aside class="side ${UI.menu?'open':''}" id="side"><button class="brand" data-go="${ME.desk?'invoice-new':ME.rep?'sales':'today'}">${logo('#FFFFFF')}<small>Admin · Bike Surgeon &amp; The Moto Lab</small></button>
+ return `<aside class="side ${UI.menu?'open':''}" id="side"><button class="brand" data-go="${ME.desk?'invoice-new':SVC?'svc-home':ME.rep?'sales':'today'}">${logo('#FFFFFF')}<small>Admin · Bike Surgeon &amp; The Moto Lab</small></button>
  ${(LIVE&&!bwOn())||!navOk('invoice-new')?'':`<button class="newinv" data-go="invoice-new">${ic('plus')}<span>New invoice</span></button>`}
  <nav class="navg" aria-label="Main">${NAV.map(sec=>{const [g,items,icn]=sec;const n=items.reduce((t,x)=>t+(x[3]?x[3]():0),0);return `<button class="nav ${sec===cur?'on':''}" data-go="${items[0][0]}">${ic(icn||items[0][2])}<span>${g}</span>${n?`<span class="badge">${n}</span>`:''}</button>`;}).join('')}</nav>
  <button class="me" data-act="logout" title="Sign out">${av(initials(ME.name),'yel',36).replace('p-yel','')}<span><b>${esc(ME.name)}</b><span>${esc(ME.roleLabel)} · Sign out</span></span></button></aside>`;}
@@ -190,7 +204,7 @@ function subnav(){const a=ACTIVE[UI.route]||UI.route;const [g,items]=secOf(a);if
 function bizSeg(){return `<div class="seg" role="group" aria-label="Business">${[['all','Both'],['bs','Bike Surgeon'],['ml','Moto Lab']].map(s=>`<button class="${UI.biz===s[0]?'on':''}" data-act="biz" data-f="${s[0]}">${s[1]}</button>`).join('')}</div>`;}
 function topbar(title,subT,crumb,right=''){
  return `<div class="top"><div>${crumb&&(!(ME.desk||ME.rep)||navOk(crumb[0]))?`<button class="crumb" data-go="${crumb[0]}">‹ ${crumb[1]}</button>`:''}<h1>${title}</h1><p>${subT}</p></div>
- <div class="tools">${ME.desk||ME.rep?'':`<button class="search" data-act="search">${ic('search')}<span>Search bill, vehicle no., phone, part…</span><span class="kbd">Ctrl K</span></button>`}${brSel()}${bizSeg()}</div></div>${subnav()}${right}`;}
+ <div class="tools">${SVC?(n=>`<button class="iconbtn wf-bell" data-act="wf-bell" aria-label="Alerts${n?', '+n:''}" title="Alerts">${ic('bell')}${n?`<span class="badge">${n}</span>`:''}</button>`)(svcAlerts().length):''}${ME.desk||ME.rep?'':`<button class="search" data-act="search">${ic('search')}<span>${SVC?'Search vehicle no., phone, JC, spare, mechanic…':'Search bill, vehicle no., phone, part…'}</span><span class="kbd">Ctrl K</span></button>`}${brSel()}${['owner','accountant'].includes(ME.role)||SVC?bizSeg():ME.desk?ordSeg():''}</div></div>${subnav()}${right}`;}
 const card=(title,body,extra='',subT='')=>`<section class="card"><div class="card-h"><h2>${title}${subT?`<span class="sub">${subT}</span>`:''}</h2>${extra}</div>${body}</section>`;
 const kpi=(l,v,n='',style='',go='')=>`<${go?'button':'div'} class="kpi" ${go?`data-go="${go}"`:''}><span class="l">${l}</span><span class="v" ${style?`style="${style}"`:''}>${v}</span>${n?`<span class="n">${n}</span>`:''}</${go?'button':'div'}>`;
 const table=(heads,rows,min=640,empty='Nothing here yet.')=>`<div class="tablewrap"><table style="min-width:${min}px"><thead><tr>${heads.map(h=>`<th${/^(Amount|Total|Parts|Labour|Price|Selling|Cost|Value|Sales|Balance|Wallet|Spent|This month|Last month|Overall)/.test(h)?' style="text-align:right"':''}>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')||`<tr><td colspan="${heads.length}"><div class="empty">${empty}</div></td></tr>`}</tbody></table></div>`;
@@ -336,13 +350,13 @@ function pCoupons(){const act=S.coupons.filter(c=>!c.off&&!expired(c));
  ${card('All coupons',table(['Code','Discount','Valid till','Status','Used','Discount given','Last used',''],S.coupons.map((c,i)=>{const ex=expired(c);return `<tr><td><b class="mono">${c.code}</b><small class="muted" style="display:block">${esc(c.desc)}</small></td><td><b>${c.pct}%</b>${c.pct>=50?' '+pill('Check','orange'):''}</td><td>${c.till}</td><td>${ex?pill('Expired','gray'):c.off?pill('Switched off','gray'):pill('Active','green')}</td><td>${c.uses}</td>${R(inr(c.total,2))}<td>${c.last||'—'}</td><td>${ex?'':`<button class="btn" data-act="coupon-toggle" data-i="${i}">${c.off?'Switch on':'Switch off'}</button>`}</td></tr>`;}),860))}`;}
 const expired=c=>!!c.till&&dkey(c.till)<dkey(TODAY);
 
-function pService(){const tab=tabOf('svc','today');const js=S.jobs.filter(j=>tab==='today'?!OLDJ(j):tab==='pend'?j.st!=='done':tab==='late'?['delayed','stale'].includes(j.st):j.st===tab).filter(j=>has('sq2',j.jc,j.plate,j.cust,j.ph,j.mech));
+function pService(){const tab=tabOf('svc','today');const js=S.jobs.filter(j=>tab==='today'?!OLDJ(j):tab==='pend'?j.st!=='done':tab==='late'?['delayed','stale'].includes(j.st):tab==='nomech'?!j.mech&&j.st!=='done':tab==='ready'?j.st==='done'&&!jx(j.jc).del:j.st===tab).filter(j=>has('sq2',j.jc,j.plate,j.cust,j.ph,j.mech));
  const c=k=>S.jobs.filter(j=>j.st===k).length;const slots=['9-10','10-11','11-12','12-1','2-3','3-4','4-5','5-6'];
  return topbar('Service floor',"Today's Service Live View, Service Report and Service Advisor Management")+oldNote()+`
  <div class="kpis">${kpi('In today',S.jobs.filter(j=>!OLDJ(j)).length,'Job cards opened today')}${kpi('Pending vehicles',PENDJ().length,`${PENDJ().filter(OLDJ).length} from earlier days`,'color:var(--orangeT)')}${kpi('In progress',c('ongoing'),'','color:var(--blueT)')}${kpi('Waiting',c('pending'))}${kpi('Paused',c('paused'))}${kpi('Done',c('done'),'','color:var(--greenT)')}${kpi('Late',c('delayed'),'Past promised time','color:var(--orangeT)')}${kpi('Bays free',14-S.jobs.filter(j=>['ongoing','delayed','paused'].includes(j.st)).length,'of 14')}</div>
  ${card('Slots today',`<div class="strip" style="grid-template-columns:repeat(auto-fit,minmax(100px,1fr))">${slots.map(s=>{const n=S.jobs.filter(j=>j.slot===s).length;return `<div class="tile ${n?'busy':'freeT'}"><b>${s}</b><span>${n} booked · ${14-n} free</span></div>`;}).join('')}</div>`,'','14 bays each, 1 to 2 pm lunch')}
- <section class="card"><div class="between" style="flex-wrap:wrap">${tabs('svc',[['today','In today',S.jobs.filter(j=>!OLDJ(j)).length],['pend','Pending (all days)',PENDJ().length],['ongoing','In progress',c('ongoing')],['pending','Waiting',c('pending')],['paused','Paused',c('paused')],['done','Done',c('done')],['late','Late',c('delayed')+c('stale')]],'today')}${searchBox('sq2','Vehicle no., customer, phone, JC')}</div>
- ${table(['JC','Vehicle','Customer','Service','Slot','Mechanic','Bay','Started','Time','Status',''],js.map(j=>`<tr><td class="mono"><b>#${j.jc}</b></td><td><div class="cell2"><span class="plate">${j.plate}</span><small>${j.model}</small>${OLDJ(j)&&j.date?`<small style="color:var(--orangeT);font-weight:700">In since ${j.date}</small>`:''}</div></td><td><div class="cell2"><b>${esc(j.cust)}</b><small class="mono">${fmtPh(j.ph)}</small></div></td><td style="max-width:220px">${esc(j.service)}${j.note?`<small class="muted" style="display:block">${esc(j.note)}</small>`:''}</td><td>${j.slot||'—'}</td><td>${j.mech||'<b style="color:var(--redT)">Not assigned</b>'}</td><td>${j.bay?'Bay '+j.bay:'—'}</td><td class="muted">${j.started||'—'}</td><td class="mono">${j.time||'—'}${j.delay?`<small style="display:block;color:var(--orangeT);font-weight:700">${j.delay} late</small>`:''}</td><td>${pill(JST[j.st][0],JST[j.st][1])}</td><td>${j.st==='stale'&&!j.old?`<button class="btn" data-act="close-jc" data-jc="${j.jc}">Close it</button>`:j.st==='done'?'':`<button class="btn" data-act="done-jc" data-jc="${j.jc}">Mark done</button>`}</td></tr>`),1180,'No vehicles in this list.')}</section>
+ <section class="card"><div class="between" style="flex-wrap:wrap">${tabs('svc',[['today','In today',S.jobs.filter(j=>!OLDJ(j)).length],['pend','Pending (all days)',PENDJ().length],['ongoing','In progress',c('ongoing')],['pending','Waiting',c('pending')],['paused','Paused',c('paused')],['done','Done',c('done')],['late','Late',c('delayed')+c('stale')],['nomech','No mechanic',S.jobs.filter(j=>!j.mech&&j.st!=='done').length],['ready','Ready',S.jobs.filter(j=>j.st==='done'&&!jx(j.jc).del).length]],'today')}<div class="row" style="gap:8px;flex-wrap:wrap">${navOk('pending')?`<button class="btn" data-go="pending">${ic('clock')} Pending vehicles</button>`:''}${searchBox('sq2','Vehicle no., customer, phone, JC')}</div></div>
+ ${table(['JC','Vehicle','Customer','Service','Slot','Mechanic','Bay','Started','Time','Status',''],js.map(j=>`<tr><td class="mono"><b>#${j.jc}</b></td><td><div class="cell2"><span class="plate">${j.plate}</span><small>${j.model}</small>${OLDJ(j)&&j.date?`<small style="color:var(--orangeT);font-weight:700">In since ${j.date}</small>`:''}</div></td><td><div class="cell2"><b>${esc(j.cust)}${((S.customers.find(x=>x.ph===j.ph)||{}).visits||0)>1?' '+pill('Repeat','yel'):''}</b><small class="mono">${fmtPh(j.ph)}</small></div></td><td style="max-width:220px">${esc(j.service)}${j.note?`<small class="muted" style="display:block">${esc(j.note)}</small>`:''}</td><td>${j.slot||'—'}</td><td>${j.mech||'<b style="color:var(--redT)">Not assigned</b>'}</td><td>${j.bay?'Bay '+j.bay:'—'}</td><td class="muted">${j.started||'—'}</td><td class="mono">${j.time||'—'}${j.delay?`<small style="display:block;color:var(--orangeT);font-weight:700">${j.delay} late</small>`:''}</td><td>${pill(JST[j.st][0],JST[j.st][1])}</td><td>${j.st==='stale'&&!j.old?`<button class="btn" data-act="close-jc" data-jc="${j.jc}">Close it</button>`:j.st==='done'?'':`<button class="btn" data-act="done-jc" data-jc="${j.jc}">Mark done</button>`}</td></tr>`),1180,'No vehicles in this list.')}</section>
  <div class="grid g2">${card('Service advisors',table(['Advisor','Today','In progress','Done','Late','Status'],ADVS().map(a=>{const x=S.jobs.filter(j=>j.adv===a&&!OLDJ(j));return `<tr><td><div class="row">${av(initials(a),ADV_COL[a])}<b>${a}</b></div></td><td><b>${x.length}</b></td><td>${x.filter(j=>j.st==='ongoing').length}</td><td>${x.filter(j=>j.st==='done').length}</td><td>${x.filter(j=>j.st==='delayed').length}</td><td>${pill('Active','green')}</td></tr>`;}),520))}
  ${card('Quick vehicle search',`<div class="row">${searchBox('sq3','Vehicle no., customer, phone, JC')}</div><div class="list">${(q('sq3')?S.jobs.filter(j=>has('sq3',j.jc,j.plate,j.cust,j.ph)):[]).map(j=>`<div class="between"><div class="cell2"><b class="mono">${j.plate} · JC #${j.jc}</b><small>${j.model} · ${esc(j.cust)} · ${j.adv}</small></div>${pill(JST[j.st][0],JST[j.st][1])}</div>`).join('')||'<small class="muted">Type to find any vehicle, including old job cards.</small>'}</div>`)}</div>`;}
 
@@ -371,16 +385,16 @@ function pCalls(){const tab=tabOf('calls','feedback');
  ${card('By advisor',table(['Advisor','Calls today','Calls all time','Due now','Came back'],S.reminders.adv.map(a=>`<tr><td><div class="row">${av(initials(a[0]),ADV_COL[a[0]])}<b>${a[0]}</b></div></td><td>${a[1]}</td><td>${a[2]}</td><td><b>${a[3]}</b></td><td>${a[4]}</td></tr>`),560))}
  ${card('Recent calls',table(['Vehicle','Customer','Advisor','Result','When'],S.reminders.calls.map(c=>`<tr><td class="mono">${c[0]}</td><td>${c[1]}</td><td>${c[2]}</td><td>${pill(c[3],c[3]==='Booked'?'green':'gray')}</td><td class="muted">${c[4]}</td></tr>`),560),`<button class="btn" data-act="export" data-what="call history">${ic('download')} Export</button>`)}`}`;}
 
-function pCustomers(){const tab=tabOf('cust','Customer');let list=S.customers.filter(c=>inBiz(c)&&c.type===tab&&has('cq',c.name,c.ph,c.id));
+function pCustomers(){const tab=tabOf('cust','Customer'),cf=custFilt();let list=S.customers.filter(c=>inBiz(c)&&c.type===tab&&has('cq',c.name,c.ph,c.id)&&cf(c));
  const n=t=>S.customers.filter(c=>inBiz(c)&&c.type===t).length;
  return topbar('Customers','Customer, Wholesellers and Mechanics lists, with search and history')+`
- <div class="between" style="flex-wrap:wrap">${tabs('cust',[['Customer','Customers',n('Customer')],['Wholeseller','Wholesellers',n('Wholeseller')],['Mechanic','Mechanics',n('Mechanic')]],'Customer')}${LIVE?'':`<button class="btn pri" data-act="cust-new">${ic('plus')} Add ${tab.toLowerCase()}</button>`}</div>${oldNote()}
+ <div class="between" style="flex-wrap:wrap">${tabs('cust',[['Customer','Customers',n('Customer')],['Wholeseller','Wholesellers',n('Wholeseller')],['Mechanic','Mechanics',n('Mechanic')]],'Customer')}${LIVE?'':`<button class="btn pri" data-act="cust-new">${ic('plus')} Add ${tab.toLowerCase()}</button>`}</div>${SVC?tabs('cuf',[['all','All'],['now','In workshop now'],['rep','Repeat'],['new','New'],['due','Service due']],'all'):''}${oldNote()}
  <section class="card"><div class="row">${searchBox('cq','Search name, phone or ID')}</div>${table(['ID','Name','Phone','Business','Visits','Last visit','Spent','Wallet'],capRows(list).map(c=>`<tr class="click" data-go="customer" data-param="${c.ph}"><td class="mono muted">${c.id}</td><td><div class="row">${av(initials(c.name),'yel',30)}<b>${esc(c.name)}</b></div></td><td class="mono">${fmtPh(c.ph)}</td><td>${bt(c.b)}</td><td>${c.visits}</td><td>${c.last}</td>${R(inr(c.spent))}${R(inr(c.wallet))}</tr>`),760,'No one matches.')}${moreRows(list)}</section>`;}
 function pCustomer(){const c=S.customers.find(x=>x.ph===UI.param);if(!c)return topbar('Customer not found','',['customers','Customers']);const bills=S.invoices.filter(v=>v.ph===c.ph&&v.b===c.b);
  return topbar(c.name,`${c.type} · ${BIZ[c.b][0]} · ID ${c.id}`,['customers','Customers'])+`
  <div class="kpis">${kpi('Visits',c.visits)}${kpi('Spent',inr(c.spent))}${kpi('Wallet',inr(c.wallet))}${kpi('Last visit',c.last)}</div>
  <div class="grid g2e">${card('Details',`<div class="list"><div class="between"><span class="muted">Phone</span><b class="mono">${fmtPh(c.ph)}</b></div><div class="between"><span class="muted">Type</span><b>${c.type}</b></div><div class="between"><span class="muted">Free services</span><b>${(()=>{const f=S.freeSvc.find(x=>x.ph===c.ph);return f?f.s.filter(Boolean).length+' of 3 used':'Not on the offer';})()}</b></div></div><form class="row" data-form="wallet" data-ph="${c.ph}"><input class="inp mono" id="wAmt" type="number" placeholder="Add to wallet ₹" style="flex:1"><button class="btn" type="submit">Add</button></form>`)}
- ${card('Bills',table(['Bill','Date','Vehicle','Amount'],capRows(bills).map(v=>`<tr class="click" data-go="invoice" data-param="${v.no}"><td class="mono">${v.no}</td><td>${v.date}</td><td>${v.plate||'Counter sale'}</td>${R(inr(total(v),2))}</tr>`),420,'No bills in this sample.'))}</div>`;}
+ ${card('Bills',table(['Bill','Date','Vehicle','Amount'],capRows(bills).map(v=>`<tr class="click" data-go="invoice" data-param="${v.no}"><td class="mono">${v.no}</td><td>${v.date}</td><td>${v.plate||'Counter sale'}</td>${R(inr(total(v),2))}</tr>`),420,'No bills in this sample.'))}</div>${SVC||ME.role==='owner'?custSvc(c)+wfNotes(c.ph):''}`;}
 
 function pMechSales(){const list=S.mechSales.filter(m=>has('mq',m[0],m[1]));
  return topbar('Mechanic sales','Parts sold to outside mechanics')+oldNote()+`
@@ -640,11 +654,13 @@ function pMotoLab(){const s=ML(),m=mlMonth(),td=mlToday(),bills=mlBills();
 const ROUTES={bill:pBill,'bill-settings':pBillSettings,'part-info':pPartInfo,motolab:pMotoLab,today:pToday,alerts:pAlerts,'invoice-new':pInvoiceNew,invoices:pInvoices,ongoing:pOngoing,invoice:pInvoice,finalize:pFinalize,quotations:pQuotations,returns:pReturns,coupons:pCoupons,service:pService,'parts-requests':pPartsReq,'free-service':pFree,calls:pCalls,customers:pCustomers,customer:pCustomer,'mechanic-sales':pMechSales,inventory:pInventory,'item-new':pItemNew,'low-stock':pLow,'pending-images':pPendingImg,catalogue:pCatalogue,'order-sheet':pOrders,vendors:pVendors,vendor:pVendor,dealers:pCredit,dealer:pDealer,transfer:pTransfer,'counter-reports':pCounterRep,export:pExport,gst:pGst,sales:pSales,'daily-report':pDaily,'staff-report':pStaff,targets:pTargets,users:pUsers,'all-options':pAll,closing:pClosing,credit:pCredit,expenses:pExpenses,whatsapp:pWhatsapp,approvals:pApprovals,history:pHistory,commission:pCommission,'live-floor':pLive,mechanics:pMechanics,delivery:pDelivery,'spares-wait':pSparesWait,'dead-stock':pDead,'ca-export':pCaExport,attendance:pAttendance,salary:pSalary,advances:pAdvances};
 const root=document.getElementById('root');
 function render(){const focusId=document.activeElement&&document.activeElement.id;const pos=focusId&&document.activeElement.selectionStart;
- const page=(navOk(UI.route)&&ROUTES[UI.route]||(ME.desk?pInvoiceNew:ME.rep?pSales:pToday))();
+ const page=(navOk(UI.route)&&ROUTES[UI.route]||(ME.desk?pInvoiceNew:SVC?pSvcHome:ME.rep?pSales:pToday))();
  root.innerHTML=`<div class="mobilebar">${logo('#FFFFFF','logo')}<div class="row">${ME.desk||ME.rep?'':`<button data-act="search" aria-label="Search">${ic('search')}</button>`}<button data-act="menu" aria-label="Menu">${ic('menu')}</button></div></div><div class="app">${sidebar()}<main class="main">${page}</main></div>${overlay()}`;
  if(focusId){const el=document.getElementById(focusId);if(el&&el.tagName==='INPUT'&&el.type!=='date'&&el.type!=='number'){el.focus();try{if(pos!=null)el.setSelectionRange(pos,pos)}catch(e){}}}
  if(OV&&OV.t==='search'){const s=document.getElementById('sq');if(s&&document.activeElement!==s){s.focus();s.setSelectionRange(s.value.length,s.value.length);}}
- camMount();}
+ camMount();
+ // the open page's sub-tab stays in sight on a phone (the sub-tabs scroll sideways)
+ {const b=document.querySelector('.subnav button.on');if(b){const n=b.parentNode,r=b.getBoundingClientRect(),q=n.getBoundingClientRect();if(r.right>q.right||r.left<q.left)n.scrollLeft+=r.left-q.left-24;}}}
 const val=id=>{const e=document.getElementById(id);return e?e.value.trim():'';};
 const inv=no=>S.invoices.find(v=>v.no===no);
 function done(msg){const ok=save();render();if(msg&&ok!==false)toast(msg);}
@@ -1970,7 +1986,7 @@ function pPartsLive(){const head=topbar('Parts requests','Every counter and Sani
  const open1=r=>UI.pfX&&r.id in UI.pfX?UI.pfX[r.id]:!r.f.done&&(!me.ctr||me.owner||mine(r));
  const ex=fl.filter(open1),co=fl.filter(r=>!open1(r));
  const md=`<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center"><small class="muted">Overdue of the date</small><input class="inp" type="date" data-act="bpr-md" value="${esc(D.md)}" max="${esc(D.today)}" style="width:auto">${D.missedDates.slice(0,7).map(x=>`<button class="chip ${x.d===D.md?'on':''}" data-act="bpr-mdset" data-d="${esc(x.d)}">${esc(x.d.slice(8,10)+'-'+x.d.slice(5,7))} <i>${x.n}</i></button>`).join('')}</div>`;
- return head+(st.err?`<section class="card"><b style="color:var(--orangeT)">${esc(st.err)}</b></section>`:'')+pfAttendNow(D,FL,busy)+tabs('prl',tl,'open')+(tab==='missed'?md:'')
+ return head+(me.ctr&&!me.owner?wfCtrBanner(me.ctr):'')+(st.err?`<section class="card"><b style="color:var(--orangeT)">${esc(st.err)}</b></section>`:'')+pfAttendNow(D,FL,busy)+tabs('prl',tl,'open')+(tab==='missed'?md:'')
   +ex.map(r=>pfCard(D,r,busy)).join('')
   +(co.length?`<section class="card" style="gap:4px"><div class="card-h"><h2>${tab==='done'?'Done':ex.length?'Other requests':'Requests'}<span class="sub">Open shows the parts</span></h2></div><div class="pf-rows">${co.map(r=>pfRow(D,r,busy)).join('')}</div></section>`:'')
   +(ol.length?`<div class="grid g2">${ol.map(one).join('')}</div>`:'')
@@ -2061,68 +2077,87 @@ function pfBox(lab,b,idle,run,dn){if(!b)return `<div class="pf-tm off"><span cla
  if(b.open){const late=tIST(b.due)<Date.now();return `<div class="pf-tm ${late?'bad':'on'}"><span class="l">${lab}</span><span class="v">${pfcd(b.due)}</span><small>${run(b)}</small></div>`;}
  return `<div class="pf-tm ${b.late?'bad':'ok'}"><span class="l">${lab}</span><span class="v">${b.late?`${b.late} late`:'Done'}</span><small>${dn(b,pfMin(b.from,b.at))}</small></div>`;}
 const pfS=n=>n===1?'':'s';
-function pfItem(D,r,it,can,sel,busy){const p=D.ps&&D.ps[it.k],s=p&&p.st,id=r.id,k=esc(it.k),picked=sel.has(it.k);
+function pfItem(D,r,it,can,sel,busy){const p=D.ps&&D.ps[it.k],s=p&&p.st,id=r.id,k=esc(it.k),picked=sel.has(it.k),me=(D.flow||{}).me||{},san=!!(me.san||me.owner);
+ // Sam 4 Dec (the workflow, Flow 4): only Saniya puts the parts on the bill; the counter sends a part in stock to her, ticks the
+ // rest for Nagaraj, adds an arranged part to stock (the Inventory form, discounts locked) and then sends it to her
  const add=`<button class="btn pri" data-act="pf-add" data-id="${id}" data-k="${k}" ${busy}>${ic('receipt')} Add to invoice</button>`,
-  mark=`<button class="btn" data-act="pf-mark" data-id="${id}" data-k="${k}" data-n="${esc(it.name)}" ${busy}>${ic('check')} Mark added</button>`;
+  mark=`<button class="btn" data-act="pf-mark" data-id="${id}" data-k="${k}" data-n="${esc(it.name)}" ${busy}>${ic('check')} Mark added</button>`,
+  toSan=`<button class="btn pri" data-act="pf-san" data-id="${id}" data-k="${k}" ${busy}>${ic('user')} Send to Saniya</button>`,
+  due=x=>(it.steps.find(y=>y.s===x)||{}).due;
  let act='';
  if(it.st==='bill')act=pill(`On the bill${it.n>1?' ×'+it.n:''} · ${pfT(it.add.at)}`,'green')+(it.add.by?`<small class="muted">${esc(it.add.by)}${it.add.man?' (by hand)':''}</small>`:'');
  else if(it.st==='nf')act=pill('Not found · '+it.nf.why,'gray')+`<small class="muted">${esc(it.nf.ord)}</small>`;
- else if(it.st==='nag')act=`<span class="pill p-violet">With Nagaraj · ${pfcd((it.steps.find(x=>x.s==='nag')||{}).due)}</span>`;
- else if(it.st==='arr')act=`<span class="pill p-orange">Arranged ${pfT(it.arr.at)} · ${pfcd((it.steps.find(x=>x.s==='again')||{}).due)}</span>`+(can?(s?add:mark):'');
- else if(it.st==='ask')act=pill(`Customer’s OK asked · comes ${pfD2(it.ap.eta)}`,'violet')+`<small class="muted">${it.ap.cs?(it.ap.cs.app?'In the customer’s app':'The advisor told the customer'):'The advisor sends it'}</small>`;
- else if(it.st==='yes')act=pill(`Customer said yes · Nagaraj by ${pfD2(it.ap.eta)}`,'green');
- else if(it.st==='no')act=pill('Customer said no','gray');
+ else if(it.st==='nag')act=`<span class="pill p-violet">With Nagaraj · ${pfcd(due('nag'))}</span>`;
+ else if(it.st==='cf')act=`<span class="pill p-violet">Nagaraj confirmed ${pfT(it.cf.at)} · ${pfcd(due('nag'))}</span>`;
+ else if(it.st==='arr')act=`<span class="pill p-orange">Arranged ${pfT(it.arr.at)} · ${pfcd(due('again'))}</span>`+(it.arr.from?`<small class="muted">${esc(it.arr.from)}${it.arr.paid!=null?' · paid '+inr(it.arr.paid,it.arr.paid%1?2:0):''}</small>`:'')
+  +(can?`<button class="btn pri" data-act="pf-stk" data-id="${id}" data-k="${k}" ${busy}>${ic('box')} Add to stock</button><button class="btn" data-act="pf-stkman" data-id="${id}" data-k="${k}" data-n="${esc(it.name)}" ${busy}>Added by hand</button>`:'');
+ else if(it.st==='stk')act=`<span class="pill p-green">In stock ×${it.stk.q||it.q} · ${pfcd(due('again'))}</span>`+(can?toSan:'<small class="muted">The counter sends it to Saniya</small>');
+ else if(it.st==='san')act=`<span class="pill p-blue">With Saniya · ${pfcd(due('san'))}</span>`+(san?(s?add:mark):'');
+ else if(it.st==='ask')act=pill(`With the advisor · customer’s OK · comes ${pfD2(it.ap.eta)}`,'violet');
+ else if(it.st==='yes')act=pill(`Customer approved · Nagaraj by ${pfD2(it.ap.eta)}`,'green');
+ else if(it.st==='no')act=pill('Not approved · next service','gray');
  else if(!can)act=pill('Not yet','gray');
  else if(picked)act=pill('Selected for Nagaraj','violet');
- else if(s&&s.n>0)act=add;
- else act=(s?'':mark)+'<small class="muted">or tick it for Nagaraj</small>';
+ else if(s&&s.n>0)act=toSan;
+ else act=(s?'':toSan)+'<small class="muted">or tick it for Nagaraj</small>';
  const box=it.st==='new'&&can?`<input type="checkbox" data-pfpick="1" data-id="${id}" data-k="${k}" ${picked?'checked':''} ${busy} aria-label="Pick ${esc(it.name)} for Nagaraj">`:'';
- return `<div class="pf-tr ${picked?'pick':''}"><span class="c">${box}</span><span class="p cell2"><b>${esc(it.name)}</b><small>${it.pn?esc(it.pn):'typed'}</small></span><span class="q mono">×${it.q}</span><span class="s">${pfStock(D,it)}</span><span class="a pf-act">${act}</span></div>`;}
+ return `<div class="pf-tr ${picked?'pick':''} ${it.st==='san'&&san?'san':''}"><span class="c">${box}</span><span class="p cell2"><b>${esc(it.name)}</b><small>${it.pn?esc(it.pn):'typed'}</small></span><span class="q mono">×${it.q}</span><span class="s">${pfStock(D,it)}</span><span class="a pf-act">${act}</span></div>`;}
 function pfCard(D,r,busy){const f=r.f,can=pfCan(D,f),sel=new Set((UI.pfSel&&UI.pfSel[r.id])||[]),ctr=f.ctr?`Counter ${f.ctr} · ${f.lab}`:'Any counter';
  const n=f.items.filter(x=>x.st==='new'&&sel.has(x.k)).length,late=pfLateOpen(f),fresh=can&&!f.done?f.items.filter(x=>x.st==='new'):[],all=fresh.length>0&&fresh.every(x=>sel.has(x.k));
  const selAll=fresh.length?`<button class="btn" data-act="pf-all" data-id="${r.id}" data-on="${all?0:1}" ${busy}>${ic('check')} ${all?'Clear the selection':fresh.length===1?'Select it for Nagaraj':`Select all ${fresh.length} for Nagaraj`}</button>`:'';
  const tm=`<div class="pf-tms">${pfBox('COUNTER · 15 MIN',f.t1,'',b=>`From the push ${pfT(b.from)}, till ${pfT(b.due)}. Attend does not stop it.`,(b,m)=>`All ${b.n} part${pfS(b.n)} done by ${pfT(b.at)}, in ${m} min`)}
   ${pfBox('NAGARAJ · 30 MIN',f.t2,'Starts when you send',b=>`${b.open} part${pfS(b.open)} with Nagaraj, till ${pfT(b.due)}`,(b,m)=>`${b.n} part${pfS(b.n)} done by ${pfT(b.at)}`)}
-  ${pfBox('COUNTER AGAIN · 15 MIN',f.t3,'Starts at Arranged',b=>`Add the arranged part${pfS(b.open)} by ${pfT(b.due)}`,b=>`Added by ${pfT(b.at)}`)}${f.t4?pfBox4(f.t4):''}</div>`;
+  ${pfBox('COUNTER AGAIN · 15 MIN',f.t3,'Starts at Arranged',b=>`Add the arranged part${pfS(b.open)} to stock and send to Saniya by ${pfT(b.due)}`,b=>`Sent to Saniya by ${pfT(b.at)}`)}
+  ${pfBox('SANIYA · 5 MIN',f.t5,'Starts at Send to Saniya',b=>`${b.open} part${pfS(b.open)} to put on the bill by ${pfT(b.due)}`,b=>`On the bill by ${pfT(b.at)}`)}${f.t4?pfBox4(f.t4):''}</div>`;
+ const inS=can&&!f.done?f.items.filter(x=>x.st==='new'&&!sel.has(x.k)&&D.ps&&D.ps[x.k]&&D.ps[x.k].st&&D.ps[x.k].st.n>0):[];
+ const sanAll=inS.length>1?`<button class="btn" data-act="pf-sanall" data-id="${r.id}" ${busy}>${ic('user')} Send all ${inS.length} in stock to Saniya</button>`:'';
  const att=f.att?`<small><b>Attended by ${esc(f.att.by)}</b> · ${pfT(f.att.at)}</small>`:can&&!f.done?`<button class="btn" data-act="pf-att" data-id="${r.id}" ${busy}>${ic('check')} Attend</button>`:'<small class="muted">Not attended yet</small>';
  const ro=can?'':`<small class="muted">${f.ctr?`Only Counter ${f.ctr} (${esc(f.who.join(', '))}) can attend.`:'Any counter can attend.'} The others see this request read-only.</small>`;
  const send=can&&n?`<div class="pf-send"><div class="cell2"><b>${n} selected</b><small>Nagaraj gets 30 min to arrange ${n===1?'it':'them'}. Your 15 min stops for ${n===1?'this part':'these '+n} and starts again at Arranged.</small></div><button class="btn pf-dark" data-act="pf-send" data-id="${r.id}" ${busy}>${ic('truck')} Send ${n} to Nagaraj</button></div>`:'';
  const acts=[r.bill?`<button class="btn" data-go="bill" data-param="${r.bill.id}">${ic('receipt')} Open ${esc(r.bill.no)}</button>`:'',r.jc>0?`<button class="btn" data-act="bpr-hist" data-jc="${r.jc}">${ic('clock')} History</button>`:'',
   D.owner?`<button class="btn" data-act="bpr-del" data-id="${r.id}" ${busy}>${ic('x')} Delete</button>`:'',`<button class="btn" data-act="pf-fold" data-id="${r.id}">Fold</button>`].join('');
- return `<section class="card pf-card ${f.t4?'four':''} ${late?'late':can&&!f.done?'mine':''}"><div class="pf-hd"><div class="cell2"><b>JC #${r.jc} · <span class="plate">${esc(r.plate)}</span>${r.make||r.model?' · '+esc([r.make,r.model].filter(Boolean).join(' ')):''}</b><small>Pushed ${pfT(f.pushed)}${pfDay(f.pushed)} · ${f.items.length} part${pfS(f.items.length)}${r.bay?' · '+esc(bayTxt(r.bay)):''}</small></div><div class="row" style="gap:6px;flex-wrap:wrap">${pill(ctr,'yel')}${pfStatus(f)}</div></div>
-  ${tm}<div class="between" style="gap:8px">${att}${ro}${selAll}</div>
+ return `<section class="card pf-card ${f.t4?'four':''} ${late?'late':can&&!f.done?'mine':''}"><div class="pf-hd"><div class="cell2"><b>JC #${r.jc} · <span class="plate">${esc(r.plate)}</span>${r.make||r.model?' · '+esc([r.make,r.model].filter(Boolean).join(' ')):''}</b><small>Pushed ${pfT(f.pushed)}${pfDay(f.pushed)} · ${f.items.length} part${pfS(f.items.length)}${r.bay?' · '+esc(bayTxt(r.bay)):''}</small></div><div class="row" style="gap:6px;flex-wrap:wrap">${wfLogoSm(f.ctr)}${pill(ctr,'yel')}${pfStatus(f)}</div></div>
+  ${tm}<div class="between" style="gap:8px">${att}${ro}<span class="row" style="gap:6px;flex-wrap:wrap">${sanAll}${selAll}</span></div>
   <div class="pf-tb"><div class="pf-tr pf-th"><span></span><span>PART</span><span>QTY</span><span>STOCK</span><span style="text-align:right">ACTION</span></div>${f.items.map(it=>pfItem(D,r,it,can,sel,busy)).join('')}</div>
-  ${send}<small class="muted">Stays Pending until every part is on the bill. A part Nagaraj marks Not found goes on the order sheet and closes.</small><div class="row" style="gap:6px;flex-wrap:wrap">${acts}</div></section>`;}
+  ${send}<small class="muted">Stays Pending until every part is on the bill. Only Saniya puts parts on the bill (5 minutes from Send to Saniya). A part Nagaraj marks Not found goes on the order sheet and closes.</small><div class="row" style="gap:6px;flex-wrap:wrap">${acts}</div></section>`;}
 function pfRow(D,r,busy){const f=r.f,can=pfCan(D,f),due=pfDue(f);
  return `<div class="pf-row"><span class="cell2" style="flex:1;min-width:190px"><b><span class="plate">${esc(r.plate)}</span>${r.make||r.model?' · '+esc([r.make,r.model].filter(Boolean).join(' ')):''}</b><small>JC #${r.jc} · pushed ${pfT(f.pushed)}${pfDay(f.pushed)} · ${f.items.length} part${pfS(f.items.length)}</small></span>${pill(f.ctr?'Counter '+f.ctr:'Any counter','yel')}${pfStatus(f)}${due&&!f.done?pfcd(due):''}
   ${can&&!f.att&&!f.done?`<button class="btn pri" data-act="pf-att" data-id="${r.id}" ${busy}>${ic('check')} Attend</button>`:''}<button class="btn" data-act="pf-open" data-id="${r.id}">Open</button></div>`;}
-const pfLegend=()=>`<section class="card" style="gap:8px"><b>What a part shows</b><div class="pf-leg">${pill('In stock','green')}${pill('Out of stock','red')}${pill('Not in our stock list','gray')}${pill('With Nagaraj · 30 min','violet')}${pill('Customer’s OK asked · comes on a day','violet')}${pill('Customer said yes','green')}${pill('Customer said no','gray')}${pill('Arranged · 15 min to add','orange')}${pill('On the bill','green')}${pill('Not found · on the order sheet','gray')}</div></section>`;
+const pfLegend=()=>`<section class="card" style="gap:8px"><b>What a part shows</b><div class="pf-leg">${pill('In stock','green')}${pill('Out of stock','red')}${pill('Not in our stock list','gray')}${pill('With Nagaraj · 30 min','violet')}${pill('With the advisor · customer’s OK','violet')}${pill('Customer approved','green')}${pill('Not approved · next service','gray')}${pill('Arranged · 15 min to add to stock','orange')}${pill('In stock · send to Saniya','green')}${pill('With Saniya · 5 min','blue')}${pill('On the bill','green')}${pill('Not found · on the order sheet','gray')}</div></section>`;
 // a part from outside: the day Nagaraj gave (not a countdown of minutes)
 function pfBox4(b){const T=((JG[bprUrl()]||{}).data||{}).today||'',d=String(b.due||'').slice(0,10);
  if(b.open){const late=d<T;return `<div class="pf-tm ${late?'bad':'on'}"><span class="l">FROM OUTSIDE · CUSTOMER OK</span><span class="v">${late?'Late':d===T?'Today':'By '+pfD2(d)}</span><small>${b.open} part${pfS(b.open)} · comes by ${pfD3(d)}</small></div>`;}
  return `<div class="pf-tm ${b.late?'bad':'ok'}"><span class="l">FROM OUTSIDE · CUSTOMER OK</span><span class="v">${b.late?`${b.late} late`:'Done'}</span><small>${b.at?'Arranged '+pfT(b.at)+pfDay(b.at):''}</small></div>`;}
 // To arrange (Nagaraj): the parts the counters sent, by send; Arranged or Not found (with why, onto the order sheet)
-const pfNfOf=(r,it)=>UI.pfNf&&UI.pfNf.id===r.id&&UI.pfNf.k===it.k?UI.pfNf:null,pfApOf=(r,it)=>UI.pfAp&&UI.pfAp.id===r.id&&UI.pfAp.k===it.k?UI.pfAp:null;
-function pfNagRow(D,r,it,sup,busy){const k=esc(it.k),nf=pfNfOf(r,it),ap=pfApOf(r,it);
- const row=`<div class="pf-row"><span class="cell2" style="flex:1;min-width:200px"><b>${esc(it.name)}</b><small>${it.pn?esc(it.pn)+' · ':''}qty ${it.q}</small></span><span class="row" style="gap:6px;flex-wrap:wrap">${pfStock(D,it)}</span>
-  ${sup&&!nf&&!ap?`<button class="btn pri" data-act="pf-arr" data-id="${r.id}" data-k="${k}" ${busy}>${ic('check')} Arranged</button><button class="btn" data-act="pf-ask" data-id="${r.id}" data-k="${k}" ${busy}>${ic('user')} Send for customer approval</button><button class="btn" data-act="pf-nf" data-id="${r.id}" data-k="${k}" ${busy}>${ic('x')} Not found</button>`:''}</div>`;
- return row+(nf?pfNfForm(D,nf,busy):'')+(ap?pfApForm(D,ap,busy):'');}
+const pfNfOf=(r,it)=>UI.pfNf&&UI.pfNf.id===r.id&&UI.pfNf.k===it.k?UI.pfNf:null,pfApOf=(r,it)=>UI.pfAp&&UI.pfAp.id===r.id&&UI.pfAp.k===it.k?UI.pfAp:null,pfArOf=(r,it)=>UI.pfAr&&UI.pfAr.id===r.id&&UI.pfAr.k===it.k?UI.pfAr:null;
+const pfTo=it=>String((it.sent&&it.sent.by)||'').trim().split(/\s+/)[0]||'the counter';
+function pfNagRow(D,r,it,sup,busy){const k=esc(it.k),nf=pfNfOf(r,it),ap=pfApOf(r,it),ar=pfArOf(r,it),cf=it.st==='cf';
+ const row=`<div class="pf-row"><span class="cell2" style="flex:1;min-width:200px"><b>${esc(it.name)}</b><small>${it.pn?esc(it.pn)+' · ':''}qty ${it.q}${cf?` · confirmed ${pfT(it.cf.at)}`:''}</small></span><span class="row" style="gap:6px;flex-wrap:wrap">${pfStock(D,it)}</span>
+  ${sup&&!nf&&!ap&&!ar?(cf?`<button class="btn pri" data-act="pf-arr" data-id="${r.id}" data-k="${k}" ${busy}>${ic('check')} Arranged, send to ${esc(pfTo(it))}</button>`:`<button class="btn pri" data-act="pf-cf" data-id="${r.id}" data-k="${k}" ${busy}>${ic('check')} Confirm</button>`)
+   +`<button class="btn" data-act="pf-ask" data-id="${r.id}" data-k="${k}" ${busy}>${ic('user')} Send to the advisor</button><button class="btn" data-act="pf-nf" data-id="${r.id}" data-k="${k}" ${busy}>${ic('x')} Not found</button>`:''}</div>`;
+ return row+(nf?pfNfForm(D,nf,busy):'')+(ap?pfApForm(D,ap,busy):'')+(ar?pfArForm(ar,busy):'');}
+// Arranged (Sam 4 Dec): where Nagaraj got the part and the price he paid; the counter person adds it to stock and sends it to Saniya
+const pfArForm=(a,busy)=>`<form class="pf-nf" data-form="pf-ar"><b>Arranged · send to ${esc(a.to)}</b>
+  <div class="grid g2" style="gap:10px"><label class="field">Where did you get it?<input class="inp" id="pfArFrom" value="${esc(a.from)}" placeholder="Shop or vendor" maxlength="120" autocomplete="off"></label>
+  <label class="field">Price you paid (₹)<input class="inp" id="pfArPaid" inputmode="decimal" value="${esc(a.paid)}" placeholder="₹" maxlength="10" autocomplete="off"></label></div>
+  <small class="muted">Your 30 minutes stop now. ${esc(a.to)} adds it to stock (Inventory form, discounts locked) and sends it to Saniya within 15 minutes.</small>
+  <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn pri" type="submit" ${busy}>${ic('check')} Arranged, send to ${esc(a.to)}</button><button class="btn" type="button" data-act="pf-arx">Cancel</button></div></form>`;
 const pfNfForm=(D,nf,busy)=>`<form class="pf-nf" data-form="pf-nf"><b>Why not found?</b><div class="chips">${((D.flow||{}).nf||[]).map(w=>`<button type="button" class="chip ${nf.why===w?'on':''}" data-act="pf-why" data-w="${esc(w)}">${esc(w)}</button>`).join('')}</div>
   <input class="inp" id="pfNfNote" placeholder="${nf.why==='Other'?'Write why (needed)':'Note (not needed)'}" value="${esc(nf.note)}" maxlength="200" autocomplete="off">
   <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn pri" type="submit" ${busy}>${ic('cart')} Save · goes to the order sheet</button><button class="btn" type="button" data-act="pf-nfx">Cancel</button></div></form>`;
 // Send for customer approval (Sam 2 Dec 18:14 IST): when the part comes (1, 2 or 3 days, or a date) and its price if known
 function pfApForm(D,a,busy){const t=D.today;
- return `<form class="pf-nf" data-form="pf-ap"><b>${a.re?'When does the part come now?':'When does the part come?'}</b><div class="chips">${[1,2,3].map(n=>`<button type="button" class="chip ${a.days===n?'on':''}" data-act="pf-apd" data-n="${n}">In ${n} day${pfS(n)} · ${pfD2(pfPlus(t,n))}</button>`).join('')}
+ return `<form class="pf-nf" data-form="pf-ap"><b>${a.re?'When does the part come now?':'Send to the advisor · when does the part come?'}</b><div class="chips">${[1,2,3].map(n=>`<button type="button" class="chip ${a.days===n?'on':''}" data-act="pf-apd" data-n="${n}">In ${n} day${pfS(n)} · ${pfD2(pfPlus(t,n))}</button>`).join('')}
   <label class="chip ${!a.days&&a.eta?'on':''}" style="gap:6px">${ic('cal')}<input type="date" id="pfApDate" min="${esc(t)}" max="${esc(pfPlus(t,90))}" value="${a.days?'':esc(a.eta)}" aria-label="Or pick a date" style="border:0;background:transparent;font:inherit;color:inherit;padding:0"></label></div>
-  ${a.cs?'':`<label class="field">Price for the customer, if you know it<input class="inp" id="pfApAmt" inputmode="decimal" value="${esc(a.amt)}" placeholder="₹ (not needed)" maxlength="10" autocomplete="off"></label>`}
-  <small class="muted">${a.re?'The advisor sees the new day.':'The job card goes on top of the advisor’s Service floor with an alert. The advisor sends it to the customer’s app and calls the customer.'}</small>
-  <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn pri" type="submit" ${busy}>${ic('check')} ${a.re?'Save the new day':'Send for customer approval'}</button><button class="btn" type="button" data-act="pf-apx">Cancel</button></div></form>`;}
-function pToArrange(){const head=topbar('To arrange','Parts the counters sent you. Arrange each one within 30 minutes, or mark it Not found.');
+  ${a.cs?'':`<label class="field">Price for the customer (₹)${a.re?', if it changed':''}<input class="inp" id="pfApAmt" inputmode="decimal" value="${esc(a.amt)}" placeholder="₹" maxlength="10" autocomplete="off"></label>`}
+  <small class="muted">${a.re?'The advisor sees the new day.':'The job card’s advisor calls the customer with the price and the days, and marks Approved or Not approved. Nothing goes to the customer’s phone.'}</small>
+  <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn pri" type="submit" ${busy}>${ic('check')} ${a.re?'Save the new day':'Send to the advisor'}</button><button class="btn" type="button" data-act="pf-apx">Cancel</button></div></form>`;}
+function pToArrange(){const head=topbar('To arrange','Parts the counters sent you: Confirm, then Arranged (where from and the price) within 30 minutes. Or send it to the advisor for the customer’s OK, or mark it Not found.');
  if(!bwOn())return head+card('To arrange','<div class="empty">Bills in the ERP are switched off.</div>');
  const st=jget(bprUrl()),D=st.data;if(!D)return head+bWait(st,'the parts');
  const busy=UI.bwBusy?'disabled':'',sup=pfSup(D),FL=D.list.filter(r=>r.f),G=[];
  for(const r of FL){if(r.f.done)continue;const by=new Map();
-  for(const it of r.f.items){if(it.st!=='nag')continue;const key=it.sent.at+'|'+it.sent.by;if(!by.has(key))by.set(key,{r,at:it.sent.at,by:it.sent.by,due:(it.steps.find(s=>s.s==='nag')||{}).due||'',its:[]});by.get(key).its.push(it);}
+  for(const it of r.f.items){if(it.st!=='nag'&&it.st!=='cf')continue;const key=it.sent.at+'|'+it.sent.by;if(!by.has(key))by.set(key,{r,at:it.sent.at,by:it.sent.by,due:(it.steps.find(s=>s.s==='nag')||{}).due||'',its:[]});by.get(key).its.push(it);}
   G.push(...by.values());}
  G.sort((a,b)=>a.at<b.at?1:a.at>b.at?-1:b.r.id-a.r.id);   // the latest sent on top (Sam 2 Dec 18:14 IST)
  const nOpen=G.reduce((n,g)=>n+g.its.length,0),nLate=G.filter(g=>tIST(g.due)<Date.now()).reduce((n,g)=>n+g.its.length,0);
@@ -2131,7 +2166,7 @@ function pToArrange(){const head=topbar('To arrange','Parts the counters sent yo
  const grp=g=>{const r=g.r,f=r.f,late=tIST(g.due)<Date.now(),ctr=f.ctr?'Counter '+f.ctr:'the counter';
   return `<section class="card pf-card ${late?'late':''}"><div class="pf-hd"><div class="cell2"><b>Sent by ${esc(g.by)} · ${ctr} · ${pfT(g.at)}${pfDay(g.at)} · ${g.its.length} part${pfS(g.its.length)}</b><small>JC #${r.jc} · <span class="plate">${esc(r.plate)}</span>${r.make||r.model?' · '+esc([r.make,r.model].filter(Boolean).join(' ')):''}</small></div>
    <div class="pf-tm ${late?'bad':'on'}" style="min-width:180px"><span class="l">NAGARAJ · 30 MIN</span><span class="v">${pfcd(g.due)}</span><small>${late?`30 min ended ${pfT(g.due)}`:`of 30 min · till ${pfT(g.due)}`}</small></div></div>
-   <div class="pf-rows">${g.its.map(it=>pfNagRow(D,r,it,sup,busy)).join('')}</div><small class="muted">Arranged: bring the part to ${esc(g.by)} at ${ctr}. Their 15 min to add it start then.</small></section>`;};
+   <div class="pf-rows">${g.its.map(it=>pfNagRow(D,r,it,sup,busy)).join('')}</div><small class="muted">Arranged: give the part to ${esc(g.by)} at ${ctr}. They add it to stock and send it to Saniya within 15 min.</small></section>`;};
  const dn=[];for(const r of FL)for(const it of r.f.items)for(const s of it.steps)if((s.s==='nag'||s.s==='eta')&&!s.skip&&s.at&&s.at.slice(0,10)===D.today)dn.push({r,it,s});
  dn.sort((a,b)=>a.s.at<b.s.at?1:-1);
  const res=s=>(s.what==='nf'?pill('On the order sheet','gray'):s.what==='ask'?pill('Customer’s OK asked','violet'):'')+(s.late?pill(s.s==='eta'?'Late':`Late ${Math.max(1,pfMin(s.due,s.at))} min`,'red'):s.what==='nf'?'':pill('On time','green'));
@@ -2139,17 +2174,17 @@ function pToArrange(){const head=topbar('To arrange','Parts the counters sent yo
   <div class="pf-rows">${dn.map(({r,it,s})=>`<div class="pf-row"><span class="cell2" style="flex:1;min-width:200px"><b>${esc(it.name)}</b><small>JC #${r.jc} · ${esc(r.plate)} · from ${esc(it.sent.by)} · ${s.what==='nf'?'not found':s.what==='ask'?'sent for the customer’s OK':s.s==='eta'?'arranged from outside':'arranged'} ${pfT(s.at)}${s.s==='eta'?'':` in ${s.min} min`}${it.nf?' · '+esc(it.nf.why):''}</small></span><span class="row" style="gap:6px">${res(s)}</span></div>`).join('')||'<div class="empty">Nothing done yet today.</div>'}</div></section>`;
  return head+(st.err?`<section class="card"><b style="color:var(--orangeT)">${esc(st.err)}</b></section>`:'')+apBar+`<div class="row" style="gap:6px;flex-wrap:wrap">${pill(`${nOpen} open`,'violet')}${nLate?pill(`${nLate} late`,'red'):''}</div>`
   +(G.map(grp).join('')||'<section class="card"><div class="empty">Nothing to arrange now.</div></section>')+done
-  +(sup?'':'<section class="card"><small class="muted">Only Nagaraj (the supervisor) marks a part Arranged or Not found, or sends it for the customer’s approval. You see this page read-only.</small></section>');}
+  +(sup?'':'<section class="card"><small class="muted">Only Nagaraj (the supervisor) confirms a part, marks it Arranged or Not found, or sends it to the advisor. You see this page read-only.</small></section>');}
 /* ---- Customer approvals (Nagaraj; Sam 2 Dec 18:14 IST) ----
    A part from outside: Nagaraj gives the day it comes; the job card's advisor sends it to the customer from the Service floor
    (the customer's app: Approve / Not now) and calls; the customer's yes comes here; Arranged tells the customer's app that the
    part has come. A reminder every day until each approved part is arranged. */
-const PA_TABS=[['yes','Approved · to arrange'],['ask','Waiting for the OK'],['arr','Arranged'],['nf','Not found'],['no','Said no']];
+const PA_TABS=[['yes','Approved · to arrange'],['ask','With the advisor'],['arr','Arranged'],['nf','Not found'],['no','Not approved']];
 const pfApSt=it=>it.st==='bill'?'arr':it.st;
 function pfApTags(it,today){const a=it.ap,t=[],open=it.st==='ask'||it.st==='yes';
- if(it.st==='ask')t.push(a.cs?pill(a.cs.app?`In the customer’s app · ${pfT(a.cs.at)}${pfDay(a.cs.at)}`:`Advisor told the customer · ${pfT(a.cs.at)}${pfDay(a.cs.at)}`,'violet'):pill('Not arranged yet · the advisor sends it','orange'));
- if(a.ok&&a.ok.v==='yes')t.push(pill(`Customer said yes${a.ok.via==='app'?' in the app':a.ok.by?' · '+a.ok.by:''} · ${pfT(a.ok.at)}${pfDay(a.ok.at)}`,'green'));
- if(a.ok&&a.ok.v==='no')t.push(pill(`Customer said no · ${pfT(a.ok.at)}${pfDay(a.ok.at)}`,'gray'));
+ if(it.st==='ask')t.push(a.cs&&a.cs.app?pill(`In the customer’s app · ${pfT(a.cs.at)}${pfDay(a.cs.at)}`,'violet'):pill('With the advisor · calls the customer','orange'));
+ if(a.ok&&a.ok.v==='yes')t.push(pill(`Approved${a.ok.via==='app'?' in the app':a.ok.by?' · '+a.ok.by:''} · ${pfT(a.ok.at)}${pfDay(a.ok.at)}`,'green'));
+ if(a.ok&&a.ok.v==='no')t.push(pill(`Not approved${a.ok.by?' · '+a.ok.by:''} · ${pfT(a.ok.at)}${pfDay(a.ok.at)}`,'gray'));
  if(open&&a.eta<today)t.push(pill(`Late · was to come ${pfD2(a.eta)}`,'red'));
  else if(open&&a.eta===today)t.push(pill('Comes today','orange'));
  if(it.arr)t.push(pill(`Arranged ${pfT(it.arr.at)}${pfDay(it.arr.at)}`,'green'));
@@ -2157,15 +2192,22 @@ function pfApTags(it,today){const a=it.ap,t=[],open=it.st==='ask'||it.st==='yes'
  if(it.st==='bill')t.push(pill('On the bill','green'));
  if(it.st==='nf')t.push(pill('Not found · '+it.nf.why,'gray'));
  return t.join('');}
-function pfApRow(D,r,it,sup,busy){const a=it.ap,k=esc(it.k),f=r.f,nf=pfNfOf(r,it),ap=pfApOf(r,it),open=it.st==='ask'||it.st==='yes';
- const b=sup&&open&&!nf&&!ap?[it.st==='yes'?`<button class="btn pri" data-act="pf-arr" data-id="${r.id}" data-k="${k}" ${busy}>${ic('check')} Arranged</button>`:'',
+// Sam 4 Dec (Flow 5): Sultan and the owner also write the customer's answer here (the advisor calls; nothing goes to the phone)
+const pfDecOf=(r,it)=>UI.pfDec&&UI.pfDec.id===r.id&&UI.pfDec.k===it.k?UI.pfDec:null;
+const pfDecForm=(d,busy)=>`<form class="pf-nf" data-form="pf-dec"><b>${d.v==='yes'?'Approved by the customer':'Not approved by the customer'}</b>
+  <input class="inp" id="pfDecNote" value="${esc(d.note)}" maxlength="300" autocomplete="off" placeholder="${d.v==='yes'?'Note (not needed)':'Why not? (needed): it shows on the next job card'}">
+  <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn pri" type="submit" ${busy}>${ic('check')} Save</button><button class="btn" type="button" data-act="pf-decx">Cancel</button></div></form>`;
+function pfApRow(D,r,it,sup,busy){const a=it.ap,k=esc(it.k),f=r.f,nf=pfNfOf(r,it),ap=pfApOf(r,it),ar=pfArOf(r,it),dec=pfDecOf(r,it),open=it.st==='ask'||it.st==='yes',mgr=ME.svc||ME.role==='owner';
+ const call=r.ph&&open?`<a class="btn" href="tel:${esc(String(r.ph).replace(/[^\d+]/g,''))}">${ic('phone')} Call ${esc(r.cust||'the customer')}</a>`:'';
+ const dB=mgr&&it.st==='ask'&&!dec&&!nf&&!ap&&!ar?`${call}<button class="btn pri" data-act="pf-dec" data-v="yes" data-id="${r.id}" data-k="${k}" ${busy}>${ic('check')} Approved</button><button class="btn" data-act="pf-dec" data-v="no" data-id="${r.id}" data-k="${k}" ${busy}>${ic('x')} Not approved</button>`:'';
+ const b=sup&&open&&!nf&&!ap&&!ar&&!dec?[it.st==='yes'?`<button class="btn pri" data-act="pf-arr" data-id="${r.id}" data-k="${k}" ${busy}>${ic('check')} Arranged, send to ${esc(pfTo(it))}</button>`:'',
   `<button class="btn" data-act="pf-ask" data-id="${r.id}" data-k="${k}" data-re="1" ${busy}>${ic('cal')} Change the day</button>`,
   `<button class="btn" data-act="pf-nf" data-id="${r.id}" data-k="${k}" ${busy}>${ic('x')} Not found</button>`].join(''):'';
  return `<div class="pf-ap ${it.st==='yes'?'yes':''} ${open&&a.eta<D.today?'late':''}"><div class="between" style="gap:8px;align-items:flex-start"><span class="cell2" style="flex:1;min-width:220px"><b>${esc(it.name)}${it.q>1?' ×'+it.q:''}</b>
   <small>JC #${r.jc} · <span class="plate">${esc(r.plate)}</span>${r.model?' · '+esc(r.model):''} · ${f.ctr?'Counter '+f.ctr:'any counter'}</small>
-  <small>Asked ${pfT(a.at)}${pfDay(a.at)} by ${esc(a.by)} · comes by <b>${pfD3(a.eta)}</b>${a.amt!=null?' · '+inr(a.amt,a.amt%1?2:0):''}${a.cs?` · sent by ${esc(a.cs.by)}`:''}</small></span>
-  <span class="row" style="gap:6px;flex-wrap:wrap;justify-content:flex-end">${pfApTags(it,D.today)}</span></div>${b?`<div class="row" style="gap:6px;flex-wrap:wrap">${b}</div>`:''}${nf?pfNfForm(D,nf,busy):''}${ap?pfApForm(D,ap,busy):''}</div>`;}
-function pPartApprovals(){const head=topbar('Customer approvals','Parts from outside: the customer’s OK, then Arranged. A reminder comes every day until each one is arranged.');
+  <small>Sent ${pfT(a.at)}${pfDay(a.at)} by ${esc(a.by)} · comes in <b>${Math.max(0,Math.round((Date.parse(a.eta+'T12:00:00Z')-Date.parse(String(a.at).slice(0,10)+'T12:00:00Z'))/864e5))} day(s)</b>, by ${pfD3(a.eta)}${a.amt!=null?' · price '+inr(a.amt,a.amt%1?2:0):''}${r.cust?' · '+esc(r.cust):''}${r.ph?' · ****'+esc(String(r.ph).slice(-4)):''}</small>${a.ok&&a.ok.note?`<small>Note: ${esc(a.ok.note)}</small>`:''}</span>
+  <span class="row" style="gap:6px;flex-wrap:wrap;justify-content:flex-end">${pfApTags(it,D.today)}</span></div>${b||dB?`<div class="row" style="gap:6px;flex-wrap:wrap">${dB}${b}</div>`:''}${dec?pfDecForm(dec,busy):''}${nf?pfNfForm(D,nf,busy):''}${ap?pfApForm(D,ap,busy):''}${ar?pfArForm(ar,busy):''}</div>`;}
+function pPartApprovals(embed){const head=embed?'':topbar('Customer approvals','Parts from outside: the advisor calls the customer (price and days), then Approved or Not approved. Approved: Nagaraj arranges it. A reminder comes every day.');
  if(!bwOn())return head+card('Customer approvals','<div class="empty">Bills in the ERP are switched off.</div>');
  const st=jget(bprUrl()),D=st.data;if(!D)return head+bWait(st,'the parts');
  const busy=UI.bwBusy?'disabled':'',sup=pfSup(D),L=[];
@@ -2174,11 +2216,11 @@ function pPartApprovals(){const head=topbar('Customer approvals','Parts from out
  let tab=tabOf('pap','');if(!by[tab])tab=by.yes.length?'yes':'ask';
  const list=by[tab].slice().sort((x,y)=>tab==='yes'||tab==='ask'?(x.it.ap.eta<y.it.ap.eta?-1:x.it.ap.eta>y.it.ap.eta?1:x.it.ap.at<y.it.ap.at?1:-1):(x.it.ap.at<y.it.ap.at?1:-1));
  const late=[...by.yes,...by.ask].filter(x=>x.it.ap.eta<D.today).length;
- const k=`<div class="kpis">${kpi('Approved · to arrange',by.yes.length,'the customer said yes',by.yes.length?'color:var(--greenT)':'')}${kpi('Waiting for the OK',by.ask.length,'with the advisor and the customer')}${kpi('Late',late,'past the day given',late?'color:var(--redT)':'')}${kpi('Arranged',by.arr.length,'today and still open')}</div>`;
+ const k=`<div class="kpis">${kpi('Approved · to arrange',by.yes.length,'the customer said yes',by.yes.length?'color:var(--greenT)':'')}${kpi('With the advisor',by.ask.length,'the advisor calls the customer')}${kpi('Late',late,'past the day given',late?'color:var(--redT)':'')}${kpi('Arranged',by.arr.length,'today and still open')}</div>`;
  return head+(st.err?`<section class="card"><b style="color:var(--orangeT)">${esc(st.err)}</b></section>`:'')+k+tabs('pap',PA_TABS.map(t=>[t[0],t[1],by[t[0]].length]),tab)
   +`<section class="card" style="gap:0">${list.map(x=>pfApRow(D,x.r,x.it,sup,busy)).join('')||'<div class="empty">Nothing here.</div>'}</section>`
-  +'<section class="card" style="gap:6px"><b>How it goes</b><small class="muted">1. To arrange: Send for customer approval, with the day the part comes. 2. The job card goes on top of the advisor’s Service floor; the advisor sends it to the customer’s app and calls. 3. The customer’s yes shows here. 4. Arranged: the counter adds it in 15 min and the customer’s app says the part has come. Not found: the advisor calls the customer.</small></section>'
-  +(sup?'':'<section class="card"><small class="muted">Only Nagaraj (the supervisor) marks these parts. You see this page read-only.</small></section>');}
+  +'<section class="card" style="gap:6px"><b>How it goes</b><small class="muted">1. To arrange: Nagaraj taps Send to the advisor, with the price and the days the part takes. 2. The job card’s advisor sees it on the Service floor (Customer approvals), calls the customer and taps Approved or Not approved with a note. Nothing goes to the customer’s phone. 3. Approved: Nagaraj arranges it, the counter adds it to stock and sends it to Saniya. Not approved: it closes and shows on the bike’s next job card.</small></section>'
+  +(sup||ME.svc||ME.role==='owner'?'':'<section class="card"><small class="muted">Nagaraj marks these parts; the advisor writes the customer’s answer. You see this page read-only.</small></section>');}
 ROUTES['part-approvals']=pPartApprovals;
 // Parts overview (the owner): today or this month
 const pfNext=f=>{const c=f.ctr?'Counter '+f.ctr:'The counter';const L=[[f.t1,f.att?`${c} · add or send`:`Attend · ${c}`],[f.t2,'Nagaraj · arrange'],[f.t3,`${c} · add the arranged part`],[f.t4,'Nagaraj · the part from outside',1]]
@@ -2253,7 +2295,18 @@ document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]
  if(a==='pf-add'){if(await bprPost('fadd',{id,k}))delete JG['/api/bill/today'];return;}
  if(a==='pf-mark'){if(confirm(`Is ${t.dataset.n||'this part'} on the bill now? Put it on the bill yourself first, then tap OK.`))await bprPost('fmark',{id,k});return;}
  if(a==='pf-send'){const ks=(UI.pfSel&&UI.pfSel[id])||[];if(!ks.length)return;if(await bprPost('fsend',{id,ks})){delete UI.pfSel[id];render();}return;}
- if(a==='pf-arr'){await bprPost('farr',{id,k});return;}
+ // Sam 4 Dec (Flow 4): Confirm, then Arranged with where Nagaraj got it and the price; the counter adds it to stock (the Inventory's
+ // form, the discounts locked) and sends it to Saniya; only she puts it on the bill. The advisor's answer (Flow 5): Approved / Not.
+ if(a==='pf-arr'){const D=(JG[bprUrl()]||{}).data,r=D&&D.list.find(x=>x.id===id),it=r&&r.f&&r.f.items.find(x=>x.k===k);if(!it)return;UI.pfNf=null;UI.pfAp=null;UI.pfDec=null;UI.pfAr={id,k,to:pfTo(it),from:'',paid:''};render();const el=document.getElementById('pfArFrom');if(el)el.focus();return;}
+ if(a==='pf-arx'){UI.pfAr=null;render();return;}
+ if(a==='pf-cf'){await bprPost('fcf',{id,k});return;}
+ if(a==='pf-san'){await bprPost('fsan',{id,ks:[k]});return;}
+ if(a==='pf-sanall'){const D=(JG[bprUrl()]||{}).data,r=D&&D.list.find(x=>x.id===id);if(!r||!r.f)return;const sel=new Set((UI.pfSel&&UI.pfSel[id])||[]);
+  const ks=r.f.items.filter(x=>x.st==='new'&&!sel.has(x.k)&&D.ps&&D.ps[x.k]&&D.ps[x.k].st&&D.ps[x.k].st.n>0).map(x=>x.k);if(ks.length)await bprPost('fsan',{id,ks});return;}
+ if(a==='pf-stk'){const r=await bprPost('fstk',{id,k});if(r&&r.tok)wfOpen('inventory','stock-add-'+r.tok,'Your login has no Inventory panel: add the part to stock there by hand, then tap Added by hand.');return;}
+ if(a==='pf-stkman'){if(confirm(`Is ${t.dataset.n||'this part'} in the parts list (stock) now? Add it there yourself first, then tap OK.`))await bprPost('fstkman',{id,k});return;}
+ if(a==='pf-dec'){UI.pfAr=null;UI.pfNf=null;UI.pfAp=null;UI.pfDec={id,k,v:t.dataset.v==='yes'?'yes':'no',note:''};render();const el=document.getElementById('pfDecNote');if(el)el.focus();return;}
+ if(a==='pf-decx'){UI.pfDec=null;render();return;}
  if(a==='pf-nf'){UI.pfAp=null;UI.pfNf={id,k,why:'',note:''};render();return;}
  if(a==='pf-why'&&UI.pfNf){UI.pfNf.why=t.dataset.w||'';render();const el=document.getElementById('pfNfNote');if(el&&UI.pfNf.why==='Other')el.focus();return;}
  if(a==='pf-nfx'){UI.pfNf=null;render();return;}
@@ -2265,16 +2318,23 @@ document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]
  if(a==='pf-ago'){const r=t.dataset.r||'parts-requests';if(id)UI.pfX={...(UI.pfX||{}),[id]:true};OV=null;if(r==='parts-requests')UI.tab.prl='open';delete JG[bprUrl()];go(r);}});
 document.addEventListener('change',e=>{const t=e.target;if(!t.dataset||t.dataset.pfpick!=='1')return;const id=+t.dataset.id,k=t.dataset.k;UI.pfSel=UI.pfSel||{};
  const s=new Set(UI.pfSel[id]||[]);if(t.checked)s.add(k);else s.delete(k);UI.pfSel[id]=[...s];render();});
-document.addEventListener('input',e=>{if(e.target.id==='pfNfNote'&&UI.pfNf)UI.pfNf.note=e.target.value;if(e.target.id==='pfApAmt'&&UI.pfAp)UI.pfAp.amt=e.target.value;});
+document.addEventListener('input',e=>{if(e.target.id==='pfNfNote'&&UI.pfNf)UI.pfNf.note=e.target.value;if(e.target.id==='pfApAmt'&&UI.pfAp)UI.pfAp.amt=e.target.value;
+ if(e.target.id==='pfArFrom'&&UI.pfAr)UI.pfAr.from=e.target.value;if(e.target.id==='pfArPaid'&&UI.pfAr)UI.pfAr.paid=e.target.value;if(e.target.id==='pfDecNote'&&UI.pfDec)UI.pfDec.note=e.target.value;});
 document.addEventListener('change',e=>{if(e.target.id!=='pfApDate'||!UI.pfAp)return;UI.pfAp.eta=e.target.value;UI.pfAp.days=0;render();});
 document.addEventListener('submit',async e=>{if(e.target.dataset.form!=='pf-ap')return;e.preventDefault();const a=UI.pfAp;if(!a)return;
  if(!a.days&&!a.eta){toast('Pick when the part comes: in 1, 2 or 3 days, or a date');return;}
  if(await bprPost('fask',{id:a.id,k:a.k,days:a.days||0,eta:a.days?'':a.eta,amt:a.cs?'':a.amt})){UI.pfAp=null;render();}});
+document.addEventListener('submit',async e=>{if(e.target.dataset.form!=='pf-ar')return;e.preventDefault();const a=UI.pfAr;if(!a)return;
+ if(!String(a.from||'').trim()){toast('Write where you got the part');return;}if(!(Number(String(a.paid||'').replace(/[₹,\s]/g,''))>0)){toast('Write the price you paid (₹)');return;}
+ if(await bprPost('farr',{id:a.id,k:a.k,from:a.from,paid:a.paid})){UI.pfAr=null;render();}});
+document.addEventListener('submit',async e=>{if(e.target.dataset.form!=='pf-dec')return;e.preventDefault();const d=UI.pfDec;if(!d||UI.bwBusy)return;
+ if(d.v==='no'&&!String(d.note||'').trim()){toast('Write why the customer did not approve');return;}
+ UI.bwBusy=true;render();try{const r=await api('/api/wf/approve',{rid:d.id,k:d.k,v:d.v,note:d.note});UI.pfDec=null;UI.bwBusy=false;if(JG[bprUrl()])JG[bprUrl()].rev=-1;render();toast(r.msg||'Saved');bwCount();}catch(x){UI.bwBusy=false;render();toast(x.message);}});
 document.addEventListener('submit',async e=>{if(e.target.dataset.form!=='pf-nf')return;e.preventDefault();const n=UI.pfNf;if(!n)return;
  if(!n.why){toast('Pick why it is not found');return;}if(n.why==='Other'&&!String(n.note||'').trim()){toast('Write why it is not found');return;}
  if(await bprPost('fnf',{id:n.id,k:n.k,why:n.why,note:n.note})){UI.pfNf=null;render();}});
 // the open page reads again every 30 s (not while a box is open, a field is in use or something is saving)
-setInterval(()=>{if(document.hidden||OV||UI.bwBusy||UI.pfNf||UI.pfAp||!bwOn())return;const ae=document.activeElement;if(ae&&/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)&&ae.type!=='checkbox')return;
+setInterval(()=>{if(document.hidden||OV||UI.bwBusy||UI.pfNf||UI.pfAp||UI.pfAr||UI.pfDec||!bwOn())return;const ae=document.activeElement;if(ae&&/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)&&ae.type!=='checkbox')return;
  const u=UI.route==='parts-requests'||UI.route==='to-arrange'||UI.route==='part-approvals'?bprUrl():UI.route==='parts-overview'?'/api/bill/parts/overview?p='+(tabOf('pfo','today')==='month'?'month':'today'):'';
  if(u&&JG[u]&&!JG[u].loading){JG[u].rev=-1;render();}},30000);
 // the red count of Parts requests, and a popup when a new one comes (the shell shows it while this panel is not on screen)
@@ -2597,6 +2657,249 @@ function ctTplCard(){const s=jget('/api/ctr/tpl'),T=s.data&&s.data.tpl;if(!T)ret
  return card('WhatsApp templates: pre-orders and mechanic wallet',`<form class="grid" data-form="ct-tpl" style="gap:10px"><small class="muted">The template names made in SmartPing. Until a name is here, the message goes with the approved bill template (bill_receipt_live): the receipt picture, the name, the amount and the number.</small>
   ${f('tplB','Pre-order booked',T.booked,'With the receipt picture. Values: name, order no., shop, advance, balance, days')}${f('tplR','Part arrived',T.ready,'Values: name, order no., shop, balance')}${f('tplW','Mechanic wallet credit',T.wallet,'Values: mechanic, amount added, bill no., wallet balance')}
   <button class="btn" type="submit">${ic('check')} Save template names</button></form>`);}
+
+/* ======================= the workflow of 4 Dec (Sam's voice note 08:34 IST; Figma "Workflow (4 Dec)" A-E, his OK 10:19 IST) =======================
+   Settings > Workflow (the owner), the counters' logos, Orders (Pre-orders | Customer approvals), Pending vehicles, Reviews, Return orders,
+   and Sultan's portal (his login, the role service): Overview, Vehicles, Mechanics, Live floor, Delivery, Spares, Customers, Reports, Daily
+   closing and Settings to look at, with his earlier pages (Sales report, All invoices, Ongoing invoices, Customer advances). */
+const wfS=()=>jget('/api/wf/settings').data||null;
+const wfCtr=n=>{const s=wfS();return s&&n?s.counters.find(x=>x.n===n)||null:null;};
+const wfImg=(n,i,v,cls)=>`<img class="${cls}" src="/api/wf/logo/${n}/${i}?v=${esc(v)}" alt="" loading="lazy">`;
+function wfLogoSm(n){const c=wfCtr(n);if(!c)return '';const i=c.logos[0]?1:c.logos[1]?2:0;return i?wfImg(n,i,c.logos[i-1],'wf-lg-sm'):'';}
+// a counter's own login: its 2 logos big and "Counter 3" on top of Parts requests (Sam 4 Dec, Flow 6)
+function wfCtrBanner(n){const c=wfCtr(n);if(!c)return '';const L=[1,2].filter(i=>c.logos[i-1]);
+ return `<section class="card wf-ctr">${L.length?`<div class="wf-ctr-lg">${L.map(i=>wfImg(n,i,c.logos[i-1],'')).join('')}</div>`:''}<div class="cell2"><b>Counter ${n}</b><small>${esc(c.name!==`Counter ${n}`?c.name+' · ':'')}${esc(c.lab)}${c.who&&c.who.length?' · '+esc(c.who.join(', ')):''}</small></div></section>`;}
+const wfD=s=>{const x=String(s||'');return x.length>=16?`${pfD2(x)} ${pfT(x)}`:x.length>=10?pfD2(x):'—';};
+const wfAgo=s=>{const m=Math.max(0,Math.round((Date.now()-tIST(s))/60000));return m<60?`${m} min`:m<1440?`${Math.floor(m/60)} h ${m%60} min`:`${Math.floor(m/1440)} day${m>=2880?'s':''}`;};
+const wfErr=st=>st.err?`<section class="card"><b style="color:var(--orangeT)">${esc(st.err)}</b></section>`:'';
+// another panel's page, in the same screen (the shell); a login without that panel is told so
+function wfOpen(panel,route,no){try{if(window.parent!==window){UI.wfNo=no;parent.postMessage({bsOpen:{panel,route}},location.origin);return;}}catch(e){}toast(no);}
+addEventListener('message',e=>{if(e.origin===location.origin&&e.data&&e.data.bsOpenNo&&UI.wfNo){toast(UI.wfNo);UI.wfNo='';}});
+
+/* ---- Orders: Pre-orders | Customer approvals (the counters and Nagaraj: the 2 tabs on top where the business switch was) ---- */
+const ORD_AP=()=>ME.desk||navOk('part-approvals');
+function ordSeg(){const cur=UI.route==='part-approvals'?'ap':UI.route==='preorders'?'pre':UI.route==='orders'?tabOf('ord','pre'):'';
+ return `<div class="seg" role="group" aria-label="Orders"><button class="${cur==='pre'?'on':''}" data-act="ord" data-f="pre">${ic('cart')} Pre-orders</button>${ORD_AP()?`<button class="${cur==='ap'?'on':''}" data-act="ord" data-f="ap">${ic('user')} Customer approvals</button>`:''}</div>`;}
+ROUTES.orders=()=>tabOf('ord','pre')==='ap'&&ORD_AP()?pPartApprovals():pPreorders();
+
+/* ---- Settings > Workflow (the owner) ---- */
+function pWfSettings(){const head=topbar('Workflow','Brand discounts, the counters, the online booking range, the directors and the service report');
+ const st=jget('/api/wf/settings'),s=st.data;if(!s)return head+bWait(st,'the workflow settings');
+ const F=UI.wf||(UI.wf={});const busy=UI.wfBusy?'disabled':'';
+ const bd=s.brandDisc||{},row=b=>{const d=bd[b]||{du:0,dm:0,dw:0};return `<tr><td><b>${esc(b)}</b></td>${['du','dm','dw'].map(k=>`<td><input class="inp mono" data-wfbd="${esc(b)}" data-k="${k}" inputmode="decimal" value="${esc(d[k]??0)}" style="width:84px" aria-label="${esc(b)} ${k==='du'?'customer':k==='dm'?'mechanic':'wholesaler'} %"></td>`).join('')}</tr>`;};
+ const brands=[...new Set([...s.brands,...Object.keys(bd)])];
+ const disc=card('Brand discounts',`<small class="muted">The % off the MRP of a new part of the brand. The counter's Add to stock form uses it and nobody can change it there. A part already in the parts list keeps its own discounts.</small>
+  <form data-form="wf-bd" class="list" style="gap:10px">${table(['Brand','Customer %','Mechanic %','Wholesaler %'],brands.map(row),420)}<div class="row" style="gap:8px;flex-wrap:wrap"><input class="inp" id="wfBdNew" placeholder="Another brand" maxlength="40" style="width:200px" autocomplete="off"><button class="btn" type="button" data-act="wf-bdadd" ${busy}>${ic('plus')} Add brand</button><button class="btn pri" type="submit" ${busy}>${ic('check')} Save discounts</button></div></form>`);
+ const ctr=card('Counters',`<small class="muted">The name and 2 logos of each counter (PNG, JPG or SVG, up to 1 MB). A counter's login shows its 2 logos big; every request shows its small logo.</small>
+  <form data-form="wf-ctr" class="list" style="gap:12px">${s.counters.map(c=>`<div class="wf-crow"><div class="cell2" style="min-width:150px"><b>Counter ${c.n}</b><small>${esc(c.lab)}${c.who&&c.who.length?' · '+esc(c.who.join(', ')):''}</small></div>
+   <input class="inp" id="wfCn${c.n}" value="${esc(c.name)}" maxlength="40" placeholder="Counter ${c.n}" style="flex:1;min-width:160px" autocomplete="off" aria-label="Name of counter ${c.n}">
+   <div class="row" style="gap:8px">${[1,2].map(i=>`<div class="wf-slot">${c.logos[i-1]?wfImg(c.n,i,c.logos[i-1],''):`<span class="muted">Logo ${i}</span>`}<label class="btn" style="cursor:pointer">${ic('upload')} ${c.logos[i-1]?'Change':'Upload'}<input type="file" accept="image/png,image/jpeg,image/svg+xml" data-wflogo="${c.n}" data-i="${i}" hidden ${busy}></label>${c.logos[i-1]?`<button class="btn" type="button" data-act="wf-logorm" data-n="${c.n}" data-i="${i}" ${busy}>${ic('x')}</button>`:''}</div>`).join('')}</div></div>`).join('')}
+   <button class="btn pri" type="submit" style="align-self:flex-start" ${busy}>${ic('check')} Save names</button></form>`);
+ const r=s.range||{},rng=card('Online booking range',`<small class="muted">The customer app books a pickup or a visit only inside this distance from the showroom pin. Outside it shows: “Out of service area. Online booking is not available at your location. Please visit or call Bike Surgeon.”</small>
+  <form data-form="wf-range" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;align-items:end"><label class="field" style="grid-column:1/-1">Google Maps link of the showroom (or leave empty and type the 2 numbers)<input class="inp" id="wfRl" placeholder="https://maps.google.com/…@14.46,75.92…" autocomplete="off"></label>
+  <label class="field">Latitude<input class="inp mono" id="wfRla" value="${esc(r.lat??'')}" inputmode="decimal" autocomplete="off"></label><label class="field">Longitude<input class="inp mono" id="wfRln" value="${esc(r.lng??'')}" inputmode="decimal" autocomplete="off"></label>
+  <label class="field">Range (km)<input class="inp mono" id="wfRkm" value="${esc(r.km??40)}" inputmode="decimal" autocomplete="off"></label><button class="btn pri" type="submit" ${busy}>${ic('check')} Save range</button></form>
+  ${r.lat!=null?`<small class="muted">${r.set?'Now':'Now (the app’s showroom spot until you save a pin)'}: ${esc(r.lat)}, ${esc(r.lng)} · ${esc(r.km)} km · <a href="https://www.openstreetmap.org/?mlat=${encodeURIComponent(r.lat)}&mlon=${encodeURIComponent(r.lng)}#map=15/${encodeURIComponent(r.lat)}/${encodeURIComponent(r.lng)}" target="_blank" rel="noopener">See the pin</a></small>`:'<small style="color:var(--orangeT);font-weight:700">No showroom pin yet: the app books from anywhere until it is set.</small>'}`);
+ const dir=s.directors||[],dirs=card('Directors’ emails',`<small class="muted">Up to 4. A damaged return that waits for Sultan for more than 24 hours is emailed to them, again every day. The day’s close of Sultan’s portal goes to them too.</small>
+  <form data-form="wf-dir" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;align-items:end">${[0,1,2,3].map(i=>`<label class="field">Director ${i+1}<input class="inp" id="wfDr${i}" type="email" value="${esc(dir[i]||'')}" maxlength="120" autocomplete="off"></label>`).join('')}<button class="btn pri" type="submit" ${busy}>${ic('check')} Save emails</button></form>
+  ${s.mail&&s.mail.ready?`<small style="color:var(--greenT);font-weight:700">✓ The mailbox is set (${esc(s.mail.from)})</small>`:`<small style="color:var(--orangeT);font-weight:700">The sending mailbox is not set: run <span class="mono">bash /root/bs-erp-update.sh mailbox</span> once on the server (the password is typed hidden).</small>`}`);
+ const tpl=card('Service report on WhatsApp',`<small class="muted">The SmartPing template name of the service report (a PDF document with 3 values: the customer’s name, the vehicle number, the job card number). Until it is here, the report is made but not sent.</small>
+  <form data-form="wf-tpl" class="row" style="gap:8px;flex-wrap:wrap"><input class="inp mono" id="wfTpl" value="${esc(s.tpl||'')}" placeholder="service_report" maxlength="60" style="flex:1;min-width:200px" autocomplete="off"><button class="btn pri" type="submit" ${busy}>${ic('check')} Save</button></form>`);
+ return head+wfErr(st)+disc+ctr+rng+dirs+tpl+`<small class="muted">The payment lock (Complete the job card first) counts for the job cards made from ${esc(wfD(s.lockFrom))}: older bills are never blocked.</small>`;}
+async function wfSave(body,ok){if(UI.wfBusy)return;UI.wfBusy=true;render();try{const r=await api('/api/wf/settings',body);JG['/api/wf/settings']={rev:REV,data:r,err:''};UI.wfBusy=false;render();toast(ok);}catch(e){UI.wfBusy=false;render();toast(e.message);}}
+function wfFileUrl(f,max,cb){if(!f)return;if(f.size>(max||1048576)){toast('The file can be up to '+Math.round((max||1048576)/1048576)+' MB.');return;}const r=new FileReader();r.onload=()=>cb(String(r.result||''));r.onerror=()=>toast('The file could not be read.');r.readAsDataURL(f);}
+// a phone photo made small (the long side 1280 px, JPEG) before it is sent
+function wfPhoto(f,cb){if(!f)return;const u=URL.createObjectURL(f),im=new Image();im.onload=()=>{const k=Math.min(1,1280/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);cb(c.toDataURL('image/jpeg',.82));};im.onerror=()=>{URL.revokeObjectURL(u);toast('This photo could not be read: take it again.');};im.src=u;}
+document.addEventListener('change',e=>{const t=e.target;
+ if(t.dataset&&t.dataset.wflogo){const n=+t.dataset.wflogo,i=+t.dataset.i;wfFileUrl(t.files&&t.files[0],1048576,async data=>{if(UI.wfBusy)return;UI.wfBusy=true;render();try{const r=await api(`/api/wf/logo/${n}/${i}`,{data});JG['/api/wf/settings']={rev:REV,data:r,err:''};toast('Logo saved');}catch(x){toast(x.message);}UI.wfBusy=false;render();});}
+ if(t.id==='wfRetPh'&&UI.wfRet){wfPhoto(t.files&&t.files[0],d=>{if(UI.wfRet){UI.wfRet.photo=d;render();}});}});
+document.addEventListener('submit',async e=>{const f=e.target.dataset.form;if(!/^wf-/.test(f||''))return;e.preventDefault();
+ if(f==='wf-bd'){const m={};document.querySelectorAll('[data-wfbd]').forEach(x=>{const b=x.dataset.wfbd;m[b]=m[b]||{du:0,dm:0,dw:0};m[b][x.dataset.k]=x.value.trim()||'0';});await wfSave({brandDisc:m},'Brand discounts saved');return;}
+ if(f==='wf-ctr'){const s=wfS();if(!s)return;const names={};for(const c of s.counters)names[c.n]=val('wfCn'+c.n);await wfSave({names},'Counter names saved');return;}
+ if(f==='wf-range'){await wfSave({range:{link:val('wfRl'),lat:val('wfRla'),lng:val('wfRln'),km:val('wfRkm')}},'Booking range saved');return;}
+ if(f==='wf-dir'){await wfSave({directors:[0,1,2,3].map(i=>val('wfDr'+i)).filter(Boolean)},'Directors’ emails saved');return;}
+ if(f==='wf-tpl'){await wfSave({tpl:val('wfTpl')},'Template name saved');return;}
+ if(f==='wf-dmg'){const d=UI.wfRet;if(!d)return;if(!d.photo){toast('Take a photo of the damaged part');return;}if(await wfRetAct(d.id,'damaged',{photo:d.photo,note:val('wfRetNote')}))UI.wfRet=null;render();return;}
+ if(f==='wf-fine'){const d=UI.wfFine;if(!d)return;if(await wfRetAct(d.id,'fine',{amt:val('wfFineAmt'),why:val('wfFineWhy')}))UI.wfFine=null;render();return;}
+ if(f==='wf-note'){const ph=e.target.dataset.ph,text=val('wfNoteIn');if(!text){toast('Write the note');return;}try{const r=await api('/api/wf/notes',{ph,text});JG['/api/wf/notes?ph='+ph]={rev:REV,data:r,err:''};render();toast('Note added');}catch(x){toast(x.message);}return;}});
+
+/* ---- Pending vehicles (Flow 3): every open job card, oldest first; the Service floor makes the list ---- */
+const PV_W={parts:['Waiting for parts','orange'],approval:['Customer approval','violet'],ready:['Ready, not delivered','green'],floor:['In the showroom','blue']};
+function pPending(){const head=topbar('Pending vehicles','Every vehicle in the showroom, oldest first. Tap one to open its job card.');
+ const st=jget('/api/wf/pending'),D=st.data;if(!D)return head+bWait(st,'the pending vehicles');
+ const L=D.list||[],O=D.old||[],q2=String(UI.q.pvq||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+ const n=k=>L.filter(x=>x.st===k).length,tab=tabOf('pv','all');
+ const F=tab==='old'?O:L.filter(x=>tab==='all'||(tab==='parts'?x.st==='parts':tab==='late'?x.days>2:true)).filter(x=>!q2||String(x.plate||'').toUpperCase().replace(/[^A-Z0-9]/g,'').includes(q2));
+ const tiles=`<div class="kpis">${kpi('In the showroom',L.length,`${L.filter(x=>x.days>2).length} more than 2 days`)}${kpi('Waiting for parts',n('parts'),'','color:var(--orangeT)')}${kpi('Waiting for customer approval',n('approval'),'','color:var(--violetT,var(--fg))')}${kpi('Ready, not delivered',n('ready'),'','color:var(--greenT)')}</div>`;
+ const waits=x=>x.wait?`<div class="cell2"><b>${esc(x.wait.part)}${x.wait.more?` +${x.wait.more}`:''}</b><small>${x.wait.with?'With '+esc(x.wait.with):''}${x.wait.since?' · since '+esc(wfD(x.wait.since)):''}</small></div>`:'<span class="muted">—</span>';
+ const rows=F.map(x=>`<tr class="click" data-act="pv-open" data-jc="${x.jc}"><td><div class="cell2"><span class="plate">${esc(x.plate)}</span><small>${esc([x.make,x.model].filter(Boolean).join(' '))}</small></div></td><td class="mono"><b>#${x.jc}</b></td><td>${esc(x.adv||'—')}</td><td>${x.mech?esc(x.mech):'<b style="color:var(--redT)">No mechanic</b>'}</td><td><b style="color:${x.days>2?'var(--redT)':'inherit'}">${x.days} day${x.days===1?'':'s'}</b><small class="muted" style="display:block">in ${esc(wfD(x.in))}</small></td><td>${x.st&&PV_W[x.st]?pill(PV_W[x.st][0],PV_W[x.st][1]):''}</td><td>${tab==='old'?'<span class="muted">Never billed</span>':waits(x)}</td></tr>`);
+ return head+wfErr(st)+tiles+`<section class="card"><div class="between" style="flex-wrap:wrap;gap:10px">${tabs('pv',[['all','All',L.length],['parts','Waiting for parts',n('parts')],['late','More than 2 days',L.filter(x=>x.days>2).length],['old','Old open (30+ days)',O.length]],'all')}
+  <input class="inp mono" id="pvq" placeholder="Vehicle no." value="${esc(UI.q.pvq||'')}" autocomplete="off" style="width:200px;text-transform:uppercase"></div>
+  ${table(['Vehicle','JC','Advisor','Mechanic','Days','Status','Waits for'],rows,920,tab==='old'?'No job card open more than 30 days without a bill.':'No vehicle in this list.')}
+  ${tab==='old'?'<small class="muted">Open more than 30 days and never billed: close them on the Service floor or make the bill.</small>':''}</section>`;}
+document.addEventListener('input',e=>{if(e.target.id==='pvq'||e.target.id==='rvq'||e.target.id==='crq'){UI.q[e.target.id]=e.target.value;render();}
+ if(e.target.id==='wfRetNote'&&UI.wfRet)UI.wfRet.note=e.target.value;});
+
+/* ---- Reviews (Flow 8): service complete, the advisor completes the job card on the Service floor ---- */
+function pReviews(){const head=topbar('Reviews','Service complete: the advisor checks (Level 3), sees the bike picture and completes the job card. Oldest first.');
+ const st=jget('/api/wf/reviews'),D=st.data;if(!D)return head+bWait(st,'the reviews');
+ const q2=String(UI.q.rvq||'').toUpperCase().replace(/[^A-Z0-9]/g,''),L=(D.list||[]).filter(x=>!q2||String(x.plate||'').toUpperCase().replace(/[^A-Z0-9]/g,'').includes(q2)||String(x.jc).includes(q2));
+ const rows=L.map(x=>`<tr><td><div class="cell2"><span class="plate">${esc(x.plate)}</span><small>${esc([x.make,x.model].filter(Boolean).join(' '))}</small></div></td><td class="mono"><b>#${x.jc}</b></td><td>${esc(x.adv||'—')}</td><td>${esc(x.mech||'—')}</td><td><div class="cell2"><b>${esc(wfAgo(x.sc))}</b><small class="muted">${esc(wfD(x.sc))}${x.scBy?' · '+esc(x.scBy):''}</small></div></td><td><button class="btn pri" data-act="rv-open" data-jc="${x.jc}">${ic('check')} Open to complete</button></td></tr>`);
+ const done=(D.done||[]).slice(0,30).map(x=>`<tr><td><span class="plate">${esc(x.plate)}</span></td><td class="mono">#${x.jc}</td><td>${esc(x.by||'—')}</td><td class="muted">${esc(wfD(x.at))}</td><td>${x.rep?pill(x.rep==='sent'?'Report sent':'Report not sent',x.rep==='sent'?'green':'gray'):''}${x.why?`<small class="muted" style="display:block">${esc(x.why)}</small>`:''}</td><td><a class="btn" href="/api/wf/report/${x.jc}.pdf" target="_blank" rel="noopener">${ic('download')} Service report</a></td></tr>`);
+ return head+wfErr(st)+`<div class="kpis">${kpi('Waiting to complete',(D.list||[]).length,'Service complete, job card not completed')}${kpi('Completed today',(D.done||[]).filter(x=>String(x.at).slice(0,10)===D.today).length,'','color:var(--greenT)')}</div>
+  <section class="card"><div class="between" style="flex-wrap:wrap;gap:10px"><h2>Service complete</h2><input class="inp mono" id="rvq" placeholder="Vehicle no. or JC" value="${esc(UI.q.rvq||'')}" autocomplete="off" style="width:200px;text-transform:uppercase"></div>
+  ${table(['Vehicle','JC','Advisor','Mechanic','Waiting',''],rows,820,'Nothing waits for review.')}<small class="muted">Bill Pay and Finalize Memo stay locked until the job card is completed. Only the advisors, Sultan and the owners complete it.</small></section>
+  ${done.length?card('Completed',table(['Vehicle','JC','Completed by','At','Service report',''],done,760)):''}`;}
+
+/* ---- Return orders (Flow 9): Saniya accepts or sends a damaged part to the manager; Sultan fines or says no issue; Saniya closes ---- */
+const RT_ST={new:['New','orange'],mgr:['With the manager','red'],dec:['To close','violet'],acc:['Accepted','green'],closed:['Closed','gray']};
+async function wfRetAct(id,act,body){if(UI.wfBusy)return null;UI.wfBusy=true;render();try{const r=await api(`/api/wf/returns/${id}/${act}`,body||{});JG['/api/wf/returns']={rev:REV,data:r,err:''};UI.wfBusy=false;render();if(r.msg)toast(r.msg);return r;}catch(e){UI.wfBusy=false;render();toast(e.message);return null;}}
+function pRetOrders(){const head=topbar('Return orders','A part given for a job card and sent back: accept it, or a damaged part goes to the manager with its photo.');
+ const st=jget('/api/wf/returns'),D=st.data;if(!D)return head+bWait(st,'the return orders');
+ const L=D.list||[],me=D.me||{},busy=UI.wfBusy?'disabled':'',n=k=>L.filter(x=>x.st===k).length;
+ const def=me.mgr&&!me.san?'mgr':'new',tab=tabOf('rt',def),grp={new:L.filter(x=>x.st==='new'),mgr:L.filter(x=>x.st==='mgr'),dec:L.filter(x=>x.st==='dec'),done:L.filter(x=>x.st==='acc'||x.st==='closed')};
+ const one=x=>{const s=RT_ST[x.st]||[x.st,'gray'],a=[],late=x.st==='mgr'&&x.dmg&&Date.now()-tIST(x.dmg.at)>864e5;
+  if(x.st==='new'&&me.san)a.push(`<button class="btn pri" data-act="rt-acc" data-id="${x.id}" data-n="${esc(x.part)}" ${busy}>${ic('check')} Accept · back to stock</button><button class="btn" data-act="rt-dmg" data-id="${x.id}" ${busy}>${ic('alert')} Damaged · send to manager</button>`);
+  if(x.st==='mgr'&&me.mgr)a.push(`<button class="btn pri" data-act="rt-fine" data-id="${x.id}" ${busy} ${x.mech?'':'disabled title="No mechanic on this return"'}>${ic('wallet')} Fine the mechanic</button><button class="btn" data-act="rt-ok" data-id="${x.id}" ${busy}>${ic('check')} No issue</button>`);
+  if(x.st==='dec'&&me.san)a.push(`<button class="btn pri" data-act="rt-close" data-id="${x.id}" data-v="stock" ${busy}>${ic('box')} Back to stock</button><button class="btn" data-act="rt-close" data-id="${x.id}" data-v="off" ${busy}>${ic('x')} Written off</button>`);
+  const fine=UI.wfFine&&UI.wfFine.id===x.id,dmg=UI.wfRet&&UI.wfRet.id===x.id;
+  return `<section class="card" style="gap:10px;${late?'border:2px solid var(--red)':''}"><div class="between" style="gap:8px;flex-wrap:wrap"><div class="cell2"><b>${esc(x.part)}${x.q>1?' ×'+x.q:''}</b><small><span class="plate">${esc(x.plate)}</span> · JC #${x.jc}${x.model?' · '+esc(x.model):''}</small></div><div class="row" style="gap:6px">${pill(x.why,'yel')}${pill(s[0],s[1])}</div></div>
+   <small class="muted">${x.note?`“${esc(x.note)}” · `:''}Asked by ${esc(x.by||'—')} · ${esc(wfD(x.at))}${x.mech?' · mechanic '+esc(x.mech):''}</small>
+   ${x.dmg?`<div class="wf-dmg">${x.dmg.photo?`<a href="/api/wf/returns/${x.id}/photo" target="_blank" rel="noopener"><img src="/api/wf/returns/${x.id}/photo" alt="Photo of the damaged ${esc(x.part)}"></a>`:''}<div class="cell2"><b>Damaged · ${esc(x.dmg.by)} · ${esc(wfD(x.dmg.at))}</b>${x.dmg.note?`<small>${esc(x.dmg.note)}</small>`:''}${x.st==='mgr'?`<small style="color:${late?'var(--redT)':'inherit'};font-weight:700">Waiting for the manager ${esc(wfAgo(x.dmg.at))}${late?(x.mail&&x.mail.n?` · directors emailed ${x.mail.n} time${x.mail.n>1?'s':''}`:x.mail&&x.mail.err?' · not emailed: '+esc(x.mail.err):' · the directors get an email'):''}</small>`:''}</div></div>`:''}
+   ${x.mgr?`<small><b>${x.mgr.res==='fine'?`Fined ${esc(x.mech)} ${inr(x.mgr.fine)}`:'No issue'}</b> · ${esc(x.mgr.by)} · ${esc(wfD(x.mgr.at))}${x.mgr.why?' · '+esc(x.mgr.why):''}</small>`:''}
+   ${x.acc?`<small><b>Accepted</b> · ${esc(x.acc.by)} · ${esc(wfD(x.acc.at))}${x.close&&x.close.res?' · '+esc(x.close.res):''}</small>`:x.close?`<small><b>${esc(x.close.res)}</b> · ${esc(x.close.by)} · ${esc(wfD(x.close.at))}</small>`:''}
+   ${dmg?`<form class="pf-nf" data-form="wf-dmg"><b>Damaged: photo and note for the manager</b><label class="btn" style="cursor:pointer;align-self:flex-start">${ic('cam')} ${UI.wfRet.photo?'Take again':'Take a photo'}<input type="file" id="wfRetPh" accept="image/*" capture="environment" hidden></label>${UI.wfRet.photo?`<img src="${UI.wfRet.photo}" alt="The photo" style="max-width:220px;border-radius:12px">`:''}<input class="inp" id="wfRetNote" value="${esc(UI.wfRet.note||'')}" maxlength="300" placeholder="What is damaged (optional)" autocomplete="off"><div class="row" style="gap:8px"><button class="btn pri" type="submit" ${busy}>${ic('check')} Send to manager</button><button class="btn" type="button" data-act="rt-x">Cancel</button></div></form>`:''}
+   ${fine?`<form class="pf-nf" data-form="wf-fine"><b>Fine ${esc(x.mech)}</b><div class="grid g2" style="gap:10px"><label class="field">Amount (₹)<input class="inp mono" id="wfFineAmt" inputmode="decimal" maxlength="8" autocomplete="off"></label><label class="field">Why<input class="inp" id="wfFineWhy" maxlength="200" autocomplete="off"></label></div><small class="muted">The fine shows in Attendance > Fines and in the salary.</small><div class="row" style="gap:8px"><button class="btn pri" type="submit" ${busy}>${ic('check')} Fine</button><button class="btn" type="button" data-act="rt-x">Cancel</button></div></form>`:''}
+   ${a.length&&!fine&&!dmg?`<div class="row" style="gap:6px;flex-wrap:wrap">${a.join('')}</div>`:''}</section>`;};
+ const tl=[['new','New',n('new')],['mgr','With the manager',n('mgr')],['dec','To close',n('dec')],['done','Done this month',grp.done.length]];
+ const list=grp[tab]||[];
+ return head+wfErr(st)+`<div class="kpis">${kpi('New',n('new'),'Saniya accepts or sends to the manager','color:var(--orangeT)')}${kpi('With the manager',n('mgr'),`${L.filter(x=>x.st==='mgr'&&x.dmg&&Date.now()-tIST(x.dmg.at)>864e5).length} more than 24 h`,'color:var(--redT)')}${kpi('To close',n('dec'),'Back to stock or written off')}</div>
+  ${tabs('rt',tl,def)}${list.map(one).join('')||'<section class="card"><div class="empty">No returns here.</div></section>'}
+  ${me.mgr&&!D.directors?'<small style="color:var(--orangeT);font-weight:700">No director email yet: the owner adds them in Settings > Workflow.</small>':''}`;}
+
+/* ---- the alerts bell of Sultan's portal: late vehicles, parts arriving today, vehicles without a mechanic ---- */
+function svcAlerts(){const J=S.jobs.filter(j=>!OLDJ(j)),late=S.jobs.filter(j=>j.st==='delayed'),arr=(S.spareWait||[]).filter(s=>String(s.eta||'').startsWith('Today')),nom=J.filter(j=>!j.mech&&j.st!=='done');
+ return [...late.map(j=>['orange',`${j.plate} is ${j.delay||''} late`,`${j.model} · ${j.mech||'no mechanic'} · advisor ${j.adv}`,'service']),...arr.map(s=>['blue',`${s.part} arrives today`,`${s.plate} · ${s.vendor}`,'spares-wait']),...nom.map(j=>['red',`${j.plate} has no mechanic`,`${j.model} · advisor ${j.adv}`,'service'])];}
+XOV.wfbell=()=>{const A=svcAlerts();return `<div class="scrim" data-act="close-ov"><div class="modal" data-stop role="dialog" aria-label="Alerts" style="max-width:520px"><div class="between"><h2 style="font-size:18px">${ic('bell')} Alerts</h2><button type="button" class="btn" data-act="close-ov">${ic('x')}</button></div>
+ <div class="list">${A.map(a=>`<button class="between wf-al" data-go="${a[3]}"><span class="cell2"><b>${esc(a[1])}</b><small>${esc(a[2])}</small></span>${pill(a[0]==='red'?'No mechanic':a[0]==='blue'?'Today':'Late',a[0])}</button>`).join('')||'<div class="empty">Nothing needs you now.</div>'}</div></div></div>`;};
+
+/* ---- Sultan's Overview ---- */
+const SVC_STD=[['General service up to 125cc','1 h 30 min',90],['General service 150cc and more','2 h',120],['Royal Enfield service','2 h 30 min',150],['Brake work','45 min',45],['Electrical work','40 min',40]];
+const svcStd=j=>{const s=String(j.service||'').toLowerCase(),m=String(j.model||'').toLowerCase();if(/brake/.test(s))return 45;if(/electric|wiring|battery/.test(s))return 40;if(/enfield|classic|bullet|meteor|himalayan|hunter/.test(m))return 150;return /\b(1[5-9]\d|[2-9]\d\d)\b/.test(m)?120:90;};
+const svcMin=t=>{const x=String(t||''),h=/(\d+)\s*h/.exec(x),m=/(\d+)\s*m/.exec(x);return (h?+h[1]*60:0)+(m?+m[1]:0);};
+function svcToday(){const F=S.floor&&S.floor.date===TODAY&&S.floor.month?S.floor.month.today:null;return F?{sales:+F.sales||0,lab:+F.labour||0,veh:+F.vehicles||0,ok:true}:{sales:0,lab:0,veh:0,ok:false};}
+const svcTarget=()=>{const all=tgtAll().filter(t=>t.b==='bs');return all.find(t=>!t.sample)||all[0]||null;};
+function svcReason(j){const SPW=new Set((S.spareWait||[]).map(x=>x.jc));if(j.st==='done')return jx(j.jc).chk&&jx(j.jc).chk.qc?'ready':'wash';if(!j.mech)return 'nomech';if(jx(j.jc).approval)return 'approval';if(j.st==='paused'||SPW.has(j.jc))return 'spares';if(/outside|lathe|weld|paint|denting/i.test(j.note||''))return 'outside';return 'prog';}
+const SVC_RS={nomech:['No mechanic','red'],prog:['In progress','blue'],spares:['Waiting for spares','orange'],approval:['Customer approval','violet'],outside:['Outside work','gray'],wash:['Washing / test ride','yel'],ready:['Ready','green']};
+function pSvcHome(){const T=svcToday(),tg=svcTarget(),J=S.jobs.filter(j=>!OLDJ(j)),P=PENDJ(),M=[...S.staff,...(S.mechList||[])].filter(s=>s.role==='Mechanic'),here=M.filter(s=>['Present','Late','Half day'].includes(s.att));
+ const ready=S.jobs.filter(j=>j.st==='done'&&!jx(j.jc).del),nom=S.jobs.filter(j=>!j.mech&&j.st!=='done'),spw=S.spareWait||[];
+ const earn=`<section class="hero" aria-label="Today"><div style="display:flex;flex-direction:column;gap:10px"><div class="lab">TODAY'S EARNINGS · SERVICE</div><div class="big">${inr(T.sales)}</div><div class="soft">Labour ${inr(T.lab)} · spares ${inr(Math.max(0,T.sales-T.lab))} · ${T.veh} vehicle${T.veh===1?'':'s'} billed</div>${T.ok?'':'<div class="soft">The Service floor has not sent today’s numbers yet.</div>'}</div>
+  ${tg?`<div class="sep"></div><div style="display:flex;flex-direction:column;gap:10px;min-width:0;flex:1"><div class="lab">MONTH TARGET · ${esc(tg.mgr)}</div><div class="row" style="gap:18px;flex-wrap:wrap;align-items:baseline"><b style="font-size:22px">${inr(tg.done)}</b><span class="soft">of ${inr(tg.sales)} · ${Math.round(tg.pct)}%</span>${pill(tg.status[0],tg.status[1])}</div>${tgtBar(tg.done,tg.sales,10)}
+   <div class="row" style="gap:22px;flex-wrap:wrap"><div><div class="soft">Should be by today</div><b>${inr(tg.exp)}</b></div><div><div class="soft">Still to go</div><b>${inr(Math.max(0,tg.sales-tg.done))}</b></div><div><div class="soft">Needed per working day</div><b>${inr(tg.need)}</b></div><div><div class="soft">Daily target</div><b>${inr(tg.sales/WD_TOTAL)}</b></div><div><div class="soft">At this pace, month end</div><b>${inr(tg.proj)}</b></div></div>
+   <div class="mini">${tg.daily.slice(-10).map((v,i,a)=>`<span title="${inr(v)}" style="height:${Math.max(4,v/Math.max(1,...a)*64)}px;${i===a.length-1?'background:#D6D6D6':''}"></span>`).join('')}</div><div class="soft">Last 10 working days</div></div>`:'<div class="sep"></div><div class="soft">No month target yet: the owner sets it in Manager targets.</div>'}</section>`;
+ const tiles=`<div class="kpis">${kpi('Pending vehicles',P.length,`${P.filter(OLDJ).length} from earlier days`,'color:var(--orangeT)',navOk('pending')?'pending':'service')}${kpi('Unassigned',nom.length,'No mechanic yet',nom.length?'color:var(--redT)':'','service')}${kpi('Waiting for spares',spw.length,`${spw.filter(s=>s.overdue).length} overdue`,'','spares-wait')}${kpi('Ready for delivery',ready.length,'','color:var(--greenT)','delivery')}${kpi('Mechanics present',`${here.length} / ${M.length}`,'','','mechanics')}</div>`;
+ const att=[];
+ S.jobs.filter(j=>j.st==='delayed').forEach(j=>att.push([`${j.plate} is ${j.delay||''} late`,`${j.model} · ${j.mech||'no mechanic'} · advisor ${j.adv}`,`<button class="btn" data-act="pv-open" data-jc="${j.jc}">Open</button>${j.ph?`<button class="btn" data-act="copy" data-txt="${esc(j.ph)}">${ic('phone')} Call customer</button>`:''}`]));
+ nom.filter(j=>!OLDJ(j)).forEach(j=>att.push([`${j.plate} has no mechanic`,`${j.model} · advisor ${j.adv}`,`<button class="btn pri" data-go="service">Assign</button>`]));
+ spw.filter(s=>s.overdue).forEach(s=>att.push([`${s.part} for ${s.plate} is overdue`,`${s.vendor} · ordered ${s.ordered}`,`<button class="btn" data-act="sw-call" data-v="${esc(s.vendor)}">${ic('phone')} Call vendor</button>`]));
+ ready.filter(j=>!(jx(j.jc).chk||{}).qc).forEach(j=>att.push([`${j.plate} is done: QC and test ride`,`${j.model} · ${j.mech}`,`<button class="btn" data-go="delivery">Do QC</button>`]));
+ P.filter(OLDJ).slice(0,5).forEach(j=>att.push([`${j.plate} open since ${j.date||'earlier'}`,`${j.model} · advisor ${j.adv}`,`<button class="btn" data-act="pv-open" data-jc="${j.jc}">History</button>`]));
+ const need=card('Needs attention',`<div class="list">${att.slice(0,12).map(a=>`<div class="between" style="gap:10px;flex-wrap:wrap"><span class="cell2"><b>${esc(a[0])}</b><small>${esc(a[1])}</small></span><span class="row" style="gap:6px">${a[2]}</span></div>`).join('')||'<div class="empty">Nothing needs you now.</div>'}</div>`,att.length>12?`<small class="muted">${att.length-12} more</small>`:'');
+ const R2s=P.map(svcReason),cnt=Object.keys(SVC_RS).map(k=>[k,R2s.filter(x=>x===k).length]),mx=Math.max(1,...cnt.map(x=>x[1]));
+ const why=card('Pending by reason',`<div class="list">${cnt.map(([k,v])=>`<div class="wf-bar"><span>${SVC_RS[k][0]}</span><span class="track"><span style="width:${v/mx*100}%"></span></span><b>${v}</b></div>`).join('')}</div>`);
+ const mrows=here.map(s=>{const cur=S.jobs.find(j=>j.mech===s.name&&ACTIVE_ST.includes(j.st)),dn=S.jobs.filter(j=>j.mech===s.name&&j.st==='done').length,std=cur?svcStd(cur):0,mn=cur?svcMin(cur.time):0;
+  return `<tr><td><b>${esc(s.name)}</b></td><td>${cur?`<span class="plate">${esc(cur.plate)}</span> <small class="muted">${esc(cur.model)}</small>`:'<span class="muted">Free</span>'}</td><td>${cur?`<b style="color:${mn>std?'var(--redT)':'inherit'}">${esc(cur.time||'—')}</b> <small class="muted">/ ${Math.floor(std/60)} h ${std%60?std%60+' min':''}</small>`:'—'}</td><td><b>${dn}</b></td></tr>`;});
+ const mech=card('Mechanics on the floor',table(['Mechanic','Vehicle','Time vs standard','Done today'],mrows,520,'No mechanic marked present yet.'),`<button class="link" data-go="mechanics">All ${ic('chev')}</button>`);
+ const bays=Array.from({length:14},(_,i)=>{const j=S.jobs.find(x=>String(x.bay)===String(i+1)&&ACTIVE_ST.includes(x.st));return `<button class="tile ${j?'busy':'freeT'}" data-go="live-floor"><b>Bay ${i+1}</b><span>${j?esc(j.plate):'Free'}</span></button>`;}).join('');
+ return topbar(`${(h=>h<12?'Good morning':h<17?'Good afternoon':'Good evening')(new Date().getHours())}, ${esc(String(ME.name||'').split(' ')[0])}`,`${BOOT.clock.long} · the workshop today`)+earn+tiles+`<div class="grid g2">${need}${why}</div><div class="grid g2">${mech}${card('Live floor',`<div class="strip" style="grid-template-columns:repeat(auto-fill,minmax(92px,1fr))">${bays}</div>`,`<button class="link" data-go="live-floor">Cameras ${ic('chev')}</button>`)}</div>`;}
+
+/* ---- Sultan's Reports: Today / Week / Month from the billing's job card bills ---- */
+function pSvcReports(){const r=tabOf('svr','today'),range=r==='week'?'this_week':r==='month'?'this_month':'today',head=topbar('Reports','The workshop’s numbers from the job card bills',null,'');
+ const st=bget('sales',bq({range})),D=st.data;if(!D)return head+tabs('svr',[['today','Today'],['week','This week'],['month','This month']],'today')+bWait(st,'the report');if(D.off)return head+'<section class="card"><div class="empty">The old panel link is off.</div></section>';
+ const B=(D.bills||[]).filter(b=>b.src==='bs'&&b.jc),lab=sum(B,b=>+b.lab||0),sp=sum(B,b=>+b.parts||0),tot=sum(B,b=>+b.amt||0),tg=svcTarget(),tgt=tg?(r==='month'?tg.sales:r==='week'?tg.sales/WD_TOTAL*6:tg.sales/WD_TOTAL):0;
+ const byDay=new Map();for(const b of B){const k=String(b.date||'');const x=byDay.get(k)||{l:0,s:0};x.l+=+b.lab||0;x.s+=+b.parts||0;byDay.set(k,x);}
+ const days=[...byDay.entries()],mx=Math.max(1,...days.map(([,x])=>x.l+x.s));
+ const J=new Map(S.jobs.map(j=>[String(j.jc),j])),adv=new Map();for(const b of B){const j=J.get(String(b.jc)),a=j?j.adv:'Not known';const x=adv.get(a)||{n:0,t:0};x.n++;x.t+=+b.amt||0;adv.set(a,x);}
+ const svc=new Map();for(const b of B){const j=J.get(String(b.jc)),k=j?String(j.service||'Other').split(/[,+]/)[0].trim()||'Other':'Not known';const x=svc.get(k)||{n:0,t:0};x.n++;x.t+=+b.amt||0;svc.set(k,x);}
+ const done=S.jobs.filter(j=>j.st==='done'),onTime=done.filter(j=>!j.delay).length,cb=sum(S.mechs||[],m=>m.cb||0);
+ const csv=()=>['Bill,Date,Job card,Vehicle,Customer,Labour,Spares,Total',...B.map(b=>[b.no,b.date,b.jc,b.veh,b.cust,b.lab,b.parts,b.amt].map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(','))].join('\n');
+ UI.svcCsv=csv;
+ return head+`<div class="between" style="flex-wrap:wrap;gap:10px">${tabs('svr',[['today','Today'],['week','This week'],['month','This month']],'today')}<button class="btn" data-act="svr-xl">${ic('download')} Export to Excel</button></div>${bErr(st)}
+  <div class="kpis">${kpi('Labour',inr(lab))}${kpi('Spares',inr(sp))}${kpi('Total',inr(tot),tgt?`${Math.round(tot/tgt*100)}% of the target ${inr(tgt)}`:'No target set')}${kpi('Vehicles billed',B.length)}${kpi('Average bill',inr(B.length?tot/B.length:0))}${kpi('Comebacks',cb,'This month, same problem within 7 days')}</div>
+  ${card('Labour and spares by day',days.length?`<div class="wf-days">${days.map(([d,x])=>`<div class="wf-day" title="${esc(d)}: labour ${inr(x.l)}, spares ${inr(x.s)}"><span class="s" style="height:${x.s/mx*120}px"></span><span class="l" style="height:${x.l/mx*120}px"></span><small>${esc(d.slice(0,5))}</small></div>`).join('')}</div><div class="row" style="gap:12px"><small><span class="wf-key l"></span> Labour</small><small><span class="wf-key s"></span> Spares</small></div>`:'<div class="empty">No job card bills yet.</div>')}
+  <div class="grid g2">${card('By advisor',table(['Advisor','Job cards','Revenue','Average bill'],[...adv.entries()].sort((a,b)=>b[1].t-a[1].t).map(([a,x])=>`<tr><td><b>${esc(a)}</b></td><td>${x.n}</td>${R(inr(x.t))}${R(inr(x.t/x.n))}</tr>`),420,'No bills.'),'','The advisor of the job cards still on the floor; older ones show as Not known')}
+  ${card('Quality today',`<div class="list"><div class="between"><span class="muted">Done on time</span><b>${done.length?Math.round(onTime/done.length*100)+'%':'—'}</b></div><div class="between"><span class="muted">Comebacks this month</span><b>${cb}</b></div><div class="between"><span class="muted">Waiting for the customer’s OK</span><b>${S.jobs.filter(j=>jx(j.jc).approval).length}</b></div></div>`)}</div>
+  ${card('By service type',table(['Service','Vehicles','Revenue'],[...svc.entries()].sort((a,b)=>b[1].t-a[1].t).map(([k,x])=>`<tr><td>${esc(k)}</td><td>${x.n}</td>${R(inr(x.t))}</tr>`),420,'No bills.'))}`;}
+
+/* ---- Sultan's Daily closing: the checklist, Close day (the summary to the owners) / Reopen ---- */
+function pSvcClosing(){const head=topbar('Daily closing','Check the floor, close the day: the summary goes to the owners');const st=jget('/api/wf/day'),D=st.data;
+ const sl=bget('sales',bq({range:'today'})),SD=sl.data||{},C=SD.collected||{cash:0,upi:0};
+ const J=S.jobs.filter(j=>!OLDJ(j)),P=PENDJ(),dl=S.jobs.filter(j=>jx(j.jc).del),M=[...S.staff,...(S.mechList||[])].filter(s=>s.role==='Mechanic'),here=M.filter(s=>['Present','Late','Half day'].includes(s.att)),T=svcToday();
+ const chk=[['Every vehicle has a status',S.jobs.every(j=>j.st),'service'],['Every waiting spare has an ETA',(S.spareWait||[]).every(s=>s.eta),'spares-wait'],['Cash counted at the counter',S.closings.some(x=>x.date===TODAY),'closing'],['Mechanics marked out',here.every(s=>s.out),'mechanics'],['Bays on camera',true,'live-floor']];
+ const R3=P.map(svcReason),by=Object.keys(SVC_RS).map(k=>[SVC_RS[k][0],R3.filter(x=>x===k).length]).filter(x=>x[1]);
+ const sum0={'In today':J.length,'Delivered':dl.length,'Carried forward':P.length,'Labour':Math.round(T.lab),'Spares':Math.round(Math.max(0,T.sales-T.lab)),'Total':Math.round(T.sales),'Cash':Math.round(C.cash||0),'UPI':Math.round(C.upi||0),'Mechanics present':`${here.length} of ${M.length}`};
+ UI.svcSum=sum0;const cl=D&&D.closed,busy=UI.wfBusy?'disabled':'';
+ return head+wfErr(st)+`<div class="grid g2">${card('Before you close',`<div class="list">${chk.map(([t,ok,go])=>`<button class="between wf-al" data-go="${go}"><span>${esc(t)}</span>${ok?pill('OK','green'):pill('Check','orange')}</button>`).join('')}</div>
+  ${cl?`<div class="cell2"><b style="color:var(--greenT)">✓ Closed by ${esc(cl.by)} at ${esc(pfT(cl.at))}</b><small class="muted">${esc(cl.mail||'')}</small></div><button class="btn" data-act="svc-reopen" ${busy}>Reopen the day</button>`:`<button class="btn pri" data-act="svc-close" ${busy}>${ic('lock')} Close day</button><small class="muted">Close day sends the summary to the owners (the directors’ emails in Settings > Workflow).</small>`}`)}
+  ${card('Today',`<div class="list">${Object.entries(sum0).map(([k,v])=>`<div class="between"><span class="muted">${esc(k)}</span><b class="mono">${typeof v==='number'&&/Labour|Spares|Total|Cash|UPI/.test(k)?inr(v):esc(v)}</b></div>`).join('')}</div>`)}</div>
+  <div class="grid g2">${card('Carried forward by reason',`<div class="list">${by.map(([k,v])=>`<div class="between"><span>${esc(k)}</span><b>${v}</b></div>`).join('')||'<div class="empty">Nothing carried forward.</div>'}</div>`)}
+  ${card('Attendance',`<div class="list">${M.map(s=>`<div class="between"><span>${esc(s.name)}</span><span class="row" style="gap:6px"><small class="muted mono">${esc(s.in||'')}${s.out?' – '+esc(s.out):''}</small>${pill(s.att||'Not seen',{Present:'green',Late:'orange','Half day':'violet',Absent:'gray',Leave:'blue'}[s.att]||'gray')}</span></div>`).join('')||'<div class="empty">No mechanics listed.</div>'}</div>`)}</div>`;}
+
+/* ---- Sultan's Settings (to look at: the owner changes them) ---- */
+function pSvcSettings(){const tg=svcTarget(),bs=bget('bays'),B=bs.data&&Array.isArray(bs.data.bays)?bs.data.bays:[];
+ return topbar('Settings','To look at: the owner changes these')+`<div class="grid g2">${card('Service types and standard times',`<div class="list">${SVC_STD.map(([t,d])=>`<div class="between"><span>${esc(t)}</span><b>${esc(d)}</b></div>`).join('')}</div>`)}
+  ${card('Working days',`<div class="list"><div class="between"><span class="muted">Days</span><b>Monday to Saturday</b></div><div class="between"><span class="muted">Hours</span><b>9 am to 8 pm</b></div><div class="between"><span class="muted">Sunday</span><b>Closed</b></div></div>`)}</div>
+  <div class="grid g2">${card('Monthly target',tg?`<div class="list"><div class="between"><span class="muted">${esc(tg.mgr)}</span><b>${inr(tg.sales)}</b></div><div class="between"><span class="muted">Labour</span><b>${inr(tg.labour||0)}</b></div><div class="between"><span class="muted">Vehicles</span><b>${tg.vehicles||0}</b></div></div>`:'<div class="empty">No target yet.</div>',`<button class="link" data-go="targets">Manager targets ${ic('chev')}</button>`)}
+  ${card('Bays and cameras',B.length?`<div class="list">${B.map(b=>`<div class="between"><span>${esc(b.name||('Bay '+b.id))}</span>${b.cam||b.camera?pill('Camera','green'):pill('No camera','gray')}</div>`).join('')}</div>`:`<div class="row" style="gap:8px;flex-wrap:wrap"><small class="muted">14 bays.</small><button class="btn" data-go="live-floor">${ic('cam')} Live floor</button></div>`)}</div>
+  ${card('Users and roles','<small class="muted">Sultan: service manager (this portal, Service floor, Service spares, Workshop desk to look at, Cashier). The owner changes the logins.</small>')}`;}
+
+/* ---- the team notes on a customer (Sultan's portal, the customer page) ---- */
+function wfNotes(ph){const p=String(ph||'').replace(/\D/g,'').slice(-10);if(!/^\d{10}$/.test(p))return '';const st=jget('/api/wf/notes?ph='+p),L=st.data&&st.data.list||[];
+ return card('Team notes',`<form class="row" data-form="wf-note" data-ph="${p}" style="gap:8px;flex-wrap:wrap"><input class="inp" id="wfNoteIn" maxlength="500" placeholder="Add a note for the team" style="flex:1;min-width:200px" autocomplete="off"><button class="btn pri" type="submit">${ic('plus')} Add note</button></form>
+  <div class="list">${L.map(n=>`<div class="cell2"><b style="font-weight:600">${esc(n.text)}</b><small class="muted">${esc(n.by||'')} · ${esc(wfD(n.at))}</small></div>`).join('')||`<small class="muted">${st.err?esc(st.err):'No notes yet.'}</small>`}</div>`);}
+
+/* ---- Customers in Sultan's portal: All, In the workshop now, Repeat, New, Service due (last visit more than 90 days ago) ---- */
+function custFilt(){const f=SVC?tabOf('cuf','all'):'all';if(f==='all')return ()=>true;const now=new Set(S.jobs.filter(j=>j.st!=='done'||!jx(j.jc).del).map(j=>j.ph));
+ return c=>f==='now'?now.has(c.ph):f==='rep'?(c.visits||0)>1:f==='new'?(c.visits||0)<=1:f==='due'?(t=>Number.isFinite(t)&&Date.now()-t>90*864e5)(Date.parse(c.last)):true;}
+function custSvc(c){const J=S.jobs.filter(j=>j.ph===c.ph),now=J.filter(j=>j.st!=='done'||!jx(j.jc).del),veh=[...new Set(J.map(j=>j.plate))];
+ return card('Workshop',`<div class="list"><div class="between"><span class="muted">Phone</span><span class="row" style="gap:6px"><b class="mono">${fmtPh(c.ph)}</b><button class="btn" data-act="copy" data-txt="${esc(c.ph)}">${ic('phone')} Copy number</button></span></div>
+  <div class="between"><span class="muted">Average bill</span><b>${inr(c.visits?c.spent/c.visits:0)}</b></div>
+  <div class="between"><span class="muted">In the workshop now</span><b>${now.length?now.map(j=>esc(j.plate)+' · '+esc((JST[j.st]||[j.st])[0])).join(', '):'No'}</b></div>
+  <div class="between"><span class="muted">Vehicles</span><b>${veh.length?veh.map(esc).join(', '):'—'}</b></div></div>`);}
+
+Object.assign(ROUTES,{'wf-settings':pWfSettings,pending:pPending,reviews:pReviews,'ret-orders':pRetOrders,'svc-home':pSvcHome,'svc-reports':pSvcReports,'svc-closing':pSvcClosing,'svc-settings':pSvcSettings});
+document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]');if(!t||t.tagName==='INPUT'||t.tagName==='SELECT')return;const a=t.dataset.act;
+ if(a==='ord'){UI.tab.ord=t.dataset.f==='ap'?'ap':'pre';go('orders');return;}
+ if(a==='wf-bell'){OV={t:'wfbell'};render();return;}
+ if(a==='wf-bdadd'){const b=val('wfBdNew');if(!b)return;const s=wfS();if(s){s.brandDisc=s.brandDisc||{};if(!s.brandDisc[b])s.brandDisc[b]={du:0,dm:0,dw:0};}render();return;}
+ if(a==='wf-logorm'){if(!confirm('Remove this logo?'))return;if(UI.wfBusy)return;UI.wfBusy=true;render();try{const r=await api(`/api/wf/logo/${t.dataset.n}/${t.dataset.i}`,{remove:true});JG['/api/wf/settings']={rev:REV,data:r,err:''};toast('Logo removed');}catch(x){toast(x.message);}UI.wfBusy=false;render();return;}
+ if(a==='pv-open'||a==='rv-open'){const jc=t.dataset.jc;if(ME.role==='owner'||SVC||a==='rv-open')wfOpen('floor','jc-'+String(jc).replace(/\D/g,''),`Open job card #${jc} on the Service floor.`);else go('jc',jc);return;}
+ if(a==='rt-acc'){if(confirm(`Accept the return of ${t.dataset.n}? It comes off the bill (when it is on it) and goes back to stock.`))await wfRetAct(t.dataset.id,'accept');return;}
+ if(a==='rt-dmg'){UI.wfFine=null;UI.wfRet={id:+t.dataset.id,photo:'',note:''};render();return;}
+ if(a==='rt-fine'){UI.wfRet=null;UI.wfFine={id:+t.dataset.id};render();const el=document.getElementById('wfFineAmt');if(el)el.focus();return;}
+ if(a==='rt-ok'){if(confirm('No issue: the mechanic is not fined. Saniya then closes the return.'))await wfRetAct(t.dataset.id,'noissue');return;}
+ if(a==='rt-close'){if(confirm(t.dataset.v==='stock'?'Back to stock: the part comes off the bill and goes back to stock.':'Written off: the part comes off the bill and is not counted in stock.'))await wfRetAct(t.dataset.id,t.dataset.v);return;}
+ if(a==='rt-x'){UI.wfRet=null;UI.wfFine=null;render();return;}
+ if(a==='svr-xl'){const c=UI.svcCsv?UI.svcCsv():'';if(!c)return;const u=URL.createObjectURL(new Blob(['﻿'+c],{type:'text/csv'})),l=document.createElement('a');l.href=u;l.download=`Workshop report ${tabOf('svr','today')} ${TODAY}.csv`;document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);return;}
+ if(a==='svc-close'||a==='svc-reopen'){if(a==='svc-close'&&!confirm('Close the day? The summary goes to the directors by email.'))return;if(UI.wfBusy)return;UI.wfBusy=true;render();try{const r=await api('/api/wf/day',a==='svc-close'?{sum:UI.svcSum||{}}:{reopen:true});JG['/api/wf/day']={rev:REV,data:r,err:''};toast(a==='svc-close'?'Day closed':'Day reopened');}catch(x){toast(x.message);}UI.wfBusy=false;render();return;}});
+document.addEventListener('keydown',e=>{if(SVC&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!OV){e.preventDefault();OV={t:'search',q:'',sel:0};render();}});
+// the open workflow page reads again every 60 s (not while a form is open or a field is in use)
+setInterval(()=>{if(document.hidden||OV||UI.wfBusy||UI.wfRet||UI.wfFine)return;const ae=document.activeElement;if(ae&&/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))return;
+ const u={pending:'/api/wf/pending',reviews:'/api/wf/reviews','ret-orders':'/api/wf/returns','svc-closing':'/api/wf/day'}[UI.route];if(u&&JG[u]&&!JG[u].loading){JG[u].rev=-1;render();}},60000);
+document.head.insertAdjacentHTML('beforeend',`<style>
+.wf-lg-sm{height:26px;max-width:64px;object-fit:contain;border-radius:6px;background:#fff;border:1px solid var(--line);padding:2px}
+.wf-ctr{flex-direction:row;align-items:center;gap:16px;flex-wrap:wrap}.wf-ctr b{font-size:22px}.wf-ctr-lg{display:flex;gap:12px;align-items:center}
+.wf-ctr-lg img{height:72px;max-width:180px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:14px;padding:6px}
+.wf-crow{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--line)}.wf-crow:first-child{border-top:0}
+.wf-slot{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:110px}.wf-slot img{height:48px;max-width:110px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:10px;padding:4px}
+.wf-dmg{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;background:var(--soft);border-radius:14px;padding:10px}.wf-dmg img{width:140px;height:105px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
+.wf-al{border:0;background:var(--soft);border-radius:12px;padding:10px 12px;text-align:left;cursor:pointer;width:100%;color:inherit;font:inherit}
+.wf-bar{display:grid;grid-template-columns:150px minmax(0,1fr) 32px;gap:10px;align-items:center}.wf-bar .track{height:10px;border-radius:99px;background:var(--line);overflow:hidden;display:block}.wf-bar .track span{display:block;height:100%;background:var(--yel);border-radius:99px}.wf-bar b{text-align:right}
+.wf-days{display:flex;gap:6px;align-items:flex-end;overflow-x:auto;padding-bottom:4px;min-height:150px}.wf-day{display:flex;flex-direction:column-reverse;align-items:center;min-width:30px;gap:2px}.wf-day span{width:18px;display:block;border-radius:4px}
+.wf-day .l,.wf-key.l{background:var(--char)}.wf-day .s,.wf-key.s{background:var(--yel)}.wf-day small{font-size:10px;color:var(--muted)}.wf-key{display:inline-block;width:10px;height:10px;border-radius:3px;vertical-align:middle;margin-right:4px}
+.wf-bell{position:relative}.wf-bell .badge{position:absolute;top:-4px;right:-4px}
+@media (max-width:760px){.wf-bar{grid-template-columns:110px minmax(0,1fr) 28px}.wf-ctr-lg img{height:56px}}
+</style>`);
 
 function fromHash(){const h=(location.hash||'').slice(1);if(!h)return false;if(ROUTES[h]){UI.route=h;UI.param='';return true;}const m=h.match(/^(bill|invoice|customer|quotations|returns|vendor|dealer|jc)-(.+)$/);if(m&&ROUTES[m[1]]){UI.route=m[1];UI.param=m[2];if(m[1]==='jc'){UI.jcOpen=0;UI.jcErr=null;}return true;}if(ROUTES[h]){UI.route=h;UI.param='';return true;}return false;}
 fromHash();

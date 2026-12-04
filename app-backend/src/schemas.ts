@@ -180,6 +180,8 @@ export const Workshop = z
     whatsapp: z.string().nullable(),
     roadsidePhone: z.string().nullable(),
     advisor: Person.nullable(),
+    bookingRange: z.object({ km: z.number(), latitude: z.number(), longitude: z.number() }).nullable().optional()
+      .openapi({ description: "Online bookings (pickup and visit) only within km of the showroom's pin; null = no range set" }),
   })
   .openapi("Workshop");
 
@@ -338,6 +340,8 @@ export const BookingCreate = z
     pickupAddressId: id.nullable().optional(),
     offerId: z.string().nullable().optional(),
     note: z.string().max(500).nullable().optional(),
+    latitude: z.number().min(-90).max(90).nullable().optional().openapi({ description: "Where the customer is now (a visit), checked against the online booking range. A pickup uses the address's pin when this is left out." }),
+    longitude: z.number().min(-180).max(180).nullable().optional(),
   })
   .openapi("BookingCreate");
 

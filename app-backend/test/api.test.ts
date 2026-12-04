@@ -41,6 +41,8 @@ upstream = createServer((req, res) => {
     });
     return;
   }
+  // the ERP's admin panel: the online booking range (Sam 4 Dec 2026)
+  if (req.url === "/api/pub/range") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ on: true, lat: 14.4734864, lng: 75.8880148, km: 40 }));
   if (req.url === "/cam/bay03/index.m3u8") return void res.writeHead(200, { "content-type": "application/vnd.apple.mpegurl" }).end("#EXTM3U\nseg1.ts\n");
   if (req.url === "/cam/bay03/seg1.ts") return void res.writeHead(200, { "content-type": "video/mp2t" }).end("segment");
   res.writeHead(404).end();
@@ -59,6 +61,7 @@ const config = loadConfig({
   WEBHOOK_SECRET,
   PUBLIC_BASE_URL: "http://api.test",
   PUSH_PROVIDER: "none",
+  ERP_ADMIN_URL: upstreamUrl,
 });
 const db = createPool(config);
 const app = createApp({ db, config, providers: createProviders(config) });
@@ -192,6 +195,36 @@ test("booking with an offer creates a job card", async () => {
   assert.equal(bill.data.kind, "estimate");
   assert.equal(bill.data.tax, 243);
   assert.equal(bill.data.total, 1592);
+});
+
+test("online bookings only within the range of the showroom; the Service floor's slots and old bookings (Sam 4 Dec 2026)", async () => {
+  const workshop = await call("GET", "/v1/workshop");
+  assert.deepEqual(workshop.data.bookingRange, { km: 40, latitude: 14.4734864, longitude: 75.8880148 });
+  // Bengaluru is about 250 km away: out of the 40 km range (checked before anything else of the booking)
+  const far = await call("POST", "/v1/bookings", {
+    token: state.token,
+    body: { vehicleId: state.vehicleId, serviceIds: ["wash"], mode: "visit", slotStart: tomorrow(16), slotEnd: tomorrow(17), latitude: 12.9716, longitude: 77.5946 },
+  });
+  assert.equal(far.status, 422, JSON.stringify(far.data));
+  assert.equal(far.data.error.code, "out_of_area");
+  assert.equal(far.data.error.message, "Out of service area. Online booking is not available at your location. Please visit or call Bike Surgeon.");
+  // a point in Davangere passes the range (this bike already has a booking, so that answers)
+  const near = await call("POST", "/v1/bookings", {
+    token: state.token,
+    body: { vehicleId: state.vehicleId, serviceIds: ["wash"], mode: "visit", slotStart: tomorrow(16), slotEnd: tomorrow(17), latitude: 14.46, longitude: 75.92 },
+  });
+  assert.equal(near.status, 409, JSON.stringify(near.data));
+  assert.equal(near.data.error.code, "vehicle_has_open_booking");
+
+  const slots = await call("GET", "/integration/v1/slots");
+  assert.equal(slots.status, 200, JSON.stringify(slots.data));
+  assert.ok(Array.isArray(slots.data) && slots.data.length >= 1);
+  assert.equal(slots.data[1].slots.length, 9);
+  const booked = (slots.data as Json[]).flatMap((d) => d.slots as Json[]).find((x) => Date.parse(x.start) === Date.parse(tomorrow(14)));
+  assert.ok(booked, "the slot of the booking above is in the list");
+  assert.equal(booked!.label, "3–4 PM");
+  assert.equal(booked!.left, 1, "the booking above took one of the 2 places");
+  assert.equal((await call("GET", "/integration/v1/old-bookings/987654")).status, 404);
 });
 
 test("the booking SMS goes once to the customer's number, with the booking number and the hours until its time", async () => {

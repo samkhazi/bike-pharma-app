@@ -454,7 +454,8 @@ case 'fines': {
     if (!valid_month($m)) fail('Pick a month');
     $from = $m . '-01'; $to = date('Y-m-t', strtotime($from));
     $money = admin_sees_money($ad);
-    $out = []; $tot = ['fine' => 0, 'waived' => 0, 'late' => 0, 'half' => 0];
+    $out = []; $tot = ['fine' => 0, 'waived' => 0, 'late' => 0, 'half' => 0, 'ret' => 0];
+    $erp = bs_erp_fines($m);   // the service manager's return fines (ERP > Return orders)
     foreach (my_staff($ad, true) as $u) {
         $sal = salary_of((int)$u['id'], $to);
         $perDay = !empty($sal['monthly_salary']) ? round((float)$sal['monthly_salary'] / BS_WORK_DAYS, 2) : 0;
@@ -468,14 +469,17 @@ case 'fines': {
             $days[] = ['id' => (int)$r['id'], 'date' => $r['attendance_date'], 'entry' => $r['entry_time'], 'late' => (int)$r['minutes_late'], 'pct' => (float)$r['fine_percentage'],
                 'amount' => $money ? round($amt, 2) : null, 'reason' => $r['fine_reason'], 'waived' => (int)$r['fine_waived'], 'waive_reason' => $r['waive_reason'], 'waived_by' => $r['waived_by'], 'status' => $r['status']];
         }
-        if (!$days) continue;
+        $ret = $erp['by'][(int)$u['id']] ?? null;
+        if (!$days && !$ret) continue;
         $out[] = ['user_id' => (int)$u['id'], 'name' => $u['name'], 'department' => dept_label($u['department']), 'late' => $late, 'half' => $half,
-            'fine' => $money ? round($f, 2) : null, 'waived' => $money ? round($w, 2) : null, 'salary_set' => $perDay > 0, 'days' => $days];
-        $tot['fine'] += $f; $tot['waived'] += $w; $tot['late'] += $late; $tot['half'] += $half;
+            'fine' => $money ? round($f + ($ret['total'] ?? 0), 2) : null, 'waived' => $money ? round($w, 2) : null, 'salary_set' => $perDay > 0, 'days' => $days,
+            'ret' => $ret ? array_map(fn($x) => $money ? $x : ['amount' => null] + $x, $ret['list']) : []];
+        $tot['fine'] += $f + ($ret['total'] ?? 0); $tot['waived'] += $w; $tot['late'] += $late; $tot['half'] += $half; $tot['ret'] += ($ret['total'] ?? 0);
     }
     usort($out, fn($x, $y) => $y['late'] <=> $x['late']);
     $rules = ['grace' => (int)setting('grace_minutes'), 'free' => (int)setting('late_free'), 'pcts' => setting('late_pcts'), 'flat_from' => setting('flat_from'), 'flat_to' => setting('flat_to')];
-    ok(['rows' => $out, 'total' => $money ? array_map(fn($v) => round($v, 2), $tot) : ['late' => $tot['late'], 'half' => $tot['half']], 'rules' => $rules, 'money' => $money]);
+    ok(['rows' => $out, 'total' => $money ? array_map(fn($v) => round($v, 2), $tot) : ['late' => $tot['late'], 'half' => $tot['half']], 'rules' => $rules, 'money' => $money,
+        'ret_unmatched' => $money && admin_sees_money($ad) ? $erp['unmatched'] : [], 'ret_ok' => $erp['ok']]);
 }
 
 case 'fine_waive': {

@@ -3,7 +3,7 @@ import { requireIntegrationKey } from "../auth.js";
 import { JOB_STATUSES } from "../domain.js";
 import * as S from "../schemas.js";
 import { confirmPayment, getInvoice, recordPayment } from "../services/billing.js";
-import { addMedia, assign, closeJob, decideExtras, getBookingByRef, listBookingsUpdatedSince, raiseExtra, updateStatus } from "../services/bookings.js";
+import { addMedia, assign, closeJob, decideExtras, getBookingByRef, getBookingByOldId, listBookingsUpdatedSince, raiseExtra, updateStatus } from "../services/bookings.js";
 import { upsertBay, upsertOffer, upsertService, upsertStaff } from "../services/catalog.js";
 import { addWalletTransaction } from "../services/customers.js";
 import { EVENT_TYPES, listEvents } from "../services/events.js";
@@ -15,6 +15,7 @@ import {
   putExternalRef,
 } from "../services/integration.js";
 import { putMechanicWallet } from "../services/mechanic-wallet.js";
+import { slotDays } from "../services/slots.js";
 import { notify } from "../services/notifications.js";
 import { addWarranty, getVehicle, upsertDocument, upsertMaintenance } from "../services/vehicles.js";
 import { apiKey, body, errors, json, type App, type Deps } from "./shared.js";
@@ -52,6 +53,24 @@ export function registerIntegrationRoutes(app: App, { db, config }: Deps) {
       request: body(S.IntegrationBookingCreate), responses: { 201: json(S.IntegrationBooking, "Created"), ...errors },
     }),
     async (c) => c.json(await createBookingFromIntegration(db, config, c.req.valid("json")), 201),
+  );
+
+  // Sam 4 Dec 2026 (Flow 2): the Service floor's booking calls move an app booking to another slot. It finds the app's job card
+  // of an online booking of the old site by that booking's number, and shows the app's own slots (full ones greyed).
+  app.openapi(
+    createRoute({
+      method: "get", path: "/integration/v1/old-bookings/{id}", tags: tags("Job cards"), summary: "The app's job card of a booking on the old site (by its number there)", ...secured,
+      request: { params: z.object({ id: z.coerce.number().int().positive().openapi({ example: 1234 }) }) }, responses: { 200: json(S.IntegrationBooking, "Job card"), ...errors },
+    }),
+    async (c) => c.json(await getBookingByOldId(db, c.req.valid("param").id), 200),
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get", path: "/integration/v1/slots", tags: tags("Job cards"), summary: "The app's booking days and one-hour slots with the online places left", ...secured,
+      responses: { 200: json(z.array(S.SlotDay), "Days, today first"), ...errors },
+    }),
+    async (c) => c.json(await slotDays(db, config), 200),
   );
 
   app.openapi(

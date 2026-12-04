@@ -247,15 +247,26 @@ async function parts(user, id, b) {
 }
 async function giveBack(user, id, b) {
   mmOnly(user);
+  // Sam 4 Dec (Flow 9): the reason and a note; the return then waits on Saniya's Return orders (server/wf.js, the admin panel)
+  const W = require('./wf'), why = String(b.why ?? '').trim(), note = mb(String(b.note ?? '').replace(/\s+/g, ' ').trim(), 300);
+  if (!W.RET_WHY.includes(why)) throw fail(422, 'Pick why the part goes back.');
+  if (why === 'Other' && !note) throw fail(422, 'Write why the part goes back.');
   return one(id, async () => {
     const j = await jcOf(id), item = String(b.item ?? '').trim();
     if (!item) throw fail(422, 'Pick the part to return.');
-    if (!(await billParts(j.id)).some(p => p.n === item)) throw fail(409, 'This part is not on the bill of this job card.');
+    if (!(await billParts(j.id)).some(p => p.n.trim() === item)) throw fail(409, 'This part is not on the bill of this job card.');   // a billing name can end with a space
     const low = item.toLowerCase();
     if ((await returnsOf(j.id)).some(r => r.st !== 'done' && r.names.some(x => x.trim().toLowerCase() === low))) throw fail(409, `A return of "${item}" is already waiting.`);
-    await mysql('INSERT INTO `service_parts_request` (`job_card_id`,`bike_number`,`products`,`status`,`pushed_at`,`request_type`) ' +
-      `VALUES (${q(j.id)},${q(plateOf(j))},${q(phpJson([item]))},'pending',${q(ymdHis(C.now()))},'return');`);
-    return { ok: true, msg: 'Return asked.' };
+    const at = ymdHis(C.now());
+    const spr = await NJ.db.insertId('INSERT INTO `service_parts_request` (`job_card_id`,`bike_number`,`products`,`status`,`pushed_at`,`request_type`) ' +
+      `VALUES (${q(j.id)},${q(plateOf(j))},${q(phpJson([item]))},'pending',${q(at)},'return');`);
+    let warn = '';
+    try {
+      const v = live.view(), c = v && v.cards ? v.cards.find(x => x.id === j.id) : null;
+      if (!W.retAdd({ jc: j.id, plate: plateOf(j), model: c ? [c.mk, c.mo].filter(Boolean).join(' ') : '', part: item, why, note, mech: c ? c.mech : '', by: String(user.name || ''), at, spr }))
+        warn = 'Saniya\'s Return orders do not have it: the admin panel is not updated yet.';
+    } catch (e) { warn = 'Saniya\'s Return orders do not have it: ' + e.message; console.error('Mechanic manager, return:', e.message); }
+    return { ok: true, msg: 'Return asked. Saniya sees it on Return orders.', warn };
   });
 }
 

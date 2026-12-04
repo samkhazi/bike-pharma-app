@@ -66,7 +66,9 @@ const PEOPLE = [
   { key: 'sultan', name: 'Sultan Yattina Halli', from: ['staff', 19, 'sultan'], sample: '9876543212', alias: ['sultan'],   // no Vehicle number / Catalogue (Sam 1 Dec)
     panels: [['floor', 'service_manager'], ['maintainer', 'manager'], ['desk', 'viewer'], ['cashier', 'smgr'], ['admin', 'service', { business: 'bs', reports: true }]] },
   { key: 'misba', name: 'Misba', from: ['staff', 47, 'misba'], sample: '9811120456', alias: [],
-    panels: [['cashier', 'cashier'], ['inventory', 'cashier'], ['admin', 'reception', { business: 'bs', desk: true }], ['accounts', 'cashier', { business: 'bs' }]] },
+    // the Service floor's Booking follow-ups too (Sam 4 Dec, Flow 2): the bookings Rihan could not reach (fu below)
+    panels: [['cashier', 'cashier'], ['inventory', 'cashier'], ['admin', 'reception', { business: 'bs', desk: true }], ['accounts', 'cashier', { business: 'bs' }],
+      ['floor', 'service_advisor', { fu: true }]] },
   { key: 'sharath', name: 'Sharath', from: ['staff', 34, 'sharath'], sample: '9819033871', alias: [],
     panels: [['floor', 'service_advisor'], ['cashier', 'advisor'], ['maintainer', 'advisor']] },
   { key: 'syed', name: 'Syed Shahid', from: ['staff', 61, 'shahid'], sample: '9819033872', alias: [],
@@ -190,7 +192,7 @@ function backup(dir, files) {
   fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ at: new Date().toISOString(), files: list }, null, 1), { mode: 0o600 });
 }
 // undo: the account tables of every panel and the logins of the front door get the rows of the backup again
-const SETTING_KEYS = { admin: ['bill_desk', 'report_view'], floor: ['mech_mgr', 'pickup', 'parts_push'] };
+const SETTING_KEYS = { admin: ['bill_desk', 'report_view'], floor: ['mech_mgr', 'pickup', 'parts_push', 'followup'] };
 function undo(dir) {
   const man = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
   const keys = Object.keys(man.files).sort((a, b) => (a === 'front') - (b === 'front'));   // the front door last
@@ -428,7 +430,7 @@ for (const portal of Object.keys(ALL)) {
             peopleRows.push([portal, p.phone, name, p.sample && (how === 'demo' || demo || link) ? p.sample : a && a.phone !== p.phone ? a.phone : '',
               extra.desk ? 'Bills' : extra.reports ? 'Reports' : '']);
             const what = !a ? 'added' : how === 'demo' ? 'demo account made theirs' : 'their account updated';
-            note(p, portal, true, `${ALL[portal].name}${ALL[portal].hidden ? ' (in the menu later)' : ''}: ${what} as ${name}, ${role}${extra.counter || extra.ctr ? ' ' + (extra.counter || extra.ctr) : ''}${extra.desk ? ' (only the bills, the parts requests and the invoice lists)' : ''}${extra.reports ? ' (only the sales report and the invoice lists)' : ''}${extra.mech ? ' (with the mechanic manager pages)' : ''}${extra.pick ? ' (only the pickup page)' : ''}${extra.parts ? ' (only the part push and the job cards)' : ''}${demo ? ' (demo account switched off)' : ''}${linkNote}`);
+            note(p, portal, true, `${ALL[portal].name}${ALL[portal].hidden ? ' (in the menu later)' : ''}: ${what} as ${name}, ${role}${extra.counter || extra.ctr ? ' ' + (extra.counter || extra.ctr) : ''}${extra.desk ? ' (only the bills, the parts requests and the invoice lists)' : ''}${extra.reports ? ' (only the sales report and the invoice lists)' : ''}${extra.mech ? ' (with the mechanic manager pages)' : ''}${extra.pick ? ' (only the pickup page)' : ''}${extra.parts ? ' (only the part push and the job cards)' : ''}${extra.fu ? ' (only the booking follow-ups)' : ''}${demo ? ' (demo account switched off)' : ''}${linkNote}`);
           }
           // the Admin panel's bill desk logins (desk above): their numbers, in the same change as their accounts. A number stays
           // on the list until its person is in the Admin panel with another role here, so a desk person who is missing from the
@@ -471,6 +473,12 @@ for (const portal of Object.keys(ALL)) {
             const isPP = p => !!((p.panels.find(x => x[0] === 'floor') || [])[2] || {}).parts;
             const made = who.filter(p => isPP(p) && (results[p.key] || []).some(x => x.portal === portal && x.ok)).map(p => p.phone).sort();
             if (made.length && !DRY) D.prepare("INSERT INTO settings (key, value) VALUES ('parts_push', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(made));
+          }
+          // the Service floor's follow-up logins (fu above, Misba): the same way, on the setting followup (server/wf.js)
+          if (portal === 'floor' && hasTable(D, 'settings')) {
+            const isFu = p => !!((p.panels.find(x => x[0] === 'floor') || [])[2] || {}).fu;
+            const made = who.filter(p => isFu(p) && (results[p.key] || []).some(x => x.portal === portal && x.ok)).map(p => p.phone).sort();
+            if (made.length && !DRY) D.prepare("INSERT INTO settings (key, value) VALUES ('followup', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(made));
           }
           if (!DRY) D.exec('COMMIT');
         } catch (e) { if (!DRY) D.exec('ROLLBACK'); throw e; }

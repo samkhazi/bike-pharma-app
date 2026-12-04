@@ -52,6 +52,11 @@
 #               bash /root/bs-erp-update.sh aikey      (the AI bill reader of Upload vendor bill: says if its key is there and tests
 #                                                       it with one small call; a new key can be pasted, nothing shows on the
 #                                                       screen, it goes only into Inventory 2.0's .env; the key is never printed)
+#               bash /root/bs-erp-update.sh mailbox    (the panel's mailbox for the directors' emails: Return orders that wait
+#                                                       24 hours for the manager, and the day close; asks the mail server, the
+#                                                       address and its password (nothing shows on the screen while you type
+#                                                       it), keeps them only in the admin panel's .env, a test mail if you like;
+#                                                       the password is never printed; again any time)
 # 3 Dec update 34 (Sam 8:41 AM; "HAA START ALL PHASE NOW IN ONESHOT" 9:02 AM): pre-orders at the Bike Pharma counter and The
 # Moto Lab (advance by cash or UPI, receipt PO-0001, WhatsApp, the list, the advance in the day's sales, taken off the final
 # bill); the service advance on the invoice; "Customer with Mechanic" bills (MRP for the customer, the mechanic's discount into
@@ -288,7 +293,7 @@ if [ "${BS_ERP_FRESH:-}" != 1 ]; then
   fi
 fi
 # the word is checked after the download: a word this copy does not know yet may be one the newest copy (which took over above) knows
-case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|order|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|orderdelete|attpull|stock|aikey) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, order, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete, orderdelete, attpull, stock or aikey). Nothing changed."; exit 1;; esac
+case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|order|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|orderdelete|attpull|stock|aikey|mailbox) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, order, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete, orderdelete, attpull, stock, aikey or mailbox). Nothing changed."; exit 1;; esac
 CODE=$SRC/bike-surgeon-erp
 case "$MODE" in ""|names) echo "Code from GitHub: $(TZ=Asia/Kolkata git -C "$SRC" log -1 --format='%h, %cd' --date=format-local:'%d %b %H:%M IST' 2>/dev/null)";; esac
 
@@ -1400,6 +1405,60 @@ if [ "$MODE" = aikey ]; then
   echo "Key saved (only in Inventory 2.0). Testing the new key..."; aitest
   echo "All done."; exit 0
 fi
+if [ "$MODE" = mailbox ]; then
+  # The panel's mailbox (Sam 4 Dec, the workflow: Return orders that wait 24 hours for the manager, again every day, and the
+  # day close go to the directors' emails of Settings > Workflow). Asks the mail server, its port, the address and its
+  # password (typed hidden, never shown; Enter keeps what is there). They go only into the admin panel's .env (MAIL_HOST,
+  # MAIL_PORT, MAIL_USER, MAIL_PASS_B64: the password in base64, so any sign in it stays as typed; MAIL_FROM), the panel
+  # restarts, and a test mail can go to an address you type. Again any time.
+  echo "== The panel's mailbox (the directors' emails)"
+  ADM=$(dirof 3040 "$PANEL")
+  [ -n "$ADM" ] && [ -f "$ADM/.env" ] && [ -f "$ADM/server/mail.js" ] && grep -q MAIL_PASS_B64 "$ADM/server/mail.js" \
+    || { echo "Run the update first:  bash $ME   then this line again. Nothing changed."; exit 1; }
+  [ -t 0 ] || { echo "Type this line in the terminal yourself (it asks a few questions). Nothing changed."; exit 1; }
+  AE=$ADM/.env
+  OH=$(getenv "$AE" MAIL_HOST); OP=$(getenv "$AE" MAIL_PORT); OU=$(getenv "$AE" MAIL_USER)
+  if [ -n "$OH" ] && [ -n "$OU" ] && grep -qE '^MAIL_PASS(_B64)?=.' "$AE"; then echo "Now: $OU on $OH, port ${OP:-587} (the password is there, not shown)"
+  else echo "Now: no mailbox yet."; fi
+  read -r -p "Mail server (like smtp.hostinger.com or smtp.gmail.com; Enter keeps ${OH:-none}): " MH </dev/tty
+  MH=$(printf '%s' "$MH" | tr -d '[:space:]'); [ -n "$MH" ] || MH=$OH
+  [[ "$MH" =~ ^[A-Za-z0-9.-]{3,190}$ && "$MH" == *.* ]] || { echo "That is not a mail server name. Nothing changed."; exit 1; }
+  read -r -p "Port: 465 or 587 (Enter keeps ${OP:-465}): " MP </dev/tty
+  MP=$(printf '%s' "$MP" | tr -cd '0-9'); [ -n "$MP" ] || MP=${OP:-465}
+  case "$MP" in 465|587|2525|25) ;; *) echo "The port is 465 or 587. Nothing changed."; exit 1;; esac
+  read -r -p "The mailbox's address (it sends the mails; Enter keeps ${OU:-none}): " MU </dev/tty
+  MU=$(printf '%s' "$MU" | tr -d '[:space:]'); [ -n "$MU" ] || MU=$OU
+  [[ "$MU" =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$ ]] || { echo "That is not an email address. Nothing changed."; exit 1; }
+  printf "The mailbox's password (nothing shows on the screen; Enter keeps the one there): "
+  read -rs MPW </dev/tty; echo
+  if [ -z "$MPW" ]; then
+    grep -qE '^MAIL_PASS(_B64)?=.' "$AE" || { echo "No password yet: type it. Nothing changed."; exit 1; }
+    MPB=$(getenv "$AE" MAIL_PASS_B64); [ -n "$MPB" ] || MPB=$(getenv "$AE" MAIL_PASS | tr -d '\n' | base64 -w0)
+  else MPB=$(printf '%s' "$MPW" | base64 -w0); fi
+  unset MPW
+  [[ "$MPB" =~ ^[A-Za-z0-9+/=]{4,700}$ ]] || { unset MPB; echo "The password could not be kept. Nothing changed."; exit 1; }
+  VT=$(mktemp); chmod 600 "$VT"
+  { grep -vE '^(MAIL_HOST|MAIL_PORT|MAIL_USER|MAIL_PASS|MAIL_PASS_B64|MAIL_FROM)=' "$AE" || true
+    echo "MAIL_HOST=$MH"; echo "MAIL_PORT=$MP"; echo "MAIL_USER=$MU"; echo "MAIL_PASS_B64=$MPB"; echo "MAIL_FROM=$MU"; } > "$VT" && cat "$VT" > "$AE"
+  : > "$VT"; unlink "$VT"; unset MPB
+  [ "$(stat -c %U "$AE")" = "$PU" ] && chmod 600 "$AE"
+  OLDPID=$(pidof_port 3040); restart "$ADM" 3040 || echo "FAILED  restart of the admin panel"
+  UP=0; for i in $(seq 1 40); do sleep 2; NEWPID=$(pidof_port 3040)
+    [ -n "$NEWPID" ] && [ "$NEWPID" != "$OLDPID" ] && curl -s -m 3 http://127.0.0.1:3040/healthz | grep -q '"ok":true' && { UP=1; break; }; done
+  [ $UP = 1 ] || { echo "FAILED  the admin panel did not come back after its restart. Send me a screenshot of this."; exit 1; }
+  echo "OK      mailbox saved (only in the admin panel's .env): $MU on $MH, port $MP"
+  read -r -p "An address for a test mail now (Enter to skip): " TM </dev/tty
+  TM=$(printf '%s' "$TM" | tr -d '[:space:]')
+  if [ -n "$TM" ]; then
+    if [[ "$TM" =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$ ]]; then
+      R=$(su - "$PU" -c "$NODE; cd $ADM && node --env-file=.env -e 'require(\"./server/mail\").send([\"$TM\"], \"Bike Surgeon ERP: test mail\", \"<p>The panel mailbox works. Return orders that wait 24 hours for the manager, and the day close, come to the directors like this.</p>\").then(e => console.log(e ? \"FAILED  \" + e : \"OK\"))'" 2>&1 | tail -1)
+      if [ "$R" = OK ]; then echo "OK      a test mail went to $TM: it comes in a minute (look in Spam too)"
+      else echo "${R:-FAILED  no answer}"; echo "        Check the server, port, address and password, then run this line again."; fi
+    else echo "That is not an email address: no test mail."; fi
+  fi
+  echo "The directors' emails are set in the admin panel: Settings > Workflow."
+  echo "All done."; exit 0
+fi
 if [ "$MODE" = order ]; then
   # Order on the Parts requests page (Sam 1 Dec, Saniya): the bill login (bs_billing, made by  bash $ME billing) may also add
   # rows to the billing's Daily Order Sheet (daily_order_sheet: adding only, never changing or deleting a row), the way the
@@ -1745,7 +1804,7 @@ cpenv() { local k l; for k in $DBK; do l=$(grep "^$k=" "$ADM/.env" | tail -1)
   rm -f "$T/env"; done; }
 ML=1   # 0 = the Moto Lab panel is on real data
 ADM=$(dirof 3040 "$PANEL"); MLD=$(dirof 3031 "$PANEL/portals/11-moto-lab")
-PF="01-admin-panel/server/oldbill.js 01-admin-panel/server/routes.js 01-admin-panel/server/billing.js 01-admin-panel/server/billwrite.js 01-admin-panel/server/partinfo.js 01-admin-panel/server/counter.js 01-admin-panel/server/rcptimg.js 01-admin-panel/server/rcptfont.js 01-admin-panel/server/reports.js 01-admin-panel/public/app.js 01-admin-panel/public/hls.light.min.js 11-moto-lab/server/oldlink.js 11-moto-lab/server/motolab.js
+PF="01-admin-panel/server/oldbill.js 01-admin-panel/server/routes.js 01-admin-panel/server/billing.js 01-admin-panel/server/billwrite.js 01-admin-panel/server/partinfo.js 01-admin-panel/server/counter.js 01-admin-panel/server/rcptimg.js 01-admin-panel/server/rcptfont.js 01-admin-panel/server/reports.js 01-admin-panel/public/app.js 01-admin-panel/public/hls.light.min.js 01-admin-panel/server/wf.js 01-admin-panel/server/mail.js 11-moto-lab/server/oldlink.js 11-moto-lab/server/motolab.js
   11-moto-lab/server/routes.js 11-moto-lab/server/links.js 11-moto-lab/server/index.js 11-moto-lab/public/app.js 11-moto-lab/server/mldb.js 11-moto-lab/server/mlwrite.js"
 dst() { case "$1" in 01-admin-panel/*) echo "$ADM/${1#01-admin-panel/}";; *) echo "$MLD/${1#11-moto-lab/}";; esac; }
 put() { local f d; for f in $PF; do case "$f" in "$1"/*) d=$(dst "$f")
@@ -1772,7 +1831,7 @@ else
     echo "FAILED  the admin panel has no ALERT_KEY in its .env: not changed"
   else
     printf 'X-Alert-Key: %s\n' "$AK" > "$T/hdr"
-    tar -C "$ADM" -czf "$BK/admin-code.tgz" server/oldbill.js server/routes.js public/app.js $([ -f "$ADM/server/billing.js" ] && echo server/billing.js) $([ -f "$ADM/server/billwrite.js" ] && echo server/billwrite.js) $([ -f "$ADM/server/partinfo.js" ] && echo server/partinfo.js) $([ -f "$ADM/server/counter.js" ] && echo server/counter.js) $([ -f "$ADM/server/reports.js" ] && echo server/reports.js) $([ -f "$ADM/server/rcptimg.js" ] && echo server/rcptimg.js) $([ -f "$ADM/server/rcptfont.js" ] && echo server/rcptfont.js) $([ -f "$ADM/public/hls.light.min.js" ] && echo public/hls.light.min.js) && tar -C "$MLD" -czf "$BK/motolab-code.tgz" server public .env \
+    tar -C "$ADM" -czf "$BK/admin-code.tgz" server/oldbill.js server/routes.js public/app.js $([ -f "$ADM/server/billing.js" ] && echo server/billing.js) $([ -f "$ADM/server/billwrite.js" ] && echo server/billwrite.js) $([ -f "$ADM/server/partinfo.js" ] && echo server/partinfo.js) $([ -f "$ADM/server/counter.js" ] && echo server/counter.js) $([ -f "$ADM/server/reports.js" ] && echo server/reports.js) $([ -f "$ADM/server/rcptimg.js" ] && echo server/rcptimg.js) $([ -f "$ADM/server/rcptfont.js" ] && echo server/rcptfont.js) $([ -f "$ADM/public/hls.light.min.js" ] && echo public/hls.light.min.js) $([ -f "$ADM/server/wf.js" ] && echo server/wf.js) $([ -f "$ADM/server/mail.js" ] && echo server/mail.js) && tar -C "$MLD" -czf "$BK/motolab-code.tgz" server public .env \
       && chmod 600 "$BK"/*.tgz || { echo "FAILED  backup of the panels in $BK: not changed"; NEWA=x; }
     if [ "$NEWA" = 1 ]; then   # the admin panel first: it gives the Moto Lab items and bills
       OLDPID=$(pidof_port 3040); put 01-admin-panel && restart "$ADM" 3040 || echo "FAILED  copy or restart of the admin panel"

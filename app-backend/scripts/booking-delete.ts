@@ -33,7 +33,7 @@ const zone = config.TIMEZONE;
 const masked = `******${digits.slice(-4)}`;
 const at = (d: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: zone, weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(d));
 const STATUS: Record<string, string> = {
-  booked: "Booked", rider_assigned: "Pickup accepted", picked_up: "Picked up", at_workshop: "Checked in", in_service: "Servicing",
+  booked: "Booked", rider_assigned: "Pickup accepted", picked_up: "Picked up", at_workshop: "Job card created", in_service: "Servicing",
   job_closed: "Service complete", delivered: "Delivered", cancelled: "Cancelled",
 };
 const line = (j: CustomerJobCard, n: number) => {

@@ -29,6 +29,10 @@ const schema = z
     BOOKING_CLOSE_HOUR: z.coerce.number().int().min(1).max(24).default(19),
     ONLINE_PER_SLOT: z.coerce.number().int().min(1).max(50).default(2),
     BOOKING_DAYS: z.coerce.number().int().min(1).max(30).default(6),
+    // The online booking range (Sam 4 Dec 2026): the showroom pin and the km are set in the ERP (Admin > Settings > Workflow)
+    // and read from its admin panel on this server (local only, cached a minute). off = no range check.
+    BOOKING_RANGE: z.enum(["auto", "off"]).default("auto"),
+    ERP_ADMIN_URL: z.url().default("http://127.0.0.1:3040"),
 
     OTP_PROVIDER: z.enum(["console", "http", "renflair"]).default("console"),
     OTP_HTTP_URL: z.url().optional(),

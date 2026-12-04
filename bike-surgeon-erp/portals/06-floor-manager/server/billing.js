@@ -413,6 +413,9 @@ async function card(id) {
   // inspection points (the mechanic marks them in his app) and the general service items asked for
   let points = null, gsl = [];
   try { const o = JSON.parse(jr.cp || 'null'); if (o && typeof o === 'object' && !Array.isArray(o)) { points = {}; for (const v of Object.values(o)) { const st = s(v && v.status, 20) || 'not_checked'; points[st] = (points[st] || 0) + 1; } } } catch { /* not JSON */ }
+  // each point's own status and day (Sam 4 Dec, Flow 7: the 23-point bike picture on the job card)
+  let pmap = null;
+  try { const o = JSON.parse(jr.cp || 'null'); if (o && typeof o === 'object' && !Array.isArray(o)) { pmap = {}; for (const [k, v] of Object.entries(o).slice(0, 40)) { const st = s(v && typeof v === 'object' ? v.status : v, 20); if (st) pmap[s(k, 60)] = [st, s(v && typeof v === 'object' ? v.date : '', 10)]; } } } catch { /* not JSON */ }
   try { const o = JSON.parse(jr.gs || 'null'); if (o && typeof o === 'object' && !Array.isArray(o)) gsl = Object.entries(o).slice(0, 40).map(([k, v]) => [s(k, 60), !!(v && v.checked), s(v && v.answer, 20)]); } catch { /* not JSON */ }
   const its = group(list(pitems), 'rid');
   const labour = list(lab).map(x => ({ n: s(x.n, 300), a: num(x.a), cc: s(x.cc, 12), cu: num(x.cu) === 1 }));
@@ -425,7 +428,7 @@ async function card(id) {
       at: when(jr.at), done: when(jr.done), go: when(jr.go), ini: when(jr.ini), due: when(jr.due), slot: s(jr.slot, 12),
       mech: m ? s(m.n, 60) : (num(jr.mech) ? `Mechanic ${num(jr.mech)}` : ''), bay: b ? s(b.n, 30) : (num(jr.bay) ? `Bay ${num(jr.bay)}` : ''),
       by: s(jr.byn, 40) || (a ? s(a.n, 40) : ''), free: num(jr.free) === 1, ...cardFlow(id, up(jr.st), when(jr.done)) },
-    points, gs: gsl,
+    points, pmap, gs: gsl,
     labour, labourTotal: r2(labour.reduce((t, x) => t + x.a, 0)),
     checklist: Array.isArray(chk) ? chk.map(x => ({ item: s(x.item, 300), st: s(x.st, 16).toLowerCase() || 'pending', why: s(x.why, 300), at: when(x.at) })) : null,
     parts: Array.isArray(parts) ? partRows : null, partsTotal: r2(partRows.reduce((t, x) => t + x.a, 0)),

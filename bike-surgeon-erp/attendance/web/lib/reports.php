@@ -208,7 +208,7 @@ function salary_slips_html(array $ad, string $month, ?int $userId): never {
             . '<tr><td>Days present / late / absent / half / leave</td><td>' . $s['present'] . ' / ' . $s['late'] . ' / ' . $s['absent'] . ' / ' . $s['half_days'] . ' / ' . $s['leaves'] . '</td></tr>'
             . '<tr><td>Week off days worked</td><td>' . $s['week_off_worked'] . '</td></tr></table><table>'
             . $line('Monthly salary (26 days)', $s['base']) . $line('Absent cut (' . $s['eff_absent'] . ' days after ' . $s['sick_free'] . ' free)', $s['absent_cut'], true)
-            . $line('Late fines', $s['fine'], true) . $line('PF', $s['pf'], true) . $line('Week off worked pay', $s['week_off_pay']) . ($s['extra_pay'] ? $line('Extra pay', $s['extra_pay']) : '')
+            . $line('Late fines', $s['late_fine'], true) . ($s['ret_fine'] ? $line('Return fines', $s['ret_fine'], true) : '') . $line('PF', $s['pf'], true) . $line('Week off worked pay', $s['week_off_pay']) . ($s['extra_pay'] ? $line('Extra pay', $s['extra_pay']) : '')
             . '<tr class="net"><td>Net pay</td><td>' . rs($s['net']) . '</td></tr></table></div>';
     }
     $o .= '</body></html>';

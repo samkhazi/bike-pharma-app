@@ -656,12 +656,16 @@ PAGES.fines = async (pg, arg) => {
   pg.innerHTML = pageTop('Fines', 'Late rule from each shift start: ' + R.grace + ' min grace · first ' + R.free + ' lates free · then ' + esc(R.pcts) + '% of a day · after 75 min flat 50% · after 3 h 15 min half day',
     monthPicker('fm', m) + '<a class="btn" href="' + exportUrl('fines', { month: m }) + '">Export</a>') +
     '<div class="tiles"><div class="tile"><b class="o">' + r.total.late + '</b><span>Late days</span></div><div class="tile"><b class="o">' + r.total.half + '</b><span>Half days</span></div>' +
-    (r.money ? '<div class="tile"><b class="r">' + rs(r.total.fine) + '</b><span>Fines</span></div><div class="tile"><b>' + rs(r.total.waived) + '</b><span>Waived</span></div>' : '') + '</div>' +
+    (r.money ? '<div class="tile"><b class="r">' + rs(r.total.fine) + '</b><span>Fines</span></div><div class="tile"><b>' + rs(r.total.waived) + '</b><span>Waived</span></div>' +
+      (r.total.ret ? '<div class="tile"><b class="r">' + rs(r.total.ret) + '</b><span>Return fines (in Fines)</span></div>' : '') : '') + '</div>' +
+    (r.ret_unmatched && r.ret_unmatched.length ? '<div class="card"><b>Return fines with no staff match</b><p class="mut">The ERP fined these names: add them to Staff with the same name, then open this page again.</p>' +
+      r.ret_unmatched.map(f => '<div>' + esc(f.date) + ' · <b>' + esc(f.name || '—') + '</b> · ' + rs(f.amount) + ' · ' + esc(f.reason) + '</div>').join('') + '</div>' : '') +
     table(['Staff', { t: 'Late', n: 1 }, { t: 'Half days', n: 1 }].concat(r.money ? [{ t: 'Fine', n: 1 }, { t: 'Waived', n: 1 }] : []).concat(['Days']), r.rows.map(x =>
       '<tr><td><b>' + esc(x.name) + '</b><div class="mut">' + esc(x.department) + (x.salary_set ? '' : ' · <span class="r">salary not set</span>') + '</div></td><td class="n">' + x.late + '</td><td class="n">' + x.half + '</td>' +
       (r.money ? '<td class="n r">' + rs(x.fine) + '</td><td class="n">' + rs(x.waived) + '</td>' : '') +
       '<td>' + x.days.map(d => '<span class="chip ' + (d.waived ? '' : d.status === 'half_day' ? 'o' : d.pct ? 'r' : 'y') + '" title="' + esc(d.reason || '') + '" style="margin:2px;cursor:' + (A.me.admin.full ? 'pointer' : 'default') + '" data-fw="' + d.id + '" data-wv="' + d.waived + '">' +
-        dL(d.date).replace(/^\w+, /, '') + ' · ' + (d.status === 'half_day' ? 'half' : d.late + 'm ' + (d.pct ? d.pct + '%' : 'free')) + (d.waived ? ' ✓waived' : '') + '</span>').join('') + '</td></tr>'), { empty: 'No late days this month' });
+        dL(d.date).replace(/^\w+, /, '') + ' · ' + (d.status === 'half_day' ? 'half' : d.late + 'm ' + (d.pct ? d.pct + '%' : 'free')) + (d.waived ? ' ✓waived' : '') + '</span>').join('') +
+      (x.ret || []).map(f => '<span class="chip r" title="' + esc(f.reason + (f.by ? ' · fined by ' + f.by : '')) + '" style="margin:2px">' + dL(f.date).replace(/^\w+, /, '') + ' · return' + (f.amount != null ? ' ' + rs(f.amount) : '') + '</span>').join('') + '</td></tr>'), { empty: 'No late days or fines this month' });
   $('#fm').onchange = e => go('fines', { month: e.target.value });
   if (A.me.admin.full) $$('[data-fw]').forEach(c => c.onclick = () => fineWaive(+c.dataset.fw, c.dataset.wv === '1'));
 };

@@ -8,7 +8,8 @@ const SHOTS = process.env.SHOTS ?? "../e2e-shots";
 mkdirSync(SHOTS, { recursive: true });
 
 const browser = await chromium.launch(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {});
-const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+// the booking needs the location (Sam 4 Dec 2026): a phone at Bike Surgeon, Davangere
+const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, geolocation: { latitude: 14.4734864, longitude: 75.8880148 }, permissions: ["geolocation"] });
 const problems = [];
 page.on("pageerror", (error) => problems.push(`page error: ${error.message}`));
 page.on("console", (message) => {

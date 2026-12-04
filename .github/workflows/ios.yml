@@ -1,0 +1,126 @@
+name: iPhone app
+
+on:
+  push:
+    branches: [ios-app]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: iphone-app
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8_B64: ${{ secrets.ASC_KEY_P8_B64 }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      BUILD_NO: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          XC=$(ls -d /Applications/Xcode_*.app | grep -v -i -E 'beta|_rc|release_candidate' | sort -V | tail -1)
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+          mkdir -p "$RUNNER_TEMP/out"
+
+      - name: Xcode project
+        run: |
+          brew install xcodegen
+          cd ios && xcodegen generate
+
+      - name: Build the app
+        run: |
+          OUT="$RUNNER_TEMP/out"
+          cd ios
+          set +e
+          xcodebuild -project BikePharma.xcodeproj -scheme BikePharma -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/BikePharma.xcarchive" \
+            CURRENT_PROJECT_VERSION="$BUILD_NO" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            archive > "$OUT/build-log.txt" 2>&1
+          rc=$?
+          set -e
+          grep -E '(error|warning):' "$OUT/build-log.txt" | sort -u | head -100 || true
+          tail -30 "$OUT/build-log.txt"
+          exit $rc
+
+      - name: IPA and Xcode zip
+        run: |
+          OUT="$RUNNER_TEMP/out"
+          APP="$RUNNER_TEMP/BikePharma.xcarchive/Products/Applications/BikePharma.app"
+          test -d "$APP"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$OUT/BikePharma.ipa" Payload)
+          (cd ios && zip -qry "$OUT/BikePharma-iOS-Xcode.zip" . -x '*.DS_Store' '*/xcuserdata/*')
+          /usr/libexec/PlistBuddy -c Print "$APP/Info.plist" > "$OUT/Info-plist.txt"
+          ls -la "$OUT"
+
+      - name: Signed IPA and App Store Connect upload (only when the Apple key is in GitHub secrets)
+        id: signed
+        if: ${{ env.ASC_KEY_ID != '' && env.ASC_ISSUER_ID != '' && env.ASC_KEY_P8_B64 != '' && env.APPLE_TEAM_ID != '' }}
+        continue-on-error: true
+        run: |
+          OUT="$RUNNER_TEMP/out"
+          KEYDIR="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$KEYDIR"
+          KEY="$KEYDIR/AuthKey_$ASC_KEY_ID.p8"
+          printf '%s' "$ASC_KEY_P8_B64" | base64 --decode > "$KEY"
+          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          cd ios
+          xcodebuild -project BikePharma.xcodeproj -scheme BikePharma -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Signed.xcarchive" CURRENT_PROJECT_VERSION="$BUILD_NO" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
+            "${AUTH[@]}" archive > "$OUT/signed-log.txt" 2>&1 || { tail -60 "$OUT/signed-log.txt"; exit 1; }
+          sed "s/TEAM_ID_HERE/$APPLE_TEAM_ID/" ExportOptions-AppStore.plist > "$RUNNER_TEMP/export.plist"
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Signed.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
+            -exportPath "$RUNNER_TEMP/signed" "${AUTH[@]}" >> "$OUT/signed-log.txt" 2>&1 || { tail -60 "$OUT/signed-log.txt"; exit 1; }
+          cp "$RUNNER_TEMP"/signed/*.ipa "$OUT/BikePharma-AppStore.ipa"
+          xcrun altool --upload-app -f "$OUT/BikePharma-AppStore.ipa" -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" >> "$OUT/signed-log.txt" 2>&1 || { tail -40 "$OUT/signed-log.txt"; exit 1; }
+          echo "Build $BUILD_NO uploaded to App Store Connect" > "$OUT/UPLOADED.txt"
+          rm -f "$KEY"
+
+      - name: Put the files on branch ios-builds
+        env:
+          SIGNED: ${{ steps.signed.outcome }}
+        run: |
+          OUT="$RUNNER_TEMP/out"
+          tail -n 4000 "$OUT/build-log.txt" > "$OUT/build-log-tail.txt" && rm "$OUT/build-log.txt"
+          {
+            echo "Bike Pharma iPhone app: version 1.0.0, build $BUILD_NO"
+            echo "Commit: $GITHUB_SHA"
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "Xcode: $(xcodebuild -version | tr '\n' ' ')"
+            echo "Signed IPA + upload: ${SIGNED:-skipped, no Apple key in GitHub secrets}"
+            date -u
+          } > "$OUT/BUILD.txt"
+          cd "$OUT"
+          git init -q
+          git checkout -q -b ios-builds
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "iPhone app build $BUILD_NO"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY.git" ios-builds
+
+      - name: Keep the log when the build fails
+        if: ${{ failure() }}
+        run: |
+          OUT="$RUNNER_TEMP/out"
+          mkdir -p "$OUT"
+          cd "$OUT"
+          echo "Build $BUILD_NO failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > FAILED.txt
+          git init -q
+          git checkout -q -b ios-build-log
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "iPhone app build $BUILD_NO failed"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY.git" ios-build-log

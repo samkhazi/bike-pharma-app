@@ -28,6 +28,7 @@ import { pnLookup } from './lib/pnlook.mjs';
 import { startMirror } from './lib/mysqlmirror.mjs';
 import { sameReport } from './lib/samereport.mjs';
 import { fitApi } from './lib/fit.mjs';
+import { mechOnboard, monbAllowed } from './lib/mechonb.mjs';
 import { catGuard } from './lib/catguard.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { HERO_RAW, HERO_OPT, HERO_XL } from './lib/herobuild.mjs';
@@ -211,6 +212,7 @@ const normId = v => { v = String(v || '').trim().toLowerCase(); if (v.includes('
 const today = () => new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 const stateVal = k => { const r = store.stateGet(k); return r ? JSON.parse(r.json) : undefined; };
 const CLAIM = billClaims(k => stateVal(k));   // 24p
+const MONB = mechOnboard({ store, dataDir: DATA_DIR, rootDir: ROOT, env, today, safeText, staffRoles: STAFF_ROLES });   // 25a: Mechanic onboarding
 const accounts = () => stateVal('accounts') || {};
 const reader = () => { const c = new Map(); return k => { if (!c.has(k)) c.set(k, stateVal(k)); return c.get(k); }; }; // cached reads for one request
 function setAccount(id, acc) { const a = accounts(); a[id] = acc; store.write({ accounts: JSON.stringify(a) }); }
@@ -409,6 +411,12 @@ async function api(req, res, url, user) {
     return json(res, 200, SAMEREP.page(tab === 's' ? 'c' : tab, g('q'), g('bp'), Math.max(0, +g('off') || 0), 50));
   }
   // 24p: the garages below; first, one bill keeps its pieces
+  // 25a (Sam 2026-12-04): Mechanic onboarding: Manager and Admin, or staff the Admin switched it on for (lib/mechonb.mjs)
+  if ((p === '/api/mech/onboard' || p === '/api/mech/onboard/send') && m === 'POST') {
+    if (!monbAllowed(user, stateVal('staffOpts'))) return json(res, user ? 403 : 401, { error: user ? 'Mechanic onboarding is not switched on for your login. Ask the Admin.' : 'Please log in again.' });
+    if (limited('monb:' + user.id, 120, 3600e3)) return json(res, 429, { error: 'Too many tries. Please wait a few minutes.' });
+    const [code, out] = await (p === '/api/mech/onboard' ? MONB.add(body, user) : MONB.again(body, user)); return json(res, code, out);
+  }
   if (p === '/api/bill/claim' && m === 'POST') { if (roleClass(user) !== 'staff') return json(res, user ? 403 : 401, { error: 'Staff login needed' }); const [code, out] = CLAIM(body, user); return json(res, code, out); }
   // 22i: the garages a customer may have an order delivered to: the shop's active mechanics, garage name + area + code only (no phone, no dues)
   if (p === '/api/garages' && m === 'GET') {
@@ -1038,6 +1046,10 @@ function serveStatic(req, res, url, user) {
     }
   }
   let file = path.join(PUBLIC_DIR, rel);
+  if (rel === '.well-known/bp-mech-onboard.pub') {   // 25a: the public key the Bike Surgeon panel checks our mechanic onboarding sends with (the private key stays in data/)
+    let b; try { b = Buffer.from(MONB.pub()); } catch (e) { return json(res, 503, { error: 'No key yet' }); }
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': b.length, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' }); return res.end(req.method === 'HEAD' ? undefined : b);
+  }
   if (rel === '.well-known/assetlinks.json') file = path.join(ROOT, '.well-known', 'assetlinks.json');   // 20y: the Android app's link file (Chrome opens the app full screen only when this lists its key); nginx may give the same file from the site folder
   if (HERO_SERVED.has(rel) && fs.existsSync(path.join(HERO_OUT, path.basename(rel)))) file = path.join(HERO_OUT, path.basename(rel));
   // 13a: the aftermarket parts list, made on Sam's Mac from All Catalogues > After Market Brands and uploaded in Admin > More > Catalogue files
@@ -1113,6 +1125,7 @@ const server = http.createServer(async (req, res) => {
 });
 server.listen(PORT, HOST, () => {
   ALT.start();
+  MONB.start();   // 25a
   console.log(`[bikepharma] v${VERSION} on http://${HOST}:${PORT}  public=${PUBLIC_DIR}  data=${DATA_DIR}  files=${FILES_DIR}  store=${HAS_SQLITE ? 'sqlite' : 'json'}  otp=${OTP.mode}`);
 });
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { PHOTO_AI.stop(); server.close(); store.close(); process.exit(0); });

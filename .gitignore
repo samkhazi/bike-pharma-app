@@ -17,3 +17,4 @@ public/figs/
 __pycache__/
 brand_sync/.venv/
 brand_sync/data/
+.well-known/bp-mech-onboard.pub

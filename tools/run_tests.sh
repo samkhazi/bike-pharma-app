@@ -11,7 +11,7 @@ rm -rf $T/data; mkdir -p $T/pf/catalogues/test; python3 -c "open('$T/pf/catalogu
 mkdir -p $T/pf/catalogues/royal-enfield; echo '{"v":{"VWQA60NN":["METEOR 350 SUPERNOVA BROWN","BS6 - VWQA60NN"]}}' > $T/pf/catalogues/royal-enfield/re_vin_index.json   # 12f: RE chassis index
 DATA_DIR=$T/data node --no-warnings admin.mjs add-admin sam@bikepharma.com "Sam" --password Test@1234 >/dev/null
 DATA_DIR=$T/data node --no-warnings tools/test_shop.mjs >/dev/null
-VIN_RE_URL=http://127.0.0.1:3029/graphql RE_VIN_URL=http://127.0.0.1:3029/re-store RE_VIN_AUTH=testkey VIN_HONDA_URL=http://127.0.0.1:3029/honda YPEC_URL=http://127.0.0.1:3029 HERO_URL=http://127.0.0.1:3029/hero/ VIN_TVS_URL=http://127.0.0.1:3029/tvs/ VIN_BAJAJ_URL=http://127.0.0.1:3029/bajaj/ YPEC_DEALER_CODE=D1 YPEC_USER_ID=testuser YPEC_PASSWORD=x CAT_DAY_MB=100000 CAT_FILES_DAY_MB=100000 PHOTO_AI=off DATA_DIR=$T/data FILES_DIR=$T/pf PORT=3015 node --no-warnings server.mjs > $T/server.log 2>&1 &
+TEST_MECH_PHONE=off VIN_RE_URL=http://127.0.0.1:3029/graphql RE_VIN_URL=http://127.0.0.1:3029/re-store RE_VIN_AUTH=testkey VIN_HONDA_URL=http://127.0.0.1:3029/honda YPEC_URL=http://127.0.0.1:3029 HERO_URL=http://127.0.0.1:3029/hero/ VIN_TVS_URL=http://127.0.0.1:3029/tvs/ VIN_BAJAJ_URL=http://127.0.0.1:3029/bajaj/ YPEC_DEALER_CODE=D1 YPEC_USER_ID=testuser YPEC_PASSWORD=x CAT_DAY_MB=100000 CAT_FILES_DAY_MB=100000 PHOTO_AI=off DATA_DIR=$T/data FILES_DIR=$T/pf PORT=3015 node --no-warnings server.mjs > $T/server.log 2>&1 &
 sleep 1.2
 node tools/test.mjs; r=$?
 # update 9c: server checks for customers, prices, audit, limits and rates
@@ -75,4 +75,6 @@ BASE3=http://127.0.0.1:3017 node tools/test_zoom.mjs || r=1
 BASE3=http://127.0.0.1:3017 node tools/test_mgr.mjs || r=1
 # update 8p: the Accountant profile
 BASE3=http://127.0.0.1:3017 node tools/test_acc.mjs || r=1
+# 26a: Bike Pharma mechanics for customers, Ask this mechanic, the mechanic app, wallet payout (own server on 3049)
+node tools/test_mech26a.mjs || r=1
 exit $r

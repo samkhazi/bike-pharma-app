@@ -29,6 +29,7 @@ import { startMirror } from './lib/mysqlmirror.mjs';
 import { sameReport } from './lib/samereport.mjs';
 import { fitApi } from './lib/fit.mjs';
 import { mechOnboard, monbAllowed } from './lib/mechonb.mjs';
+import { mech26 } from './lib/mech26.mjs';
 import { catGuard } from './lib/catguard.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { HERO_RAW, HERO_OPT, HERO_XL } from './lib/herobuild.mjs';
@@ -297,6 +298,7 @@ async function api(req, res, url, user) {
   if (p === '/api/photo/status') return photoStatus(req, res, url, user);
   if (p === '/api/photo/wrong') return photoWrong(req, res, url, user);
   if (p === '/api/photo') return photoUpload(req, res, user, url);
+  if (p === '/api/gphoto' || p.startsWith('/api/gphoto/')) return garagePhoto(req, res, user, p);   // 26a: garage photos (lib/mech26.mjs)
   if (p === '/api/hero-sync') {   // 14z: Admin: when the weekly Hero syncs last ran, and the newest report
     drain(req); if (!user || user.role !== 'admin') return json(res, user ? 403 : 401, { error: 'Only Admin' });
     const rj = f => { try { return JSON.parse(fs.readFileSync(path.join(HERO_SYNC_DIR, f), 'utf8')); } catch { return null; } };
@@ -423,6 +425,26 @@ async function api(req, res, url, user) {
     if (!user) return json(res, 401, { error: 'Please log in again' });
     const off = new Set(stateVal('staffOff') || []), tOk = roleClass(user) === 'staff' || (!!REVIEW && String(user.id) === REVIEW.id);   // 25c: the test mechanic only for staff + the review login
     return json(res, 200, { list: Object.entries(accounts()).filter(([k, a]) => a && a.role === 'mechanic' && a.code && a.status !== 'pending' && !off.has(k) && (a.test !== 1 || tOk)).map(([, a]) => ({ code: String(a.code), n: String(a.shop || a.name || '').slice(0, 60), area: String(a.area || '').slice(0, 60) })).filter(g => g.n).sort((x, y) => x.n.localeCompare(y.n)).slice(0, 500) });
+  }
+  // 26a (Sam 2026-12-05 "Sab 5"): Bike Pharma's mechanics for customers, the garage profile, and "Ask this mechanic" (lib/mech26.mjs)
+  if (p === '/api/mechs' && m === 'GET') { if (!user) return json(res, 401, { error: 'Please log in again' }); return json(res, 200, { list: M26.garages(user) }); }
+  if (p === '/api/gprof') {
+    if (!user) return json(res, 401, { error: 'Please log in again' });
+    const mine = roleClass(user) === 'mechanic', boss = ['admin', 'manager'].includes(user.role), code = mine ? String(user.code || '') : String((m === 'GET' ? url.searchParams.get('code') : body.code) || '');
+    if (!(mine || roleClass(user) === 'staff') || !code) return json(res, 403, { error: 'Not allowed' });
+    if (m === 'GET') { const v = M26.profView(code, true); return v ? json(res, 200, v) : json(res, 404, { error: 'Mechanic not found' }); }
+    if (m !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+    if (!(mine || boss)) return json(res, 403, { error: 'Only the mechanic, the Manager or the Admin changes this' });
+    if (limited('gprof:' + user.id, 60, 3600e3)) return json(res, 429, { error: 'Too many changes. Please wait a little.' });
+    if (!M26.profView(code)) return json(res, 404, { error: 'Mechanic not found' });
+    const [c, out] = M26.profSet(code, body || {}, user); return json(res, c, out);
+  }
+  if (p === '/api/mreq' || p === '/api/mreq/act') {
+    if (!user) return json(res, 401, { error: 'Please log in again' });
+    if (m === 'GET' && p === '/api/mreq') return json(res, 200, M26.reqList(user));
+    if (m !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+    if (limited('mreq:' + user.id, 60, 3600e3)) return json(res, 429, { error: 'Too many tries. Please wait a little.' });
+    const [c, out] = p === '/api/mreq' ? M26.reqAdd(body || {}, user) : M26.reqAct(body || {}, user); return json(res, c, out);
   }
   if (p === '/api/same') {
     if (roleClass(user) !== 'staff') return json(res, user ? 403 : 401, { error: user ? 'Staff login needed' : 'Please log in again' });
@@ -765,6 +787,24 @@ CATG.onStop = (user, kind, ip) => MON.catStop(user, kind, ip);
 console.log(new Date().toISOString(), 'server started, pid ' + process.pid);
 const PHOTO_MAX = 25 * 1024 * 1024;
 const PHOTO_URL = /^\/photos\/([a-f0-9]{32})(?:-([cw]))?\.(jpg|png|webp)$/;
+// 26a: garage photos: the mechanic adds up to 4 for his garage profile (kept as sent, next to the product photos so the backups keep them once)
+const M26 = mech26({ store, photoDir: PHOTO_DIR, photoKind, today, safeText, roleClass, review: REVIEW });
+M26.udhaarMove();   // once: the mechanics already here keep their Rs 25,000 udhaar limit; a new mechanic starts at Rs 0
+async function garagePhoto(req, res, user, p) {
+  if (req.method === 'GET' && p.startsWith('/api/gphoto/')) {
+    if (!user) return json(res, 401, { error: 'Please log in again' });
+    const name = p.slice('/api/gphoto/'.length), f = M26.photoFile(name); if (!f) return json(res, 404, { error: 'Not found' });
+    const etag = `"g${name.slice(0, 32)}"`, hd = { 'Content-Type': MIME['.' + name.split('.').pop()], 'ETag': etag, 'Cache-Control': 'private, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' };
+    if (req.headers['if-none-match'] === etag) { res.writeHead(304, hd); return res.end(); }
+    const st = fs.statSync(f); res.writeHead(200, { ...hd, 'Content-Length': st.size }); return fs.createReadStream(f).pipe(res);
+  }
+  if (req.method !== 'POST' || p !== '/api/gphoto') { drain(req); return json(res, 405, { error: 'Method not allowed' }); }
+  if (roleClass(user) !== 'mechanic' || !user.code) { drain(req); return json(res, user ? 403 : 401, { error: user ? 'Only the mechanic adds his garage photos' : 'Please log in again' }); }
+  if (limited('gphoto:' + user.id, 30, 3600e3)) { drain(req); return json(res, 429, { error: 'Too many photos in one hour. Please wait a little.' }); }
+  const MAX = 12 * 1024 * 1024; if ((+req.headers['content-length'] || 0) > MAX) { drain(req); return json(res, 413, { error: 'This photo is too big (12 MB max)' }); }
+  let b; try { b = await readBody(req, MAX); } catch (e) { return json(res, 413, { error: 'This photo is too big (12 MB max)' }); }
+  const [c, out] = await M26.photoUp(b, user); return json(res, c, out);
+}
 const PHOTO_AI = photoAi({ root: ROOT, photoDir: PHOTO_DIR, dataDir: DATA_DIR, env });
 setTimeout(() => PHOTO_AI.backfill(), 5000).unref();
 function photoKind(b) {

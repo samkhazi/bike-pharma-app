@@ -126,7 +126,7 @@
 <meta name="theme-color" content="#121212">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Chakra+Petch:wght@600;700&family=Noto+Sans+Kannada:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Chakra+Petch:wght@600;700&family=Noto+Sans+Kannada:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&family=Inter:wght@400;500;600;700&display=swap">
 <style>
 :root{
   color-scheme:light;
@@ -785,7 +785,7 @@ const today=()=>new Date().toLocaleDateString('en-IN',{day:'2-digit',month:'shor
 const S={user:null,uid:null,stack:[],ui:{}};
 const NAVS={
  customer:[['home','Home','home'],['shop','Shop','grid'],['service','Mechanics','wrench'],['orders','Orders','package'],['account','Account','user']],
- mechanic:[['mhome','Home','home'],['mshop','Shop','cart'],['wallet','Wallet','wallet'],['credit','Credit','receipt'],['maccount','Account','user']],
+ mechanic:[['mhome','Home','home'],['mshop','Shop','grid'],['mbills','Bills','receipt'],['mcust','Customers','users'],['maccount','Account','user']],
  billing:[['bhome','Home','home'],['invoice','Invoice','file'],['findpart','Find Part','pin'],['usearch','Search','search'],['saccount','Account','user']],
  sales:[['snew','New bill','file'],['findpart','Find Part','pin'],['racks','Stock','package'],['spushed','Pushed','clock'],['starget','Target','award'],['saccount','Account','user']],
  manager:[['mghome','Home','chart'],['approvals','Approvals','checkC'],['team','Team','users'],['usearch','Search','search'],['saccount','Account','user']],
@@ -1572,8 +1572,7 @@ SCREENS.home=()=>`<div class="scroll"><div class="pad">
  <div class="grid3" style="gap:8px">${[['Photo search','camera',"go('photofind')",'b'],['Purchase history','receipt',"S.ui.chf='All';S.ui.chy='All time';go('custbuy')",'g'],['Invoices','file',"go('cinvs')",'y']].map(([l,i,o,t])=>`<button class="qa2" onclick="${o}"><span class="tile sm ${t}">${ic(i,'s20')}</span>${l}</button>`).join('')}</div>
  ${soList().filter(o=>o.mob===S.uid&&soStage(o)<4).map(o=>soCard(o,`go('partorder',{id:'${o.id}'})`)).join('')}
  <div class="grid4">${[['Buy Spares','grid',"tab('shop')"],['Find Mechanic','pin',"tab('service')"],['My Orders','package',"tab('orders')"],['Warranty','shield',"go('warranty')"],['Offers','tag',"go('offers')"],['Wishlist','heart',"go('wishlist')"],['My Bikes','bike',"go('garage')"],['Wallet','wallet',"S.ui.cwf='All';go('cwallet')"]].map(([l,i,o])=>`<button class="qa" onclick="${o}"><span class="tile">${ic(i)}</span>${l}</button>`).join('')}</div>
- ${sec('Nearby verified mechanics','See all',"tab('service')")}
- ${nearMechs().slice(0,1).map(mechCard).join('')||`<div class="empty">No verified mechanic within ${NEAR_KM} km yet. <button class="link" onclick="tab('service')">See mechanics further away</button></div>`}
+ ${q6HomeMech()}
  ${rvRow()}
  ${homeRec()}
 </div></div>`;
@@ -1946,8 +1945,8 @@ SCREENS.cwallet=()=>{const mob=S.uid;const l=cwList(mob);const bal=cwBal(mob);co
 const exLeft=b=>r2(Math.max(0,(+b.exch||0)-(DB.returns||[]).filter(r=>r.bill===b.id).reduce((a,r)=>a+(+r.ex||0),0)));
 function exchBack(kind,mob,amt,ref,bid){amt=r2(+amt||0);if(!(amt>0))return;if(kind!=='mech'&&mob&&String(mob).length===10)cwAdd(mob,{t:'Exchange credit · '+ref,cr:amt});else DB.returns=[{id:ref+'-X',bill:bid,items:{},amt,mode:'Cash',why:'Exchange credit not used · '+ref,d:today(),iso:isoToday()},...(DB.returns||[])];}
 function invWallet(inv,tot){tot=Math.max(0,tot-(+inv.exch||0));   /* 13g: the wallet pays only what the exchange credit leaves */const mech=inv.party==='mech';const mc=inv.mc||MC0();const mob=normId(inv.mob||'');const cx=inv.party==='cust'||inv.party==='cxm';
- const bal=mech?0:cx&&mob.length===10?cwBal(mob):0;const cap=mech?CW_RULES.mcap:CW_RULES.cap;return {bal,cap,use:inv.useW?Math.max(0,Math.min(bal,Math.floor(tot*cap))):0,who:mech?'mechanic':'customer'};}
-function walletToggle(on,bal,cap,use,flip,label){if(!(bal>0))return '';return `<button class="opt ${on?'on':''}" onclick="${flip}"><span class="tile sm g">${ic('wallet','s18')}</span><span class="grow stack" style="gap:2px;text-align:left"><b>${label||'Use wallet balance'}</b><span class="cap">Balance ${inr(bal)} · up to ${cap*100}% of the bill${on?' · using '+inr(use):''}</span></span><span class="radio"></span></button>`;}
+ const bal=mech?(mc&&mc!=='new'?Math.max(0,mwBal(mc)):0):cx&&mob.length===10?cwBal(mob):0;const cap=mech?CW_RULES.mcap:CW_RULES.cap;const max=Math.max(0,Math.min(bal,Math.floor(tot*cap)));return {bal,cap,max,use:inv.useW?max:0,who:mech?'mechanic':'customer'};}   /* 26a: a mechanic's own wallet pays up to 10% of his bill */
+function walletToggle(on,bal,cap,use,flip,label,max){if(!(bal>0))return '';return `<button class="opt ${on?'on':''}" onclick="${flip}"><span class="tile sm g">${ic('wallet','s18')}</span><span class="grow stack" style="gap:2px;text-align:left"><b>${label||'Use wallet balance'}</b><span class="cap">Balance ${inr(bal)} · up to ${Math.round(cap*100)}% of ${max!=null?'this bill: '+inr(max):'the bill'}${on?' · using '+inr(use):''}</span></span><span class="radio"></span></button>`;}
 /* invoice document (A4 + 80mm thermal) */
 const SHOP={n:'BIKE PHARMA AUTOMOBILES',b:'Main store',a:'1st Cross Road, Mrutunjaya Nagar, Ranebennur 581115',gst:'To be added',ph:'+91 63614 44960',em:'samkhazi@bikepharma.com',upi:'To be added'};
 const HSN=x=>x&&/^\d{4,8}$/.test(x.hsn||'')?String(x.hsn):x&&x.cat==='Lubricants'?'2710':x&&x.cat==='Electrical'?'8512':x&&x.cat==='Tyres'?'4011':'8714';
@@ -2167,7 +2166,7 @@ function exOpenInv(rid){const r=(DB.returns||[]).find(x=>x.id===rid);if(!r||!(+r
 function crApply(bid,amt,sel,mode,why,fromAp){const b=DB.bills.find(x=>x.id===bid);if(!b||b.cancel){toast('This bill is cancelled');return;}if(mode==='Wallet'&&b.kind==='mech')mode='Cash';   /* 13x: a mechanic has no wallet to use it */   /* 13f */
  if(mode==='Wallet'&&!b.mob&&b.kind!=='mech')mode='Cash';   /* 13n: a walk-in has no wallet */
  /* 13n: the part of the bill paid from the wallet goes back to the wallet, never as cash */
- const tot=amt;let wb=0;if(+b.w>0&&+b.amt>0){const given=(DB.returns||[]).filter(r=>r.bill===bid).reduce((a,r)=>a+(+r.w||0),0);wb=r2(Math.max(0,Math.min(tot*b.w/b.amt,b.w-given)));if(wb>0&&mode!=='Wallet'){if(b.kind==='mech')DB.wl.push({d:today(),t:'Wallet back · RET '+bid,cr:wb});else if(b.mob)cwAdd(b.mob,{t:'Wallet back · '+bid,cr:wb});else wb=0;}}b.rt=r2((+b.rt||0)+tot);   /* 14a: returned so far, so the customer's / mechanic's purchase totals come down */const exb=+b.exch>0&&+b.amt>0?r2(Math.max(0,Math.min(tot*b.exch/b.amt,exLeft(b)))):0;   /* 13s: the exchange-credit share of these pieces, so a later cancel gives back only the rest */if(mode!=='Wallet')amt=r2(tot-wb);   /* 13p: in Wallet mode all of it goes to the wallet once; w still records the wallet share for a later cancel */const id='RET-'+(301+(DB.returns||[]).length)+'-'+Date.now().toString(36).slice(-3).toUpperCase();   /* 13j: two counters can't make the same id */const items={};
+ const tot=amt;let wb=0;if(+b.w>0&&+b.amt>0){const given=(DB.returns||[]).filter(r=>r.bill===bid).reduce((a,r)=>a+(+r.w||0),0);wb=r2(Math.max(0,Math.min(tot*b.w/b.amt,b.w-given)));if(wb>0&&mode!=='Wallet'){if(b.kind==='mech')mwAdd(b.p,{t:'Wallet back · '+bid+' returned',cr:wb,bill:bid});else if(b.mob)cwAdd(b.mob,{t:'Wallet back · '+bid,cr:wb});else wb=0;}}b.rt=r2((+b.rt||0)+tot);   /* 14a: returned so far, so the customer's / mechanic's purchase totals come down */const exb=+b.exch>0&&+b.amt>0?r2(Math.max(0,Math.min(tot*b.exch/b.amt,exLeft(b)))):0;   /* 13s: the exchange-credit share of these pieces, so a later cancel gives back only the rest */if(mode!=='Wallet')amt=r2(tot-wb);   /* 13p: in Wallet mode all of it goes to the wallet once; w still records the wallet share for a later cancel */const id='RET-'+(301+(DB.returns||[]).length)+'-'+Date.now().toString(36).slice(-3).toUpperCase();   /* 13j: two counters can't make the same id */const items={};
  Object.entries(sel).forEach(([pid,q])=>{if(q>0){items[pid]=q;if(why!=='Damaged'){{let n=q,u=billRetQ(bid)[pid]||0;b.items.filter(i=>i.pid===pid).forEach(i=>{const w=Math.min(u,+i.q||0);u-=w;const t=Math.min(n,(+i.q||0)-w);n-=t;if(t){DB.stock[pid]=(DB.stock[pid]||0)+t;lotBack(pid,i.mrp,t);}});if(n>0)DB.stock[pid]=(DB.stock[pid]||0)+n;}   /* 13n: stock goes up line by line, so each lot gets its own pieces */   /* 13f: each lot line gets its own back, in crAmt's order */logMove('in',pid,q,id,'Return · '+bid);}else{DB.damaged=DB.damaged||{};DB.damaged[pid]=(DB.damaged[pid]||0)+q;}}});
  comBack(b,amt,id);
  DB.returns=[{id,bill:bid,items,amt,mode,why,d:today(),iso:isoToday(),...(wb?{w:wb,tot}:{}),...(exb?{ex:exb}:{}),...(mode==='Exchange'?{exOpen:amt}:{})},...(DB.returns||[])];   /* 13h: exchange credit kept on the return until a bill uses it */
@@ -2231,10 +2230,10 @@ SCREENS.scollect=()=>{const all=MECHS_R();if(!all.length)return bar('Collect pay
  <div class="grid3">${['Cash','UPI','Cheque'].map(x=>`<button class="chip ${f.pm===x?'on':''}" style="justify-content:center" onclick="S.ui.fc.pm='${x}';refresh()">${x}</button>`).join('')}</div>
  <div class="row cap" style="background:var(--blue-soft);border-radius:12px;padding:10px 12px">${ic('lock','s16')}<span class="grow">${f.pm==='UPI'?'UPI goes straight to the Bike Pharma account.':'Deposit '+f.pm.toLowerCase()+' at the billing counter today. Billing confirms it in day closing.'} Mechanic gets a WhatsApp receipt right away.</span></div>
  ${(DB.fcol||[]).length?`${sec('My collections today')}<div class="card flush">${DB.fcol.map(x=>li(esc(x.n),x.id+' · '+x.pm,`<span class="pill ${x.st==='Deposited'?'g':'a'}">${inr(x.amt)} · ${x.st}</span>`,'rupee','',x.st==='Deposited'?'g':'a')).join('')}</div>`:''}
-</div></div><div class="foot"><button class="btn" onclick="fcSave(${amt})" ${o&&amt?'':'disabled'}>Record ${inr(amt)} & send receipt</button></div>`;};
+</div></div><div class="foot"><button class="btn" onclick="fcSave(${amt})" ${o&&amt?'':'disabled'}>Record ${inr(amt)}</button></div>`;};
 function fcSave(amt){const f=S.ui.fc;const m=MECHS_R().find(x=>x.code===f.code);const id='RC-'+(7101+(DB.fcol||[]).length)+'-'+Date.now().toString(36).slice(-3).toUpperCase();   /* 13l: two counters can't make the same id */const before=mechDue(f.code);let left=amt;if(false){DB.cl.push({d:today(),iso:isoToday(),ref:'Field '+f.pm+' · '+id,pay:amt});DB.minv.slice().reverse().forEach(v=>{const d=v.amt-v.paid;if(d>0&&left>0){const x=Math.min(d,left);v.paid+=x;left-=x;}});left=0;}else mechInvs(f.code).slice().sort((a,b)=>dmDate(a.d)-dmDate(b.d)).forEach(v=>{const d=v.amt-v.paid;if(d>0&&left>0){const x=Math.min(d,left);v.paid+=x;left-=x;}});
  (DB.orec=DB.orec||[]).push({d:today(),iso:isoToday(),ref:f.pm+' · '+id,code:f.code,amt,pm:f.pm});DB.fcol=[{id,d:today(),iso:isoToday(),n:m.n,code:f.code,amt,pm:f.pm,by:S.user.name,st:f.pm==='UPI'?'Deposited':'To deposit'},...(DB.fcol||[])];audit('Field collection',f.code,inr(before),inr(mechDue(f.code)));save();S.ui.fc=null;
- sheet(`${okBadge(64)}<h3 class="h2">Receipt sent</h3><div style="background:#E7FFDB;border-radius:14px;padding:12px;font-size:13px;line-height:1.5;color:#121212"><b>Bike Pharma · Payment receipt</b><br>${id} · ${today()}<br>Received ${inr(amt)} by ${f.pm} from ${esc(m.n)}.<br>Balance outstanding: <b>${inr(mechDue(f.code))}</b><br>Collected by ${esc(S.user.name)} · Thank you!</div><div class="cap">Sent on WhatsApp to the mechanic’s registered mobile.</div><button class="btn" onclick="closeSheet();refresh()">Done</button>`);}
+ sheet(`${okBadge(64)}<h3 class="h2">Payment recorded</h3>${q6Rc(f.code,id,amt,f.pm)}<button class="btn" onclick="closeSheet();refresh()">Done</button>`);}
 
 /* ===== INVENTORY: expiry/batch, cycle count, supplier returns, labels ===== */
 const BATCH_SEED=()=>[];
@@ -2443,7 +2442,7 @@ function trSeg(s,k){const t=s.trim();if(!t)return null;if(TR[t])return s.replace
 const TRX_RE=[[/^(.+) \(aftermarket\)$/,'$1 (ಆಫ್ಟರ್‌ಮಾರ್ಕೆಟ್)','$1 (आफ्टरमार्केट)'],[/^(.+): (\d+) of (\d+) files on the server(\.?)(.*)$/,'$1: ಸರ್ವರ್‌ನಲ್ಲಿ $3 ರಲ್ಲಿ $2 ಫೈಲ್‌ಗಳು$4$5','$1: सर्वर पर $3 में से $2 फ़ाइलें$4$5'],[/^Choose the (.+) folder$/,'$1 ಫೋಲ್ಡರ್ ಆಯ್ಕೆಮಾಡಿ','$1 फ़ोल्डर चुनें'],[/^Welcome, (.+)$/,'ಸ್ವಾಗತ, $1','स्वागत है, $1'],[/^Your role \((.+)\) doesn’t include it\. Ask your Admin if you need access\.$/,'ನಿಮ್ಮ ಪಾತ್ರದಲ್ಲಿ ($1) ಇದು ಇಲ್ಲ. ಬೇಕಿದ್ದರೆ ನಿಮ್ಮ ಅಡ್ಮಿನ್ ಅನ್ನು ಕೇಳಿ.','आपके रोल ($1) में यह शामिल नहीं है। ज़रूरत हो तो अपने एडमिन से पूछें।'],[/^Open (.+) app$/,'$1 ಆಪ್ ತೆರೆಯಿರಿ','$1 ऐप खोलें'],[/^(.+) account$/,'$1 ಖಾತೆ','$1 अकाउंट']];
 function trRe(t,k){for(const [r,a,b] of TRX_RE){const m=t.match(r);if(m)return (k?b:a).replace(/\$(\d)/g,(_,i)=>{const x=m[+i]||'';if(+i!==1)return trSeg(x.trim(),k)!=null&&x.trim()?' '+trSeg(x.trim(),k):x;const y=trSeg(x,k);return y==null?x:y;});}return null;}
 function trAny(t,k){const r=trSeg(t,k);if(r!=null)return r;if(t.includes(' · ')){const j=t.split(' · ').map(x=>{const y=trSeg(x,k);return y==null?x:y;}).join(' · ');return j!==t?j:null;}return null;}
-function translateVp(){if(LANG==='en')return;const k=LIDX[LANG];const vp=document.getElementById('vp');const w=document.createTreeWalker(vp,NodeFilter.SHOW_TEXT);const hit=[];let n;while(n=w.nextNode()){const t=n.nodeValue.trim();if(!t)continue;const pe=n.parentElement;const v=pe&&pe.closest('[data-k]')&&TRG[t]?TRG[t][k]:TR[t]?TR[t][k]:/[A-Za-z]{2}/.test(t)&&!(pe&&pe.closest('svg,style,script'))?(trPat(t,k)||trAny(t,k)):null;if(v&&v!==t)hit.push([n,t,v]);}hit.forEach(([n,t,v])=>{n.nodeValue=n.nodeValue.replace(t,()=>v);});
+function translateVp(){if(LANG==='en')return;const k=LIDX[LANG];const vp=document.getElementById('vp');const w=document.createTreeWalker(vp,NodeFilter.SHOW_TEXT);const hit=[];let n;while(n=w.nextNode()){const t=n.nodeValue.trim();if(!t)continue;const pe=n.parentElement;if(pe&&pe.classList&&pe.classList.contains('q6i'))continue;   /* 26a: icon names stay as they are */const v=pe&&pe.closest('[data-k]')&&TRG[t]?TRG[t][k]:TR[t]?TR[t][k]:/[A-Za-z]{2}/.test(t)&&!(pe&&pe.closest('svg,style,script'))?(trPat(t,k)||trAny(t,k)):null;if(v&&v!==t)hit.push([n,t,v]);}hit.forEach(([n,t,v])=>{n.nodeValue=n.nodeValue.replace(t,()=>v);});
  vp.querySelectorAll('[placeholder]').forEach(e=>{const t=e.getAttribute('placeholder');const v=TR[t]?TR[t][k]:trAny(t,k);if(v)e.setAttribute('placeholder',v);});}
 
 /* ===== real downloads: PDF invoices, CSV reports ===== */
@@ -2600,7 +2599,7 @@ SCREENS.invoice=()=>{const inv=S.ui.inv||(S.ui.inv={party:'cust',mob:'',items:{}
  ${inv.party==='cust'||inv.party==='cxm'?(()=>{const m=normId(inv.mob||'');const a=ACC()[m];return `<div class="field"><label for="inv-mob">Customer mobile (for warranty)</label><div class="inp">${ic('phone','s18')}<input id="inv-mob" inputmode="numeric" value="${esc(inv.mob||'')}" placeholder="10-digit mobile" onchange="S.ui.inv.mob=this.value;refresh()"></div>${m.length===10?`<div class="cap" style="color:${a&&a.role==='customer'?'var(--g)':'var(--amber)'}">${a&&a.role==='customer'?`${esc(a.name)} · registered · warranty will show in their app`:'Not registered yet · warranty is saved to this number and shows when they sign up'}</div>`:''}</div>${m.length===10&&!(a&&a.role==='customer')?`<div class="field"><label for="inv-cname">Customer name</label><div class="inp">${ic('user','s18')}<input id="inv-cname" autocomplete="off" maxlength="60" value="${esc(inv.cname!=null?inv.cname:custNm(m))}" placeholder="Name for the bill" onchange="S.ui.inv.cname=this.value"></div></div>`:''}<div class="field"><label for="inv-reg">Bike number (optional)</label><div class="inp">${ic('bike','s18')}<input id="inv-reg" autocomplete="off" autocapitalize="characters" maxlength="14" value="${esc(inv.reg||'')}" placeholder="KA01AB1234" onchange="S.ui.inv.reg=regNm(this.value)"></div></div>`;})():''}
  ${inv.party==='walk'?`<div class="row cap" style="background:var(--amber-soft);border-radius:10px;padding:10px">${ic('alert','s16')}<span class="grow">No mobile number, so warranty is printed on the bill only. Choose Customer to track it in the app.</span></div>`:''}
  ${mech?(()=>{const all=[...realMechs(),...MECHS];const mc=inv.mc||MC0();const isNew=mc==='new';const mm=isNew?null:all.find(m=>m.code===mc)||all[0];const nm=inv.nm||(inv.nm={mob:'',name:'',shop:'',area:'',gst:''});return `<div class="card" style="border:1.5px solid var(--y)"><div class="h3">Mechanic</div><div class="inp"><select id="inv-mc" aria-label="Mechanic" style="border:0;background:transparent;flex:1;min-width:0;font-weight:600" onchange="S.ui.inv.mc=this.value;if(this.value!=='new'&&creditBlocked(this.value)&&S.ui.inv.pm==='Credit')S.ui.inv.pm='UPI';refresh()"><option value="new" ${isNew?'selected':''}>+ New mechanic (first bill)</option>${all.map(m=>`<option value="${m.code}" ${!isNew&&mm.code===m.code?'selected':''}>${esc(m.n)} · ${m.code}</option>`).join('')}</select></div>
- ${isNew?nmForm(nm):`<div class="row"><div class="tile k round">${ic('wrench','s18')}</div><div class="grow"><div class="h3">${esc(mm.n)}${vTick(mm.code)}</div><div class="cap">${mm.code}${mm.mob?' · +91 '+mm.mob.slice(0,5)+' '+mm.mob.slice(5):''}${mm.area?' · '+esc(mm.area):''}</div></div>${blockedPill(mm.code)||'<span class="pill g">Credit OK</span>'}</div><div class="grid2"><button class="stat" style="padding:10px;text-align:left" onclick="crLimEdit('${mm.code}')"><span class="micro">Udhaar limit · change</span><span class="v">${vInfo(mm.code)?inrS(vInfo(mm.code).limit):'—'}</span></button><div class="stat r" style="padding:10px"><span class="micro">Outstanding</span><span class="v">${inr(mechDue(mm.code))}</span></div></div>`}</div>${isNew?'':blockNote(mm.code,1)}`;})():''}
+ ${isNew?nmForm(nm):`<div class="row"><div class="tile k round">${ic('wrench','s18')}</div><div class="grow"><div class="h3">${esc(mm.n)}${vTick(mm.code)}</div><div class="cap">${mm.code}${mm.mob?' · +91 '+mm.mob.slice(0,5)+' '+mm.mob.slice(5):''}${mm.area?' · '+esc(mm.area):''}</div></div>${blockedPill(mm.code)||(vInfo(mm.code)&&+vInfo(mm.code).limit>0?'<span class="pill g">Credit OK</span>':'<span class="pill">Udhaar off</span>')}</div><div class="grid2"><button class="stat" style="padding:10px;text-align:left" onclick="crLimEdit('${mm.code}')"><span class="micro">Udhaar limit · change</span><span class="v">${vInfo(mm.code)?inrS(vInfo(mm.code).limit):'—'}</span></button><div class="stat r" style="padding:10px"><span class="micro">Outstanding</span><span class="v">${inr(mechDue(mm.code))}</span></div></div>`}</div>${isNew?'':blockNote(mm.code,1)}`;})():''}
  <div class="sec"><h3 class="h2">Items</h3><span class="cap">${lines.reduce((a,[,q])=>a+q,0)} pcs</span></div>
  <div class="card" style="gap:10px">
   <button class="scanbox" style="height:110px;width:100%" onclick="invScanSim()" aria-label="Scan barcode"><div class="frame" style="width:220px;height:70px"><span class="line" style="animation-duration:1.4s"></span></div></button>
@@ -2611,9 +2610,10 @@ SCREENS.invoice=()=>{const inv=S.ui.inv||(S.ui.inv={party:'cust',mob:'',items:{}
  <div class="card flush">${lines.map(([id,q])=>{const x=P(id);const LL=lotLines(id,q,mech,pk(id));const r=LL[0].r;const amt=LL.reduce((a,l)=>a+l.r*l.q,0);return `<div class="li"><div class="grow"><div class="t">${esc(x.name)}</div><div class="s">${barcodeOf(x)} · ${mech?'Mechanic':'Retail'} ${invInr(r)} · Rack ${binOf(id)}</div>${lotsMany(id)?`<div class="row wrap" style="gap:6px;margin-top:4px">${LL.map(l=>`<span class="pill ${l===LL[0]?'y':''}">MRP ${inr(l.m)} × ${l.q} · ${inr(l.r)}</span>`).join('')}<button class="link" onclick="lotPick('${id}')">Change lot</button></div>`:''}<div class="s" style="color:${x.warDays?'var(--g)':'var(--ink5)'}">${x.warDays?'Warranty '+x.warDays+' days · auto from bill date':'No warranty'}</div>${snBox(id)}${x.pn&&typeof sameOf==='function'&&sameOf(x.pn).length?`<div class="s">Same part: ${sameOf(x.pn).map(e=>(e.vb?esc(e.vb)+' ':'')+esc(e.pn)).join(', ')}</div>`:''}</div><span class="qty"><button onclick="S.ui.inv.items['${id}']=${q-1};refresh()" aria-label="Less">${ic('minus','s16')}</button><span class="num">${q}</span><button onclick="${q+1>freeQ(id,inv.pushId)?`toast('Only ${freeQ(id,inv.pushId)} pcs free')`:`S.ui.inv.items['${id}']=${q+1};refresh()`}" aria-label="More">${ic('plus','s16')}</button></span><b class="num" style="min-width:64px;text-align:right">${invInr(amt)}</b></div>`;}).join('')||'<div class="empty">No items yet</div>'}</div>
  <div class="row cap">${ic('lock','s16')}<span class="grow">Rates come from master pricing and can’t be edited here.</span></div>
  <div class="card"><div class="kv"><span>MRP total</span><span>${inr(mrp)}</span></div><div class="kv"><span>Discount</span><span style="color:var(--g)">− ${invInr(r2(mrp-tot0))}</span></div>${Math.abs(tot-tot0)>=.01?`<div class="kv"><span>Round off</span><span>${tot>tot0?'+':'−'} ${invInr(Math.abs(tot-tot0))}</span></div>`:''}<div class="kv"><span>GST (incl.)</span><span>${inr(tot-gstTaxable(lines.flatMap(([pid,q])=>lotLines(pid,q,0,pk(pid)).map(l=>({pid,q:l.q,r:l.r||0}))),tot))}</span></div><div class="hr"></div><div class="kv big"><span>Invoice total</span><span>${inr(tot)}</span></div>${(()=>{const w=invWallet(inv,tot),ex=Math.min(tot,Math.max(0,+inv.exch||0));return w.use||ex?`${ex?`<div class="kv"><span>Exchange credit</span><span style="color:var(--g)">− ${inr(ex)}</span></div>`:''}${w.use?`<div class="kv"><span>Paid from ${w.who} wallet</span><span style="color:var(--g)">− ${inr(w.use)}</span></div>`:''}<div class="kv big"><span>To pay</span><span>${inr(Math.max(0,tot-w.use-ex))}</span></div>`:'';})()}</div>
- ${(()=>{const w=invWallet(inv,tot);return walletToggle(!!inv.useW,w.bal,w.cap,w.use,"S.ui.inv.useW=!S.ui.inv.useW;refresh()",w.who==='mechanic'?'Use mechanic wallet':'Use customer wallet');})()}
+ ${(()=>{const w=invWallet(inv,tot);return walletToggle(!!inv.useW,w.bal,w.cap,w.use,"S.ui.inv.useW=!S.ui.inv.useW;refresh()",w.who==='mechanic'?'Use his wallet':'Use customer wallet',w.max);})()}
  ${sec('Payment mode')}
- <div class="grid4">${['Cash','UPI','Split',...(mech?['Credit']:[])].map(m=>{const lock=false;return `<button class="chip ${inv.pm===m?'on':''}" style="justify-content:center;${lock?'opacity:.45':''}" aria-disabled="${lock}" onclick="${lock?`toast('Credit blocked · clear overdue first')`:`S.ui.inv.pm='${m}';refresh()`}">${lock?ic('lock','s16'):''}${m==='Credit'?'Udhaar':m}</button>`;}).join('')}</div>
+ ${(()=>{const mc0=inv.mc||MC0(),nmb=mech&&mc0==='new'&&inv.nm?normId(inv.nm.mob||''):'',exN=/^\d{10}$/.test(nmb)?mechByMob(nmb):null,isN=mech&&mc0==='new'&&!exN,mcE=exN?exN.code:mc0,v0=mech&&!isN?vInfo(mcE):null,off=mech&&(isN||!(v0&&+v0.limit>0));if(off&&inv.pm==='Credit')inv.pm='Cash';   /* 26a: udhaar Off (limit Rs 0) until Billing, Manager or Admin sets a limit; a number already on the list goes by that mechanic's own limit (the bill goes to him) */
+ return `<div class="grid4">${['Cash','UPI','Split',...(mech?['Credit']:[])].map(m=>{const lock=m==='Credit'&&off;return `<button class="chip ${inv.pm===m?'on':''}" style="justify-content:center;${lock?'opacity:.55':''}" aria-disabled="${lock}" onclick="${lock?(isN?`toast('Udhaar is off for a new mechanic (limit ₹0). Make this bill by Cash or UPI, then set his limit.')`:`crLimEdit('${mcE}')`):`S.ui.inv.pm='${m}';refresh()`}">${lock?ic('lock','s16'):''}${m==='Credit'?(lock?'Udhaar · Off':'Udhaar'):m}</button>`;}).join('')}</div>${off?`<div class="row cap" style="gap:8px">${ic('lock','s16')}<span class="grow">${isN?'Udhaar is off for a new mechanic (limit ₹0). Set his limit after this first bill.':'Udhaar is off for this mechanic (limit ₹0)'}</span>${isN?'':`<button class="link" onclick="crLimEdit('${mcE}')">Set limit</button>`}</div>`:''}`;})()}
 ${tot&&inv.pm==='Cash'?(()=>{const k=invCash(inv,tot);return `<div class="field"><label for="inv-cash">Cash received (optional)</label><div class="inp"><b>₹</b><input id="inv-cash" inputmode="decimal" value="${esc(inv.cash||'')}" placeholder="${k.due}" onchange="S.ui.inv.cash=this.value;refresh()"></div>${k.got?`<div class="cap" style="color:${k.left?'var(--r)':'var(--g)'}"><b>${k.left?inr(k.left)+' still to take':'Give back '+invInr(k.back)}</b></div>`:''}</div>`;})():''}${tot&&inv.pm==='UPI'?`<div class="field"><label for="inv-upi">UPI reference (optional)</label><div class="inp"><input id="inv-upi" autocomplete="off" maxlength="40" value="${esc(inv.upiRef||'')}" onchange="S.ui.inv.upiRef=this.value"></div></div>`:''}
 ${tot?blPayCards(inv,tot,mech):''}
 </div></div><div class="foot"><div class="sum">${inv.pm==='Credit'?'Udhaar · adds to mechanic outstanding':'Paid via '+inv.pm}<b>${inr(Math.max(0,tot-invWallet(inv,tot).use-Math.min(tot,Math.max(0,+inv.exch||0))))}</b></div><div class="grid2" ${S.user.role==='billing'?'':'style="display:none"'}><button class="btn line sm" style="width:100%" onclick="holdInv()" ${tot?'':'disabled'}>${ic('clock','s16')}Hold bill</button><button class="btn line sm" style="width:100%" onclick="estimate(${tot})" ${tot?'':'disabled'}>${ic('file','s16')}Estimate</button></div><button class="btn" onclick="genInvoice(${tot})" ${tot?'':'disabled'}>Generate invoice</button></div>`;};
@@ -2771,12 +2771,12 @@ function genInvoiceNow(tot,u0){const inv=S.ui.inv;const ipre='INV-'+new Date().g
  if(inv.pm==='Split')DB.bills[0].split=blSplit(inv);if(inv.crReq)DB.bills[0].crReq=inv.crReq;if(inv.est){const e=(DB.ests||[]).find(x=>x.id===inv.est);if(e)e.used=id;}if(inv.rebillOf){const ob=DB.bills.find(x=>x.id===inv.rebillOf);if(ob)ob.rebilled=id;DB.bills[0].rebillOf=inv.rebillOf;}
  Object.entries(inv.items).forEach(([k,q])=>{if(q>0){lotOut(k,DB.bills[0].items.filter(i=>i.pid===k).map(i=>({m:i.mrp,q:i.q})));DB.stock[k]=Math.max(0,DB.stock[k]-q);logMove('out',k,q,id,'Billed · '+pname);}});
  const wv=invWallet(inv,tot);const due=Math.max(0,tot-wv.use-(+inv.exch||0));if((+inv.exch||0)>tot)exchBack(inv.party,mob,(+inv.exch)-tot,id,id);   /* 13f: exchange credit off what is still to pay */
- if(wv.use){if(mech)DB.wl.push({d:today(),t:'Used on '+id,dr:wv.use});else cwAdd(mob,{t:'Used on '+id,dr:wv.use});DB.bills[0].w=wv.use;}
+ if(wv.use){if(mech)mwAdd(mc,{t:'Used on your bill '+id,dr:wv.use,bill:id});else cwAdd(mob,{t:'Used on '+id,dr:wv.use});DB.bills[0].w=wv.use;}   /* 26a: from his own wallet (DB.mwl), it shows in his app */
  const cb=cx&&mob.length===10?Math.round(due*CW_RULES.store):0;if(cb)cwAdd(mob,{t:'Cashback · '+id,cr:cb});
  if(mech&&inv.pm==='Split'&&_cr>0)(DB.omech[mc]=DB.omech[mc]||[]).push({id,d:today(),amt:_cr,paid:0,due:dueIn(CREDIT_DAYS)});
  if(mech&&inv.pm==='Credit'){if(false){DB.cl.push({d:today(),iso:isoToday(),inv:id,buy:due});DB.minv.unshift({id,d:today(),amt:due,paid:0,due:dueIn(CREDIT_DAYS)});}else{(DB.omech[mc]=DB.omech[mc]||[]).push({id,d:today(),amt:due,paid:0,due:dueIn(CREDIT_DAYS)});}}
  if(nm){mechLogin(nm.mob,{...nm,code:mc,inv:id});audit('Mechanic login created',mc,'—','+91 '+nm.mob+' · '+nm.shop);}
- snApply(inv,id);const com=vm?invCom(inv):0;if(com>0){mwAdd(vm.code,{t:'Commission · '+id,cr:com,bill:id});DB.bills[0].com=com;DB.bills[0].comTo=vm.code;}
+ snApply(inv,id);const com=vm?invCom(inv):0;if(com>0){const cf=cx&&pname&&!/^[+\d]/.test(pname)?String(pname).trim().split(/\s+/)[0]:'';mwAdd(vm.code,{t:'Commission · '+(cf?cf+'’s bill ':'')+id,cr:com,bill:id});DB.bills[0].com=com;DB.bills[0].comTo=vm.code;}
  pushDone(inv,id);audit('Invoice created',id,'—',inr(tot)+(vm?' · Customer + mechanic '+vm.code+(com?' · commission '+inr(com):''):''));save();S.ui.inv=null;
  sheet(`${okBadge(72)}<h3 class="h2">${id} created</h3><p class="cap">${inr(tot)}${wv.use?' · '+inr(wv.use)+' from wallet':''}${cb?' · '+inr(cb)+' cashback added':''} · ${inv.pm}${vm?' · Customer price · '+(com?inr(com)+' commission to '+esc(vm.n)+'’s wallet':'with '+esc(vm.n)):''}${mech&&inv.pm==='Credit'?'. '+esc(mmo.n)+' outstanding is now '+inr(mechDue(mc))+'.':''}</p>${nm?`<div class="card" style="background:var(--y-soft);border:0;gap:6px"><div class="h3">Mechanic login created</div><div class="kv"><span>${esc(nm.shop)}</span><span>${mc}</span></div><div class="cap" style="color:var(--ink)">${esc(nm.name)} can log in now with +91 ${nm.mob.slice(0,5)} ${nm.mob.slice(5)} and the OTP. Their bills, credit and invoices show in their app.</div></div>`:''}${wlist.length?`<div class="card" style="background:var(--g-soft);border:0"><div class="h3" style="color:var(--g)">Warranty started automatically</div>${wlist.map(w=>`<div class="kv"><span>${esc(w.name)}</span><span>${w.days} days · till ${fmtD(addDays(w.start,w.days))}</span></div>`).join('')}<div class="cap">${inv.party==='walk'?'Printed on the bill.':'Added to '+esc(pname)+'’s app and Warranty Check.'}</div></div>`:''}<button class="btn line" style="width:100%" onclick="invShare('${id}')">${ic('wa','s18')} WhatsApp bill</button><div class="grid2"><button class="btn line" onclick="closeSheet();go('invdoc',{id:'${id}'})">View invoice</button><button class="btn" onclick="closeSheet();tab(invScr())">Done</button></div>`);}
 SCREENS.receive=()=>{const all=MECHS_R();if(!all.length)return bar('Receive payment')+'<div class="scroll"><div class="pad"><div class="empty">No mechanic has a credit account yet.</div></div></div>';const withDue=all.filter(m=>mechDue(m.code)>0);const code=S.ui.rmech&&all.some(m=>m.code===S.ui.rmech)?S.ui.rmech:(withDue[0]||all[0]).code;const mm=all.find(m=>m.code===code);const o=mechDue(code);const amt=Math.min(o,S.ui.ramt??Math.min(25000,o));const pm=S.ui.rpm||'UPI';return bar('Receive payment')+`<div class="scroll"><div class="pad">
@@ -2786,10 +2786,10 @@ SCREENS.receive=()=>{const all=MECHS_R();if(!all.length)return bar('Receive paym
  <div class="grid4">${['Cash','UPI','Bank','Cheque'].map(m=>`<button class="chip ${pm===m?'on':''}" style="justify-content:center" onclick="S.ui.rpm='${m}';refresh()">${m}</button>`).join('')}</div>
  <div class="card"><div class="kv"><span>Current outstanding</span><span style="color:var(--r)">${inr(o)}</span></div><div class="kv"><span>This payment</span><span style="color:var(--g)">− ${inr(amt)}</span></div><div class="hr"></div><div class="kv big"><span>New outstanding</span><span style="color:var(--r)">${inr(o-amt)}</span></div></div>
  <div class="row cap" style="background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px">${ic('shield','s16')}<span class="grow">Creates a transaction in the outstanding ledger and an audit entry for ${esc(S.user.sid)}. Wallet is not affected.</span></div>
-</div></div><div class="foot"><button class="btn" onclick="S.ui.ramt=null;payOther('${code}',${amt},'${pm}')" ${amt>0?'':'disabled'}>Record ${inr(amt)} & send receipt</button></div>`;};
+</div></div><div class="foot"><button class="btn" onclick="S.ui.ramt=null;payOther('${code}',${amt},'${pm}')" ${amt>0?'':'disabled'}>Record ${inr(amt)}</button></div>`;};
 function payOther(code,amt,pm){const m=MECHS_R().find(x=>x.code===code);const before=mechDue(code);const ref=pm+' · TXN-'+(88200+DB.cl.length+Math.floor(Math.random()*90));let left=amt;mechInvs(code).slice().sort((a,b)=>dmDate(a.d)-dmDate(b.d)).forEach(v=>{const due=v.amt-v.paid;if(due>0&&left>0){const x=Math.min(due,left);v.paid+=x;left-=x;}});
  (DB.orec=DB.orec||[]).push({d:today(),iso:isoToday(),ref,code,amt,pm});audit('Outstanding payment recorded',code,inr(before),inr(mechDue(code)));save();S.ui.ramt=null;
- sheet(`${okBadge(72)}<h3 class="h2">Payment recorded</h3><div class="card"><div class="kv"><span>${esc(m.n)}</span><span style="color:var(--g)">${inr(amt)}</span></div><div class="kv"><span>Reference</span><span>${ref}</span></div><div class="kv big"><span>New outstanding</span><span style="color:var(--r)">${inr(mechDue(code))}</span></div></div><button class="btn" onclick="closeSheet();back()">Done</button>`);}
+ sheet(`${okBadge(72)}<h3 class="h2">Payment recorded</h3><div class="card"><div class="kv"><span>${esc(m.n)}</span><span style="color:var(--g)">${inr(amt)}</span></div><div class="kv"><span>Reference</span><span>${ref}</span></div><div class="kv big"><span>New outstanding</span><span style="color:var(--r)">${inr(mechDue(code))}</span></div></div>${q6Rc(code,ref,amt,pm)}<button class="btn" onclick="closeSheet();back()">Done</button>`);}
 /* ---------- 22b (Sam 13 Nov "haan sabhi add karde", redesign previews): Push to invoice. Only Billing makes the invoice: Sales staff pick who is
    buying, type the mobile, see the bike's spares by Reg. no., scan the parts and push the bill; it waits under Pending invoices on the Billing
    home. A pushed bill counts in that staff's month target once Billing has made its invoice (returns come off). DB.pushed, DB.stgt ---------- */
@@ -2939,8 +2939,8 @@ const blSplit=inv=>{const s=inv.sp||{};return {Cash:blNum(s.cash),UPI:blNum(s.up
 function blCredAmt(inv,tot){const due=Math.max(0,tot-invWallet(inv,tot).use-(+inv.exch||0));if(inv.pm==='Credit')return due;
  if(inv.pm==='Split'){const s=blSplit(inv);if(s.Cash+s.UPI+s.Credit!==due){toast('Split amounts must add up to '+inr(due));return null;}return s.Credit;}return 0;}
 /* credit above the credit limit or with an overdue bill: Manager allows that amount first */
-function blCredNeed(code,amt){if(!code||!(amt>0))return '';if(code==='new')return amt>25000?'A new mechanic’s first credit of '+inr(amt)+' is above the '+inr(25000)+' limit':'';const od=overdueOf(code).length;if(od)return od+' overdue bill'+(od>1?'s':'')+' not cleared';
- const v=vInfo(code);if(!v)return 'Not verified mechanics can’t get credit';if(mechDue(code)+amt>v.limit)return 'Outstanding '+inr(mechDue(code))+' + this '+inr(amt)+' is above the '+inr(v.limit)+' limit';return '';}
+function blCredNeed(code,amt){if(!code||!(amt>0))return '';if(code==='new')return 'Udhaar is off for a new mechanic (limit ₹0). Make this bill by Cash or UPI, then set his limit.';const od=overdueOf(code).length;if(od)return od+' overdue bill'+(od>1?'s':'')+' not cleared';
+ const v=vInfo(code);if(!v)return 'Not verified mechanics can’t get credit';if(!(+v.limit>0))return 'Udhaar is off for this mechanic (limit ₹0)';if(mechDue(code)+amt>v.limit)return 'Outstanding '+inr(mechDue(code))+' + this '+inr(amt)+' is above the '+inr(v.limit)+' limit';return '';}
 const blCredOk=(inv,code,amt)=>{if(!blCredNeed(code,amt))return true;const q=(DB.crReq||{})[inv.crReq];return !!q&&q.st==='approved'&&q.mc===code&&amt<=q.amt;};
 function blCredAsk(amt){const inv=S.ui.inv;const code=inv.mc||MC0();const m=MECHS_R().find(x=>x.code===code)||{n:code};DB.crReq=DB.crReq||{};const id='CR-'+(101+Object.keys(DB.crReq).length)+'-'+Date.now().toString(36).slice(-3).toUpperCase();   /* 13l: two counters can't make the same id */
  DB.crReq[id]={mc:code,amt,st:'pending',by:S.user.name};inv.crReq=id;
@@ -2984,7 +2984,7 @@ function billCancel(bid,r){const b=DB.bills.find(x=>x.id===bid);if(!b||b.cancel)
  let unpaid=0,keptT=0,paidD=0,closedT=0,dCode='';Object.entries(DB.omech||{}).forEach(([cd,L])=>(L||[]).forEach(v=>{if(v.id===b.id){dCode=cd;const u=Math.max(0,(+v.amt||0)-(+v.paid||0)),k=Math.min(keep,u);keep-=k;keptT+=k;paidD+=+v.paid||0;unpaid+=u-k;v.amt=r2((+v.paid||0)+k);}}));
  (DB.returns||[]).filter(x=>x.bill===b.id&&+x.exOpen>0).forEach(x=>{const c=Math.min(+x.exOpen,unpaid);unpaid-=c;closedT+=c;x.exOpen=r2(+x.exOpen-c);});   /* 13i: exchange credit for pieces never paid for closes with the dues */
  if(b.exch&&r.type!=='Change')exchBack(b.kind,b.mob,exLeft(b),'C-'+b.id,b.id);   /* 13g: a corrected bill carries it instead */
- {const wl=r2((+b.w||0)-(DB.returns||[]).filter(x=>x.bill===b.id).reduce((a,x)=>a+(+x.w||0),0));if(wl>0){if(b.kind==='mech')DB.wl.push({d:today(),t:'Refund · '+b.id,cr:wl});else if(b.mob)cwAdd(b.mob,{t:'Refund · '+b.id,cr:wl});}}   /* 13o: less what returns already gave back */
+ {const wl=r2((+b.w||0)-(DB.returns||[]).filter(x=>x.bill===b.id).reduce((a,x)=>a+(+x.w||0),0));if(wl>0){if(b.kind==='mech')mwAdd(b.p,{t:'Wallet back · '+b.id+' cancelled',cr:wl,bill:b.id});else if(b.mob)cwAdd(b.mob,{t:'Refund · '+b.id,cr:wl});}}   /* 13o: less what returns already gave back */
  if(b.mob&&b.kind!=='mech'){const W=cwList(b.mob),e=W.find(x=>x.t==='Cashback · '+b.id);const rs=new Set((DB.returns||[]).filter(r=>r.bill===b.id).map(r=>'Cashback taken back · '+r.id));const took=W.filter(x=>rs.has(x.t)).reduce((a,x)=>a+(+x.dr||0),0);const back=e&&e.cr?Math.max(0,e.cr-took):0;if(back)cwAdd(b.mob,{t:'Cashback taken back · '+b.id,dr:back});}   /* 13f: less what returns of this bill already took back */
  {const RS=(DB.returns||[]).filter(x=>x.bill===b.id&&!/^C-/.test(x.id)&&!/-X$/.test(String(x.id))),cs=x=>Math.max(0,(+x.amt||0)-(x.mode==='Wallet'?+x.w||0:0)-(+x.ex||0));
   /* 13w: what the returns already gave him: cash/wallet shares, exchange credit he keeps (less what closed with the dues or stays owed); Dues returns gave nothing (their extra is its own -R cash row) */
@@ -5870,7 +5870,7 @@ SCREENS.mgmechd=(p)=>{const code=p.code;const b=MB[code];const m=mbParty(code);c
 /* verified mechanics */
 const VERIFIED={};
 const NOT_VER={};
-const vInfo=code=>{const vo=(DB.vOver||{})[code];if(vo)return vo.none?null:vo;if(VERIFIED[code])return VERIFIED[code];const a=Object.values(DB.accounts||{}).find(x=>x.role==='mechanic'&&x.code===code&&x.status==='active');return a?{tier:'Bronze',since:today(),limit:25000,kyc:'Approved by Admin'}:null;};
+const vInfo=code=>{const vo=(DB.vOver||{})[code];if(vo)return vo.none?null:vo;if(VERIFIED[code])return VERIFIED[code];const a=Object.values(DB.accounts||{}).find(x=>x.role==='mechanic'&&x.code===code&&x.status==='active');return a?{tier:'Bronze',since:today(),limit:0,kyc:'Approved by Admin'}:null;};   /* 26a (Sam 5 Dec): a new mechanic's udhaar starts at Rs 0; the ones already here got their Rs 25,000 written once on the server (lib/mech26.mjs) */
 const vBadge=code=>vInfo(code)?`<span class="pill b" style="gap:3px">${ic('checkC','s16')}Verified</span>`:'';
 const TIER_T={Gold:'y',Silver:'',Bronze:'a'};
 SCREENS.mgver=()=>{const tb=S.ui.vt||'Verified';
@@ -6013,14 +6013,14 @@ SCREENS.mechprofile=(p)=>{const code=p.code;const m=PARTY(code);const inf=mInfo(
  <div class="card">${mgBars(cats.map(([c,[a]])=>[c,a]),Math.max(1,cats.reduce((a,[,[x]])=>a+x,0)),'var(--blue)')}</div>
  ${(()=>{const rv=mechReviews(code);if(!rv.length)return '';const av=(rv.reduce((a,x)=>a+x.stars,0)/rv.length).toFixed(1);return sec('Customer reviews · ★ '+av+' ('+rv.length+')')+'<div class="card flush">'+rv.slice(0,4).map(x=>li(esc(x.who)+' · '+'★'.repeat(x.stars),esc(x.t||x.tags.join(', ')),'<span class="cap">'+x.d+'</span>','star','',x.stars>=4?'g':'r')).join('')+'</div>';})()}
  ${sec('Credit & payments')}
- <div class="card"><div class="kv"><span>Outstanding</span><span style="color:${out?'var(--r)':'var(--g)'}">${inr(out)}</span></div><div class="kv"><span>Credit limit</span><span>${v?inr(v.limit):'No credit (not verified)'}</span></div><div class="kv"><span>Overdue</span><span style="color:${od.length?'var(--r)':'var(--g)'}">${od.length?od.length+' invoice'+(od.length>1?'s':'')+' · '+inr(od.reduce((a,x)=>a+x.amt-x.paid,0)):'None'}</span></div><div class="kv"><span>Usually pays in</span><span>${pd?pd+' days':'—'}</span></div></div>
+ <div class="card"><div class="kv"><span>Outstanding</span><span style="color:${out?'var(--r)':'var(--g)'}">${inr(out)}</span></div><div class="kv"><span>Udhaar limit</span><span>${v?(+v.limit>0?inr(v.limit):'Off (₹0)'):'No credit (not verified)'}</span></div><div class="kv"><span>Wallet</span><span>${inr(Math.max(0,mwBal(code)))}${S.user.role==='admin'?` · <button class="link" onclick="go('mwpay',{code:'${code}'})">Pay out</button>`:''}</span></div><div class="kv"><span>Overdue</span><span style="color:${od.length?'var(--r)':'var(--g)'}">${od.length?od.length+' invoice'+(od.length>1?'s':'')+' · '+inr(od.reduce((a,x)=>a+x.amt-x.paid,0)):'None'}</span></div><div class="kv"><span>Usually pays in</span><span>${pd?pd+' days':'—'}</span></div></div>
  ${(()=>{const ph=purchases(code);return `<div class="sec"><h3 class="h2">Purchase history</h3><button class="link" onclick="S.ui.bpf='all';S.ui.bpq='';go('mechbuy',{code:'${code}'})">View all ${ph.length}</button></div>
  <div class="card flush">${ph.slice(0,4).map(x=>`<button class="li" onclick="${x.real?`go('billview',{id:'${x.id}'})`:`buySheet('${code}',${x.ago})`}"><div class="grow"><div class="t">${x.id} · ${agoTxt(x.ago)}</div><div class="s">${x.items.map(i=>esc(P(i.pid).name.split(' ').slice(0,3).join(' '))+' ×'+i.q).join(', ')}</div></div><div style="text-align:right"><b class="num">${inr(x.amt)}</b><div class="micro muted">${x.pm}</div></div></button>`).join('')||'<div class="empty">No purchases yet</div>'}</div>`;})()}
  <div class="sec"><h3 class="h2">Payment path</h3><button class="link" onclick="go('mechpay',{code:'${code}'})">View all</button></div>
  ${paySummary(code)}${payPath(code).all.length?payCards(code,2):''}
  ${sec('Workshop')}
  <div class="card"><div class="kv"><span>Speciality</span><span>${esc(m.sp||'—')}</span></div><div class="kv"><span>Bikes mostly serviced</span><span>${esc(inf.bikes||'—')}</span></div><div class="kv"><span>Mechanics / bays</span><span>${inf.staff||'—'} / ${inf.bays||'—'}</span></div></div>
- ${S.user.role==='admin'?`<button class="btn" onclick="mechAdmin('${code}')">${ic('sliders','s18')} Manage tier & credit limit</button>`:''}
+ ${S.user.role==='admin'?`<button class="btn" onclick="mechAdmin('${code}')">${ic('sliders','s18')} Manage tier & credit limit</button>`:S.user.role==='manager'?`<button class="btn line" onclick="crLimEdit('${code}')">${ic('sliders','s18')} Set udhaar limit</button>`:''}
  ${allowed('mgcard')?`<div class="grid2"><button class="btn line" onclick="go('mgcard',{code:'${code}'})">Report card · ${rc.g[0]}</button><button class="btn line" onclick="go('mgmechd',{code:'${code}'})">Full business</button></div>`:''}
 </div></div>`;};
 /* payment path: how a mechanic pays */
@@ -6537,15 +6537,17 @@ function mechAdmin(code){const v=vInfo(code);const m=PARTY(code);
  sheet(`<h3 class="h2">Manage ${esc(m.n)}</h3><div class="cap">${code} · outstanding ${inr(MECHS_R().some(x=>x.code===code)?mechDue(code):0)}</div>
  <div class="field"><label>Verification & tier</label><div class="grid4">${['Gold','Silver','Bronze','None'].map(t=>`<button class="chip ${(v?v.tier:'None')===t?'on':''}" style="justify-content:center;padding-inline:4px" data-t="${t}" onclick="this.parentNode.querySelectorAll('.chip').forEach(o=>o.classList.toggle('on',o===this))">${t==='None'?'Not verified':t}</button>`).join('')}</div></div>
  <div class="field"><label for="ma-lim">Credit limit (₹)</label><div class="inp"><b>₹</b><input id="ma-lim" inputmode="numeric" value="${v?v.limit:0}"></div><div class="cap">0 = no credit. Not verified mechanics can’t get credit.</div></div>
- <button class="btn" onclick="mechAdminSave('${code}')">Save</button>${(r=>r?`<button class="btn ${staffOff(r.mob)?'':'line'}" onclick="staffActive('${r.mob}',${staffOff(r.mob)})">${staffOff(r.mob)?'Turn their login back on':'Turn off their login'}</button>`:'')(realMechs().find(x=>x.code===code))}`);}
+ <button class="btn" onclick="mechAdminSave('${code}')">Save</button>${S.user&&S.user.role==='admin'?`<button class="btn line" onclick="closeSheet();go('mwpay',{code:'${code}'})">${ic('wallet','s18')} Wallet ${inr(Math.max(0,mwBal(code)))} · pay out</button>`:''}${(r=>r?`<button class="btn ${staffOff(r.mob)?'':'line'}" onclick="staffActive('${r.mob}',${staffOff(r.mob)})">${staffOff(r.mob)?'Turn their login back on':'Turn off their login'}</button>`:'')(realMechs().find(x=>x.code===code))}`);}
 /* 22e (Sam 13 Nov): udhaar limit a login may give: Billing up to Rs 15,000, Manager up to Rs 50,000, Admin any amount (the server checks it too) */
 const crCap=()=>!S.user?0:S.user.role==='admin'?Infinity:S.user.role==='manager'?50000:S.user.role==='billing'?15000:0;
 function crLimEdit(code){const v=vInfo(code),m=PARTY(code),cap=crCap();if(!cap){toast('Only Billing, Manager and Admin set the udhaar limit');return;}
- sheet(`<h3 class="h2">Udhaar limit · ${esc(m.n)}</h3><div class="cap">${esc(code)} · outstanding ${inr(mechDue(code))} · limit now ${v?inr(v.limit):'none'}</div><div class="field"><label for="cl-lim">New limit (₹)</label><div class="inp"><b>₹</b><input id="cl-lim" inputmode="numeric" value="${v?v.limit:0}"></div><div class="cap">${cap===Infinity?'Admin can give any amount.':'You can give up to '+inr(cap)+'. '+(cap===15000?'Above that ask the Manager (up to ₹50,000) or Admin.':'Above that ask Admin.')}</div></div><div id="cl-err" class="errmsg"></div><div class="grid2"><button class="btn line" onclick="closeSheet()">Cancel</button><button class="btn" onclick="crLimSave('${esc(code)}')">Save limit</button></div>`);}
+ /* 26a (Figma C2): Now Off / the limit, the new limit, who may set how much, a note for the shop */
+ const lim0=v?+v.limit||0:0,on=lim0>0,due=mechDue(code),nd=(mechInvs(code)||[]).filter(x=>x.amt>x.paid&&x.due).sort((a,b)=>dmDate(a.due)-dmDate(b.due))[0],RL=[['billing','Billing','up to ₹15,000'],['manager','Manager','up to ₹50,000'],['admin','Admin','any amount']],me=RL.find(r=>r[0]===S.user.role);
+ sheet(`<h3 class="h2">Udhaar · ${esc(m.n)}</h3><div class="cap">${esc(code)}</div><div class="card"><div class="kv"><span>Now</span><b>${on?'On · '+inr(lim0)+' limit':'Off · ₹0'}</b></div>${due?`<div class="kv"><span>Udhaar due</span><span style="color:var(--r)">${inr(due)}${nd?' · next due '+esc(nd.due):''}</span></div>`:''}</div><div class="field"><label for="cl-lim">New limit (₹)</label><div class="inp"><b>₹</b><input id="cl-lim" inputmode="numeric" value="${on?lim0:Math.min(15000,cap)}"></div><div class="cap">${me?'You are '+me[1]+': you can set '+me[2]+'. ':''}${RL.filter(r=>r!==me).map(r=>r[1]+' '+r[2]).join('. ')}. 0 switches udhaar off.</div></div><div class="field"><label for="cl-note">Note for the shop</label><div class="inp"><input id="cl-note" maxlength="80" placeholder="e.g. Buys every week since 2021"></div></div><div id="cl-err" class="errmsg"></div><div class="grid2"><button class="btn line" onclick="closeSheet()">Cancel</button><button class="btn" onclick="crLimSave('${esc(code)}')">${on?'Save limit':'Switch on udhaar'}</button></div><div class="cap">Above the limit or an overdue bill still needs the Manager’s OK at the counter.</div>`);}
 function crLimSave(code){const lim=parseInt(String(document.getElementById('cl-lim').value).replace(/\D/g,''))||0,cap=crCap(),old=vInfo(code),e=document.getElementById('cl-err');
  if(lim>cap){e.textContent='You can give up to '+inr(cap)+'. '+(S.user.role==='billing'?'Ask the Manager or Admin for more.':'Ask Admin for more.');return;}
  DB.vOver=Object.assign({},DB.vOver||{});DB.vOver[code]={tier:old?old.tier:'Bronze',limit:lim,since:old?old.since:MON[new Date().getMonth()]+' '+new Date().getFullYear(),kyc:old?old.kyc:'Verified by '+(LABEL[S.user.role]||'Admin')};
- audit('Mechanic udhaar limit changed',code,old?inr(old.limit):'none',inr(lim));save();closeSheet();toast('Udhaar limit is now '+inr(lim));refresh();}
+ const nt=clNm((document.getElementById('cl-note')||{}).value||'');audit('Mechanic udhaar limit changed',code,old?inr(old.limit):'none',inr(lim)+(nt?' · '+nt:''));save();closeSheet();toast(lim>0?'Udhaar is on · limit '+inr(lim):'Udhaar is off for this mechanic');refresh();}
 function mechAdminSave(code){const t=document.querySelector('.sheet [data-t].on').dataset.t;const lim=parseInt(document.getElementById('ma-lim').value.replace(/\D/g,''))||0;const old=vInfo(code);
  if(lim>crCap()){toast('Manager can give up to '+inr(crCap())+' · above that only Admin');return;}
  DB.vOver=DB.vOver||{};DB.vOver[code]=t==='None'?{none:1}:{tier:t,limit:lim,since:old?old.since:MON[new Date().getMonth()]+' '+new Date().getFullYear(),kyc:old?old.kyc:'Verified by Admin'};
@@ -9635,10 +9637,10 @@ function mode(){const w=wide(),on=w&&!!S.user;R.classList.toggle('wv',on);R.clas
  try{const a=PD&&PD.getElementById('appv');if(a)a.classList.toggle('wvon',on);}catch(e){}return on;}
 /* extra links per profile, under the main menu (the same actions their home screen has) */
 const XTRA={customer:[['cart','Cart','cart',"go('cart')"],['warranty','Warranty','shield',"go('warranty')"],['cinvs','Invoices','file',"go('cinvs')"],['wishlist','Wishlist','heart',"go('wishlist')"]],
- mechanic:[['jobs','Job cards','clipboard',"go('jobs')"],['purchases','Purchases','history',"go('purchases')"],['invoices','Invoices','file',"go('invoices')"],['pay','Pay dues','rupee',"go('pay')"]],
+ mechanic:[['wallet','Wallet','wallet',"go('wallet')"],['credit','Udhaar','receipt',"go('credit')"],['mreq','Customer requests','bell',"go('mreq')"],['jobs','Job cards','clipboard',"go('jobs')"]],
  billing:[['bills','Bills','receipt',"S.ui.bf=null;go('bills',{f:'All'})"],['mechdues','Mechanic dues','rupee',"go('mechdues')"],['partorders','Part orders','package',"S.ui.sof='Open';go('partorders')"],['dayclose','Day closing','lock',"go('dayclose')"]],
  sales:[['findpart','Find Part','pin',"go('findpart')"],['beat','Beat plan','navigate',"go('beat')"],['scollect','Collect payment','rupee',"S.ui.fc=null;go('scollect')"],['kyc','Mechanic KYC','wrench',"S.ui.kyc=null;go('kyc')"]],
- manager:[['findpart','Find Part','pin',"go('findpart')"],['stocklist','Inventory','package',"S.ui.rq='';go('stocklist')"],['mgorders','Orders & tasks','clip',"go('mgorders')"],['partorders','Part orders','package',"S.ui.sof='Open';go('partorders')"],['bills','Bills','receipt',"S.ui.bf=null;go('bills',{f:'All'})"],['deadstock','Dead stock','clock',"go('deadstock')"]],
+ manager:[['findpart','Find Part','pin',"go('findpart')"],['stocklist','Inventory','package',"S.ui.rq='';go('stocklist')"],['mgorders','Orders & tasks','clip',"go('mgorders')"],['partorders','Part orders','package',"S.ui.sof='Open';go('partorders')"],['bills','Bills','receipt',"S.ui.bf=null;go('bills',{f:'All'})"],['deadstock','Dead stock','clock',"go('deadstock')"],['mechdues','Mechanic udhaar','rupee',"go('mechdues')"],['receive','Receive payment','wallet',"S.ui.rmech=null;S.ui.ramt=null;go('receive')"]],
  inventory:[['findpart','Find Part','pin',"go('findpart')"],['invwait','Waiting for photos','camera',"go('invwait')"],['batches','Expiry & batch','clock',"go('batches')"],['partorders','Part orders','package',"S.ui.sof='Open';go('partorders')"],['labels','Print labels','tag',"go('labels')"]],
  accountant:[['acpo','Purchase orders','package',"go('acpo')"],['acremind','Credit reminders','chat',"go('acremind')"],['acsal','Salary & advance','users',"go('acsal')"],['acref','Refunds','repeat',"go('acref')"],['accheq','Cheques','file',"go('accheq')"],['aupim','UPI and bank match','rupee',"go('aupim')"],['acbank','Bank statement match','upload',"go('acbank')"],['acexport','Export for CA','download',"go('acexport')"],['acexp','Expenses','clip',"go('acexp')"],['acgst','GST report','file',"go('acgst')"],['asupp','Suppliers','truck',"go('asupp')"],['dayclose','Day closing','lock',"go('dayclose')"],['receive','Receive payment','wallet',"S.ui.rmech=null;S.ui.ramt=null;go('receive')"]],
  admin:[['findpart','Find Part','pin',"go('findpart')"],['staff','Staff','users',"go('staff')"],['sameparts','Same parts','check',"spOpen()"],['achome','Accounts','rupee',"go('achome')"],['ainv','Inventory','package',"go('ainv')"],['deadstock','Dead stock','clock',"go('deadstock')"],['masterprice','Master pricing','tag',"S.ui.mpq='';S.ui.mpf='All';go('masterprice')"],['asettings','Business settings','sliders',"S.ui.st=null;go('asettings')"],['rbac','Roles & access','lock',"go('rbac')"]]};
@@ -9753,4 +9755,702 @@ try{new MutationObserver(()=>{if(R.classList.contains('wv'))try{buildTop();}catc
 render('fade');
 })();
 </script>
+<!--26a-->
+<style>
+@font-face{font-family:"Q6 Symbols";font-style:normal;font-weight:400;font-display:block;src:url(data:font/woff2;base64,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) format("woff2")}
+/* 26a: the 13 Nov look (Figma page "Mechanic app (5 Dec)"): white page, Inter, Material Symbols, black + yellow. Only inside .m26 */
+.q6i{font-family:"Q6 Symbols";font-weight:400;font-style:normal;font-size:22px;line-height:1;letter-spacing:normal;text-transform:none;display:inline-block;white-space:nowrap;word-wrap:normal;direction:ltr;font-feature-settings:"liga";-webkit-font-feature-settings:"liga";font-variation-settings:"FILL" 0,"wght" 400,"opsz" 24;flex:none;overflow:hidden;width:1em;-webkit-font-smoothing:antialiased}
+.q6i.f{font-variation-settings:"FILL" 1,"wght" 400,"opsz" 24}
+.m26{--m-bg:var(--paper);--m-ink:#141414;--m-ink2:#5c5c5c;--m-ink3:#9a9a9a;--m-line:#ededed;--m-soft:#f3f3f3;--m-seg:#f1f1f1;--m-photo:#ececec;--m-cream:#fff4d1;--m-brown:#6b5200;--m-ok:#16803c;--m-okbg:#e7f4ec;--m-red:#c62828;--m-redbg:#fdecec;--m-amb:#9a5b00;--m-ambbg:#fff1dc;--m-wa:#1f9d55;--m-bd:#dcdcdc;--m-card:#fff;--m-dk:#141414;--m-dk2:#2a2a2a;--m-dkt:#b5b5b5;--m-y:#FEBE10;--m-link:#0b6bcb;
+ font-family:"Inter",var(--font,"Plus Jakarta Sans"),system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--m-ink);-webkit-font-smoothing:antialiased}
+[data-theme=dark] .m26{--m-ink:#F3EFE6;--m-ink2:#c9c2b4;--m-ink3:#8A8478;--m-line:#2F2C26;--m-soft:#24221e;--m-seg:#24221e;--m-photo:#2a2925;--m-cream:#3A2F0E;--m-brown:#FFD54A;--m-ok:#5CC98E;--m-okbg:#14291D;--m-red:#F07A6A;--m-redbg:#351A16;--m-amb:#F2B24C;--m-ambbg:#33260E;--m-wa:#5CC98E;--m-bd:#3a372f;--m-card:#1B1A17;--m-dk:#26241f;--m-dk2:#34312b;--m-link:#7CC3CC}
+/* :where keeps this reset weaker than the older classes (appSettings, pills) used inside these pages */
+:where(.m26) button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:inherit}
+:where(.m26) button:focus-visible{outline:2px solid var(--m-y);outline-offset:2px}
+:where(.m26) b{font-weight:600}
+.m26.scroll{background:var(--m-bg)}
+.q6pg{display:flex;flex-direction:column;gap:12px;padding:4px 18px 28px}
+.q6pg0{display:flex;flex-direction:column;padding:0 0 28px}
+.q6pg0>.q6x{margin:12px 18px 0}
+/* top bar */
+.q6tb{flex:none;display:flex;align-items:center;gap:6px;padding:8px 10px 8px 18px;min-height:56px;background:var(--m-bg)}
+.q6tb h2{flex:1;margin:0;font-size:18px;font-weight:600;letter-spacing:-.01em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.q6tb.bk{padding-left:6px}
+.q6icb{width:40px;height:40px;display:grid;place-items:center;border-radius:50%;position:relative;flex:none}
+.q6icb:active{background:var(--m-soft)}
+.q6bd{position:absolute;top:5px;right:3px;min-width:17px;height:17px;border-radius:9px;background:var(--m-y);color:#141414;font-size:10.5px;font-weight:700;display:grid;place-items:center;padding:0 4px;font-family:"Inter",system-ui,sans-serif}
+.q6logo{flex:1;display:flex;align-items:center;gap:8px;min-width:0}
+.q6logo .lg{width:30px;height:30px;flex:none;display:block}
+.q6logo .lg svg{width:100%;height:100%;display:block}
+.q6logo span{display:flex;flex-direction:column;line-height:1}
+.q6logo b{font-size:14px;font-weight:800;letter-spacing:.04em}
+.q6logo small{font-size:8.5px;font-weight:600;letter-spacing:.32em;color:var(--m-ink2);margin-top:3px}
+/* text */
+.q6h1{margin:4px 0 0;font-size:22px;font-weight:700;letter-spacing:-.02em;line-height:1.25;text-wrap:balance}
+.q6h2{margin:0;font-size:19px;font-weight:700;letter-spacing:-.01em}
+.q6h3{margin:10px 0 0;font-size:16px;font-weight:600}
+.q6sec{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:22px 18px 10px}
+.q6sec h3{margin:0;font-size:16px;font-weight:600}
+.q6sec button{font-size:13px;font-weight:600;color:var(--m-link)}
+.q6sub{font-size:13px;color:var(--m-ink2);line-height:1.45}
+.q6cap{font-size:12.5px;color:var(--m-ink2);line-height:1.45}
+.q6rfn{font-size:12px;color:var(--m-ink3);line-height:1.5}
+.q6lab{font-size:12.5px;font-weight:600;color:var(--m-ink2);margin-top:6px}
+.q6lnk{font-size:13px;font-weight:600;color:var(--m-link)}
+.q6lnk.r{color:var(--m-red)}
+.q6empty{padding:26px 10px;text-align:center;color:var(--m-ink2);font-size:14px;line-height:1.5}
+.q6msg{font-size:13px;color:var(--m-ink2);line-height:1.45}
+.q6msg.ok{color:var(--m-ok)}
+.num6{font-variant-numeric:tabular-nums}
+/* pills */
+.q6pills{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.q6vf{display:inline-flex;align-items:center;gap:3px;font-size:11.5px;font-weight:600;color:#141414;background:var(--m-y);border-radius:999px;padding:3px 8px 3px 6px;white-space:nowrap}
+.q6vf .q6i{font-size:14px}
+.q6tier{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:600;border-radius:999px;padding:3px 9px;background:var(--m-soft);color:var(--m-ink)}
+.q6tier i{width:8px;height:8px;border-radius:50%;background:#e2b13c}
+.q6st{font-size:11.5px;font-weight:600;border-radius:999px;padding:4px 9px;white-space:nowrap;background:var(--m-soft);color:var(--m-ink2)}
+.q6st.g{background:var(--m-okbg);color:var(--m-ok)}
+.q6st.y{background:var(--m-cream);color:var(--m-amb)}
+.q6st.r{background:var(--m-redbg);color:var(--m-red)}
+.q6st.k{background:var(--m-dk);color:#fff}
+/* search + chips */
+.q6srch{display:flex;align-items:center;gap:10px;background:var(--m-soft);border-radius:14px;padding:0 14px;height:48px;font-size:14px;color:var(--m-ink3);width:100%}
+.q6srch .q6i{color:var(--m-ink2)}
+.q6srch input{flex:1;min-width:0;border:0;background:transparent;font:inherit;font-size:14.5px;color:var(--m-ink);outline:0;height:100%}
+.q6srch input::placeholder{color:var(--m-ink3)}
+.q6chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:2px 0}
+.q6chips::-webkit-scrollbar{display:none}
+.q6chips.w{flex-wrap:wrap;overflow:visible}
+.q6chips button{flex:none;display:inline-flex;align-items:center;gap:5px;border:1px solid var(--m-bd);border-radius:999px;padding:8px 13px;font-size:13px;font-weight:500;white-space:nowrap}
+.q6chips button .q6i{font-size:17px}
+.q6chips button.on{background:var(--m-ink);color:var(--m-bg);border-color:var(--m-ink)}
+.q6note{display:flex;align-items:flex-start;gap:6px;font-size:12.5px;color:var(--m-ink2);line-height:1.45}
+.q6note .q6i{font-size:17px;color:var(--m-ok)}
+.q6lkn{display:flex;gap:8px;align-items:flex-start;font-size:12px;color:var(--m-ink2);line-height:1.45}
+.q6lkn .q6i{font-size:16px;color:var(--m-ink3);margin-top:1px}
+/* garage card (customer list) */
+.q6g{border:1px solid var(--m-line);border-radius:18px;overflow:hidden;background:var(--m-card)}
+.q6gm{display:flex;gap:12px;padding:12px;width:100%;align-items:flex-start}
+.q6gph{width:84px;height:84px;border-radius:14px;background:var(--m-photo);overflow:hidden;flex:none;display:grid;place-items:center;font-size:24px;font-weight:700;color:var(--m-ink2)}
+.q6gph img{width:100%;height:100%;object-fit:cover;display:block}
+.q6gtx{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.q6gtx>b{font-size:15.5px;font-weight:600;line-height:1.3}
+.q6brs{display:flex;flex-wrap:wrap;gap:5px}
+.q6brs i{font-style:normal;font-size:11.5px;font-weight:500;background:var(--m-soft);border-radius:7px;padding:3px 8px}
+.q6acts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--m-line)}
+.q6acts.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.q6acts button{display:flex;align-items:center;justify-content:center;gap:6px;height:46px;font-size:13px;font-weight:600;text-align:center}
+.q6acts button+button{border-left:1px solid var(--m-line)}
+.q6acts button .q6i{font-size:19px}
+.q6acts .wa .q6i{color:var(--m-wa)}
+.q6acts.big{border:1px solid var(--m-line);border-radius:16px;overflow:hidden}
+.q6grp{display:flex;align-items:baseline;justify-content:space-between;margin-top:8px}
+.q6grp b{font-size:15px}
+.q6grp span{font-size:12.5px;color:var(--m-ink2)}
+/* cards, rows */
+.q6card{border:1px solid var(--m-line);border-radius:18px;padding:14px;display:flex;flex-direction:column;gap:8px;background:var(--m-card)}
+.q6rowb{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.q6rowb>b{font-size:15px;min-width:0}
+.q6cpa{border-radius:16px;background:var(--m-cream);padding:12px 14px;display:flex;gap:12px;align-items:center;width:100%;text-align:left}
+.q6cpa>.q6i{font-size:24px;color:var(--m-amb)}
+.q6cpa div{flex:1;min-width:0}
+.q6cpa b{display:block;font-size:14px}
+.q6cpa span{font-size:12px;color:var(--m-brown);line-height:1.4;display:block}
+.q6cpa .go{font-size:20px;color:var(--m-brown)}
+/* mechanic garage card */
+.q6gc{border-radius:20px;background:var(--m-dk);color:#fff;overflow:hidden;position:relative}
+.q6gc .ph{height:132px;background:var(--m-dk2);display:block}
+.q6gc .ph img{width:100%;height:100%;object-fit:cover;display:block;opacity:.8}
+.q6gc .in{padding:12px 16px 16px}
+.q6gc .t{display:flex;align-items:center;gap:8px}
+.q6gc .t b{font-size:17px;font-weight:600;flex:1;min-width:0}
+.q6gc .cd{display:flex;align-items:center;gap:10px;margin-top:8px;font-size:12.5px;color:#cfcfcf;flex-wrap:wrap}
+.q6gc .cd code{font-family:"Inter",system-ui,sans-serif;font-weight:600;color:#fff;background:#333;border-radius:6px;padding:4px 8px;font-size:12.5px}
+.q6gc .cd button{color:var(--m-y);font-weight:600;font-size:12.5px}
+.q6gc .lv{position:absolute;top:12px;right:12px;background:rgba(0,0,0,.6);color:#fff;font-size:11.5px;font-weight:600;border-radius:999px;padding:4px 9px;display:flex;gap:5px;align-items:center}
+.q6gc .lv i{width:8px;height:8px;border-radius:50%;background:#e2b13c}
+.q6gc .nophoto{padding-top:44px}
+/* tiles */
+.q6mon{display:flex;align-items:center;justify-content:space-between;margin:18px 18px 0;font-size:13px;color:var(--m-ink2)}
+.q6mon b{color:var(--m-ink)}
+.q6tl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 18px 0}
+.q6tl>button{border:1px solid var(--m-line);border-radius:16px;padding:12px 14px;text-align:left;display:flex;flex-direction:column;gap:2px;min-width:0;background:var(--m-card)}
+.q6tl span{font-size:12px;color:var(--m-ink2)}
+.q6tl b{font-size:20px;font-weight:700;letter-spacing:-.3px;font-variant-numeric:tabular-nums}
+.q6tl b.g{color:var(--m-ok)}
+.q6tl b.r{color:var(--m-red)}
+.q6tl small{font-size:11.5px;color:var(--m-ink3);line-height:1.35}
+.q6tl small.u{color:var(--m-link);font-weight:500}
+/* buy again row */
+.q6rr{display:flex;gap:12px;overflow-x:auto;padding:0 18px;scrollbar-width:none}
+.q6rr::-webkit-scrollbar{display:none}
+.q6rr .it{flex:none;width:118px;display:flex;flex-direction:column;gap:2px;text-align:left}
+.q6rr .ph{width:118px;height:118px;border-radius:14px;background:var(--m-photo);overflow:hidden;display:grid;place-items:center;color:var(--m-ink3)}
+.q6rr .ph img{width:100%;height:100%;object-fit:cover;display:block}
+.q6rr .ph .q6i{font-size:34px}
+.q6rr b{font-size:12.5px;font-weight:500;line-height:1.3;margin-top:4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.q6rr span{font-size:12px;font-weight:600}
+.q6strip{margin:18px 18px 0;border-radius:16px;background:var(--m-dk);color:#fff;padding:14px 16px;display:flex;align-items:center;gap:12px;width:calc(100% - 36px);text-align:left}
+.q6strip div{flex:1;min-width:0}
+.q6strip b{display:block;font-size:14px}
+.q6strip span{font-size:12px;color:#b5b5b5}
+.q6strip code{font-family:"Inter",system-ui,sans-serif;font-weight:700;font-size:12px;color:#141414;background:var(--m-y);border-radius:6px;padding:5px 8px}
+/* activity rows */
+.q6act{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--m-line);width:100%;text-align:left}
+.q6act .ic{width:38px;height:38px;border-radius:50%;background:var(--m-soft);display:grid;place-items:center;flex:none}
+.q6act .ic .q6i{font-size:20px;color:var(--m-ink2)}
+.q6act div{flex:1;min-width:0}
+.q6act b{display:block;font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis}
+.q6act span{font-size:12px;color:var(--m-ink2)}
+.q6act .am{font-weight:600;font-size:14px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.q6act .am.ok{color:var(--m-ok)}
+.q6act .am.r{color:var(--m-red)}
+/* shop grid */
+.q6grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 12px}
+@media (min-width:640px){.q6grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.q6pc{display:flex;flex-direction:column;gap:3px;min-width:0}
+.q6pc .ph{aspect-ratio:1;border-radius:16px;background:var(--m-photo);overflow:hidden;position:relative;margin-bottom:6px;width:100%;display:grid;place-items:center;color:var(--m-ink3)}
+.q6pc .ph img{width:100%;height:100%;object-fit:cover;display:block;position:absolute;inset:0}
+.q6pc .ph>.q6i{font-size:40px}
+.q6pc .ad{position:absolute;right:8px;bottom:8px;width:34px;height:34px;border-radius:50%;background:#fff;color:#141414;display:grid;place-items:center;box-shadow:0 2px 6px rgba(0,0,0,.15);z-index:1}
+.q6pc .ad.on{background:#141414;color:#fff}
+.q6pc .ad .q6i{font-size:20px}
+.q6pc .nm{font-size:13px;font-weight:500;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-align:left}
+.q6pc .br{font-size:11.5px;color:var(--m-ink3)}
+.q6pc .pr{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}
+.q6pc .pr s{font-size:11.5px;color:var(--m-ink3);font-weight:400;margin-left:4px}
+.q6pc .dl{font-size:11px;color:var(--m-ok);font-weight:500}
+.q6pc .dl.no{color:var(--m-red)}
+/* part page */
+.q6hero{height:300px;background:var(--m-photo);position:relative;display:grid;place-items:center;color:var(--m-ink3);overflow:hidden}
+.q6hero img{width:100%;height:100%;object-fit:cover;display:block;position:absolute;inset:0}
+.q6hero>.q6i{font-size:64px}
+.q6hero .bk{position:absolute;top:10px;left:12px;width:40px;height:40px;border-radius:50%;background:#fff;color:#141414;display:grid;place-items:center;z-index:1;box-shadow:0 1px 4px rgba(0,0,0,.12)}
+.q6pd{padding:16px 18px 4px;display:flex;flex-direction:column;gap:6px}
+.q6pd .br{font-size:12.5px;color:var(--m-ink2);font-weight:500}
+.q6pd h3{margin:0;font-size:19px;font-weight:600;letter-spacing:-.01em;line-height:1.3}
+.q6pd .pn{font-size:12px;color:var(--m-ink3)}
+.q6prc{display:flex;align-items:baseline;gap:8px;margin-top:6px;flex-wrap:wrap}
+.q6prc small{font-size:12px;color:var(--m-ink2);width:100%}
+.q6prc b{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}
+.q6prc s{color:var(--m-ink3);font-size:13px}
+.q6prc em{font-style:normal;font-size:13px;color:var(--m-ok);font-weight:600}
+.q6dlv{display:flex;flex-direction:column;gap:12px;font-size:13px;padding:6px 18px}
+.q6dlv div{display:flex;gap:10px;align-items:flex-start}
+.q6dlv .q6i{font-size:20px;color:var(--m-ink2)}
+.q6dlv b{font-weight:600;display:block}
+.q6dlv p{margin:0;display:flex;flex-direction:column;gap:1px;font-size:13px;min-width:0}
+.q6dlv span{color:var(--m-ink2);font-size:12px}
+.q6spec{padding:6px 18px;font-size:13px}
+.q6spec div{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--m-line)}
+.q6spec span{color:var(--m-ink2)}
+.q6spec b{font-weight:500;text-align:right}
+/* qty */
+.q6qty{display:inline-flex;align-items:center;border:1.5px solid var(--m-bd);border-radius:10px;height:34px;flex:none}
+.q6qty button{width:32px;height:100%;display:grid;place-items:center}
+.q6qty button .q6i{font-size:18px}
+.q6qty span{min-width:24px;text-align:center;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+.q6qty.lg{height:42px}
+.q6qty.lg button{width:40px}
+/* bag */
+.q6ci{display:flex;gap:12px;padding:14px 0;border-bottom:1px solid var(--m-line)}
+.q6ci .ph{width:76px;height:76px;border-radius:14px;background:var(--m-photo);overflow:hidden;flex:none;display:grid;place-items:center;color:var(--m-ink3)}
+.q6ci .ph img{width:100%;height:100%;object-fit:cover;display:block}
+.q6ci .tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.q6ci .tx b{font-size:14px;font-weight:600;line-height:1.3}
+.q6ci .tx .br{font-size:12px;color:var(--m-ink2)}
+.q6ci .bt{display:flex;align-items:center;justify-content:space-between;margin-top:6px;gap:8px}
+.q6ci .bt .pr{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}
+.q6ci .bt .pr s{font-size:11.5px;color:var(--m-ink3);font-weight:400;margin-left:4px}
+.q6opt{display:flex;align-items:center;gap:12px;padding:12px 0;width:100%;text-align:left;border-bottom:1px solid var(--m-line)}
+.q6opt .q6i.i{color:var(--m-ink2)}
+.q6opt div{flex:1;min-width:0}
+.q6opt b{display:block;font-size:14px;font-weight:600}
+.q6opt .s{font-size:12px;color:var(--m-ink2);display:block}
+.q6opt .q6rd{width:20px;height:20px;border-radius:50%;border:2px solid #c9c9c9;flex:none}
+.q6opt.on .q6rd{border:6px solid var(--m-ink)}
+.q6opt[disabled]{opacity:.5;cursor:default}
+.q6sw{width:42px;height:24px;border-radius:12px;background:#d5d5d5;position:relative;flex:none;transition:background .2s}
+.q6sw::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .2s;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.on>.q6sw{background:var(--m-ink)}
+.on>.q6sw::after{left:21px}
+.q6sum{font-size:13.5px;display:flex;flex-direction:column}
+.q6sum div{display:flex;justify-content:space-between;padding:6px 0;color:var(--m-ink2);gap:12px}
+.q6sum div b{color:var(--m-ink);font-weight:500;font-variant-numeric:tabular-nums}
+.q6sum .g b{color:var(--m-ok)}
+.q6sum .tt{border-top:1px solid var(--m-line);margin-top:6px;padding-top:12px;color:var(--m-ink);font-weight:600;font-size:15px}
+.q6sum .tt b{font-weight:700;font-size:16px}
+/* footer bar with total + main button */
+.q6foot{flex:none;display:flex;align-items:center;gap:14px;padding:12px 18px calc(12px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--m-line);background:var(--m-bg)}
+.q6foot .tot{display:flex;flex-direction:column;min-width:0}
+.q6foot .tot b{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums}
+.q6foot .tot span{font-size:11.5px;color:var(--m-ink2)}
+.q6foot .q6cta{flex:1}
+.q6cta{height:50px;border-radius:14px;background:var(--m-y);color:#141414!important;display:flex;align-items:center;justify-content:center;gap:6px;font-weight:600;font-size:15px;width:100%;text-align:center!important;padding:0 14px}
+.q6cta[disabled]{opacity:.45;cursor:default}
+.q6cta.k{background:var(--m-ink);color:var(--m-bg)!important}
+.q6btn2{height:46px;border-radius:14px;border:1.5px solid var(--m-bd)!important;display:flex;align-items:center;justify-content:center;gap:6px;font-weight:600;font-size:14px;width:100%;text-align:center!important}
+.q6btn2.r{color:var(--m-red)!important}
+.q6two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+/* segmented */
+.q6seg{display:flex;background:var(--m-seg);border-radius:12px;padding:4px}
+.q6seg button{flex:1;height:38px;border-radius:9px;font-size:13.5px;font-weight:600;color:var(--m-ink2);text-align:center!important}
+.q6seg button.on{background:var(--m-card);color:var(--m-ink);box-shadow:0 1px 3px rgba(0,0,0,.1)}
+/* wallet / udhaar dark cards */
+.q6wb{border-radius:18px;background:var(--m-dk);color:#fff;padding:18px}
+.q6wb>span{font-size:13px;color:var(--m-dkt)}
+.q6wb>b{display:block;font-size:34px;font-weight:700;letter-spacing:-.5px;margin:2px 0 4px;font-variant-numeric:tabular-nums}
+.q6wb .r{display:flex;gap:16px;margin-top:10px;font-size:12.5px;color:#d0d0d0;flex-wrap:wrap}
+.q6wb .r b{color:#fff;font-weight:600}
+.q6bar{height:8px;border-radius:4px;background:#3a3a3a;overflow:hidden;margin-top:12px}
+.q6bar i{display:block;height:100%;background:var(--m-y);border-radius:4px}
+.q6wb .due{margin-top:12px;padding-top:12px;border-top:1px solid #3a3a3a;font-size:12.5px;color:#d0d0d0;display:flex;justify-content:space-between;gap:10px}
+.q6wb .due b{color:var(--m-y);font-weight:600}
+.q6wb .off{display:inline-flex;font-size:12px;font-weight:700;background:#3a3a3a;color:#fff;border-radius:999px;padding:4px 10px;margin-top:2px}
+/* history rows */
+.q6fr{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--m-line)}
+.q6fr>.q6i{color:var(--m-ink2);font-size:20px}
+.q6fr div{flex:1;min-width:0}
+.q6fr b{display:block;font-size:14px;font-weight:600}
+.q6fr span{font-size:12px;color:var(--m-ink2);line-height:1.4;display:block}
+.q6fr .am{font-weight:700;font-size:14px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.q6fr .am.ok{color:var(--m-ok)}
+.q6fr .am.r{color:var(--m-red)}
+.q6fr .am small{display:block;font-weight:500;font-size:11.5px;color:var(--m-ink3)}
+/* info rows (garage page) */
+.q6kv{display:flex;flex-direction:column}
+.q6kv>div{display:flex;gap:12px;padding:12px 0;border-bottom:1px solid var(--m-line);align-items:flex-start}
+.q6kv .q6i{color:var(--m-ink2);font-size:20px}
+.q6kv b{display:block;font-weight:600;font-size:13.5px}
+.q6kv span{color:var(--m-ink2);font-size:12.5px}
+.q6pf{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.q6pf>div{background:var(--m-soft);border-radius:14px;padding:10px 12px;min-width:0}
+.q6pf span{display:block;font-size:11px;color:var(--m-ink2);line-height:1.3}
+.q6pf b{font-size:15px;font-variant-numeric:tabular-nums}
+/* garage page photos */
+.q6phs{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none}
+.q6phs::-webkit-scrollbar{display:none}
+.q6phs>span,.q6phs>button,.q6phs>label{flex:none;width:96px;height:72px;border-radius:12px;overflow:hidden;background:var(--m-photo);position:relative}
+.q6phs img{width:100%;height:100%;object-fit:cover;display:block}
+.q6phs>label{border:1.5px dashed #c9c9c9;background:none;display:grid;place-items:center;color:var(--m-ink2);cursor:pointer}
+.q6phs .x{position:absolute;top:4px;right:4px;width:24px;height:24px;border-radius:50%;background:rgba(0,0,0,.6);color:#fff;display:grid;place-items:center}
+.q6phs .x .q6i{font-size:16px}
+.q6fld label{display:block;font-size:12px;color:var(--m-ink2);margin-bottom:6px}
+.q6fld input,.q6ta{width:100%;border:1.5px solid var(--m-bd);border-radius:12px;padding:12px 14px;font:inherit;font-size:14.5px;background:var(--m-card);color:var(--m-ink);outline:0}
+.q6fld input:focus,.q6ta:focus{border-color:var(--m-ink)}
+.q6fld .ro{border:1.5px solid var(--m-line);border-radius:12px;padding:12px 14px;font-size:14.5px;display:flex;justify-content:space-between;align-items:center;gap:8px;color:var(--m-ink2)}
+.q6ta{resize:vertical;min-height:84px;line-height:1.45}
+.q6lk{display:flex;flex-wrap:wrap;gap:6px}
+.q6lk i{font-style:normal;font-size:12.5px;font-weight:500;background:var(--m-soft);border-radius:8px;padding:6px 10px}
+/* account */
+.q6prof{display:flex;align-items:center;gap:14px;padding:4px 0}
+.q6prof .av{width:56px;height:56px;border-radius:50%;background:var(--m-y);color:#141414;display:grid;place-items:center;font-size:22px;font-weight:700;flex:none}
+.q6prof b{display:block;font-size:18px;font-weight:600}
+.q6prof span{font-size:13px;color:var(--m-ink2)}
+.q6code{border:1.5px dashed var(--m-bd);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:6px}
+.q6code .r{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.q6code .r b{font-size:20px;font-weight:700;letter-spacing:.02em}
+.q6code .r button{font-size:13px;font-weight:600;border:1.5px solid var(--m-bd);border-radius:10px;padding:7px 12px}
+.q6lst>button{width:100%;display:flex;align-items:center;gap:14px;padding:14px 0;border-bottom:1px solid var(--m-line);font-size:14.5px;font-weight:500;text-align:left}
+.q6lst>button>.q6i{color:var(--m-ink2)}
+.q6lst>button>span:not(.q6i){flex:1;min-width:0;display:flex;flex-direction:column}
+.q6lst>button small{font-size:12px;color:var(--m-ink2);font-weight:400}
+.q6lst>button em{margin-left:auto;font-style:normal;font-size:13px;color:var(--m-ink3);display:flex;align-items:center;gap:2px;white-space:nowrap}
+.q6lst>button em .q6i{font-size:20px;color:var(--m-ink3)}
+.q6lst>button.r{color:var(--m-red)}
+.q6lst>button.r>.q6i{color:var(--m-red)}
+/* level */
+.q6lv{border-radius:18px;background:var(--m-dk);color:#fff;padding:16px}
+.q6lv>span{font-size:12.5px;color:var(--m-dkt)}
+.q6lv>b{display:block;font-size:20px;font-weight:700;margin:2px 0 10px}
+.q6lv .st{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.q6lv .st div{display:flex;flex-direction:column;gap:5px;font-size:11px;color:#9a9a9a}
+.q6lv .st i{height:6px;border-radius:3px;background:#3a3a3a;display:block}
+.q6lv .st .on i{background:var(--m-y)}
+.q6lv .st .me{color:#fff;font-weight:600}
+.q6lv small{display:block;margin-top:10px;font-size:12px;color:var(--m-dkt)}
+/* savings chart */
+.q6chart{border:1px solid var(--m-line);border-radius:16px;padding:14px 14px 10px}
+.q6chart .hd{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.q6chart .hd span{font-size:12.5px;color:var(--m-ink2)}
+.q6chart .hd b{font-size:22px;font-weight:700;color:var(--m-ok);font-variant-numeric:tabular-nums}
+.q6bars{display:flex;align-items:flex-end;gap:10px;height:120px;margin-top:14px}
+.q6bars div{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;height:100%;justify-content:flex-end;min-width:0}
+.q6bars i{display:block;width:100%;max-width:34px;border-radius:6px 6px 2px 2px;background:var(--m-y);min-height:3px}
+.q6bars i.z{background:var(--m-line)}
+.q6bars span{font-size:10.5px;color:var(--m-ink3);white-space:nowrap}
+/* QR */
+.q6qrb{border:1px solid var(--m-line);border-radius:20px;padding:20px;text-align:center;background:var(--m-card)}
+.q6qrb .qr{width:180px;height:180px;margin:0 auto;background:#fff;border-radius:12px;padding:8px}
+.q6qrb .qr svg{width:100%;height:100%;display:block}
+.q6qrb b{display:block;font-size:16px;margin-top:12px}
+.q6qrb span{font-size:12.5px;color:var(--m-ink2)}
+/* sheet inside */
+.q6sh{display:flex;flex-direction:column;gap:10px}
+.q6sh .q6opt{border-bottom:1px solid var(--m-line)}
+.q6rc{background:#E7FFDB;border-radius:14px;padding:12px;font-size:13px;line-height:1.5;color:#121212;white-space:pre-line;font-family:"Inter",system-ui,sans-serif}
+/* the phone's bottom menu has room for the footer */
+.screen>.q6foot{z-index:2}
+/* page frame: the top bar stays on top while the page scrolls; on a computer the page keeps a phone-like width in the middle */
+.m26>.q6tb{position:sticky;top:0;z-index:3}
+html.wv .m26>.q6pg,html.wv .m26>.q6pg0{max-width:860px;width:100%;margin-inline:auto}
+html.wv .m26>.q6tb{padding-inline:max(10px,calc((100% - 860px) / 2 + 10px))}
+html.wv .q6foot.m26{padding-inline:max(18px,calc((100% - 860px) / 2 + 18px))}
+html.wv .q6hero{max-width:860px;margin-inline:auto;border-radius:0 0 18px 18px}
+.m26 .q6i{line-height:1;display:inline-block}
+.q6x0{display:flex;flex-direction:column;gap:12px}
+.q6cl{display:flex;flex-direction:column;align-items:flex-end;gap:8px;flex:none}
+.m26 .q6av{width:40px;height:40px;border-radius:50%;background:var(--m-soft);display:grid;place-items:center;font-weight:700;font-size:14px;color:var(--m-ink);flex:none;line-height:1}
+.q6strip>.q6i{font-size:22px;color:var(--m-y)}
+.q6srch>span:not(.q6i){flex:1;text-align:left}
+.q6cpa>div>b{color:var(--m-ink)}
+/* the app slides every child of a pushed screen in from the right; a sheet opened later keeps its own fade */
+html:not(.wv) .screen.hasnav.in-push>.scrim{animation:fade .2s}
+/* on a computer the side menu already has the logo */
+html.wv .q6logo>*{display:none}
+</style>
+<script>
+/* 26a (Sam 2026-12-05 "Sab 5", "haan start karo"): Figma page "Mechanic app (5 Dec)".
+   Customer: Bike Pharma's own mechanics by area (A1), garage page (A2), Ask this mechanic (A3), My requests (A4).
+   Mechanic: the 13 Nov look (B1-B9), customer requests, garage profile, savings, badge. Staff: Admin wallet payout (C3),
+   WhatsApp receipts after a payment. Server: lib/mech26.mjs. This block comes last, so its screens replace the older ones of the same name. */
+ACCESS.manager.push('receive','pendpay','mechdues');
+ACCESS.admin.push('receive','pendpay','mechdues','mwpay');
+ACCESS.mechanic.push('mbills','mbag','mreq','mreqv','gprof','msave','mverif','mcparts');
+ACCESS.customer.push('mgar','myreq');
+NAV_HIDE.push('mproduct','mbag');
+
+/* ---- small helpers ---- */
+const q6i=(n,c='')=>`<span class="q6i${c?' '+c:''}" aria-hidden="true">${n}</span>`;
+const q6a=s=>esc(String(s==null?'':s).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/[\r\n]+/g,' '));   // a value inside onclick='...'
+const q6Top=(t,act='')=>`<div class="q6tb"><h2>${esc(t)}</h2>${act}</div>`;
+const q6Bk=(t,act='')=>`<div class="q6tb bk"><button class="q6icb" onclick="back()" aria-label="Back">${q6i('arrow_back')}</button><h2>${esc(t)}</h2>${act}</div>`;
+const q6Pg=(top,body,foot='')=>`<div class="scroll m26">${top}<div class="q6pg">${body}</div></div>${foot?`<div class="q6foot m26">${foot}</div>`:''}`;
+const q6Ph=p=>String(p||'').replace(/\D/g,'').replace(/^91(?=\d{10}$)/,'').slice(-10);
+const q6PhTxt=p=>{const d=q6Ph(p);return d.length===10?'+91 '+d.slice(0,5)+' '+d.slice(5):'';};
+function q6Call(p){const d=q6Ph(p);if(d.length!==10)return toastWarn('No phone number to call');extOpen('tel:+91'+d,'Calling…');}
+function q6Wa(p,t){const d=q6Ph(p);if(d.length!==10)return toastWarn('No WhatsApp number');extOpen('https://wa.me/91'+d+(t?'?text='+encodeURIComponent(t):''),'Opening WhatsApp…');}
+const q6Day=x=>{const s=String(x||'');const d=x instanceof Date?x:new Date(/^\d{4}-\d\d-\d\d$/.test(s)?s+'T00:00:00':s);if(!s&&!(x instanceof Date)||isNaN(d))return '—';return String(d.getDate()).padStart(2,'0')+' '+MON[d.getMonth()]+(d.getFullYear()!==new Date().getFullYear()?' '+d.getFullYear():'');};
+const q6Ago=at=>{const t=Date.parse(at);if(!t)return '';const m=Math.round((Date.now()-t)/6e4);if(m<1)return 'just now';if(m<60)return m+' min ago';const h=Math.round(m/60);if(h<24)return h+' h ago';const d=Math.round(h/24);return d===1?'yesterday':d<7?d+' days ago':q6Day(new Date(t));};
+const q6Iso=d=>{const x=dmDate(d);return isNaN(x)?'':x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0');};
+const q6Bike=b=>b&&typeof b==='object'?[b.b,b.m].filter(Boolean).join(' ')+(b.r?' · '+b.r:''):'';
+const q6Ini=n=>String(n||'G').trim().split(/\s+/).map(w=>w[0]||'').join('').slice(0,2).toUpperCase();
+const q6TierC={Bronze:'#b5793f',Silver:'#9ea3a8',Gold:'#e2b13c',Platinum:'#6f8fa8'};
+const q6Tier=t=>`<span class="q6tier"><i style="background:${q6TierC[t]||q6TierC.Bronze}"></i>${esc(t||'Bronze')}</span>`;
+const q6Img=(x,big)=>x&&x.photos&&x.photos[0]?`<img src="${esc(phSrc(x.photos[0]))}" alt=""${big?'':' loading="lazy"'}>`:ic((x&&x.ic)||'package',big?'s40':'s28');
+function q6Typ(el,k){S.ui[k]=el.value;clearTimeout(window._q6t);window._q6t=setTimeout(()=>{refresh();const i=document.getElementById(el.id);if(i&&document.activeElement!==i){i.focus();try{i.setSelectionRange(i.value.length,i.value.length);}catch(e){}}},250);}
+
+/* ---- data from the server (garages, requests, own garage profile) and the phone's location ---- */
+const Q6={uid:null,g:null,gt:0,gb:0,ge:'',rq:null,rqt:0,rqb:0,rqe:'',rqs:'',rqn:0,rqInit:0,pos:null,posOk:false,posBusy:false,posErr:'',me:null,met:0,meb:0,upB:0,actB:0,areas:[],brs:[]};
+function q6Who(){if(Q6.uid!==S.uid){Q6.uid=S.uid;Q6.rq=null;Q6.rqs='';Q6.rqn=0;Q6.rqt=0;Q6.rqe='';Q6.rqInit=0;Q6.me=null;Q6.met=0;}}
+function q6Re(l){try{if(!S.user||document.querySelector('.scrim'))return;const c=cur();if(c&&l.includes(c.s))refresh();}catch(e){}}
+function q6Gar(force){const now=Date.now();if(!S.user||Q6.gb||(!force&&Q6.gt&&now-Q6.gt<(Q6.g?60e3:15e3)))return;Q6.gb=1;Q6.gt=now;
+ api('GET','/api/mechs').then(r=>{Q6.gb=0;Q6.gt=Date.now();if(r&&r.error)Q6.ge=r.error;else{Q6.g=Array.isArray(r&&r.list)?r.list:[];Q6.ge='';}q6Re(['service','mgar','home','mverif','gprof']);})
+ .catch(()=>{Q6.gb=0;Q6.gt=Date.now();Q6.ge='No internet. Pull down to try again.';q6Re(['service','mgar']);});}
+function q6Rq(force){q6Who();if(!S.user||!['customer','mechanic'].includes(S.user.role))return;const now=Date.now();if(Q6.rqb||(!force&&Q6.rqt&&now-Q6.rqt<(Q6.rq?45e3:15e3)))return;Q6.rqb=1;Q6.rqt=now;const who=S.uid,role=S.user.role;
+ api('GET','/api/mreq').then(r=>{Q6.rqb=0;Q6.rqt=Date.now();if(!S.user||S.uid!==who)return;if(r&&r.error){Q6.rqe=r.error;return;}
+  const L=Array.isArray(r&&r.list)?r.list:[],sig=JSON.stringify(L),was=Q6.rqn;Q6.rqe='';Q6.rqn=role==='mechanic'?(+r.n||0):0;
+  if(role==='mechanic'&&Q6.rqInit&&Q6.rqn>was)toast('New customer request');Q6.rqInit=1;if(sig===Q6.rqs&&Q6.rq)return;Q6.rq=L;Q6.rqs=sig;
+  q6Re(['mhome','mreq','mreqv','myreq','mgar','service','maccount']);}).catch(()=>{Q6.rqb=0;Q6.rqt=Date.now();});}
+function q6Me(force){q6Who();if(!S.user||S.user.role!=='mechanic'||!S.user.code)return;const now=Date.now();if(Q6.meb||(!force&&Q6.met&&now-Q6.met<(Q6.me?300e3:30e3)))return;Q6.meb=1;Q6.met=now;
+ api('GET','/api/gprof').then(r=>{Q6.meb=0;Q6.met=Date.now();if(r&&!r.error){Q6.me=r;q6Re(['mhome','gprof']);}}).catch(()=>{Q6.meb=0;});}
+/* a new request shows on the mechanic's bell (no WhatsApp sender on the server): look again every 2 minutes while the app is open */
+setInterval(()=>{try{if(S.user&&S.user.role==='mechanic'&&document.visibilityState==='visible')q6Rq(true);}catch(e){}},120e3);
+function q6Loc(ask){if(Q6.posBusy)return;if(!navigator.geolocation){if(ask)Q6.posErr='This phone does not share its location. Pick your area instead.';return;}Q6.posBusy=true;if(ask)Q6.posErr='';
+ try{navigator.geolocation.getCurrentPosition(p=>{Q6.posBusy=false;Q6.pos=[p.coords.latitude,p.coords.longitude];Q6.posOk=true;Q6.posErr='';q6Re(['service','home']);},
+  e=>{Q6.posBusy=false;Q6.posOk=false;if(ask)Q6.posErr=e&&e.code===1?'Location is off for this app. Pick your area instead.':'Your location was not found. Pick your area instead.';q6Re(['service']);},
+  {enableHighAccuracy:false,timeout:7000,maximumAge:600000});}catch(e){Q6.posBusy=false;}}
+try{navigator.permissions&&navigator.permissions.query({name:'geolocation'}).then(s=>{if(s&&s.state==='granted')Q6.posOk=true;},()=>{});}catch(e){}
+const q6Km=g=>Q6.pos&&g&&g.lat!=null&&g.lng!=null?kmBetween(Q6.pos,[+g.lat,+g.lng]):null;
+const q6KmTxt=k=>k==null?'':k<1?Math.max(50,Math.round(k*20)*50)+' m':(k<10?k.toFixed(1):Math.round(k))+' km';
+
+/* ---- customer: garages ---- */
+const q6G=c=>(Q6.g||[]).find(g=>String(g.code)===String(c));
+const q6Acts=(c,big)=>`<div class="q6acts${big?' big':''}"><button onclick="q6GCall('${c}')">${q6i('call')}Call</button><button class="wa" onclick="q6GWa('${c}')">${q6i('chat')}WhatsApp</button><button onclick="q6GDir('${c}')">${q6i('directions')}Directions</button></div>`;
+function q6GCard(g){const c=q6a(g.code),k=q6Km(g);return `<div class="q6g"><button class="q6gm" onclick="go('mgar',{code:'${c}'})"><span class="q6gph">${g.photos&&g.photos[0]?`<img src="${esc(g.photos[0])}" alt="" loading="lazy">`:esc(q6Ini(g.n))}</span><span class="q6gtx"><b>${esc(g.n)}</b><span class="q6pills"><span class="q6vf">${q6i('verified','f')}Verified</span>${q6Tier(g.tier)}</span><span class="q6cap">${esc(g.ad||g.area||'')}${k!=null?' · '+q6KmTxt(k):''}</span>${(g.br||[]).length?`<span class="q6brs">${g.br.map(b=>`<i>${esc(b)}</i>`).join('')}</span>`:''}</span></button>${q6Acts(c)}</div>`;}
+function q6GCall(c){const g=q6G(c);if(g)q6Call(g.ph);}
+function q6GWa(c){const g=q6G(c);if(g)q6Wa(g.ph,'Hi, I found '+g.n+' on the Bike Pharma app.');}
+function q6GDir(c){const g=q6G(c);if(!g)return;const u=g.lat!=null&&g.lng!=null?'https://www.google.com/maps/dir/?api=1&destination='+(+g.lat)+','+(+g.lng):'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(g.n+', '+(g.ad||g.area||''));extOpen(u,'Opening Maps…');}
+function q6Area(i){if(i===-1){S.ui.q6a=S.ui.q6a==='near'?'':'near';if(S.ui.q6a==='near'&&!Q6.pos)q6Loc(true);}else{const a=Q6.areas[i];S.ui.q6a=S.ui.q6a===a?'':a;}refresh();}
+SCREENS.service=()=>{q6Who();q6Gar();q6Rq();if(Q6.posOk&&!Q6.pos&&!Q6.posBusy)q6Loc(false);
+ const all=Q6.g||[],qs=(S.ui.q6q||'').trim(),q=qs.toLowerCase(),f=S.ui.q6a||'',km=g=>{const k=q6Km(g);return k==null?1e9:k;};
+ const areas=Q6.areas=[...new Set(all.map(g=>g.area||'Other'))].sort((a,b)=>(a==='Other')-(b==='Other')||a.localeCompare(b));
+ let L=all.filter(g=>!q||[g.n,g.own,g.area,g.ad,(g.br||[]).join(' ')].join(' ').toLowerCase().includes(q));
+ if(f&&f!=='near')L=L.filter(g=>(g.area||'Other')===f);
+ L=L.slice().sort((a,b)=>km(a)-km(b)||String(a.n).localeCompare(String(b.n)));
+ const grp=(a,l)=>`<div class="q6grp"><b>${esc(a)}</b><span>${l.length} garage${l.length===1?'':'s'}</span></div>${l.map(q6GCard).join('')}`;
+ let body;
+ if(!Q6.g)body=`<div class="q6empty">${Q6.ge?esc(Q6.ge)+`<br><button class="q6lnk" onclick="q6Gar(true)">Try again</button>`:'Loading garages…'}</div>`;
+ else if(!all.length)body=`<div class="q6empty">No Bike Pharma garage is listed yet. A garage shows here once it buys its parts from Bike Pharma.</div>`;
+ else if(!L.length)body=`<div class="q6empty">No garage matches${qs?' “'+esc(qs)+'”':' here'}.<br><button class="q6lnk" onclick="S.ui.q6q='';S.ui.q6a='';refresh()">Show all garages</button></div>`;
+ else if(f==='near'&&Q6.pos)body=grp('Nearest first',L);
+ else{const by=new Map();L.forEach(g=>{const a=g.area||'Other';if(!by.has(a))by.set(a,[]);by.get(a).push(g);});body=[...by.keys()].sort((a,b)=>Q6.pos?km(by.get(a)[0])-km(by.get(b)[0]):(a==='Other')-(b==='Other')||a.localeCompare(b)).map(a=>grp(a,by.get(a))).join('');}
+ const note=f==='near'&&!Q6.pos?(Q6.posErr?esc(Q6.posErr):'Finding your location…'):'Only garages that buy their parts from Bike Pharma.'+(Q6.pos?' Nearest first, because you allowed location.':'');
+ const R=(Q6.rq||[]).filter(r=>r.st==='ok'||r.st==='new'),ok=R.filter(r=>r.st==='ok'),w=R.length-ok.length;
+ const rc=R.length?`<button class="q6cpa" onclick="go('myreq')">${q6i('forum')}<div><b>Your requests</b><span>${[ok.length===1?esc(ok[0].gn)+' accepted':ok.length?ok.length+' accepted':'',w?w+' waiting':''].filter(Boolean).join(' · ')}</span></div>${q6i('chevron_right','go')}</button>`:'';
+ return q6Pg(q6Top('Mechanics',`<button class="q6icb" onclick="go('qr')" aria-label="Scan mechanic QR">${q6i('qr_code_scanner')}</button>`),
+ `<label class="q6srch" for="q6q">${q6i('search')}<input id="q6q" placeholder="Search garage or area" value="${esc(S.ui.q6q||'')}" oninput="q6Typ(this,'q6q')" autocomplete="off"></label>
+ ${all.length?`<div class="q6chips"><button class="${f==='near'?'on':''}" onclick="q6Area(-1)">${q6i('near_me')}Near me</button>${areas.map((a,i)=>`<button class="${f===a?'on':''}" onclick="q6Area(${i})">${esc(a)}</button>`).join('')}</div>`:''}
+ <div class="q6note">${q6i('verified_user')}<span>${note}</span></div>${rc}${body}`);};
+function q6HomeMech(){q6Gar();const L=Q6.g;if(!L||!L.length)return '';const g=L.slice().sort((a,b)=>(q6Km(a)??1e9)-(q6Km(b)??1e9))[0];return `${sec('Bike Pharma mechanics','See all',"tab('service')")}<div class="m26">${q6GCard(g)}</div>`;}
+SCREENS.mgar=p=>{q6Who();q6Gar();q6Rq();const g=q6G(p.code);
+ if(!g)return q6Pg(q6Bk('Garage'),`<div class="q6empty">${Q6.g?'This garage is not on the Bike Pharma list now.':Q6.ge?esc(Q6.ge):'Loading…'}</div>`);
+ const c=q6a(g.code),k=q6Km(g),r=(Q6.rq||[]).find(x=>String(x.code)===String(g.code)&&(x.st==='new'||x.st==='ok'));
+ const ask=r?(r.st==='ok'?`<button class="q6cta k" onclick="go('myreq')">${q6i('task_alt')}He accepted your request</button><div class="q6cap">He has your number and will call you. You can call him too.</div>`
+  :`<button class="q6cta" disabled>${q6i('schedule')}Request sent · waiting</button><div class="q6cap">He has not answered yet. <button class="q6lnk" onclick="go('myreq')">My requests</button></div>`)
+  :`<button class="q6cta" onclick="q6Ask('${c}')">${q6i('send')}Ask this mechanic</button><div class="q6cap">Send him your bike and the problem. Not a booking: he calls you if he can help.</div>`;
+ return q6Pg(q6Bk(''),`${g.photos&&g.photos.length?`<div class="q6phs">${g.photos.slice(0,4).map(u=>`<span><img src="${esc(u)}" alt="" loading="lazy"></span>`).join('')}</div>`:''}
+ <div><h1 class="q6h1">${esc(g.n)}</h1><div class="q6pills" style="margin-top:8px"><span class="q6vf">${q6i('verified','f')}Verified by Bike Pharma</span>${q6Tier(g.tier)}</div><div class="q6sub" style="margin-top:8px">${esc([g.own,g.ad||g.area].filter(Boolean).join(' · '))}${k!=null?' · '+q6KmTxt(k):''}</div></div>
+ ${q6Acts(c,1)}${ask}
+ <div class="q6kv"><div>${q6i('schedule')}<div><b>Timings</b><span>${g.tm?esc(g.tm):'Not added yet'}</span></div></div>
+ <div>${q6i('two_wheeler')}<div><b>${(g.br||[]).length?'Works on '+esc(g.br.join(', ')):'Works on: not known yet'}</b><span>Bike Pharma sets this from the parts he buys</span></div></div>
+ <div>${q6i('location_on')}<div><b>${esc(g.ad||g.area||'')}</b><span>${g.lat!=null?'Map pin from Bike Pharma':'Map pin not set yet'}</span></div></div></div>
+ <div class="q6h3">Why you can trust this garage</div>
+ <div class="q6pf"><div><span>Buying from us since</span><b>${esc(g.since||'—')}</b></div><div><span>Bills in 6 months</span><b>${+g.b6||0}</b></div><div><span>Last purchase</span><b>${q6Day(g.last)}</b></div></div>
+ <div class="q6rfn">Bike Pharma checks his bills every month. Nobody can ask or pay for this badge.</div>`);};
+/* A3: Ask this mechanic. An enquiry, not a booking: his number stays hidden from nobody, the customer's goes to him only when he accepts */
+function q6Ask(c){if(!S.user||S.user.role!=='customer'){toast('Log in as a customer to ask a mechanic');return;}const g=q6G(c);if(!g)return;const bs=myBikes(),pb=primBike();
+ S.ui.q6k={code:g.code,bi:pb?Math.max(0,bs.indexOf(pb)):-1,need:'',note:'',mb:''};q6AskSheet();}
+function q6AskRead(){const k=S.ui.q6k;if(!k)return;const n=document.getElementById('q6kn'),m=document.getElementById('q6km');if(n)k.note=n.value;if(m)k.mb=m.value;}
+function q6AskSet(f,v){q6AskRead();if(S.ui.q6k)S.ui.q6k[f]=v;q6AskSheet();}
+function q6AskSheet(){const k=S.ui.q6k;if(!k)return;const g=q6G(k.code)||{n:'this garage'},bs=myBikes(),cur0=document.querySelector('.scrim .sheet>.q6ask');
+ /* a tap on a chip redraws the open sheet in place (no second slide-up, the scroll stays) */
+ const put=h=>{if(cur0&&cur0.isConnected){cur0.parentElement.innerHTML=h;translateVp();}else{closeSheet();sheet(h);}};
+ put(`<div class="m26 q6sh q6ask"><h3 class="q6h2">Ask ${esc(g.n)}</h3>
+ <div class="q6lab">Your bike</div>${bs.length?`<div class="q6chips w">${bs.map((b,i)=>`<button class="${k.bi===i?'on':''}" onclick="q6AskSet('bi',${i})">${q6i('two_wheeler')}${esc([b.b,b.m].filter(Boolean).join(' '))}${b.r?' · '+esc(b.r):''}</button>`).join('')}<button class="${k.bi===-1?'on':''}" onclick="q6AskSet('bi',-1)">Other bike</button></div>`:''}
+ ${k.bi===-1||!bs.length?`<div class="q6fld"><input id="q6km" maxlength="60" placeholder="Bike model, like Splendor Plus" value="${esc(k.mb)}" aria-label="Bike model"></div>`:''}
+ <div class="q6lab">What do you need?</div><div class="q6chips w">${['Service','Repair','Fit parts','Other'].map(n=>`<button class="${k.need===n?'on':''}" onclick="q6AskSet('need','${n}')">${n}</button>`).join('')}</div>
+ <div class="q6lab">Tell him more</div><textarea id="q6kn" class="q6ta" maxlength="300" placeholder="Like: brake noise, oil change, chain sound" aria-label="Tell him more">${esc(k.note)}</textarea>
+ <div class="q6note">${q6i('lock')}<span>Not a booking. He sees your bike and this message. Your number goes to him only if he accepts.</span></div>
+ <div id="q6ke" class="q6msg" style="color:var(--m-red)"></div>
+ <button class="q6cta" onclick="q6AskSend()">${q6i('send')}Send request</button></div>`);}
+async function q6AskSend(){const k=S.ui.q6k;if(!k||k.busy)return;q6AskRead();const bs=myBikes(),b=k.bi>=0?bs[k.bi]:null,e=document.getElementById('q6ke'),say=t=>{if(e)e.textContent=t;};
+ const bike=b?{b:String(b.b||''),m:String(b.m||''),r:String(b.r||''),y:String(b.y||'')}:{b:'',m:String(k.mb||'').trim(),r:'',y:''};
+ if(!bike.m)return say('Pick your bike or type its model');if(!k.need)return say('Pick what you need');
+ k.busy=1;say('Sending…');let r;try{r=await api('POST','/api/mreq',{code:k.code,bike,need:k.need,note:String(k.note||'').trim().slice(0,300)});}catch(x){k.busy=0;return say('No internet. Try again.');}k.busy=0;
+ if(r.error)return say(r.error);const g=q6G(k.code);closeSheet();S.ui.q6k=null;toast('Request sent to '+(g?g.n:'the mechanic'));q6Rq(true);go('myreq');}
+SCREENS.myreq=()=>{q6Who();q6Rq();const L=Q6.rq,st={ok:['Accepted','g'],new:['Waiting','y'],no:['Declined','r'],gone:['Cancelled','']};
+ const card=r=>{const s=st[r.st]||st.gone,c=q6a(r.id);return `<div class="q6card"><div class="q6rowb"><b>${esc(r.gn||'Garage')}</b><span class="q6st ${s[1]}">${s[0]}</span></div><div class="q6sub">${esc([q6Bike(r.bike),r.need].filter(Boolean).join(' · '))} · ${q6Ago(r.at)}</div>${r.note?`<div class="q6cap">“${esc(r.note)}”</div>`:''}${
+  r.st==='ok'?`<div class="q6msg ok">He has your number and will call you. You can call him too.</div><div class="q6acts two big"><button onclick="q6RCall('${c}')">${q6i('call')}Call</button><button class="wa" onclick="q6RWa('${c}')">${q6i('chat')}WhatsApp</button></div>`
+  :r.st==='new'?`<div class="q6msg">Sent. He has not answered yet.</div><button class="q6lnk r" style="align-self:flex-start" onclick="q6Cancel('${c}')">Cancel request</button>`
+  :r.st==='no'?`<div class="q6msg">He can't take it now. Ask another mechanic.</div>`:`<div class="q6msg">You cancelled this request.</div>`}</div>`;};
+ const body=!L?`<div class="q6empty">${Q6.rqe?esc(Q6.rqe):'Loading…'}</div>`:!L.length?`<div class="q6empty">No requests yet. Open a garage and tap Ask this mechanic.</div>`
+  :[['ok','Accepted'],['new','Waiting'],['x','Earlier']].map(([k,t])=>{const l=L.filter(r=>k==='x'?!['ok','new'].includes(r.st):r.st===k);return l.length?`<div class="q6grp"><b>${t}</b><span>${l.length}</span></div>${l.map(card).join('')}`:'';}).join('');
+ return q6Pg(q6Bk('My requests'),`${body}<div class="q6note">${q6i('lock')}<span>Your number goes only to the mechanic who accepts.</span></div><button class="q6btn2" onclick="tab('service')">${q6i('build')}Other mechanics</button>`);};
+const q6R=c=>(Q6.rq||[]).find(x=>String(x.id)===String(c));
+function q6RCall(c){const r=q6R(c);if(r)q6Call(r.ph);}
+function q6RWa(c){const r=q6R(c);if(r)q6Wa(r.ph,'Hi, I asked you on the Bike Pharma app about my '+([r.bike&&r.bike.b,r.bike&&r.bike.m].filter(Boolean).join(' ')||'bike')+' ('+r.need+').');}
+async function q6Cancel(c){const r=q6R(c);if(!r||Q6.actB)return;Q6.actB=1;let o;try{o=await api('POST','/api/mreq/act',{id:r.id,act:'cancel'});}catch(e){Q6.actB=0;return toastWarn('No internet. Try again.');}Q6.actB=0;
+ if(o.error){toastWarn(o.error);q6Rq(true);return;}r.st='gone';Q6.rqs='';toast('Request cancelled');refresh();}
+
+/* ---- mechanic: own bills, bag, home ---- */
+const q6MyBills=()=>{const c=myCode(),u=S.uid;return (DB.bills||[]).filter(b=>b&&b.kind==='mech'&&((c&&b.p===c)||(u&&b.mob===u)));};
+const q6Net=b=>Math.max(0,(+b.amt||0)-(+b.rt||0));
+const q6Share=b=>{const a=+b.amt||0;return a>0?Math.max(0,1-(+b.rt||0)/a):0;};   // returned pieces are left out
+const q6Saved=b=>Math.round((b.items||[]).reduce((s,it)=>s+Math.max(0,(+it.mrp||0)-(+it.r||0))*(+it.q||0),0)*q6Share(b));
+const q6BagK=()=>'bp_q6bag_'+(S.uid||'');
+function q6BagGet(){let o=Q6.bagMem&&Q6.bagMem.k===q6BagK()?Q6.bagMem.v:{};try{const s=localStorage.getItem(q6BagK());if(s)o=JSON.parse(s);}catch(e){}const r={};for(const [k,v] of Object.entries(o&&typeof o==='object'?o:{}))if(PX(k)&&+v>0)r[k]=Math.min(999,Math.floor(+v));return r;}
+function q6BagSet(b){Q6.bagMem={k:q6BagK(),v:b};try{localStorage.setItem(q6BagK(),JSON.stringify(b));}catch(e){}}
+const q6BagN=()=>Object.values(q6BagGet()).reduce((a,v)=>a+v,0);
+function q6BagAdd(id,q){const b=q6BagGet();if(!PX(id))return;b[id]=Math.min(999,(b[id]||0)+Math.max(1,q|0));q6BagSet(b);}
+function q6BagQ(id,d){const b=q6BagGet();const v=(b[id]||0)+d;if(v>0)b[id]=Math.min(999,v);else delete b[id];q6BagSet(b);refresh();}
+const q6Badge=n=>n?`<span class="q6bd">${n>99?'99+':n}</span>`:'';
+const q6BagBtn=()=>`<button class="q6icb" onclick="go('mbag')" aria-label="My bag">${q6i('shopping_bag')}${q6Badge(q6BagN())}</button>`;
+const q6CPSt=o=>o.st==='Delivered'?['Delivered','g']:o.st==='Out for delivery'?['On the way','g']:o.st==='Packed'?['Packed','y']:['Getting ready','y'];
+const q6CPRow=(o,fr)=>{const s=q6CPSt(o),t=`<div><b>${esc(o.cn||'Customer')} · <span class="num6">${esc(o.id)}</span></b><span>${(o.list||[]).map(l=>esc((PX(l[0])||{name:'Part'}).name)+' × '+(+l[1]||1)).join(', ')}</span></div><span class="q6st ${s[1]}">${s[0]}</span>`;
+ return fr?`<div class="q6fr">${q6i('package_2')}${t}</div>`:`<div class="q6act"><span class="ic">${q6i('package_2')}</span>${t}</div>`;};
+function q6Recent(n){const R=[],code=myCode();
+ q6MyBills().forEach(b=>{const it=(b.items||[]).length;R.push({k:String(b.iso||''),h:`<button class="q6act" onclick="go('invdoc',{id:'${q6a(b.id)}',code:'${q6a(code)}'})"><span class="ic">${q6i('receipt_long')}</span><div><b>Bill ${esc(b.id)}</b><span>${q6Day(b.iso)} · ${it} part${it===1?'':'s'}${b.cancel?' · cancelled':''}</span></div><span class="am">${inr(b.cancel?0:q6Net(b))}</span></button>`});});
+ (DB.cl||[]).filter(x=>x&&x.pay).forEach(x=>R.push({k:q6Iso(x.d),h:`<div class="q6act"><span class="ic">${q6i('payments')}</span><div><b>Udhaar paid</b><span>${esc(x.d||'')}${x.ref?' · '+esc(x.ref):''}</span></div><span class="am ok">− ${inr(x.pay)}</span></div>`}));
+ (DB.wl||[]).forEach(x=>{if(x)R.push({k:q6Iso(x.d),h:`<div class="q6act"><span class="ic">${q6i('account_balance_wallet')}</span><div><b>${esc(x.t||'Wallet')}</b><span>${esc(x.d||'')} · wallet</span></div><span class="am ${x.cr?'ok':''}">${x.cr?'+ '+inr(x.cr):'− '+inr(x.dr)}</span></div>`});});
+ return R.sort((a,b)=>b.k.localeCompare(a.k)).slice(0,n).map(x=>x.h).join('');}
+function q6Offer(tier){return (DB.schemes||[]).filter(x=>x&&x.on&&(x.who==='Everyone'||x.who==='Mechanics · All'||x.who==='Mechanics · Gold & Silver'&&['Gold','Silver'].includes(tier))&&(!x.to||x.to>=isoToday()))[0];}
+function q6How(){sheet(`<div class="m26 q6sh"><h3 class="q6h2">How we count your savings</h3><p class="q6sub" style="margin:0">For every part on your bills: MRP minus your mechanic price, times the quantity. Parts you returned are left out, and cancelled bills are not counted.</p><button class="q6cta k" onclick="closeSheet()">OK</button></div>`);}
+SCREENS.mhome=()=>{q6Who();q6Rq();q6Me();const code=myCode(),v=vInfo(code)||{},tier=v.tier||'',me=Q6.me||{},ph=(me.photos||[])[0],n=new Date(),mk=isoToday().slice(0,7);
+ const B=q6MyBills().filter(b=>!b.cancel),Bm=B.filter(b=>String(b.iso||'').slice(0,7)===mk),spent=Bm.reduce((a,b)=>a+q6Net(b),0),saved=Bm.reduce((a,b)=>a+q6Saved(b),0);
+ const bal=Math.max(0,walletBal()),due=outstanding(),lim=+v.limit||0,nd=nextDue(),rn=Q6.rqn,nb=Bm.length+' bill'+(Bm.length===1?'':'s');
+ const t6=(()=>{const d=new Date();d.setDate(d.getDate()-182);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');})(),ver=B.some(b=>String(b.iso||'')>=t6);
+ const seen=new Set(),again=[];B.slice().sort((a,b)=>String(b.iso||'').localeCompare(String(a.iso||''))).forEach(b=>(b.items||[]).forEach(it=>{const x=PX(it.pid);if(x&&again.length<10&&!seen.has(x.id)){seen.add(x.id);again.push(x);}}));
+ const of=q6Offer(tier),cp=(DB.cparts||[]).filter(o=>o&&o.st!=='Delivered'),rec=q6Recent(5);
+ return `<div class="scroll m26"><div class="q6tb"><span class="q6logo"><span class="lg">${gearLogo()}</span><span><b>BIKE PHARMA</b><small>MECHANIC</small></span></span><button class="q6icb" onclick="go('mreq')" aria-label="Customer requests">${q6i('notifications')}${q6Badge(rn)}</button>${q6BagBtn()}</div><div class="q6pg0">
+ <div class="q6x"><div class="q6gc">${ph?`<span class="ph"><img src="${esc(ph)}" alt=""></span>`:''}<div class="in${ph?'':' nophoto'}">${tier?`<span class="lv"><i style="background:${q6TierC[tier]||q6TierC.Bronze}"></i>${esc(tier)}</span>`:''}<div class="t"><b>${esc(myShop()||'My garage')}</b>${ver?`<span class="q6i f" style="color:var(--m-y)" title="Verified by Bike Pharma">verified</span>`:''}</div><div class="cd"><code>${esc(code)}</code><button onclick="copyCode()">Copy code</button>${S.user&&S.user.area?`<span>${esc(S.user.area)}</span>`:''}</div></div></div></div>
+ ${rn?`<div class="q6x"><button class="q6cpa" onclick="go('mreq')">${q6i('campaign')}<div><b>${rn} customer${rn===1?' is':'s are'} asking you</b><span>Accept to get the number. Not a booking.</span></div>${q6i('chevron_right','go')}</button></div>`:''}
+ <div class="q6mon"><span>This month · <b>${n.toLocaleDateString('en-IN',{month:'long'})}</b></span><span>${nb}</span></div>
+ <div class="q6tl"><button onclick="tab('mbills')"><span>Spent on parts</span><b>${inr(spent)}</b><small>${nb}</small></button><button onclick="go('msave')"><span>Saved vs MRP</span><b class="g">${inr(saved)}</b><small class="u" role="button" tabindex="0" onclick="event.stopPropagation();q6How()">How we count</small></button>
+ <button onclick="go('wallet')"><span>Wallet</span><b>${inr(bal)}</b><small>Use up to 10% of a bill</small></button><button onclick="go('credit')"><span>Udhaar due</span><b class="${due>0?'r':''}">${inr(due)}</b><small>${lim>0?'Limit '+inr(lim)+(nd&&due>0?' · due '+esc(nd.due):''):due>0?'Udhaar is off · old dues':'Udhaar is off'}</small></button></div>
+ ${cp.length?`<div class="q6sec"><h3>Customer parts (${cp.length})</h3><button onclick="go('mcparts')">See all</button></div><div>${cp.slice(0,3).map(o=>q6CPRow(o)).join('')}</div>`:''}
+ <div class="q6x"><button class="q6srch" onclick="tab('mshop')">${q6i('search')}<span>Search parts, part no. or brand</span></button></div>
+ ${again.length?`<div class="q6sec"><h3>Buy again</h3><button onclick="tab('mbills')">My bills</button></div><div class="q6rr">${again.map(x=>`<button class="it" onclick="go('mproduct',{id:'${q6a(x.id)}'})"><span class="ph">${q6Img(x)}</span><b>${esc(x.name)}</b><span>${inr(x.mp)}</span></button>`).join('')}</div>`:''}
+ ${of?`<button class="q6strip" onclick="tab('mshop')">${q6i('local_offer')}<div><b>${esc(of.n)}</b><span>${esc(of.v||'')}${of.to?' · till '+esc(fmtD(of.to)):''}</span></div>${q6i('chevron_right')}</button>`:''}
+ ${rec?`<div class="q6sec"><h3>Recent activity</h3></div><div>${rec}</div>`:''}
+ </div></div>`;};
+SCREENS.mshop=()=>{const qs=(S.ui.q6sq||'').trim(),q=qs.toLowerCase(),br=S.ui.q6sb||'';const cnt=new Map();PRODUCTS.forEach(x=>{if(x&&+x.mp>0&&x.brand)cnt.set(x.brand,(cnt.get(x.brand)||0)+1);});
+ const brands=Q6.brs=[...cnt.entries()].sort((a,b)=>b[1]-a[1]).slice(0,8).map(x=>x[0]);
+ const all=PRODUCTS.filter(x=>x&&+x.mp>0&&(!br||x.brand===br)&&(!q||(x.name+' '+x.brand+' '+x.pn+' '+(x.fits||'')).toLowerCase().includes(q))),L=all.slice(0,80),bag=q6BagGet();
+ return q6Pg(q6Top('Shop',q6BagBtn()),`<label class="q6srch" for="q6sq">${q6i('search')}<input id="q6sq" placeholder="Part name, part no. or brand" value="${esc(S.ui.q6sq||'')}" oninput="q6Typ(this,'q6sq')" autocomplete="off"></label>
+ ${brands.length>1?`<div class="q6chips"><button class="${br?'':'on'}" onclick="S.ui.q6sb='';refresh()">All</button>${brands.map((b,i)=>`<button class="${br===b?'on':''}" onclick="S.ui.q6sb=Q6.brs[${i}];refresh()">${esc(b)}</button>`).join('')}</div>`:''}
+ <div class="q6note">${q6i('sell')}<span>Your mechanic price on every part · MRP shown for comparison</span></div>
+ ${L.length?`<div class="q6grid">${L.map(x=>q6PCard(x,bag[x.id]||0)).join('')}</div>${all.length>L.length?`<div class="q6rfn" style="text-align:center">Showing ${L.length} of ${all.length.toLocaleString('en-IN')} parts. Search to see more.</div>`:''}`:`<div class="q6empty">No part found${qs?' for “'+esc(qs)+'”':''}.</div>`}`);};
+function q6PCard(x,inBag){const id=q6a(x.id),st=cStk(x.id);return `<div class="q6pc"><div class="ph" role="button" tabindex="0" aria-label="${esc(x.name)}" onclick="go('mproduct',{id:'${id}'})">${q6Img(x)}${st>0?`<button class="ad${inBag?' on':''}" onclick="event.stopPropagation();q6BagAdd('${id}',1);toast('Added to bag');refresh()" aria-label="Add to bag">${q6i(inBag?'check':'add')}</button>`:''}</div>
+ <button class="nm" onclick="go('mproduct',{id:'${id}'})">${esc(x.name)}</button><span class="br">${esc(x.brand||'')}${x.pn?' · '+esc(x.pn):''}</span><span class="pr">${inr(x.mp)}${+x.mrp>+x.mp?`<s>${inr(x.mrp)}</s>`:''}</span><span class="dl${st>0?'':' no'}">${st>0?'In stock':'Out of stock'}</span></div>`;}
+SCREENS.mproduct=p=>{const x=PX(p.id);if(!x)return q6Pg(q6Bk('Part'),`<div class="q6empty">This part is not in the list now.</div>`);
+ const st=cStk(x.id),q=Math.max(1,Math.min(+S.ui.q6pq||1,999)),mp=+x.mp||0,mrp=+x.mrp||0,id=q6a(x.id);
+ return `<div class="scroll m26"><div class="q6hero">${q6Img(x,1)}<button class="bk" onclick="back()" aria-label="Back">${q6i('arrow_back')}</button></div><div class="q6pg0">
+ <div class="q6pd"><span class="br">${esc(x.brand||'')}${x.type?' · '+esc(x.type):''}</span><h3>${esc(x.name)}</h3><span class="pn">Part no. ${esc(x.pn||'—')}</span>
+ <div class="q6prc"><small>Your price</small><b>${inr(mp)}</b>${mrp>mp?`<s>MRP ${inr(mrp)}</s><em>You save ${inr(mrp-mp)} on 1</em>`:''}</div>
+ <span class="q6cap" style="color:${st>0?'var(--m-ok)':'var(--m-red)'}">${st>0?'In stock at Bike Pharma':'Out of stock now'}</span></div>
+ <div class="q6sec"><h3>Quantity</h3><span class="q6qty lg"><button onclick="S.ui.q6pq=Math.max(1,${q}-1);refresh()" aria-label="Less">${q6i('remove')}</button><span>${q}</span><button onclick="S.ui.q6pq=Math.min(999,${q}+1);refresh()" aria-label="More">${q6i('add')}</button></span></div>
+ <div class="q6dlv"><div>${q6i('storefront')}<p><b>Pick up at the counter</b><span>Bike Pharma keeps it ready after your order</span></p></div><div>${q6i('local_shipping')}<p><b>Delivery to your garage</b><span>Choose it in your bag</span></p></div><div>${q6i('verified_user')}<p><b>Warranty as the brand gives</b><span>Your bill stays in Bills</span></p></div></div>
+ <div class="q6sec"><h3>Details</h3></div><div class="q6spec">${[['Brand',x.brand],['Part no.',x.pn],['Type',x.type||x.cat],['Fits',x.fits]].filter(r=>r[1]).map(r=>`<div><span>${r[0]}</span><b>${esc(r[1])}</b></div>`).join('')}</div>
+ </div></div><div class="q6foot m26"><div class="tot"><b>${inr(mp*q)}</b><span>${q} × ${inr(mp)}</span></div><button class="q6cta" onclick="q6BagAdd('${id}',${q});S.ui.q6pq=1;toast('Added to bag');go('mbag')" ${st>0?'':'disabled'}>${q6i('shopping_bag')}Add to bag</button></div>`;};
+/* B6: the bag. Nothing is billed here: the order goes to the shop on WhatsApp and Billing makes the bill at the counter */
+function q6BagPlan(){const bag=q6BagGet(),items=Object.keys(bag).map(id=>[PX(id),bag[id]]).filter(([x])=>x),code=myCode(),v=vInfo(code)||{},lim=+v.limit||0,blk=lim>0&&creditBlocked(code),off=!(lim>0)||blk;
+ const sub=items.reduce((a,[x,q])=>a+(+x.mp||0)*q,0),mrpT=items.reduce((a,[x,q])=>a+Math.max(+x.mrp||0,+x.mp||0)*q,0),bal=Math.max(0,walletBal()),wmax=Math.max(0,Math.min(bal,Math.floor(sub*CW_RULES.mcap)));
+ let pm=S.ui.q6pm||(off?'counter':'udhaar');if(pm==='udhaar'&&off)pm='counter';const w=S.ui.q6w&&wmax>0?wmax:0;
+ return {items,code,lim,blk,off,sub,mrpT,bal,wmax,pm,w,gt:S.ui.q6gt==='dlv'?'dlv':'pick',due:outstanding()};}
+SCREENS.mbag=()=>{const P=q6BagPlan(),{items}=P,nq=items.reduce((a,[,q])=>a+q,0);
+ if(!items.length)return q6Pg(q6Bk('My bag'),`<div class="q6empty">Your bag is empty.<br><button class="q6lnk" onclick="tab('mshop')">Shop parts</button></div>`);
+ const opt=(on,click,icn,t,s,dis)=>`<button class="q6opt${on?' on':''}" ${dis?'disabled':`onclick="${click}"`}>${q6i(icn,'i')}<div><b>${t}</b><span class="s">${s}</span></div><span class="q6rd"></span></button>`;
+ return q6Pg(q6Bk('My bag'),`<div>${items.map(([x,q])=>{const id=q6a(x.id);return `<div class="q6ci"><span class="ph">${q6Img(x)}</span><div class="tx"><b>${esc(x.name)}</b><span class="br">${esc(x.brand||'')}${x.pn?' · '+esc(x.pn):''}</span><div class="bt"><span class="pr">${inr((+x.mp||0)*q)}${+x.mrp>+x.mp?`<s>${inr(x.mrp*q)}</s>`:''}</span><span class="q6qty"><button onclick="q6BagQ('${id}',-1)" aria-label="${q>1?'Less':'Remove'}">${q6i(q>1?'remove':'delete')}</button><span>${q}</span><button onclick="q6BagQ('${id}',1)" aria-label="More">${q6i('add')}</button></span></div></div></div>`;}).join('')}</div>
+ <div class="q6h3">Get it by</div><div>${opt(P.gt==='pick',"S.ui.q6gt='pick';refresh()",'storefront','Pick up at the counter','Bike Pharma keeps it ready')}${opt(P.gt==='dlv',"S.ui.q6gt='dlv';refresh()",'local_shipping','Delivery to my garage','Bike Pharma tells you the time')}</div>
+ <div class="q6h3">Pay with</div><div>${opt(P.pm==='udhaar',"S.ui.q6pm='udhaar';refresh()",'receipt_long','Udhaar'+(P.blk?' · Blocked':P.off?' · Off':''),P.blk?'Pay the overdue amount first':P.off?'Off for you now. Ask the counter.':'Due '+inr(P.due)+' of '+inr(P.lim)+' limit',P.off)}${opt(P.pm==='upi',"S.ui.q6pm='upi';refresh()",'qr_code_2','UPI','Pay when Bike Pharma makes the bill')}${opt(P.pm==='counter',"S.ui.q6pm='counter';refresh()",'payments','Pay at the counter','Cash or UPI when you pick it up')}</div>
+ <button class="q6opt${P.w?' on':''}" ${P.wmax>0?`onclick="S.ui.q6w=${P.w?'false':'true'};refresh()"`:'disabled'}>${q6i('account_balance_wallet','i')}<div><b>Use wallet</b><span class="s">Balance ${inr(P.bal)} · up to 10% of this order: ${inr(P.wmax)}</span></div><span class="q6sw"></span></button>
+ <div class="q6sum"><div><span>Parts (${nq})</span><b>${inr(P.sub)}</b></div>${P.mrpT>P.sub?`<div class="g"><span>You save vs MRP</span><b>${inr(P.mrpT-P.sub)}</b></div>`:''}${P.w?`<div><span>Wallet</span><b>− ${inr(P.w)}</b></div>`:''}<div class="tt"><span>About</span><b>${inr(P.sub-P.w)}</b></div></div>
+ <div class="q6rfn">Bike Pharma checks the stock and makes your bill at the counter. Prices can change till the bill is made.</div>`,
+ `<div class="tot"><b>${inr(P.sub-P.w)}</b><span>About · ${nq} piece${nq===1?'':'s'}</span></div><button class="q6cta" onclick="q6BagSend()">${q6i('send')}Send order</button>`);};
+function q6BagSend(){const P=q6BagPlan();if(!P.items.length)return;
+ const t=`Bike Pharma order · ${myShop()} (${P.code})\n`+P.items.map(([x,q])=>`${x.name} · ${x.pn||'-'} × ${q}`).join('\n')+`\nAbout ${inr(P.sub)} at mechanic price\nGet it by: ${P.gt==='dlv'?'Delivery to my garage':'Pick up at the counter'}\nPay: ${P.pm==='udhaar'?'Udhaar':P.pm==='upi'?'UPI':'At the counter'}`+(P.w?`\nUse my wallet: ${inr(P.w)}`:'');
+ window._mOrd=t;
+ sheet(`<div class="m26 q6sh"><h3 class="q6h2">Send your order</h3><p class="q6sub" style="margin:0">WhatsApp opens with your order ready. Press Send there. You can also show it at the counter.</p><div class="q6rc">${esc(t)}</div><button class="q6cta" onclick="mOrderWa()">${q6i('chat')}Send on WhatsApp</button><button class="q6btn2" onclick="q6BagClear()">Order sent · clear my bag</button></div>`);}
+function q6BagClear(){q6BagSet({});S.ui.q6w=false;closeSheet();toast('Bag cleared');tab('mhome');}
+/* B7: Bills (purchases from his bills, invoices with what is paid) */
+SCREENS.mbills=()=>{const sg=S.ui.q6bs==='i'?'i':'p',code=myCode(),B=window._q6B=q6MyBills().slice().sort((a,b)=>String(b.iso||'').localeCompare(String(a.iso||''))||String(b.id).localeCompare(String(a.id)));
+ const pill=b=>b.cancel?['Cancelled','r']:+b.rt>0?['Returned '+inr(b.rt),'']:b.pm==='Credit'?['Udhaar','y']:[b.pm==='Split'?'Paid (split)':b.pm||'Paid','g'];
+ const pur=B.length?B.map((b,i)=>{const pl=pill(b),it=b.items||[],rr=rreqOf(b.id);return `<div class="q6card"><div class="q6rowb"><b>Bill ${esc(b.id)}</b><span class="q6st ${pl[1]}">${esc(pl[0])}</span></div><div class="q6sub">${q6Day(b.iso)}${b.t?' · '+esc(b.t):''} · ${it.length} part${it.length===1?'':'s'} · <b>${inr(b.cancel?0:q6Net(b))}</b></div><div class="q6cap">${it.slice(0,3).map(l=>esc((PX(l.pid)||{name:'Part'}).name)+' × '+(+l.q||0)).join(', ')}${it.length>3?' + '+(it.length-3)+' more':''}</div>${rr?`<div>${rreqPill(rr)}</div>`:''}
+ <div class="q6acts big"><button onclick="q6BillPdf(${i})">${q6i('picture_as_pdf')}Bill PDF</button><button onclick="q6Reorder(${i})">${q6i('replay')}Reorder</button><button onclick="q6BillRet(${i})"${b.cancel?' disabled':''}>${q6i('undo')}Return</button></div></div>`;}).join(''):`<div class="q6empty">No bills yet. Your Bike Pharma bills show here.</div>`;
+ const inv=(DB.minv||[]).length?`<div>${DB.minv.map(v=>{const left=Math.max(0,(+v.amt||0)-(+v.paid||0)),s=left<=0?['Paid','g']:isOverdue(v)?['Overdue','r']:+v.paid>0?['Part paid','y']:['Due','y'];return `<button class="q6fr" style="width:100%;text-align:left" onclick="go('invdoc',{id:'${q6a(v.id)}',code:'${q6a(code)}'})">${q6i('description')}<div><b>${esc(v.id)}</b><span>${esc(v.d||'')}${left>0&&v.due?' · due '+esc(v.due):''}</span></div><span class="am">${inr(v.amt)}<small><span class="q6st ${s[1]}">${s[0]}</span></small></span></button>`;}).join('')}</div>`:`<div class="q6empty">No invoices yet.</div>`;
+ return q6Pg(q6Top('Bills',q6BagBtn()),`<div class="q6seg"><button class="${sg==='p'?'on':''}" onclick="S.ui.q6bs='p';refresh()">Purchases</button><button class="${sg==='i'?'on':''}" onclick="S.ui.q6bs='i';refresh()">Invoices</button></div>${sg==='p'?pur:inv}`);};
+const q6Bill=i=>(window._q6B||[])[i];
+function q6BillPdf(i){const b=q6Bill(i);if(b)invDownload(b.id,myCode());}
+function q6Reorder(i){const b=q6Bill(i);if(!b)return;let n=0;(b.items||[]).forEach(it=>{if(PX(it.pid)&&+it.q>0){q6BagAdd(it.pid,+it.q);n++;}});if(!n)return toastWarn('These parts are not in the shop list now');toast(n+' part'+(n===1?'':'s')+' added to your bag');go('mbag');}
+function q6BillRet(i){const b=q6Bill(i);if(b&&!b.cancel)rreqAsk(b.id);}
+/* B8: My customers */
+SCREENS.mcust=()=>{const qs=(S.ui.q6cq||'').trim(),q=qs.toLowerCase(),f=S.ui.q6cf==='due'?'due':'all',all=mCusts(),n=new Date();
+ const jobsM=(DB.jobs||[]).filter(j=>{const d=dmDate(j.d);return !isNaN(d)&&d.getMonth()===n.getMonth()&&d.getFullYear()===n.getFullYear();}).length;
+ const L=window._mcl=all.filter(c=>(f!=='due'||c.next!=='OK')&&(!q||(c.n+' '+c.ph+' '+c.bike).toLowerCase().includes(q)));
+ return q6Pg(q6Top('My customers',`<button class="q6icb" onclick="mcAdd()" aria-label="Add customer">${q6i('person_add')}</button>`),`<div class="q6pf"><div><span>Customers</span><b>${all.length}</b></div><div><span>Due for service</span><b>${all.filter(c=>c.next!=='OK').length}</b></div><div><span>Jobs this month</span><b>${jobsM}</b></div></div>
+ <label class="q6srch" for="q6cq">${q6i('search')}<input id="q6cq" placeholder="Name, mobile or bike" value="${esc(S.ui.q6cq||'')}" oninput="q6Typ(this,'q6cq')" autocomplete="off"></label>
+ <div class="q6chips"><button class="${f==='all'?'on':''}" onclick="S.ui.q6cf='all';refresh()">All</button><button class="${f==='due'?'on':''}" onclick="S.ui.q6cf='due';refresh()">Due for service</button><button onclick="go('jobs')">${q6i('assignment')}Job cards</button></div>
+ ${L.length?`<div>${L.map((c,i)=>`<div class="q6fr"><span class="q6av">${esc(q6Ini(c.n))}</span><div><b>${esc(c.n)}</b><span>${esc(c.bike||'')} · last ${esc(c.last||'')}${+c.km?' · '+(+c.km).toLocaleString('en-IN')+' km':''}</span>${c.next&&c.next!=='OK'?`<span class="q6st y" style="display:inline-block;margin-top:4px">${esc(c.next)}</span>`:''}</div><div class="q6cl"><button class="q6lnk" onclick="S.ui.jc={cust:_mcl[${i}].n,ph:_mcl[${i}].ph,bike:_mcl[${i}].bike};go('jobcard')">Job card</button>${c.next&&c.next!=='OK'?`<button class="q6lnk" onclick="mRemind(_mcl[${i}].ph)">Remind</button>`:`<button class="q6lnk" onclick="q6Call(_mcl[${i}].ph)">Call</button>`}</div></div>`).join('')}</div>`
+ :`<div class="q6empty">${all.length?'No customer found.':'No customers yet. Tap + to add one, or accept a customer request.'}</div>`}`);};
+/* B9: Account */
+SCREENS.maccount=()=>{q6Rq();const code=myCode(),v=vInfo(code)||{},T=['Bronze','Silver','Gold','Platinum'],ti=T.indexOf(v.tier),lim=+v.limit||0,due=outstanding(),rn=Q6.rqn,nm=String((S.user&&S.user.name)||'');
+ const row=(icn,t,s,em,on,cls='')=>`<button class="${cls}" onclick="${on}">${q6i(icn)}<span>${t}${s?`<small>${s}</small>`:''}</span><em>${em||''}${q6i('chevron_right')}</em></button>`;
+ return q6Pg(q6Top('Account'),`<div class="q6prof"><span class="av">${esc(q6Ini(nm||myShop()))}</span><div><b>${esc(nm||'Mechanic')}</b><span>${esc(myShop())}${code?' · '+esc(code):''}</span></div></div>
+ <div class="q6lv"><span>Your level</span><b>${ti>-1?esc(v.tier)+' mechanic':'Bike Pharma mechanic'}</b><div class="st">${T.map((t,i)=>`<div class="${i<=ti?'on':''}${i===ti?' me':''}"><i></i>${t}</div>`).join('')}</div><small>Bike Pharma sets your level from your purchases.</small></div>
+ <div class="q6code"><span class="q6cap">Your mechanic code</span><div class="r"><b>${esc(code||'—')}</b><button onclick="copyCode()">Copy</button></div><span class="q6cap">Your customers give this code at the counter, so you get your commission.</span></div>
+ <div class="q6lst">${row('storefront','Garage profile','Photos, timings and phone for customers','',"go('gprof')")}${row('verified','Verified badge','What customers see','',"go('mverif')")}${row('savings','My savings','Saved vs MRP','',"go('msave')")}${row('account_balance_wallet','Wallet','',inr(Math.max(0,walletBal())),"go('wallet')")}${row('receipt_long','Udhaar','',lim>0||due>0?inr(due)+' due':'Off',"go('credit')")}${row('campaign','Customer requests','',rn?rn+' new':'',"go('mreq')")}${row('package_2','Customer parts','Parts your customers sent to your garage','',"go('mcparts')")}${row('assignment','Job cards','','',"go('jobs')")}${row('notifications','Notifications','','',"go('notifs')")}${row('tune','Notification settings','','',"go('nprefs')")}${row('support_agent','Support','Chat with Bike Pharma','',"go('chat')")}${row('logout','Log out from all devices','','','logout(true)','r')}</div>
+ <div class="q6x0">${appSettings()}</div><button class="q6btn2" onclick="logout()">${q6i('logout')}Log out</button>`);};
+/* B4: Wallet (commission only; used on his own bill up to 10%; the Admin pays it out) */
+const q6WCat=x=>{const t=String(x.t||'');return /^Commission/.test(t)?'e':/^(Used on|Wallet back)/.test(t)?'u':x.po?'p':x.cr?'e':'u';};
+SCREENS.wallet=()=>{const L=DB.wl||[];let e=0,u=0,po=0;L.forEach(x=>{if(!x)return;const c=q6WCat(x),cr=+x.cr||0,dr=+x.dr||0;if(c==='p')po+=dr-cr;else if(c==='u')u+=dr-cr;else e+=cr-dr;});const bal=L.reduce((a,x)=>a+((x&&+x.cr)||0)-((x&&+x.dr)||0),0);
+ return q6Pg(q6Bk('Wallet'),`<div class="q6wb"><span>Wallet balance</span><b>${inr(Math.max(0,bal))}</b><div class="r"><span>Earned <b>${inr(e)}</b></span><span>Used <b>${inr(u)}</b></span><span>Paid out <b>${inr(po)}</b></span></div></div>
+ <div class="q6h3">How it fills</div><div class="q6lkn">${q6i('add_circle')}<span>Commission when your customer buys at Bike Pharma with your code ${esc(myCode())}.</span></div><div class="q6lkn">${q6i('undo')}<span>Wallet back when a bill you used it on is returned or cancelled.</span></div>
+ <div class="q6h3">How you use it</div><div class="q6lkn">${q6i('percent')}<span>Up to 10% of your own bill. Ask at the counter, or switch it on in your bag.</span></div>
+ <div class="q6h3">Take it out</div><div class="q6lkn">${q6i('payments')}<span>The Admin can pay it to you in cash or UPI. Ask at the counter.</span></div>
+ <div class="q6h3">History</div>${L.length?`<div>${L.slice().reverse().filter(Boolean).map(x=>{const c=q6WCat(x);return `<div class="q6fr">${q6i(c==='p'?'payments':c==='u'?'shopping_cart':'add_circle')}<div><b>${esc(x.t||'Wallet')}</b><span>${esc(x.d||'')}${x.po?' · '+esc(x.m||'')+(x.n?' · '+esc(x.n):'')+(x.ref?' · ref '+esc(x.ref):''):''}</span></div><span class="am ${x.cr?'ok':''}">${x.cr?'+ '+inr(x.cr):'− '+inr(x.dr)}</span></div>`;}).join('')}</div>`:`<div class="q6empty">No wallet entries yet.</div>`}
+ <div class="q6rfn">The wallet is separate from udhaar. It never changes what you owe.</div>`);};
+/* B5: Udhaar (Off at ₹0 until Billing / Manager / Admin sets a limit) */
+SCREENS.credit=()=>{const code=myCode(),v=vInfo(code)||{},lim=+v.limit||0,due=outstanding(),nd=nextDue(),MI=DB.minv||[],od=MI.filter(x=>x.amt>x.paid&&isOverdue(x)).reduce((a,x)=>a+x.amt-x.paid,0),un=MI.filter(x=>x.amt>x.paid);
+ if(!(lim>0)&&due<=0)return q6Pg(q6Bk('Udhaar'),`<div class="q6wb"><span>Udhaar</span><b>Off</b><span class="off">Limit ₹0</span></div><div class="q6sub">Bike Pharma has not switched on udhaar for you yet.</div>
+ <div class="q6h3">How you pay now</div><div class="q6lkn">${q6i('payments')}<span>Cash or UPI at the counter when Bike Pharma makes your bill.</span></div><div class="q6lkn">${q6i('chat')}<span>Want udhaar? Ask at the counter. Billing can switch it on up to ₹15,000, the Manager up to ₹50,000.</span></div>`);
+ return q6Pg(q6Bk('Udhaar'),`<div class="q6wb"><span>Udhaar due</span><b>${inr(due)}</b>${lim>0?`<div class="q6bar"><i style="width:${Math.min(100,Math.round(due*100/lim))}%"></i></div><div class="r"><span>Limit <b>${inr(lim)}</b></span><span>Left <b>${inr(Math.max(0,lim-due))}</b></span></div>`:`<span class="off">Udhaar off · old dues only</span>`}${od>0?`<div class="due"><span>Overdue</span><b style="color:#ff8a80">${inr(od)}</b></div>`:nd&&due>0?`<div class="due"><span>Next due</span><b>${esc(nd.due)}</b></div>`:''}</div>
+ ${lim>0&&creditBlocked(code)?`<div class="q6msg" style="color:var(--m-red)">Udhaar is blocked till the overdue amount is paid.</div>`:''}${due>0?`<button class="q6cta" onclick="go('pay')">${q6i('payments')}Pay ${inr(due)}</button>`:''}
+ ${un.length?`<div class="q6h3">Bills to pay</div><div>${un.map(x=>`<button class="q6fr" style="width:100%;text-align:left" onclick="go('invdoc',{id:'${q6a(x.id)}',code:'${q6a(code)}'})">${q6i('description')}<div><b>${esc(x.id)}</b><span>${esc(x.d||'')}${x.due?' · due '+esc(x.due):''}</span></div><span class="am ${isOverdue(x)?'r':''}">${inr(x.amt-x.paid)}<small>${isOverdue(x)?'Overdue':+x.paid>0?'Part paid':'Due'}</small></span></button>`).join('')}</div>`:''}
+ ${(DB.cl||[]).length?`<div class="q6h3">History</div><div>${DB.cl.slice().reverse().filter(Boolean).map(x=>x.buy?`<div class="q6fr">${q6i('receipt_long')}<div><b>Udhaar bill ${esc(x.inv||'')}</b><span>${esc(x.d||'')}</span></div><span class="am r">+ ${inr(x.buy)}</span></div>`:`<div class="q6fr">${q6i('payments')}<div><b>Payment received</b><span>${esc(x.d||'')}${x.ref?' · '+esc(x.ref):''}</span></div><span class="am ok">− ${inr(x.pay)}</span></div>`).join('')}</div>`:''}
+ <div class="q6rfn">Udhaar is what you owe Bike Pharma. Your wallet is separate.</div>`);};
+/* B2 / B3: customer requests */
+SCREENS.mreq=()=>{q6Who();q6Rq();const t=['ok','no'].includes(S.ui.q6rt)?S.ui.q6rt:'new',L=Q6.rq||[],by=k=>L.filter(r=>k==='new'?r.st==='new':k==='ok'?r.st==='ok':r.st==='no'||r.st==='gone'),l=by(t),nn=by('new').length;
+ const card=r=>{const c=q6a(r.id);return `<div class="q6card"><div class="q6rowb"><b>${esc(r.cn||'Customer')}</b><span class="q6cap">${q6Ago(r.at)}</span></div><div class="q6sub">${esc(q6Bike(r.bike))}${r.area?' · '+esc(r.area):''}</div><div class="q6pills"><span class="q6st y">${esc(r.need||'')}</span></div>${r.note?`<div class="q6cap">“${esc(r.note)}”</div>`:''}${
+  r.st==='new'?`<div class="q6two"><button class="q6btn2" onclick="q6Act('${c}','no')">Decline</button><button class="q6cta" onclick="q6Act('${c}','ok')">Accept</button></div>`
+  :r.st==='ok'?`<div class="q6msg ok">You accepted. Call him to fix a time.</div><div class="q6acts two big"><button onclick="q6MCall('${c}')">${q6i('call')}Call</button><button class="wa" onclick="q6MWa('${c}')">${q6i('chat')}WhatsApp</button></div><button class="q6lnk" style="align-self:flex-start" onclick="go('mreqv',{id:'${c}'})">Open request</button>`
+  :r.st==='no'?`<div class="q6msg">You declined.</div>`:`<div class="q6msg">The customer cancelled.</div>`}</div>`;};
+ const body=!Q6.rq?`<div class="q6empty">${Q6.rqe?esc(Q6.rqe):'Loading…'}</div>`:l.length?l.map(card).join(''):`<div class="q6empty">${t==='new'?'No new requests. Customers find you in the Bike Pharma app.':t==='ok'?'No accepted requests yet.':'Nothing here.'}</div>`;
+ return q6Pg(q6Bk('Customer requests'),`<div class="q6seg">${[['new','New'+(nn?' · '+nn:'')],['ok','Accepted'],['no','Declined']].map(([k,x])=>`<button class="${t===k?'on':''}" onclick="S.ui.q6rt='${k}';refresh()">${x}</button>`).join('')}</div>${body}<div class="q6rfn">You see his number after you accept. New requests show on Home and on the bell.</div>`);};
+async function q6Act(c,act){const r=q6R(c);if(!r||Q6.actB)return;Q6.actB=1;let o;try{o=await api('POST','/api/mreq/act',{id:r.id,act});}catch(e){Q6.actB=0;return toastWarn('No internet. Try again.');}Q6.actB=0;
+ if(o.error){toastWarn(o.error);q6Rq(true);return;}r.st=o.st||(act==='ok'?'ok':'no');if(o.mob)r.mob=o.mob;if(o.cn)r.cn=o.cn;Q6.rqn=(Q6.rq||[]).filter(x=>x.st==='new').length;Q6.rqs='';
+ if(r.st==='ok'){toast('Accepted · call him now');go('mreqv',{id:r.id});}else{toast('Declined');refresh();}}
+function q6MCall(c){const r=q6R(c);if(r)q6Call(r.mob);}
+function q6MWa(c){const r=q6R(c);if(r)q6Wa(r.mob,'Hi '+String(r.cn||'').split(' ')[0]+', this is '+myShop()+' from the Bike Pharma app. You asked about your '+([r.bike&&r.bike.b,r.bike&&r.bike.m].filter(Boolean).join(' ')||'bike')+' ('+r.need+').');}
+SCREENS.mreqv=p=>{q6Who();q6Rq();const r=q6R(p.id);if(!r)return q6Pg(q6Bk('Request'),`<div class="q6empty">${Q6.rq?'This request is not here now.':'Loading…'}</div>`);
+ const c=q6a(r.id),s={new:['New','y'],ok:['Accepted','g'],no:['Declined','r'],gone:['Cancelled','']}[r.st]||['',''];
+ return q6Pg(q6Bk('Request'),`<div class="q6card"><div class="q6rowb"><b>${esc(r.cn||'Customer')}</b><span class="q6st ${s[1]}">${s[0]}</span></div>${r.mob?`<div class="q6sub">${esc(q6PhTxt(r.mob))}</div>`:''}<div class="q6kv">
+ <div>${q6i('two_wheeler')}<div><b>${esc(q6Bike(r.bike)||'Bike')}</b><span>${r.bike&&r.bike.y?'Year '+esc(r.bike.y):'His bike'}</span></div></div>
+ <div>${q6i('build')}<div><b>${esc(r.need||'')}</b><span>${r.note?'“'+esc(r.note)+'”':'No note'}</span></div></div>
+ <div>${q6i('schedule')}<div><b>Asked ${q6Ago(r.at)}</b><span>${[r.area?esc(r.area):'',r.atOk&&r.st!=='new'?(r.st==='ok'?'accepted ':'answered ')+q6Ago(r.atOk):''].filter(Boolean).join(' · ')}</span></div></div></div></div>
+ ${r.st==='new'?`<div class="q6two"><button class="q6btn2" onclick="q6Act('${c}','no')">Decline</button><button class="q6cta" onclick="q6Act('${c}','ok')">Accept</button></div><div class="q6rfn">You see his number after you accept.</div>`
+ :r.st==='ok'?`<div class="q6msg ok">You accepted. Call him to fix a time.</div><div class="q6acts two big"><button onclick="q6MCall('${c}')">${q6i('call')}Call</button><button class="wa" onclick="q6MWa('${c}')">${q6i('chat')}WhatsApp</button></div><button class="q6btn2" onclick="q6ToCust('${c}')">${q6i('person_add')}Add to My customers</button><button class="q6btn2" onclick="q6ToJob('${c}')">${q6i('assignment')}Make a job card</button><div class="q6rfn">This is not a booking. Fix the time with him on the call.</div>`:''}`);};
+function q6ToCust(c){const r=q6R(c);if(!r||!r.mob)return;const ph=q6Ph(r.mob);if(mCusts().some(x=>q6Ph(x.ph)===ph)){toast('Already in My customers');return;}mCusts().unshift({n:String(r.cn||'Customer').slice(0,60),ph,bike:q6Bike(r.bike).slice(0,60)||'Bike not added',last:today(),km:0,next:'OK'});save();toast('Added to My customers');}
+function q6ToJob(c){const r=q6R(c);if(!r)return;S.ui.jc={cust:r.cn||'Customer',ph:q6Ph(r.mob),bike:q6Bike(r.bike)};go('jobcard');}
+/* garage profile (photos, timings, phone, address); brands and the map pin come from Bike Pharma */
+SCREENS.gprof=()=>{q6Me();q6Gar();const me=Q6.me;if(!me)return q6Pg(q6Bk('Garage profile'),`<div class="q6empty">Loading…</div>`);
+ const f=S.ui.q6pf&&S.ui.q6pf.code===me.code?S.ui.q6pf:(S.ui.q6pf={code:me.code,tm:me.tm||'',ph:me.ph||'',ad:me.ad||'',photos:(me.photos||[]).slice(0,4)}),g=(Q6.g||[]).find(x=>x.code===me.code);
+ return q6Pg(q6Bk('Garage profile'),`<div class="q6sub">Customers see this on your garage page in the Bike Pharma app.</div>
+ <div class="q6lab">Photos (up to 4)</div><div class="q6phs">${f.photos.map((u,i)=>`<span><img src="${esc(u)}" alt=""><button class="x" onclick="q6PhDel(${i})" aria-label="Remove photo">${q6i('close')}</button></span>`).join('')}${f.photos.length<4?`<label aria-label="Add photo">${Q6.upB?'…':q6i('add_a_photo')}<input type="file" accept="image/jpeg,image/png,image/webp" hidden onchange="q6PhUp(this)"></label>`:''}</div>
+ <div class="q6fld"><label for="q6ft">Timings</label><input id="q6ft" maxlength="60" placeholder="9 AM to 8 PM · Sunday closed" value="${esc(f.tm)}" oninput="S.ui.q6pf.tm=this.value"></div>
+ <div class="q6fld"><label for="q6fp">Phone for customers</label><input id="q6fp" inputmode="numeric" maxlength="10" placeholder="10-digit mobile" value="${esc(f.ph)}" oninput="S.ui.q6pf.ph=this.value"></div>
+ <div class="q6fld"><label for="q6fa">Address</label><input id="q6fa" maxlength="160" placeholder="Shop no., road, area" value="${esc(f.ad)}" oninput="S.ui.q6pf.ad=this.value"></div>
+ <div class="q6lab">Works on</div>${g&&(g.br||[]).length?`<div class="q6lk">${g.br.map(b=>`<i>${esc(b)}</i>`).join('')}</div>`:`<div class="q6cap">Not known yet.</div>`}<div class="q6rfn">Bike Pharma sets this from the parts you buy. Your map pin is set by Bike Pharma too.</div>
+ ${Q6.g&&!g?`<div class="q6msg" style="color:var(--m-amb)">Customers do not see your garage now. It shows once you have a Bike Pharma bill in the last 6 months.</div>`:''}
+ <div id="q6fe" class="q6msg" style="color:var(--m-red)"></div><button class="q6cta" onclick="q6ProfSave()">Save</button>`);};
+async function q6PhUp(el){const f=el.files&&el.files[0];if(!f||!S.ui.q6pf)return;if(f.size>12e6)return toastWarn('Photo is too big (12 MB max)');Q6.upB=1;refresh();
+ try{const r=await fetch('/api/gphoto',{method:'POST',headers:{'Content-Type':f.type||'application/octet-stream'},body:f,credentials:'same-origin'});let j=null;try{j=await r.json();}catch(e){}Q6.upB=0;
+  if(!r.ok||!j||!j.url){toastWarn((j&&j.error)||'Photo not saved');refresh();return;}const P=S.ui.q6pf;if(P&&P.photos.length<4)P.photos.push(j.url);toast('Photo added · tap Save');refresh();}
+ catch(e){Q6.upB=0;toastWarn('No internet. Try again.');refresh();}}
+function q6PhDel(i){const P=S.ui.q6pf;if(P){P.photos.splice(i,1);refresh();}}
+async function q6ProfSave(){const P=S.ui.q6pf;if(!P||P.busy)return;const e=document.getElementById('q6fe'),say=t=>{if(e)e.textContent=t;},ph=q6Ph(P.ph);if(String(P.ph).trim()&&ph.length!==10)return say('Phone for customers: a 10-digit mobile number');
+ P.busy=1;say('Saving…');let r;try{r=await api('POST','/api/gprof',{tm:String(P.tm).trim(),ph,ad:String(P.ad).trim(),photos:P.photos});}catch(x){P.busy=0;return say('No internet. Try again.');}P.busy=0;
+ if(r.error)return say(r.error);Q6.me=r.p||Q6.me;S.ui.q6pf=null;q6Gar(true);toast('Garage profile saved');back();}
+/* My savings, Verified badge, Customer parts */
+SCREENS.msave=()=>{const B=q6MyBills().filter(b=>!b.cancel),d0=new Date();d0.setHours(0,0,0,0);const ws=new Date(d0);ws.setDate(ws.getDate()-(d0.getDay()+6)%7);const W=[];
+ for(let i=5;i>=0;i--){const s=new Date(ws);s.setDate(s.getDate()-7*i);const e=new Date(s);e.setDate(e.getDate()+7);W.push({s,e,v:0});}
+ const per=new Map();B.forEach(b=>{const d=new Date(String(b.iso||'')+'T00:00:00'),w=W.find(x=>d>=x.s&&d<x.e),f=q6Share(b);if(w)w.v+=q6Saved(b);(b.items||[]).forEach(it=>{const s=Math.max(0,(+it.mrp||0)-(+it.r||0))*(+it.q||0)*f;if(s>0){const o=per.get(it.pid)||{s:0,q:0};o.s+=s;o.q+=+it.q||0;per.set(it.pid,o);}});});
+ const mx=Math.max(1,...W.map(w=>w.v)),tot=W.reduce((a,w)=>a+w.v,0),top=[...per.entries()].sort((a,b)=>b[1].s-a[1].s).slice(0,5);
+ return q6Pg(q6Bk('My savings'),`<div class="q6chart"><div class="hd"><span>Saved vs MRP · last 6 weeks</span><b>${inr(tot)}</b></div><div class="q6bars">${W.map(w=>`<div><i class="${w.v>0?'':'z'}" style="height:${w.v>0?Math.max(4,Math.round(w.v*92/mx)):3}px"></i><span>${w.s.getDate()} ${MON[w.s.getMonth()]}</span></div>`).join('')}</div></div>
+ <div class="q6pf"><div><span>All time</span><b>${inr(B.reduce((a,b)=>a+q6Saved(b),0))}</b></div><div><span>Bills</span><b>${B.length}</b></div><div><span>This week</span><b>${inr(W[5].v)}</b></div></div>
+ <div class="q6h3">Most saved on</div>${top.length?`<div>${top.map(([pid,o])=>{const x=PX(pid);return `<div class="q6fr">${q6i('build')}<div><b>${esc(x?x.name:'Part '+pid)}</b><span>${o.q} bought</span></div><span class="am ok">${inr(Math.round(o.s))}</span></div>`;}).join('')}</div>`:`<div class="q6empty">No savings yet. Your bills show here.</div>`}
+ <div class="q6rfn">How we count: MRP minus your price, for every part on your bills. Returned parts are left out.</div>`);};
+SCREENS.mverif=()=>{q6Gar();const code=myCode(),g=(Q6.g||[]).find(x=>x.code===code),v=vInfo(code)||{};
+ return q6Pg(q6Bk('Verified badge'),`<div class="q6qrb"><span class="q6i f" style="font-size:72px;width:auto;color:var(--m-y)" aria-hidden="true">verified</span><b>${esc(myShop()||'My garage')}</b><span>Verified by Bike Pharma · ${esc(code)}</span>${v.tier?`<div style="margin-top:10px">${q6Tier(v.tier)}</div>`:''}</div>
+ ${Q6.g?(g?`<div class="q6note">${q6i('task_alt')}<span>Customers see your garage in the Bike Pharma app.</span></div>`:`<div class="q6msg" style="color:var(--m-amb)">Customers do not see your garage now. It shows once you have a Bike Pharma bill in the last 6 months.</div>`):''}
+ <div class="q6two"><button class="q6btn2" onclick="q6ShareG()">${q6i('share')}Share</button><button class="q6btn2" onclick="copyCode()">${q6i('content_copy')}Copy code</button></div>
+ <div class="q6h3">Why you have it</div><div class="q6lkn">${q6i('shopping_cart')}<span>You buy your parts from Bike Pharma.</span></div><div class="q6lkn">${q6i('fact_check')}<span>Bike Pharma checks your bills every month.</span></div><div class="q6lkn">${q6i('block')}<span>Nobody can ask or pay for this badge.</span></div>`);};
+function q6ShareG(){shareText(myShop()+' is a Bike Pharma verified garage ('+myCode()+'). Find us in the Bike Pharma app.');}
+SCREENS.mcparts=()=>{const L=(DB.cparts||[]).filter(Boolean);return q6Pg(q6Bk('Customer parts'),`<div class="q6sub">Parts your customers ordered in the Bike Pharma app, to be delivered to your garage.</div>${L.length?`<div>${L.map(o=>q6CPRow(o,1)).join('')}</div>`:`<div class="q6empty">No customer parts yet.</div>`}`);};
+
+/* ---- staff: C3 Admin pays out a mechanic's wallet (cash / UPI, note must), and the WhatsApp receipt after a payment ---- */
+SCREENS.mwpay=p=>{const code=String(p.code||''),m=(()=>{try{return PARTY(code)||{};}catch(e){return {};}})(),bal=Math.max(0,mwBal(code));
+ if(!S.user||S.user.role!=='admin')return q6Pg(q6Bk('Pay out wallet'),`<div class="q6empty">Only the Admin pays out a mechanic's wallet.</div>`);
+ const f=S.ui.q6po&&S.ui.q6po.code===code?S.ui.q6po:(S.ui.q6po={code,m:'Cash',amt:bal>0?String(bal):'',n:'',ref:''}),H=((DB.mwl||{})[code]||[]).filter(x=>x&&x.po).slice().reverse();
+ return q6Pg(q6Bk('Pay out wallet'),`<div class="q6wb"><span>${esc(m.n||code)} · ${esc(code)}</span><b>${inr(bal)}</b><span>Wallet balance</span></div>
+ <div class="q6lab">Pay by</div><div class="q6chips w">${['Cash','UPI'].map(k=>`<button class="${f.m===k?'on':''}" onclick="S.ui.q6po.m='${k}';refresh()">${q6i(k==='Cash'?'payments':'qr_code_2')}${k}</button>`).join('')}</div>
+ <div class="q6fld"><label for="q6pa">Amount</label><input id="q6pa" inputmode="decimal" value="${esc(f.amt)}" oninput="S.ui.q6po.amt=this.value"></div>
+ <div class="q6fld"><label for="q6pn">Note (must)</label><input id="q6pn" maxlength="80" placeholder="Like: paid at the counter, Nov commission" value="${esc(f.n)}" oninput="S.ui.q6po.n=this.value"></div>
+ ${f.m==='UPI'?`<div class="q6fld"><label for="q6pr">UPI ref</label><input id="q6pr" maxlength="30" placeholder="12-digit UPI ref" value="${esc(f.ref)}" oninput="S.ui.q6po.ref=this.value"></div>`:''}
+ <div id="q6pe" class="q6msg" style="color:var(--m-red)"></div><button class="q6cta" onclick="q6Payout()"${bal>0?'':' disabled'}>${q6i('payments')}Pay out</button>
+ <div class="q6rfn">Only Admin. It shows in his wallet history with your note.</div>
+ ${H.length?`<div class="q6h3">Paid out before</div><div>${H.map(x=>`<div class="q6fr">${q6i('payments')}<div><b>${esc(x.m||'')} · ${esc(x.d||'')}</b><span>${esc(x.n||'')}${x.ref?' · ref '+esc(x.ref):''}${x.by?' · '+esc(x.by):''}</span></div><span class="am">${inr(x.dr)}</span></div>`).join('')}</div>`:''}`);};
+function q6Payout(){const f=S.ui.q6po;if(!f||!S.user||S.user.role!=='admin')return;const code=f.code,bal=Math.max(0,mwBal(code)),e=document.getElementById('q6pe'),say=t=>{if(e)e.textContent=t;};
+ const amt=r2(String(f.amt||'').replace(/[^\d.]/g,'')),n=String(f.n||'').replace(/[<>"'`]/g,'').trim().slice(0,80),ref=String(f.ref||'').replace(/[^\w-]/g,'').slice(0,30);
+ if(!(amt>0))return say('Enter the amount');if(amt>bal)return say('More than his wallet balance '+inr(bal));if(!n)return say('Write a note: why and how it was paid');
+ mwAdd(code,{t:'Paid out by '+f.m,dr:amt,po:1,m:f.m,n,...(f.m==='UPI'&&ref?{ref}:{}),by:S.user.name});audit('Mechanic wallet paid out',code,inr(bal),inr(r2(bal-amt))+' · '+f.m+' · '+n);save();S.ui.q6po=null;toast('Paid out '+inr(amt));back();}
+function q6Rc(code,ref,amt,pm){try{const p=(()=>{try{return PARTY(code)||{};}catch(e){return {};}})(),rm=realMechs().find(x=>x.code===code)||{},ph=q6Ph(rm.mob||p.mob||telOf(p.ph||'')),has=DB.omech&&Array.isArray(DB.omech[code]);
+ const t=`Bike Pharma · Payment receipt\n${ref?ref+' · ':''}${today()} ${new Date().getFullYear()}\nReceived ${inr(amt)} by ${pm||'Cash'} from ${p.n||code}.`+(has?`\nUdhaar left: ${inr(mechDue(code))}`:'')+`\nReceived by ${String((S.user&&S.user.name)||'Bike Pharma').split(' ')[0]} · Thank you!`;
+ window._q6rc={t,ph};
+ return `<div class="m26 q6sh" style="width:100%;text-align:left"><div class="q6rc">${esc(t)}</div>${ph.length===10?`<button class="q6cta" onclick="q6RcSend()">${q6i('chat')}Send receipt on WhatsApp</button><div class="q6rfn">WhatsApp opens with this receipt ready. Press Send there.</div>`:`<div class="q6rfn">No mobile number for this mechanic, so no WhatsApp receipt.</div>`}</div>`;}catch(e){return '';}}
+function q6RcSend(){const r=window._q6rc;if(r)q6Wa(r.ph,r.t);}
+/* the page drew its first screen before this block was read: draw it again with these screens */
+try{if(S.user&&S.stack&&S.stack.length)render();}catch(e){}
+</script>
+<!--/26a-->
 </body></html>

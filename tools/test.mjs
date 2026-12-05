@@ -86,26 +86,27 @@ const newMechBill = (p, nm, pm) => p.evaluate(async ([nm, pm]) => { tab('invoice
 ok(await C.evaluate(() => { tab('invoice'); S.ui.inv = { party: 'mech', mc: 'new', items: {}, pm: 'Credit', bc: '', bcErr: '' }; refresh(); return !!document.getElementById('nm-mob') && !!document.getElementById('nm-shop') && /first bill makes their mechanic login/.test(document.querySelector('#vp .screen:last-child').innerText); }), 'billing: Mechanic > New mechanic shows the details form');
 ok(await C.evaluate(() => { S.ui.inv.items = { p1: 1 }; S.ui.inv.nm = { mob: '12345', name: '', shop: '', area: '', gst: '' }; genInvoice(P('p1').mp); return !document.querySelector('.sheet') && DB.bills.every(b => b.mob !== '12345'); }), 'billing: a wrong mobile number stops the bill');
 await C.evaluate(() => { S.ui.inv = null; });
-const nb = await newMechBill(C, { mob: '9008948080', name: 'Ravi Mech', shop: 'Ravi Test Garage', area: 'Rajajinagar', gst: '29abcde1234f1z5' }, 'Credit');
+const nb = await newMechBill(C, { mob: '9008948080', name: 'Ravi Mech', shop: 'Ravi Test Garage', area: 'Rajajinagar', gst: '29abcde1234f1z5' }, 'Cash');   // 26a: a new mechanic's udhaar starts Off (limit 0), so the first bill is Cash
 ok(/Mechanic login created/.test(nb.sheet) && /BP-MECH-2001/.test(nb.sheet), 'billing: invoice made and the sheet says the mechanic login was created (BP-MECH-2001)');
 await C.evaluate(() => closeSheet()); await C.waitForTimeout(1500);
 const sv1 = await B.request.get(BASE + '/api/sync?since=0').then(r => r.json());
 const ma = (sv1.changed.accounts || {})['9008948080'] || {};
 ok(ma.role === 'mechanic' && ma.code === 'BP-MECH-2001' && ma.shop === 'Ravi Test Garage' && ma.area === 'Rajajinagar' && ma.gst === '29ABCDE1234F1Z5' && ma.status === 'active', 'server: mechanic account made from the bill ' + JSON.stringify(ma));
-ok((sv1.changed.omech || {})['BP-MECH-2001'] && sv1.changed.omech['BP-MECH-2001'][0].amt === nb.tot, 'server: credit bill added to that mechanic\'s outstanding');
 ok(await C.evaluate(() => realMechs().some(m => m.code === 'BP-MECH-2001' && m.mob === '9008948080')), 'billing: the new mechanic is now in the billing list');
-const nb2 = await newMechBill(C, { mob: '9008948080', name: 'Dup', shop: 'Dup Garage', area: 'X', gst: '' }, 'Cash');
+await C.evaluate(() => { DB.vOver = DB.vOver || {}; DB.vOver['BP-MECH-2001'] = { tier: 'Bronze', since: today(), limit: 15000, kyc: 'Approved by Admin' }; save(); }); await C.waitForTimeout(1200);   // 26a: Billing switches udhaar on (up to Rs 15,000)
+const nb2 = await newMechBill(C, { mob: '9008948080', name: 'Dup', shop: 'Dup Garage', area: 'X', gst: '' }, 'Credit');
 ok(!/Mechanic login created/.test(nb2.sheet), 'billing: same number again goes to the existing mechanic (no second login)');
 await C.evaluate(() => closeSheet()); await C.waitForTimeout(1200);
 const sv2 = await B.request.get(BASE + '/api/sync?since=0').then(r => r.json());
+ok((sv2.changed.omech || {})['BP-MECH-2001'] && sv2.changed.omech['BP-MECH-2001'][0].amt === nb2.tot && nb2.tot === nb.tot, 'server: credit bill added to that mechanic\'s outstanding');
 ok(sv2.changed.accounts['9008948080'].shop === 'Ravi Test Garage' && sv2.changed.bills.filter(b => b.kind === 'mech' && b.mob === '9008948080').every(b => b.p === 'BP-MECH-2001'), 'server: second bill kept on the same mechanic + code');
 ok(await C.evaluate(() => { const d = invData(DB.bills.find(b => b.mob === '9008948080' && b.md).id); return d.gst === '29ABCDE1234F1Z5' && d.addr === 'Rajajinagar' && d.mob === '9008948080' && d.code === 'BP-MECH-2001'; }), 'billing: invoice shows the mechanic\'s own GSTIN, area, mobile and code');
 // two devices at once: this app picks a code another device already used; the server gives the next code and moves the credit row
-const race = await C.evaluate(async () => { const o = window.nextMechCode; window.nextMechCode = () => 'BP-MECH-2001'; tab('invoice'); S.ui.inv = { party: 'mech', mc: 'new', nm: { mob: '9008948081', name: 'Race Mech', shop: 'Race Garage', area: 'Vijayanagar', gst: '' }, items: { p1: 1 }, pm: 'Credit', bc: '', bcErr: '' }; refresh(); await genInvoice(P('p1').mp); window.nextMechCode = o; const id = DB.bills[0].id; try { closeSheet(); } catch (e) {} return id; });
+const race = await C.evaluate(async () => { const o = window.nextMechCode; window.nextMechCode = () => 'BP-MECH-2001'; tab('invoice'); S.ui.inv = { party: 'mech', mc: 'new', nm: { mob: '9008948081', name: 'Race Mech', shop: 'Race Garage', area: 'Vijayanagar', gst: '' }, items: { p1: 1 }, pm: 'Cash', bc: '', bcErr: '' }; refresh(); await genInvoice(P('p1').mp); window.nextMechCode = o; const id = DB.bills[0].id; try { closeSheet(); } catch (e) {} return id; });
 await C.waitForTimeout(1500);
 const sv4 = await B.request.get(BASE + '/api/sync?since=0').then(r => r.json());
 const rc = (sv4.changed.accounts['9008948081'] || {}).code;
-ok(rc && rc !== 'BP-MECH-2001' && sv4.changed.bills.find(b => b.id === race).p === rc && !(sv4.changed.omech['BP-MECH-2001'] || []).some(r => r.id === race) && (sv4.changed.omech[rc] || []).some(r => r.id === race), 'server: a code already taken gets the next one, and the credit row moves with it (' + rc + ')');
+ok(rc && rc !== 'BP-MECH-2001' && sv4.changed.bills.find(b => b.id === race).p === rc, 'server: a code already taken gets the next one (' + rc + ')');   // 26a: a new mechanic's first bill is Cash, so no credit row to move
 ok(await C.evaluate(([id, rc]) => DB.bills.find(b => b.id === id).p === rc && !(DB.omech['BP-MECH-2001'] || []).some(r => r.id === id), [race, rc]), 'billing app gets the corrected code back');
 // a billing login cannot change who is admin
 await C.evaluate(() => { DB.accounts['priya@test.in'] = { ...DB.accounts['priya@test.in'], role: 'admin', label: 'Admin' }; save(); }); await C.waitForTimeout(1500);

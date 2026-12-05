@@ -34,6 +34,7 @@ import { catGuard } from './lib/catguard.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { HERO_RAW, HERO_OPT, HERO_XL, writeApp } from './lib/herobuild.mjs';
 import { bikeImg } from './lib/bikeimg.mjs';
+import { cust28 } from './lib/cust28.mjs';
 import { HONDA_RAW } from './lib/hondabuild.mjs';
 import { BAJAJ_RAW, BAJAJ_ALT, BAJAJ_SPC, isBajajDms, bajajDmsFiles } from './lib/bajajbuild.mjs';
 import { YAMAHA_RAW, isYamahaExtra, extraFiles, isYamahaExtraDg, extraDgFiles } from './lib/yamahabuild.mjs';
@@ -458,6 +459,18 @@ async function api(req, res, url, user) {
     if (!M26.profView(code)) return json(res, 404, { error: 'Mechanic not found' });
     const [c, out] = M26.profSet(code, body || {}, user); return json(res, c, out);
   }
+  // 28a (Sam 2026-12-06 "Yahin banao"): customers rate the parts of their delivered app orders (the part page shows Bike Pharma buyers'
+  // ratings only; 1-3 stars go on the staff list so someone calls) and refer friends (lib/cust28.mjs)
+  if (p === '/api/rate' || p === '/api/rate/called') {
+    if (!user) return json(res, 401, { error: 'Please log in again' });
+    if (m === 'GET') { const pid = url.searchParams.get('pid'); if (pid) return json(res, 200, CU28.forPart(String(pid).slice(0, 40)));
+      if (url.searchParams.get('staff')) return roleClass(user) === 'staff' ? json(res, 200, { list: CU28.staffList() }) : json(res, 403, { error: 'Staff login needed' });
+      return json(res, 200, { mine: CU28.mine(user) }); }
+    if (m !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+    if (limited('rate:' + user.id, 40, 24 * 3600e3)) return json(res, 429, { error: 'Too many ratings today. Try again tomorrow.' });
+    const [c, out] = p === '/api/rate' ? CU28.rate(user, body || {}) : roleClass(user) === 'staff' ? CU28.called(user, body || {}) : [403, { error: 'Staff login needed' }]; return json(res, c, out);
+  }
+  if (p === '/api/refer' && m === 'GET') { if (!user) return json(res, 401, { error: 'Please log in again' }); const [c, out] = CU28.refView(user); return json(res, c, out); }
   if (p === '/api/mreq' || p === '/api/mreq/act') {
     if (!user) return json(res, 401, { error: 'Please log in again' });
     if (m === 'GET' && p === '/api/mreq') return json(res, 200, M26.reqList(user));
@@ -543,7 +556,8 @@ async function api(req, res, url, user) {
       if (!acc) {
         const name = safeText(String((body.signup && body.signup.name) || '').trim().slice(0, 60));
         if (!name) return json(res, 200, { error: 'Enter your name to register.' });
-        acc = { role: 'customer', name, label: 'Customer', sub: 'Customer account · joined ' + today() + (REVIEW && id === REVIEW.id ? ' · Google Play review login' : ''), status: 'active', joined: today() };
+        const rf = CU28.refFor(body.signup && body.signup.ref, id);   // 28a: signed up with a friend's refer link
+        acc = { role: 'customer', name, label: 'Customer', sub: 'Customer account · joined ' + today() + (REVIEW && id === REVIEW.id ? ' · Google Play review login' : ''), status: 'active', joined: today(), ...(rf ? { ref: rf } : {}) };
         setAccount(id, acc);
       }
     }
@@ -809,6 +823,9 @@ const PHOTO_URL = /^\/photos\/([a-f0-9]{32})(?:-([cw]))?\.(jpg|png|webp)$/;
 // 26a: garage photos: the mechanic adds up to 4 for his garage profile (kept as sent, next to the product photos so the backups keep them once)
 const BIKEIMG = bikeImg({ photoDir: PHOTO_DIR, store, stateVal, python: process.env.BIKEIMG_PY || (fs.existsSync(path.join(ROOT, 'brand_sync/.venv/bin/python')) ? path.join(ROOT, 'brand_sync/.venv/bin/python') : '') });   // 27f: the customer's bike photo from the maker's website
 const M26 = mech26({ store, photoDir: PHOTO_DIR, photoKind, today, safeText, roleClass, review: REVIEW });
+// 28a: ratings of delivered parts + refer and earn (Rs 200 to the referrer 7 days after the friend's first Rs 500+ order is delivered)
+const CU28 = cust28({ store, safeText, roleClass });
+setTimeout(() => CU28.refCheck(), +process.env.REF_CHECK_MS || 60e3).unref(); setInterval(() => CU28.refCheck(), 3600e3).unref();
 M26.udhaarMove();   // once: the mechanics already here keep their Rs 25,000 udhaar limit; a new mechanic starts at Rs 0
 async function garagePhoto(req, res, user, p) {
   if (req.method === 'GET' && p.startsWith('/api/gphoto/')) {

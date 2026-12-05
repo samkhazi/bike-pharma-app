@@ -77,4 +77,6 @@ BASE3=http://127.0.0.1:3017 node tools/test_mgr.mjs || r=1
 BASE3=http://127.0.0.1:3017 node tools/test_acc.mjs || r=1
 # 26a: Bike Pharma mechanics for customers, Ask this mechanic, the mechanic app, wallet payout (own server on 3049)
 node tools/test_mech26a.mjs || r=1
+# 28a: the rest of the customer design (bag options, order placed, track, orders, warranty, vehicle details, refer and earn, wallet, cart bar, ratings; own server on 3051)
+node tools/test_cust28a.mjs || r=1
 exit $r

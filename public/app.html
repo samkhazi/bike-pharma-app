@@ -126,7 +126,7 @@
 <meta name="theme-color" content="#121212">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400..600,0..1,0&icon_names=account_balance_wallet,add,album,assignment,bar_chart,bolt,build,calendar_month,call,chat,check,check_circle,chevron_left,chevron_right,close,content_copy,content_paste,currency_rupee,dark_mode,delete,description,document_scanner,download,edit,error,expand_more,favorite,grid_view,group,history,home,language,light_mode,link,local_shipping,location_on,lock,logout,menu,mic,monitoring,near_me,north_east,notifications,package_2,person,photo_camera,qr_code_scanner,receipt_long,redeem,remove,schedule,search,sell,share,shopping_bag,south_west,star,storefront,sync,trending_up,tune,two_wheeler,upload,verified_user,visibility,water_drop,workspace_premium,zoom_in&display=block">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400..600,0..1,0&icon_names=account_balance_wallet,add,album,assignment,assignment_return,badge,bar_chart,bolt,build,calendar_month,call,chat,check,check_circle,chevron_left,chevron_right,close,content_copy,content_paste,credit_card,currency_rupee,dark_mode,delete,description,document_scanner,download,eco,edit,error,event,expand_more,favorite,grid_view,group,health_and_safety,history,home,info,inventory_2,language,light_mode,link,local_shipping,location_on,lock,logout,menu,mic,monitoring,near_me,north_east,notifications,package_2,payments,person,photo_camera,qr_code_2,qr_code_scanner,receipt_long,redeem,remove,schedule,search,sell,share,shopping_bag,south_west,star,storefront,sync,trending_up,tune,two_wheeler,upload,verified_user,visibility,water_drop,workspace_premium,zoom_in&display=block">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Chakra+Petch:wght@600;700&family=Noto+Sans+Kannada:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&family=Inter:wght@400;500;600;700&display=swap">
 <style>
 :root{
@@ -1601,7 +1601,7 @@ function otpResendHtml(){const left=Math.max(0,30-Math.floor((Date.now()-(S.ui.o
 function verify(){clearTimeout(window._otpT);if(cur().s!=='otp'||!document.getElementById('otp0'))return;const code=[0,1,2,3,4,5].map(i=>document.getElementById('otp'+i).value).join('');if((S.ui.otpTries||0)>=3)return;
  if(code.length<6){S.ui.otpErr='Enter all 6 digits.';refresh();return;}
  const id=S.ui.pending;const su=S.ui.signup;if(S.ui.otpBusy)return;S.ui.otpBusy=1;
- api('POST','/api/login',{id,otp:code,signup:su&&su.id===id?{name:su.name.trim()}:null}).then(r=>{S.ui.otpBusy=0;if(r.error){S.ui.otpTries=(S.ui.otpTries||0)+1;S.ui.otpErr=r.error;refresh();return;}srvLogin(r);}).catch(()=>{S.ui.otpBusy=0;S.ui.otpErr='Could not reach the server. Try again.';refresh();});}
+ api('POST','/api/login',{id,otp:code,signup:su&&su.id===id?{name:su.name.trim(),ref:refGet()}:null}).then(r=>{S.ui.otpBusy=0;if(r.error){S.ui.otpTries=(S.ui.otpTries||0)+1;S.ui.otpErr=r.error;refresh();return;}srvLogin(r);}).catch(()=>{S.ui.otpBusy=0;S.ui.otpErr='Could not reach the server. Try again.';refresh();});}
 SCREENS.roleok=()=>{const u=S.user;return `<div class="scroll"><div class="pad" style="padding-top:48px;gap:20px">
  <div class="tile g round" style="width:80px;height:80px">${ic('checkC','s40')}</div>
  <div class="stack g6"><h1 class="h1">Welcome, ${esc(u.name.split(' ')[0])}</h1><p class="cap">We found your registered account. Your role is set by Bike Pharma and can’t be switched here.</p></div>
@@ -10693,4 +10693,512 @@ function q6RcSend(){const r=window._q6rc;if(r)q6Wa(r.ph,r.t);}
 try{if(S.user&&S.stack&&S.stack.length)render();}catch(e){}
 </script>
 <!--/26a-->
+<!--28a-->
+<style>
+/* 28a: the rest of the customer design (v23 + v24 cart bar), same look as 27a: Inter, Material Symbols, white, black + yellow */
+.cx .c8-sec{font-size:15px;font-weight:600;padding:22px 0 6px;color:var(--ink)}
+.cx .c8-sec.f{padding-top:6px}
+.cx .c8-opt{display:flex;align-items:center;gap:12px;padding:12px 0;width:100%;text-align:left;background:none;border:0;color:var(--ink);font:inherit}
+.cx .c8-opt>.ms{color:var(--ink5)}
+.cx .c8-opt div{flex:1;min-width:0}
+.cx .c8-opt b{display:block;font-size:14px;font-weight:600}
+.cx .c8-opt .s{display:block;font-size:12px;color:var(--ink5);margin-top:1px}
+.cx .c8-rd{width:20px;height:20px;border-radius:50%;border:2px solid #c9c9c9;flex:none;transition:border-width .15s}
+.cx .c8-opt.on .c8-rd{border:6px solid var(--ink)}
+.cx .c8-mopt{margin:0 0 6px 34px;display:flex;align-items:center;gap:10px;border:1px solid var(--cxl);border-radius:12px;padding:10px 12px;width:calc(100% - 34px);text-align:left;background:none;color:var(--ink);font:inherit}
+.cx .c8-mopt>.ms{color:var(--ink5)}
+.cx .c8-mopt div{flex:1;min-width:0}
+.cx .c8-mopt b{display:block;font-size:13px;font-weight:600}
+.cx .c8-mopt .s{display:block;font-size:11.5px;color:var(--ink5);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cx .c8-mopt .ch{font-size:12.5px;font-weight:600;color:#0b6bcb;flex:none}
+.cx .c8-cpn{margin:4px 0;display:flex;align-items:center;gap:10px;border:1.5px dashed #cfcfcf;border-radius:14px;padding:12px 14px;font-size:13.5px;width:100%;background:none;color:var(--ink);text-align:left;font:inherit}
+.cx .c8-cpn b{font-weight:700}.cx .c8-cpn span{flex:1;color:var(--ink5)}.cx .c8-cpn .ok{color:#16803c;font-weight:600;flex:none}
+.cx .c8-cpn .x{color:#c2410c;font-weight:600;flex:none}
+.cx .c8-wlt{display:flex;align-items:center;gap:12px;padding:14px 0;width:100%;text-align:left;background:none;border:0;color:var(--ink);font:inherit}
+.cx .c8-wlt>.ms{color:var(--ink5)}.cx .c8-wlt div{flex:1}.cx .c8-wlt b{display:block;font-size:14.5px;font-weight:600}.cx .c8-wlt .s{font-size:12.5px;color:var(--ink5)}
+.c8-sw{width:44px;height:26px;border-radius:13px;background:#d5d5d5;position:relative;flex:none;transition:background .2s}
+.c8-sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:left .2s}
+.on>.c8-sw{background:#141414}.on>.c8-sw::after{left:21px}
+.cx .c8-tax{font-size:11.5px;color:var(--ink5);padding-top:2px}
+.cx .c8-note{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;color:var(--ink5);line-height:1.5;margin:14px 0}
+.cx .c8-note .ms{font-size:18px;width:18px;height:18px;flex:none}
+/* order placed */
+.cx .c8-done{padding:40px 4px 10px;text-align:center;position:relative;overflow:hidden}
+.c8-done .ck{width:110px;height:110px;margin:0 auto 16px;position:relative}
+.c8-done .ck svg{width:110px;height:110px;display:block;overflow:visible}
+.c8-done .ck .c1{fill:#FEBE10;transform-origin:55px 55px;animation:c8cpop .5s .1s cubic-bezier(.34,1.56,.64,1) both}
+.c8-done .ck .c2{fill:none;stroke:#141414;stroke-width:4;stroke-dasharray:302;stroke-dashoffset:302;animation:c8draw .6s .35s ease-out forwards;transform:rotate(-90deg);transform-origin:55px 55px}
+.c8-done .ck .tk{fill:none;stroke:#141414;stroke-width:7;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:60;stroke-dashoffset:60;animation:c8draw .35s .85s ease-out forwards}
+.c8-done .ck .ring{fill:none;stroke:#FEBE10;stroke-width:3;transform-origin:55px 55px;opacity:0;animation:c8ring .8s .9s ease-out}
+.c8-done h2{margin:0 0 6px;font-size:22px;font-weight:700;color:var(--ink);animation:c8fade .5s 1s both}
+.c8-done p{margin:0;color:var(--ink5);font-size:14px;line-height:1.6;animation:c8fade .5s 1.1s both}
+.c8-done .id{display:inline-block;margin-top:14px;font-weight:600;background:var(--cxp);border-radius:8px;padding:6px 10px;font-size:13px;color:var(--ink);animation:c8fade .5s 1.2s both}
+.c8-done p.pay{margin-top:10px;font-size:13px;color:var(--ink)}
+.c8-road{margin:26px 22px 0;position:relative;height:44px;animation:c8fade .5s 1.3s both}
+.c8-road::before{content:"";position:absolute;left:0;right:0;top:30px;border-top:2px dashed #cfcfcf}
+.c8-road .bk{position:absolute;top:2px;left:0;width:34px;height:28px;display:grid;place-items:center;color:var(--ink);animation:c8ride 3.2s 1.5s ease-in-out infinite}
+.c8-road .bk .ms{font-size:28px;width:28px;height:28px}
+.c8-road .lb{position:absolute;top:36px;left:0;font-size:11px;color:var(--ink5)}.c8-road .lb.r{left:auto;right:0}
+.c8-done .cf{position:absolute;top:0;width:7px;height:11px;border-radius:2px;opacity:0;animation:c8fall linear both;pointer-events:none}
+.foot.c8-foot2{gap:10px}
+.foot.c8-foot2 .cx-cta{margin:0;width:100%}
+.c8-line{height:50px;border-radius:14px;background:none;border:1.5px solid var(--ink);color:var(--ink);font-weight:600;font-size:15px;width:100%;font-family:inherit}
+@keyframes c8cpop{from{transform:scale(0)}}
+@keyframes c8draw{to{stroke-dashoffset:0}}
+@keyframes c8ring{0%{opacity:.9;transform:scale(1)}100%{opacity:0;transform:scale(1.7)}}
+@keyframes c8fade{from{transform:translateY(14px);opacity:0}}
+@keyframes c8ride{0%{left:0}70%,100%{left:calc(100% - 34px)}}
+@keyframes c8fall{0%{opacity:1;transform:translateY(0) rotate(0)}100%{opacity:0;transform:translateY(420px) rotate(540deg)}}
+@media (prefers-reduced-motion:reduce){.c8-road .bk,.c8-done .cf{animation:none!important}}
+/* orders */
+.cx .c8-seg{display:flex;margin:4px 0 6px;background:var(--cxp);border-radius:12px;padding:4px}
+.cx .c8-seg button{flex:1;height:38px;border-radius:9px;font-size:13.5px;font-weight:600;color:var(--ink5);background:none;border:0;font-family:inherit}
+.cx .c8-seg button.on{background:var(--card,#fff);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.cx .c8-orw{padding:16px 0;border-bottom:1px solid var(--cxl);display:block;width:100%;text-align:left;background:none;border-left:0;border-right:0;border-top:0;color:var(--ink);font:inherit}
+.cx .c8-orw .top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.cx .c8-orw .top b{font-size:14px;font-weight:600}
+.cx .c8-orw .sub{font-size:12px;color:var(--ink5);margin-top:3px}
+.cx .c8-st{font-size:11.5px;font-weight:600;border-radius:999px;padding:4px 9px;white-space:nowrap;flex:none}
+.c8-st.g{background:#e7f5ec;color:#16803c}.c8-st.y{background:#fff4d1;color:#8a5a00}.c8-st.k{background:#eef1f6;color:#2c4a7a}.c8-st.r{background:#fde8e4;color:#b42318}
+.cx .c8-ths{display:flex;gap:6px;margin-top:10px;align-items:center}
+.cx .c8-ths span{width:42px;height:42px;border-radius:10px;background:var(--cxp);overflow:hidden;display:grid;place-items:center;color:var(--ink5);flex:none}
+.cx .c8-ths img{width:100%;height:100%;object-fit:cover;display:block}
+.cx .c8-ths em{font-style:normal;font-size:12.5px;color:var(--ink5)}
+.cx .c8-ths b{margin-left:auto;font-size:15px;font-weight:700}
+.cx .c8-trk{display:flex;align-items:center;margin-top:14px}
+.cx .c8-trk i{width:10px;height:10px;border-radius:50%;background:#d6d6d6;flex:none}.cx .c8-trk i.on{background:var(--ink)}
+.cx .c8-trk em{flex:1;height:2px;background:#d6d6d6}.cx .c8-trk em.on{background:var(--ink)}
+.cx .c8-trkl{display:flex;justify-content:space-between;font-size:10.5px;color:var(--ink5);margin-top:5px}
+.cx .c8-trkl .on{color:var(--ink);font-weight:600}
+.cx .c8-trkb{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;padding-top:12px;border-top:1px solid var(--cxl)}
+.cx .c8-trkb span{font-size:12.5px;color:var(--ink5)}.cx .c8-trkb b{color:var(--ink)}
+.cx .c8-bk{height:36px;border-radius:10px;background:#141414;color:#fff;font-size:13px;font-weight:600;padding:0 14px;display:inline-flex;align-items:center;gap:5px;border:0;font-family:inherit;flex:none}
+.cx .c8-bk .ms{font-size:18px;width:18px;height:18px}
+.cx .c8-retl{margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--ink5)}
+.cx .c8-lk{font-size:13px;font-weight:600;color:#0b6bcb;background:none;border:0;padding:0;font-family:inherit;flex:none}
+.cx .c8-rets{margin-top:10px;font-size:12.5px;background:#eef1f6;color:#2c4a7a;border-radius:10px;padding:9px 11px;line-height:1.5}
+.cx .c8-rate{margin-top:12px;padding-top:12px;border-top:1px solid var(--cxl);display:flex;align-items:center;justify-content:space-between;gap:8px}
+.cx .c8-rate .q{font-size:13px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cx .c8-rated{margin-top:10px;font-size:12.5px;color:var(--ink5);display:flex;align-items:center;gap:6px}
+.c8-stars{display:flex;gap:2px;flex:none}
+.c8-stars button{width:32px;height:32px;display:grid;place-items:center;background:none;border:0;padding:0}
+.c8-stars .ms{font-size:26px;width:26px;height:26px;color:#dcdcdc;font-variation-settings:'FILL' 1;transition:transform .25s cubic-bezier(.34,1.56,.64,1),color .15s}
+.c8-stars .on .ms,.c8-stars .ms.on{color:#F5A623}
+.c8-stars.sm .ms{font-size:15px;width:15px;height:15px}.c8-stars.sm{gap:0}
+.c8-stars.big{gap:4px;justify-content:center;margin:6px 0 2px}
+.c8-stars.big button{width:46px;height:46px}.c8-stars.big .ms{font-size:38px;width:38px;height:38px}
+.c8-stars button:active .ms{transform:scale(1.25)}
+/* track */
+.cx .c8-tk{border-radius:18px;background:#141414;color:#fff;padding:18px}
+.cx .c8-tk span{font-size:12.5px;color:#b5b5b5}
+.cx .c8-tk b{display:block;font-size:22px;font-weight:700;margin:2px 0 4px}
+.cx .c8-tk .c8-pb{height:5px;border-radius:3px;background:#333;overflow:hidden;margin-top:12px}
+.cx .c8-tk .c8-pb i{display:block;height:100%;background:#FEBE10;border-radius:3px}
+.cx .c8-steps{margin-top:4px}
+.cx .c8-step{display:flex;gap:14px;position:relative;padding-bottom:18px}
+.cx .c8-step:last-child{padding-bottom:4px}
+.cx .c8-step::before{content:"";position:absolute;left:11px;top:24px;bottom:0;width:2px;background:#d6d6d6}
+.cx .c8-step:last-child::before{display:none}
+.cx .c8-step.on::before{background:var(--ink)}
+.cx .c8-step .dt{width:24px;height:24px;border-radius:50%;background:var(--cxp);display:grid;place-items:center;flex:none;color:var(--ink5)}
+.cx .c8-step.on .dt{background:#141414;color:#fff}
+.cx .c8-step.now .dt{background:#FEBE10;color:#141414}
+.cx .c8-step .dt .ms{font-size:16px;width:16px;height:16px}
+.cx .c8-step b{display:block;font-size:14px;font-weight:600;color:var(--ink)}
+.cx .c8-step:not(.on):not(.now) b{color:var(--ink5);font-weight:500}
+.cx .c8-step span{font-size:12px;color:var(--ink5)}
+.cx .c8-rider{display:flex;align-items:center;gap:12px;padding:14px 0;border-bottom:1px solid var(--cxl)}
+.cx .c8-rider .av{width:44px;height:44px;border-radius:50%;background:var(--cxp);display:grid;place-items:center;font-weight:700;color:var(--ink5);flex:none}
+.cx .c8-rider div{flex:1;min-width:0}.cx .c8-rider b{display:block;font-size:14.5px;font-weight:600}.cx .c8-rider .s{font-size:12px;color:var(--ink5)}
+.cx .c8-cl{width:44px;height:44px;border-radius:50%;background:#141414;color:#fff;display:grid;place-items:center;border:0;flex:none}
+.cx .c8-cl.w{background:var(--card,#fff);color:var(--ink);border:1.5px solid var(--ink)}
+.cx .c8-it{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--cxl);font-size:13.5px}
+.cx .c8-it .ph{width:44px;height:44px;border-radius:10px;background:var(--cxp);overflow:hidden;display:grid;place-items:center;color:var(--ink5);flex:none}
+.cx .c8-it .ph img{width:100%;height:100%;object-fit:cover;display:block}
+.cx .c8-it div{flex:1;min-width:0}.cx .c8-it div b{display:block;font-weight:500;line-height:1.3}.cx .c8-it div span{font-size:12px;color:var(--ink5)}
+.cx .c8-it>b{font-weight:600;font-variant-numeric:tabular-nums}
+.cx .c8-kv{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--cxl);font-size:13px}
+.cx .c8-kv span{color:var(--ink5)}.cx .c8-kv b{font-weight:500;text-align:right;color:var(--ink)}
+.cx .c8-two{display:flex;gap:10px;margin-top:16px}
+.cx .c8-two button{flex:1;height:48px;border-radius:13px;font-weight:600;font-size:14px;display:flex;align-items:center;justify-content:center;gap:6px;border:1.5px solid var(--ink);background:none;color:var(--ink);font-family:inherit}
+.cx .c8-two button.y{background:#FEBE10;border-color:#FEBE10;color:#141414}
+.cx .c8-two .ms{font-size:20px;width:20px;height:20px}
+/* warranty */
+.cx .c8-wr{padding:14px 0;border-bottom:1px solid var(--cxl);display:flex;gap:12px;width:100%;text-align:left;background:none;border-left:0;border-right:0;border-top:0;color:var(--ink);font:inherit}
+.cx .c8-wr .ph{width:56px;height:56px;border-radius:12px;background:var(--cxp);overflow:hidden;flex:none;display:grid;place-items:center;color:var(--ink5)}
+.cx .c8-wr .ph img{width:100%;height:100%;object-fit:cover;display:block}
+.cx .c8-wr .tx{flex:1;min-width:0}
+.cx .c8-wr .top{display:flex;justify-content:space-between;gap:8px}
+.cx .c8-wr .top b{font-size:14px;font-weight:600}
+.cx .c8-wr .d{font-size:13px;font-weight:700;white-space:nowrap}.cx .c8-wr .d.w{color:#c2410c}.cx .c8-wr .d.x{color:var(--ink5)}
+.cx .c8-wr .s{display:block;font-size:12px;color:var(--ink5);margin-top:2px}
+.cx .c8-bar{height:6px;border-radius:3px;background:var(--cxl);margin-top:9px;overflow:hidden}
+.cx .c8-bar i{display:block;height:100%;border-radius:3px;background:var(--ink)}.cx .c8-bar i.w{background:#ea7a1c}
+/* vehicle details */
+.cx .c8-due{margin:12px 0 0;display:flex;align-items:center;gap:10px;background:#fff4e5;border-radius:12px;padding:11px 12px;font-size:13px;color:#7a3d00;width:100%;text-align:left;border:0;font-family:inherit}
+.cx .c8-due .ms{color:#c2410c;font-size:20px;width:20px;height:20px}
+.cx .c8-due>span:not(.ms):not(.go){flex:1;min-width:0}.cx .c8-due>.ms{flex:none}.cx .c8-due b{font-weight:600}
+.cx .c8-due .go{margin-left:auto;font-weight:600;color:#7a3d00;font-size:12.5px;white-space:nowrap;flex:none}
+.cx .c8-due.x{background:#fde8e4;color:#8a1c12}.cx .c8-due.x .ms{color:#b42318}
+.cx .c8-doc{display:flex;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid var(--cxl)}
+.cx .c8-doc>.ms{color:var(--ink5)}
+.cx .c8-doc .tx{flex:1;min-width:0}.cx .c8-doc .tx b{display:block;font-size:14px;font-weight:600}.cx .c8-doc .tx .s{font-size:12px;color:var(--ink5)}
+.cx .c8-doc .r{text-align:right;font-size:12px;color:var(--ink5);white-space:nowrap}
+.cx .c8-doc .r b{display:block;font-size:13px}.cx .c8-doc .r b.w{color:#c2410c}.cx .c8-doc .r b.ok{color:#16803c}.cx .c8-doc .r b.x{color:#b91c1c}
+.cx .c8-tg2{display:flex;align-items:center;gap:12px;padding:12px 0;width:100%;text-align:left;background:none;border:0;color:var(--ink);font:inherit}
+.cx .c8-tg2>.ms{color:var(--ink5)}.cx .c8-tg2 div{flex:1}.cx .c8-tg2 b{display:block;font-size:14px;font-weight:600}.cx .c8-tg2 .s{font-size:12px;color:var(--ink5)}
+.cx .c8-upd{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 0 4px;font-size:12px;color:var(--ink5)}
+.cx .c8-vd .cx-bike{flex:none;width:100%;cursor:default}
+.cx .c8-vd{margin-top:2px}
+/* refer and earn, wallet */
+.cx .c8-rf h3{font-size:24px;line-height:1.2;margin:6px 0 6px;font-weight:700;letter-spacing:-.4px;color:var(--ink);text-wrap:balance}
+.cx .c8-rf p.l{margin:0 0 16px;color:var(--ink5);font-size:14px;line-height:1.5}
+.cx .c8-code{display:flex;align-items:center;gap:10px;border:1.5px dashed #cfcfcf;border-radius:14px;padding:12px 14px}
+.cx .c8-code div{flex:1;min-width:0}.cx .c8-code span{display:block;font-size:12px;color:var(--ink5)}.cx .c8-code b{font-size:18px;letter-spacing:1px;color:var(--ink)}
+.cx .c8-code button{font-weight:600;font-size:13.5px;padding:8px 12px;border-radius:10px;background:var(--cxp);border:0;color:var(--ink);font-family:inherit;flex:none}
+.cx .c8-shr{margin:12px 0 0;width:100%;height:48px;border-radius:12px;border:1px solid #d9d9d9;background:var(--card,#fff);display:flex;align-items:center;justify-content:center;gap:8px;font-weight:600;font-size:14.5px;color:var(--ink);font-family:inherit}
+.cx .c8-shr .ms{color:#25D366}
+.cx .c8-rf ol{margin:6px 0 0;padding:0;list-style:none;counter-reset:s}
+.cx .c8-rf ol li{counter-increment:s;display:flex;gap:12px;padding:10px 0;font-size:14px;line-height:1.4;color:var(--ink)}
+.cx .c8-rf ol li::before{content:counter(s);flex:none;width:24px;height:24px;border-radius:50%;background:#FEBE10;color:#141414;font-weight:700;font-size:12.5px;display:flex;align-items:center;justify-content:center}
+.cx .c8-rf ol li span{color:var(--ink5);display:block;font-size:12.5px}
+.cx .c8-fr{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--cxl)}
+.cx .c8-fr div{flex:1;min-width:0}.cx .c8-fr b{display:block;font-size:14.5px;font-weight:600}.cx .c8-fr div span{font-size:12.5px;color:var(--ink5)}
+.cx .c8-fr .am{font-weight:700;font-size:14px;text-align:right;white-space:nowrap}
+.cx .c8-fr .am.ok{color:#16803c}.cx .c8-fr .am.dr{color:var(--ink)}.cx .c8-fr .am.pd{color:var(--ink5);font-weight:600}
+.cx .c8-fr .am small{display:block;font-weight:500;font-size:11.5px;color:var(--ink5)}
+.cx .c8-wb{border-radius:16px;background:#141414;color:#fff;padding:18px}
+.cx .c8-wb span{font-size:13px;color:#b5b5b5}
+.cx .c8-wb b{display:block;font-size:34px;font-weight:700;letter-spacing:-.5px;margin:2px 0 4px}
+.cx .c8-wb .r{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:8px;font-size:12.5px;color:#d0d0d0}
+.cx .c8-rfn{font-size:12px;color:var(--ink5);padding:14px 0 10px;line-height:1.5}
+.cx .c8-cta{width:100%;display:flex;align-items:center;justify-content:center;gap:6px;margin-top:18px}
+/* the black cart bar in Shop (v24) */
+.screen:has(.c8-cbar){background:#141414}
+.screen:has(.c8-cbar) .nav{display:none}
+.screen:has(.c8-cbar)>.scroll{background:var(--paper);border-radius:0 0 28px 28px}
+.c8-cbar{flex:none;height:calc(84px + env(safe-area-inset-bottom,0px));padding:0 22px env(safe-area-inset-bottom,0px);display:flex;align-items:center;gap:14px;color:#fff;background:#141414;position:relative;cursor:pointer;border:0;width:100%;text-align:left;font-family:"Inter",var(--ui,system-ui),sans-serif}
+.c8-cbar .c8-hd{position:absolute;top:8px;left:50%;width:34px;height:4px;margin-left:-17px;border-radius:2px;background:#3a3a3a}
+.c8-cbar>b{font-size:18px;font-weight:600}
+.c8-cbar .th3{display:flex;gap:6px;flex:1;min-width:0;align-items:center;overflow:hidden}
+.c8-cbar .th3 span{width:38px;height:38px;border-radius:50%;background:#fff;overflow:hidden;flex:none;display:grid;place-items:center;color:#5c5c5c;animation:c8cbin .45s cubic-bezier(.34,1.56,.64,1) both}
+.c8-cbar .th3 img{width:100%;height:100%;object-fit:cover;display:block}
+.c8-cbar .th3 em{font-style:normal;font-size:12px;color:#bdbdbd;margin-left:2px}
+.c8-cbar .ct{width:42px;height:42px;border-radius:50%;background:#FEBE10;color:#141414;font-weight:700;font-size:16px;display:grid;place-items:center;flex:none;animation:c8bump .45s cubic-bezier(.34,1.56,.64,1)}
+.c8-cpan{position:absolute;inset:0;z-index:30;background:#141414;color:#fff;padding:calc(18px + env(safe-area-inset-top,0px)) 22px calc(22px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;transform:translateY(100%);transition:transform .5s cubic-bezier(.3,.9,.25,1);visibility:hidden;font-family:"Inter",var(--ui,system-ui),sans-serif}
+.c8-cpan.on{transform:none;visibility:visible}
+.c8-cpan .hd{display:flex;align-items:center;justify-content:space-between;margin:4px 0 12px}
+.c8-cpan h2{margin:0;font-size:24px;font-weight:700}
+.c8-cpan .x{width:42px;height:42px;border-radius:50%;background:#2a2a2a;color:#fff;display:grid;place-items:center;border:0}
+.c8-cpan .ls{flex:1;overflow-y:auto;scrollbar-width:none;min-height:0}
+.c8-cpan .r{display:flex;align-items:center;gap:12px;padding:9px 0}
+.c8-cpan .r .im{width:40px;height:40px;border-radius:50%;background:#fff;overflow:hidden;flex:none;display:grid;place-items:center;color:#5c5c5c}
+.c8-cpan .r img{width:100%;height:100%;object-fit:cover;display:block}
+.c8-cpan .r .q{font-size:13px;color:#bdbdbd;width:30px;flex:none}
+.c8-cpan .r .n{flex:1;min-width:0;font-size:13.5px;line-height:1.3}
+.c8-cpan .r .n small{display:block;color:#8f8f8f;font-size:11.5px}
+.c8-cpan .pr{font-size:13.5px;color:#d6d6d6;font-variant-numeric:tabular-nums;white-space:nowrap}
+.c8-cpan .dl2{display:flex;gap:12px;align-items:flex-start;padding:12px 0 4px;border-top:1px solid #2c2c2c;margin-top:6px}
+.c8-cpan .dl2 .im{width:40px;height:40px;border-radius:50%;background:#2a2a2a;display:grid;place-items:center;flex:none;color:#FEBE10}
+.c8-cpan .dl2 div{flex:1;font-size:13.5px}.c8-cpan .dl2 small{display:block;color:#8f8f8f;font-size:11.5px;margin-top:2px}
+.c8-cpan .bar2{height:4px;border-radius:2px;background:#333;margin-top:8px;overflow:hidden}.c8-cpan .bar2 i{display:block;height:100%;background:#FEBE10}
+.c8-cpan .tt2{display:flex;justify-content:space-between;align-items:baseline;padding:16px 0 14px}
+.c8-cpan .tt2 span{color:#bdbdbd;font-size:14px}.c8-cpan .tt2 small{display:block;font-size:11.5px;color:#8f8f8f;margin-top:2px}
+.c8-cpan .tt2 b{font-size:26px;font-weight:700}
+.c8-cpan .nx{height:52px;border-radius:26px;background:#FEBE10;color:#141414;font-weight:700;font-size:15.5px;width:100%;border:0;font-family:inherit}
+@keyframes c8cbin{from{transform:scale(0)}}
+@keyframes c8bump{40%{transform:scale(1.25)}}
+/* rating sheet + part page ratings */
+.c8-rsh{display:flex;flex-direction:column;gap:2px;font-family:"Inter",var(--ui,system-ui),sans-serif}
+.c8-rsh .pr{display:flex;gap:12px;align-items:center;padding:0 0 14px;border-bottom:1px solid var(--cxl,#ededed)}
+.c8-rsh .pr .ph{width:56px;height:56px;border-radius:10px;background:var(--cxp,#f1f1f1);overflow:hidden;display:grid;place-items:center;flex:none;color:var(--ink5)}
+.c8-rsh .pr img{width:100%;height:100%;object-fit:cover}
+.c8-rsh .pr b{display:block;font-size:15px;font-weight:600;color:var(--ink)}.c8-rsh .pr span{font-size:12.5px;color:var(--ink5)}
+.c8-rsh .q{padding:14px 0 0;font-size:14px;font-weight:600;color:var(--ink);text-align:center}
+.c8-rsh .wr2{font-size:12.5px;color:var(--ink5);min-height:18px;text-align:center}
+.c8-rsh .c8-chs{display:flex;flex-wrap:wrap;gap:8px;padding:12px 0 0}
+.c8-rsh .c8-chs button{border:1px solid #dcdcdc;border-radius:999px;padding:8px 13px;font-size:13px;font-weight:500;background:none;color:var(--ink);font-family:inherit}
+.c8-rsh .c8-chs button.on{background:#141414;color:#fff;border-color:#141414}
+.c8-rsh textarea{display:block;width:100%;margin-top:14px;border:1px solid #dcdcdc;border-radius:12px;padding:12px;font:inherit;font-size:14px;resize:none;height:70px;outline:0;background:none;color:var(--ink)}
+.c8-rsh textarea:focus{border-color:var(--ink)}
+.c8-rsh .go{margin-top:14px;height:50px;border-radius:14px;background:#141414;color:#fff;font-weight:600;font-size:15px;border:0;font-family:inherit}
+.c8-rsh .go[disabled]{opacity:.3}
+.cx .c8-rsum{display:flex;gap:18px;align-items:center;padding:6px 0 10px}
+.cx .c8-rsum .big{font-size:38px;font-weight:700;line-height:1;color:var(--ink)}
+.cx .c8-rsum .big small{display:block;font-size:12px;font-weight:500;color:var(--ink5);margin-top:6px}
+.cx .c8-rsum .bars{flex:1;display:flex;flex-direction:column;gap:3px}
+.cx .c8-rsum .bars div{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--ink5)}
+.cx .c8-rsum .bars i{flex:1;height:6px;border-radius:3px;background:var(--cxl);overflow:hidden;display:block}
+.cx .c8-rsum .bars i em{display:block;height:100%;background:#F5A623}
+.cx .c8-rv1{padding:12px 0;border-top:1px solid var(--cxl);font-size:13px}
+.cx .c8-rv1 .h{display:flex;align-items:center;gap:8px}
+.cx .c8-rv1 .h b{font-weight:600;color:var(--ink)}.cx .c8-rv1 .h span{font-size:11.5px;color:#16803c;font-weight:500}
+.cx .c8-rv1 p{margin:4px 0 0;color:var(--ink);line-height:1.45}
+.cx .c8-rv1 .t{font-size:11.5px;color:var(--ink5);margin-top:3px}
+/* staff: customer ratings */
+.c8-low{border-left:3px solid #c2410c!important}
+/* dark mode */
+html[data-theme=dark] .cx .c8-tk,html[data-theme=dark] .cx .c8-wb,html[data-theme=dark] .cx .c8-bk,html[data-theme=dark] .cx .c8-cl:not(.w){background:#26231d}
+html[data-theme=dark] .on>.c8-sw{background:#FEBE10}
+html[data-theme=dark] .cx .c8-due{background:#33260E;color:#F2B24C}html[data-theme=dark] .cx .c8-due .go{color:#F2B24C}
+html[data-theme=dark] .cx .c8-due.x{background:#351A16;color:#F07A6A}
+html[data-theme=dark] .c8-st.g{background:#14291D;color:#5CC98E}html[data-theme=dark] .c8-st.y{background:#3A2F0E;color:#FFD54A}html[data-theme=dark] .c8-st.k,html[data-theme=dark] .cx .c8-rets{background:#12282B;color:#7CC3CC}html[data-theme=dark] .c8-st.r{background:#351A16;color:#F07A6A}
+html[data-theme=dark] .c8-done .ck .c2,html[data-theme=dark] .c8-done .ck .tk{stroke:#141414}
+html[data-theme=dark] .c8-rsh .c8-chs button.on{background:#FEBE10;color:#141414;border-color:#FEBE10}
+html[data-theme=dark] .c8-rsh .go{background:#FEBE10;color:#141414}
+html[data-theme=dark] .cx .c8-fr .am.ok,html[data-theme=dark] .cx .c8-doc .r b.ok{color:#5CC98E}
+html[data-theme=dark] .cx .c8-mopt .ch,html[data-theme=dark] .cx .c8-lk{color:#7cb6f0}
+html.wv .c8-sbk{display:none}
+</style>
+<script>
+/* 28a (Sam 2026-12-06 00:47 IST "वहाँ पे बिल्ड करना है", "Yahin banao" 01:00 IST): the rest of the customer design he closed on 13 Nov
+   (final v23 + the v24 black cart bar), on top of 27a-27m (Home, Shop, Part page, Bag, Account, bike by RC):
+   the bag with Get it by (home delivery, pick up at Bike Pharma, deliver to my mechanic) and Pay with, Order placed, Track, Orders
+   (app orders + shop bills, return / replace, ratings), Warranty bars, Vehicle details (RC dates, reminders, due strip on Home),
+   Refer and earn, Wallet, the black cart bar in Shop, ratings on the part page and a staff list of low ratings (server: lib/cust28.mjs). */
+const c8ms=(n,c='')=>`<span class="ms ${c}" aria-hidden="true">${n}</span>`;
+const c8ph=(x,s='s28')=>x&&x.photos&&x.photos[0]?`<img src="${esc(phSrc(x.photos[0]))}" alt="" loading="lazy">`:ic(x?x.ic:'package',s);
+const c8d=iso=>{try{return new Date(iso+'T00:00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short'});}catch(e){return iso;}};
+ACCESS.customer.push('track','refer');['manager','billing','sales'].forEach(r=>{if(ACCESS[r]&&!ACCESS[r].includes('crate'))ACCESS[r].push('crate');});
+CW_RULES.refer=200;
+/* 'Pay at shop' (an order picked up at the shop) is paid later too */
+function codDue(o){return /^(COD|Cash on delivery|Pay at shop)$/.test(o.pm)&&!['Delivered','Cancelled'].includes(o.st);}
+/* staff: an order the customer picks up has no rider */
+function ooStep(id){const o=(DB.orders||[]).find(x=>x.id===id);if(!o)return;const i=OO_STEPS.indexOf(ooSt(o));if(i<0||i>=OO_STEPS.length-1)return;
+ if(OO_STEPS[i+1]==='Out for delivery'&&!o.rider&&!o.pick){ooRider(id);return;}if(OO_STEPS[i+1]==='Delivered')o.doneAt=Date.now();
+ ooSet(o,OO_STEPS[i+1]);if(o.st==='Delivered')CWL();save();toast(o.id+' · '+(o.pick&&o.st==='Out for delivery'?'Ready to collect':o.st));refresh();}
+
+/* ---------- the bag: items, Get it by, Pay with, offer, wallet, bill, Place order ---------- */
+const c8Dto=()=>['addr','pick','mech'].includes(S.ui.dto)?S.ui.dto:'addr';
+function c8Pm(){const p=S.ui.pm,cash=/^(Cash|Cash on delivery|Pay at shop)$/.test(p||'');return cash?(c8Dto()==='pick'?'Pay at shop':'Cash on delivery'):p==='Card'?'Card':'UPI';}
+function c8Tot(){const t=cartTotals(),pick=c8Dto()==='pick',pm=c8Pm(),del=pick?0:t.del,base=t.sub-t.cp+del,fee=pm==='Cash on delivery'?20:0,bal=cwBal(S.uid),cap=Math.max(0,Math.floor(base*CW_RULES.cap)),w=S.ui.useW?Math.max(0,Math.min(bal,cap)):0;
+ return {...t,pick,pm,del,base,fee,bal,cap:Math.min(bal,cap),w,amt:base+fee,pay:base+fee-w};}
+SCREENS.cart=()=>{if(!DB.cart.length)return bar('Bag')+`<div class="scroll cx"><div class="pad"><div class="cx-empty">${c8ms('shopping_bag')}<b>Your bag is empty</b><span>Parts you add show here.</span><button class="cx-cta" onclick="tab('shop')">Shop spares</button></div></div></div>`;
+ const t=c8Tot(),dto=c8Dto(),v=vehCur(),ad=addrCur(),gm=garCur();if(dto==='mech')garLoad();
+ const opt=(k,on,icn,b,s,fn)=>`<button class="c8-opt ${on?'on':''}" onclick="${fn}">${c8ms(icn)}<div><b>${b}</b><span class="s">${s}</span></div><span class="c8-rd"></span></button>`;
+ const delTxt=t.sub>=499?'Free delivery':'₹40 delivery · free above ₹499';
+ return bar(`Bag (${cartCount()})`)+`<div class="scroll cx"><div class="pad">
+ ${DB.cart.map(c=>{const x=P(c.id);if(!x)return '';const f=fitVeh(x,v);return `<div class="cx-ci"><button class="ph" onclick="go('product',{id:'${x.id}'})" aria-label="${esc(x.name)}">${c8ph(x)}</button><div class="tx"><b>${esc(x.name)}</b><span class="br">${esc(x.brand)}${x.type?' · '+esc(x.type):''}</span>${f&&!v.none?`<span class="ft">${ic('checkC','s16')}Fits your ${esc(bikeShort(v.m))}${v.r?' · '+esc(v.r):''}</span>`:''}
+  <div class="bt"><span class="pr">${inr(x.price*c.q)}${x.mrp>x.price?`<s>${inr(x.mrp*c.q)}</s>`:''}</span><span class="qty"><button onclick="setQty('${x.id}',${c.q>1?-1:-99})" aria-label="${c.q>1?'Less':'Remove'}">${ic(c.q>1?'minus':'trash','s16')}</button><span class="num">${c.q}</span><button onclick="setQty('${x.id}',1)" aria-label="More">${ic('plus','s16')}</button></span></div></div></div>`;}).join('')}
+ <div class="c8-sec">Get it by</div>
+ ${opt('addr',dto==='addr','local_shipping','Home delivery · arrives '+etaTxt(),ad?esc(ad[0])+' · '+delTxt:delTxt,"S.ui.dto='addr';refresh()")}
+ ${dto==='addr'?`<button class="c8-mopt" onclick="c8AddrSheet()">${c8ms('location_on')}<div><b>${ad?esc(ad[0]):'Add your address'}</b><span class="s">${ad?esc(ad[2]):'House, street, area and PIN code'}</span></div><span class="ch">${ad?'Change':'Add'}</span></button>`:''}
+ ${opt('pick',dto==='pick','storefront','Pick up at Bike Pharma','Ranebennur shop · no delivery charge · we call you when it is ready',"S.ui.dto='pick';refresh()")}
+ ${opt('mech',dto==='mech','build','Deliver to my mechanic','Part goes straight to the garage · '+delTxt,"S.ui.dto='mech';refresh()")}
+ ${dto==='mech'?`<button class="c8-mopt" onclick="c8GarSheet()">${c8ms('build')}<div><b>${gm?esc(gm.n):GAR.list&&!GAR.list.length?'No garage listed yet':'Choose the garage'}</b><span class="s">${gm?esc(gm.area||'Garage')+' · the garage gets the part':GAR.list?'Bike Pharma mechanics only':'Loading garages…'}</span></div><span class="ch">${gm?'Change':'Choose'}</span></button>`:''}
+ <div class="c8-sec">Pay with</div>
+ ${opt('upi',t.pm==='UPI','qr_code_2','UPI','GPay, PhonePe, Paytm',"S.ui.pm='UPI';refresh()")}
+ ${opt('card',t.pm==='Card','credit_card','Card','Debit or credit',"S.ui.pm='Card';refresh()")}
+ ${opt('cash',/^(Cash on delivery|Pay at shop)$/.test(t.pm),'payments',dto==='pick'?'Pay at shop':dto==='mech'?'Cash on delivery at the garage':'Cash on delivery',dto==='pick'?'Cash or UPI when you collect':'₹20 cash handling fee',"S.ui.pm='Cash';refresh()")}
+ ${CPNS.length||DB.coupon?`<div class="c8-sec">Offer</div>${DB.coupon?`<div class="c8-cpn"><b>${esc(DB.coupon)}</b><span>${t.cp?'You save '+inr(t.cp):esc(t.cpWhy)}</span><button class="c8-lk" style="color:#c2410c" onclick="DB.coupon=null;save();refresh()">Remove</button></div>`:(()=>{const b=CPNS.map(k=>[k.c,cpnCheck(k.c)]).filter(([,r])=>r.ok).sort((a,z)=>z[1].amt-a[1].amt)[0];return b?`<button class="c8-cpn" onclick="cpnApply('${b[0]}')"><b>${b[0]}</b><span>Save ${inr(b[1].amt)}</span><span class="ok">Apply</span></button>`:`<button class="c8-cpn" onclick="go('offers')"><b>Coupons</b><span>See the offers</span>${ic('chevR','s18')}</button>`;})()}`:''}
+ ${t.bal>0?`<button class="c8-wlt ${S.ui.useW?'on':''}" onclick="S.ui.useW=!S.ui.useW;refresh()">${c8ms('account_balance_wallet')}<div><b>Use wallet · ${inr(t.bal)}</b><span class="s">Up to ${Math.round(CW_RULES.cap*100)}% of this order: ${inr(t.cap)}</span></div><span class="c8-sw"></span></button>`:''}
+ <div class="cx-sum"><div><span>Items (${cartCount()})</span><b>${inr(t.mrp)}</b></div>${t.disc>0?`<div class="g"><span>Discount on MRP</span><b>− ${inr(t.disc)}</b></div>`:''}${t.cp?`<div class="g"><span>Coupon ${esc(DB.coupon||'')}</span><b>− ${inr(t.cp)}</b></div>`:''}${t.w?`<div class="g"><span>Wallet</span><b>− ${inr(t.w)}</b></div>`:''}<div${t.del?'':' class="g"'}><span>${t.pick?'Pick up':'Delivery'}</span><b>${t.del?inr(t.del):t.pick?'No charge':'Free'}</b></div>${t.fee?`<div><span>Cash handling fee</span><b>${inr(t.fee)}</b></div>`:''}<div class="tt"><span>To pay</span><b>${inr(t.pay)}</b></div><div class="c8-tax">Inclusive of all taxes · GST bill in the app</div></div>
+</div></div><div class="foot cx-payb"><div><b>${inr(t.pay)}</b><span>${t.mrp-t.pay>0?'You save '+inr(t.mrp-t.pay+t.fee+t.del):cartCount()+' item'+(cartCount()===1?'':'s')}</span></div><button onclick="placeOrder()">Place order ${ic('chevR','s18')}</button></div>`;};
+SCREENS.checkout=SCREENS.cart;
+function c8AddrSheet(){const l=myAddrs(),ai=addrIdx();if(!l.length)return addrSheet();sheet(`<div class="cx"><h3 class="h2">Deliver to</h3>${l.map((x,i)=>`<button class="c8-opt ${i===ai?'on':''}" onclick="S.ui.addrI=${i};closeSheet();refresh()">${c8ms('location_on')}<div><b>${esc(x[0])}</b><span class="s">${esc(x[2])}</span></div><span class="c8-rd"></span></button>`).join('')}<button class="c8-line" style="margin-top:10px" onclick="closeSheet();addrSheet()">Add a new address</button></div>`);}
+function c8GarSheet(){garLoad();const L=GAR.list||[],q=String(S.ui.dmq||'').trim().toLowerCase(),F=L.filter(g=>!q||(g.n+' '+(g.area||'')).toLowerCase().includes(q)).slice(0,30);
+ closeSheet();sheet(`<div class="cx"><h3 class="h2">Deliver to which garage?</h3><p class="cap">Bike Pharma mechanics. The part goes to the garage and they keep it for your bike.</p>${!GAR.list?'<div class="cap">Loading garages…</div>':!L.length?'<div class="cap">No garage is listed yet. Choose home delivery or pick up at the shop.</div>':`${L.length>6?`<label class="search" for="c8-dmq">${ic('search','s20')}<input id="c8-dmq" placeholder="Garage name or area" value="${esc(S.ui.dmq||'')}" onchange="S.ui.dmq=this.value;c8GarSheet()"></label>`:''}${F.map(g=>`<button class="c8-opt ${S.ui.dmc===g.code?'on':''}" onclick="S.ui.dmc='${esc(m2Q(g.code))}';closeSheet();refresh()">${c8ms('build')}<div><b>${esc(g.n)}</b><span class="s">${esc(g.area||'Garage')}</span></div><span class="c8-rd"></span></button>`).join('')||'<div class="cap">No garage with this name.</div>'}`}</div>`);
+ if(!GAR.list)setTimeout(()=>{if(GAR.list&&document.querySelector('.scrim'))c8GarSheet();},900);}
+function placeOrder(){const over=DB.cart.find(c=>c.q>cStk(c.id));if(over){toastWarn(cStk(over.id)?'Only '+cStk(over.id)+' of '+P(over.id).name+' in stock. Change the quantity.':P(over.id).name+' is out of stock. Remove it from the bag.');return;}
+ const dto=c8Dto(),t=c8Tot(),gm=garCur();if(dto==='mech'&&!gm){toastWarn('Choose the garage first');c8GarSheet();return;}
+ const ad=dto==='pick'?['Pick up at Bike Pharma','',SHOP.a]:gm?[gm.n,'',gm.area||'Garage']:addrCur();if(!ad){toastWarn('Add a delivery address first');addrSheet();return;}
+ const id='BP-ORD-'+new Date().getFullYear()+'-'+String(Date.now()).slice(-7),eta=addDays(isoToday(),2),wU=Math.min(t.w,cwBal(S.uid));if(wU)cwAdd(S.uid,{t:'Used on '+id,dr:wU});
+ const later=!!t.fee||t.pm==='Pay at shop',cb=Math.round((t.base-wU)*CW_RULES.online);if(!later&&cb>0)cwAdd(S.uid,{t:'Cashback · '+id,cr:cb});S.ui.useW=false;
+ DB.orders.unshift({id,mob:S.uid,d:new Date().toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'}),items:cartCount(),amt:t.amt,pm:t.pm,st:'Confirmed',list:DB.cart.map(c=>[c.id,c.q,P(c.id).price]),sub:t.sub,del:t.del,cp:t.cp,code:t.cp?DB.coupon:'',fee:t.fee,w:wU,eta,cbDue:later?cb:0,addr:[ad[0],ad[2]],...(dto==='pick'?{pick:1}:{}),...(gm?{dm:{code:gm.code,n:gm.n,area:gm.area||''}}:{})});
+ const ws=issueWarranties(DB.cart.map(c=>[c.id,c.q]),S.uid,S.user.name,id,'Online order');DB.cart.forEach(c=>{DB.stock[c.id]=Math.max(0,DB.stock[c.id]-c.q);logMove('out',c.id,c.q,id,'Online order · '+S.user.name);});
+ S.ui.last={id,amt:t.amt-wU,n:cartCount(),w:wU,cb,war:ws.length,eta,cod:later,pick:dto==='pick',pm:t.pm,addr:[ad[0],ad[2]],dm:gm?gm.n:''};
+ DB.cart=[];DB.coupon=null;save();S.ui.after=()=>setTimeout(c8Confetti,150);S.stack=[{s:'home',p:{}},{s:'placed',p:{}}];render('push');}
+
+/* ---------- order placed ---------- */
+SCREENS.placed=()=>{const l=S.ui.last;if(!l)return bar('Order')+'<div class="scroll cx"><div class="pad"><div class="cx-empty"><b>No order placed just now</b><span>Your orders are under Orders.</span></div></div></div>';
+ const to=l.pick?'You collect':l.dm?l.dm:['Home','Office','Workshop'].includes(l.addr&&l.addr[0])?'Your '+l.addr[0].toLowerCase():'You';
+ return `<div class="scroll cx"><div class="pad"><div class="c8-done" id="c8Done"><div class="ck"><svg viewBox="0 0 110 110" aria-hidden="true"><circle class="ring" cx="55" cy="55" r="48"/><circle class="c1" cx="55" cy="55" r="48"/><circle class="c2" cx="55" cy="55" r="48"/><path class="tk" d="M34 56 L49 70 L77 41"/></svg></div>
+ <h2>Order placed</h2><p>We are packing it now.<br>${l.pick?'We call you when it is ready to collect.':'Arriving '+etaTxt(l.eta)+(l.dm?' at the garage':'')+'.'}</p><span class="id">${esc(l.id)}</span>
+ <p class="pay">${l.cod?'Pay '+inr(l.amt)+(l.pick?' at the shop':' on delivery'):'Paid '+inr(l.amt)+' by '+esc(l.pm)}${l.w?' + '+inr(l.w)+' from wallet':''}${l.cb?' · '+inr(l.cb)+' cashback'+(l.cod?(l.pick?' after you collect':' after delivery'):' added'):''}</p>
+ <div class="c8-road"><span class="bk">${c8ms('two_wheeler')}</span><span class="lb">Bike Pharma</span><span class="lb r">${esc(to)}</span></div></div>
+ ${l.war?`<div class="c8-note">${c8ms('verified_user')}<span>Warranty added for ${l.war} part${l.war===1?'':'s'}. It shows in Warranty with the time left.</span></div>`:''}
+</div></div><div class="foot c8-foot2"><button class="cx-cta" onclick="go('track',{id:'${esc(l.id)}'})">Track order</button><button class="c8-line" onclick="tab('home')">Back to home</button></div>`;};
+function c8Confetti(){const box=document.getElementById('c8Done');if(!box||matchMedia('(prefers-reduced-motion: reduce)').matches)return;box.querySelectorAll('.cf').forEach(e=>e.remove());const C=['#FEBE10','#141414','#FEBE10','#d9d9d9'];
+ for(let i=0;i<34;i++){const c=document.createElement('i');c.className='cf';c.style.left=(Math.random()*100)+'%';c.style.background=C[i%4];c.style.animationDelay=(0.8+Math.random()*0.6)+'s';c.style.animationDuration=(1.4+Math.random())+'s';box.appendChild(c);}}
+
+/* ---------- track: the order's steps from the shop's own updates (no live map: Bike Pharma riders have no tracking app) ---------- */
+const c8Steps=o=>o.pick?[['New','Order placed','receipt_long'],['Packed','Packed','inventory_2'],['Out for delivery','Ready to collect','storefront'],['Delivered','Collected','check']]:[['New','Order placed','receipt_long'],['Packed','Packed','inventory_2'],['Out for delivery','On the way','local_shipping'],['Delivered','Delivered','check']];
+const c8StLab=o=>{const s=ooSt(o);return s==='Cancelled'?'Cancelled':(c8Steps(o).find(x=>x[0]===s)||[0,s])[1];};
+const c8When=(o,st)=>{const h=(o.hist||[]).filter(x=>x[0]===st).pop();return h?String(h[1]):st==='New'?o.d:'';};
+SCREENS.track=(p)=>{const o=myOrders().find(x=>x.id===(p&&p.id));if(!o)return bar('Track order')+'<div class="scroll cx"><div class="pad"><div class="cx-empty"><b>Order not found</b><span>Your orders are under Orders.</span></div></div></div>';
+ const s=ooSt(o),St=c8Steps(o),i=St.findIndex(x=>x[0]===s),cx=s==='Cancelled',done=s==='Delivered',its=(o.list||[]).map(([pid,q,r])=>[P(pid),q,r]).filter(x=>x[0]),due=codDue(o);
+ const head=cx?'Cancelled':done?(o.pick?'Collected':'Delivered'):s==='Out for delivery'?(o.pick?'Ready to collect':'On the way'):s==='Packed'?'Packed':'Order placed';
+ const sub=cx?'This order was cancelled':done?(c8When(o,'Delivered')||''):o.pick?(s==='Out for delivery'?'Collect it at the Bike Pharma shop':'We call you when it is ready'):'Arriving '+etaTxt(o.eta);
+ return bar('Order '+esc(o.id))+`<div class="scroll cx"><div class="pad">
+ <div class="c8-tk"><span>${cx?'Order':done?'Order':'Status'}</span><b>${head}</b><span>${esc(sub)}</span>${cx?'':`<div class="c8-pb"><i style="width:${Math.max(8,(i+1)/St.length*100)}%"></i></div>`}</div>
+ ${cx?'':`<div class="c8-sec">Steps</div><div class="c8-steps">${St.map(([k,l,icn],j)=>`<div class="c8-step ${j<i||done?'on':j===i?'now':''}"><span class="dt">${c8ms(j<=i?'check':icn)}</span><div><b>${l}</b><span>${esc(j<=i?c8When(o,k)||'Done':'')}</span></div></div>`).join('')}</div>`}
+ ${s==='Out for delivery'&&!o.pick&&o.rider?`<div class="c8-rider"><span class="av">${esc(String(o.rider).split(/\s+/).map(w=>w[0]||'').join('').slice(0,2).toUpperCase())}</span><div><b>${esc(o.rider)}</b><span class="s">Bike Pharma delivery</span></div><button class="c8-cl" onclick="c8CallShop()" aria-label="Call the shop">${c8ms('call')}</button></div>`:`<div class="c8-rider"><span class="av">${c8ms('storefront')}</span><div><b>Bike Pharma</b><span class="s">Questions about this order? Call the shop.</span></div><button class="c8-cl" onclick="c8CallShop()" aria-label="Call the shop">${c8ms('call')}</button></div>`}
+ <div class="c8-sec">${o.pick?'Pick up at':o.dm?'Deliver to the garage':'Deliver to'}</div><div class="c8-kv"><span>${esc((o.addr||[])[0]||'')}</span><b>${esc((o.addr||[])[1]||'')}</b></div>
+ <div class="c8-sec">Items</div>${its.map(([x,q,r])=>`<div class="c8-it"><span class="ph">${c8ph(x,'s20')}</span><div><b>${esc(x.name)}</b><span>${q} × ${inr(r!=null?r:x.price)}</span></div><b>${inr((r!=null?r:x.price)*q)}</b></div>`).join('')}
+ <div class="cx-sum"><div class="tt"><span>${due?'To pay '+(o.pick?'at the shop':'on delivery'):'Paid'}</span><b>${inr((+o.amt||0)-ordW(o))}</b></div><div><span>${due?'Cash or UPI':'By '+esc(o.pm)}${ordW(o)?' · '+inr(ordW(o))+' from wallet':''}</span><b></b></div></div>
+ <div class="c8-two"><button onclick="invDownload('${esc(o.id)}')">${c8ms('receipt_long')}Bill</button>${done&&c8RetTill(o)?`<button onclick="rreqAsk('${esc(o.id)}')">${c8ms('assignment_return')}Return / replace</button>`:`<button onclick="go('warranty')">${c8ms('verified_user')}Warranty</button>`}</div>
+</div></div>`;};
+function c8CallShop(){extOpen('tel:'+telOf(SHOP.ph),'Calling Bike Pharma…');}
+/* return / replace: up to 7 days after delivery */
+function c8RetTill(o){if(ooSt(o)!=='Delivered')return '';const d=+o.doneAt?new Date(+o.doneAt):null,h=(o.hist||[]).filter(x=>x[0]==='Delivered').pop();
+ let iso=d?d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'):'';if(!iso&&h){try{iso=ddmmm2iso(String(h[1]).split(' ').slice(0,3).join(' '));}catch(e){iso='';}}
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(iso))return 'open';   /* an order delivered before the delivery time was kept: as before, it can still be asked */
+ const till=addDays(iso,7);return daysTo(till)>=0?till:'';}
+
+/* ---------- ratings (server: /api/rate) ---------- */
+const C8R={mine:null,busy:0,part:{}};
+function c8RateLoad(force){if((C8R.mine&&!force)||C8R.busy||!S.user||S.user.role!=='customer')return;C8R.busy=1;api('GET','/api/rate').then(j=>{C8R.busy=0;if(j&&j.mine){C8R.mine=j.mine;refresh();}}).catch(()=>{C8R.busy=0;});}
+function c8Stars(n,fn,cls=''){return `<span class="c8-stars ${cls}">${[1,2,3,4,5].map(i=>fn?`<button class="${i<=n?'on':''}" onclick="event.stopPropagation();${fn}(${i})" aria-label="${i} star${i>1?'s':''}">${c8ms('star')}</button>`:c8ms('star',i<=n?'on':'')).join('')}</span>`;}
+const C8_CH={good:['Fits perfectly','Good quality','Fast delivery','Good price'],bad:['Wrong part','Late delivery','Poor quality']};
+function c8Rate(oid,pid,s){const x=P(pid);if(!x)return;const was=(C8R.mine||{})[oid+'|'+pid]||{};S.ui.c8r={oid,pid,s:s||was.s||0,c:was.c||[],t:was.t||''};c8RateSheet();}
+function c8RateSheet(){const f=S.ui.c8r,x=P(f.pid),W=['','Bad','Not good','Okay','Good','Very good'];closeSheet();
+ sheet(`<div class="c8-rsh"><div class="pr"><span class="ph">${c8ph(x)}</span><div><b>${esc(x.name)}</b><span>${esc(x.brand)} · order ${esc(f.oid)}</span></div></div>
+ <div class="q">How is this part?</div>${c8Stars(f.s,'c8RateS','big')}<div class="wr2">${W[f.s]||'Tap a star'}</div>
+ ${f.s?`<div class="c8-chs">${(f.s>=4?C8_CH.good:C8_CH.bad.concat(['Good price'])).map(c=>`<button class="${f.c.includes(c)?'on':''}" onclick="c8RateC('${c}')">${c}</button>`).join('')}</div>`:''}
+ <textarea id="c8-rt" maxlength="200" placeholder="Tell other riders about it (optional)" oninput="S.ui.c8r.t=this.value">${esc(f.t)}</textarea>
+ <button class="go" ${f.s?'':'disabled'} onclick="c8RateSend()">Submit</button></div>`);}
+function c8RateS(n){S.ui.c8r.s=n;const t=document.getElementById('c8-rt');if(t)S.ui.c8r.t=t.value;c8RateSheet();}
+function c8RateC(c){const f=S.ui.c8r,t=document.getElementById('c8-rt');if(t)f.t=t.value;f.c=f.c.includes(c)?f.c.filter(x=>x!==c):[...f.c,c].slice(0,4);c8RateSheet();}
+async function c8RateSend(){const f=S.ui.c8r;if(!f||!f.s)return;const t=document.getElementById('c8-rt');if(t)f.t=t.value;const r=await api('POST','/api/rate',{oid:f.oid,pid:f.pid,s:f.s,c:f.c,t:String(f.t||'').trim()});
+ if(r.status===401)return srvExpired();if(r.error){toastWarn(r.error);return;}(C8R.mine=C8R.mine||{})[f.oid+'|'+f.pid]={s:f.s,c:f.c,t:f.t};delete C8R.part[f.pid];S.ui.c8r=null;closeSheet();toast(f.s<=3?'Thanks. The shop will call you about it.':'Thanks for rating');refresh();}
+/* the newest delivered part not rated yet (Home card) */
+function c8ToRate(){if(!C8R.mine)return null;for(const o of myOrders()){if(ooSt(o)!=='Delivered')continue;if(+o.doneAt&&Date.now()-o.doneAt>60*864e5)continue;for(const [pid] of (o.list||[]))if(P(pid)&&!C8R.mine[o.id+'|'+pid])return {o,pid};}return null;}
+function c8RateCard(){c8RateLoad();const r=c8ToRate();if(!r)return '';const x=P(r.pid);return `<div class="c8-orw" style="border-bottom:0;padding-bottom:4px"><div class="c8-rate" style="margin-top:6px"><span class="c8-it" style="border:0;padding:0;flex:1;min-width:0"><span class="ph">${c8ph(x,'s20')}</span><div><b>How is the ${esc(x.name)}?</b><span>Delivered · rate it for other riders</span></div></span></div><div style="display:flex;justify-content:center;padding-top:6px">${c8Stars(0,`c8RateH`)}</div></div>`;}
+function c8RateH(n){const r=c8ToRate();if(r)c8Rate(r.o.id,r.pid,n);}
+/* the part page: Bike Pharma buyers' ratings only */
+function c8PartRev(pid){const R=C8R.part[pid];if(R===undefined){C8R.part[pid]=null;api('GET','/api/rate?pid='+encodeURIComponent(pid)).then(j=>{C8R.part[pid]=j&&!j.error?j:{n:0,list:[]};if((cur().p||{}).id===pid)refresh();}).catch(()=>{});return '';}
+ if(!R)return '';const h=`<div class="cx-h" style="padding-top:18px"><b>Ratings and reviews</b></div>`;
+ if(!R.n)return h+`<div class="c8-note" style="margin-top:0">${c8ms('verified_user')}<span>No ratings yet. Only customers who bought this part from Bike Pharma can rate it.</span></div>`;
+ return h+`<div class="c8-rsum"><div class="big">${R.avg.toFixed(1)}<small>${R.n} rating${R.n===1?'':'s'}</small></div><div class="bars">${[5,4,3,2,1].map(k=>`<div><span>${k}</span><i><em style="width:${R.n?R.dist[k-1]/R.n*100:0}%"></em></i></div>`).join('')}</div></div>
+ ${R.list.map(r=>`<div class="c8-rv1"><div class="h">${c8Stars(r.s,'','sm')}<b>${esc(r.n)}</b><span>Bought at Bike Pharma</span></div>${r.c&&r.c.length?`<div class="t">${esc(r.c.join(' · '))}</div>`:''}${r.t?`<p>${esc(r.t)}</p>`:''}<div class="t">${c8d(r.at)}</div></div>`).join('')}
+ <div class="c8-note">${c8ms('verified_user')}<span>Only from customers who bought this part from Bike Pharma.</span></div>`;}
+
+/* ---------- orders: app orders + shop bills ---------- */
+function c8Orw(o){const s=ooSt(o),cx=s==='Cancelled',done=s==='Delivered',St=c8Steps(o),i=St.findIndex(x=>x[0]===s),L=(o.list||[]).map(([pid])=>P(pid)).filter(Boolean),rr=rreqOf(o.id),till=c8RetTill(o),due=codDue(o);
+ const rate=done&&C8R.mine?L.slice(0,3).map(x=>{const m=C8R.mine[o.id+'|'+x.id];return m?`<div class="c8-rated">Your rating for ${esc(bikeShort(x.name))} ${c8Stars(m.s,'','sm')}<button class="c8-lk" style="margin-left:auto" onclick="event.stopPropagation();c8Rate('${esc(o.id)}','${x.id}')">Edit</button></div>`:`<div class="c8-rate"><span class="q">Rate ${esc(L.length>1?x.name:'this order')}</span>${c8Stars(0,`c8RateO.bind(null,'${esc(o.id)}','${x.id}')`)}</div>`;}).join(''):'';
+ return `<div class="c8-orw" role="button" tabindex="0" onclick="go('track',{id:'${esc(o.id)}'})"><div class="top"><b>${esc(o.id)}</b><span class="c8-st ${cx?'r':done?'g':'y'}">${c8StLab(o)}</span></div><div class="sub">${esc(o.d)} · ${o.items} item${o.items>1?'s':''} · ${due?'pay '+(o.pick?'at the shop':'on delivery'):esc(o.pm)}${o.pick?' · pick up':o.dm?' · to '+esc(o.dm.n):''}</div>
+ <div class="c8-ths">${L.slice(0,4).map(x=>`<span>${c8ph(x,'s20')}</span>`).join('')}${L.length>4?`<em>+${L.length-4}</em>`:''}<b>${inr(o.amt)}</b></div>
+ ${!cx&&!done?`<div class="c8-trk">${St.map((x,j)=>(j?`<em class="${j<=i?'on':''}"></em>`:'')+`<i class="${j<=i?'on':''}"></i>`).join('')}</div><div class="c8-trkl">${St.map((x,j)=>`<span class="${j===i?'on':''}">${x[1]}</span>`).join('')}</div>
+ <div class="c8-trkb"><span>${o.pick?(s==='Out for delivery'?'<b>Ready</b> at the shop':'We call you when it is ready'):'Arriving <b>'+etaTxt(o.eta)+'</b>'}</span><button class="c8-bk" onclick="event.stopPropagation();go('track',{id:'${esc(o.id)}'})">${c8ms('near_me')}Track</button></div>`:''}
+ ${rr?`<div class="c8-rets"><b>${esc(rr.kind)} ${rr.st==='Sent'?'asked':esc(String(rr.st).toLowerCase())}</b> · ${esc(rr.note||'The shop checks it and tells you here')}</div>`:till?`<div class="c8-retl"><span>${till==='open'?'Return or replace this order':'Return or replace till '+c8d(till)}</span><button class="c8-lk" onclick="event.stopPropagation();rreqAsk('${esc(o.id)}')">Return / replace</button></div>`:''}
+ ${rate}</div>`;}
+function c8RateO(oid,pid,n){c8Rate(oid,pid,n);}
+SCREENS.orders=()=>{const tb=S.ui.otab==='b'?'b':'o';c8RateLoad();
+ const so=soList().filter(o=>o.mob===S.uid),L=myOrders(),B=custPurchases().filter(x=>x.t==='Store');
+ return `<div class="scroll cx"><div class="pad"><div class="cx-tb"><div class="cx-hi"><b>Orders</b></div></div>
+ <div class="c8-seg"><button class="${tb==='o'?'on':''}" onclick="S.ui.otab='o';refresh()">App orders</button><button class="${tb==='b'?'on':''}" onclick="S.ui.otab='b';refresh()">Shop bills</button></div>
+ ${tb==='o'?`${so.map(o=>{const x=P(o.pid),st=soStage(o),dn=st>=4;return `<button class="c8-orw" onclick="go('partorder',{id:'${o.id}'})"><div class="top"><b>${esc(o.id)}</b><span class="c8-st ${dn?'g':'k'}">${dn?'Completed':'Part order'}</span></div><div class="sub">${esc(SO_STEPS[st][0])} · ordered because it was not in stock</div><div class="c8-ths"><span>${c8ph(x,'s20')}</span><em>${esc(x?x.name:'')}${o.q>1?' × '+o.q:''}</em><b>${inr(o.amt)}</b></div></button>`;}).join('')}
+ ${L.map(c8Orw).join('')}${!L.length&&!so.length?`<div class="cx-empty">${c8ms('receipt_long')}<b>No orders yet</b><span>Parts you order in the app show here.</span><button class="cx-cta" onclick="tab('shop')">Shop spares</button></div>`:''}`
+ :`${B.map(x=>`<button class="c8-orw" onclick="${invData(x.id)?`go('invdoc',{id:'${esc(x.id)}'})`:`toast('Bill ${esc(x.id)}')`}"><div class="top"><b>${esc(x.id)}</b><span class="c8-st k">Shop bill</span></div><div class="sub">${fmtD(x.iso)} · ${x.items.length} item${x.items.length===1?'':'s'} · ${esc(x.pm||'Paid')}</div><div class="c8-ths"><span>${c8ms('receipt_long')}</span><em>${esc(String((x.items[0]||[''])[0]))}${x.items.length>1?' +'+(x.items.length-1):''}</em><b>${inr(x.amt)}</b></div></button>`).join('')||`<div class="cx-empty">${c8ms('receipt_long')}<b>No shop bills yet</b><span>Bills from the Bike Pharma counter with your number show here, with the tax invoice.</span></div>`}`}
+</div></div>`;};
+
+/* ---------- warranty: one bar per part with the time left ---------- */
+SCREENS.warranty=()=>{const mine=DB.warranties.filter(w=>w.party===S.uid).sort((a,b)=>(daysLeft(a)<0)-(daysLeft(b)<0)||daysLeft(a)-daysLeft(b));
+ return bar('Warranty')+`<div class="scroll cx"><div class="pad">
+ ${mine.map(w=>{const x=P(w.pid),l=daysLeft(w),pc=Math.max(0,Math.min(100,l/w.days*100)),cls=l<0?'x':l<=15?'w':'';return `<button class="c8-wr" onclick="warClaim('${esc(w.id)}')"><span class="ph">${c8ph(x,'s20')}</span><div class="tx"><div class="top"><b>${esc(w.name)}${w.qty>1?' × '+w.qty:''}</b><span class="d ${cls}">${l<0?'Ended':l===0?'Ends today':l+' day'+(l===1?'':'s')+' left'}</span></div><span class="s">Bill ${esc(w.inv)} · bought ${c8d(w.start)}</span><span class="s">${l<0?'Ended':'Ends'} ${fmtD(addDays(w.start,w.days))}</span><div class="c8-bar"><i class="${cls==='w'?'w':''}" style="width:${pc}%"></i></div></div></button>`;}).join('')||`<div class="cx-empty">${c8ms('verified_user')}<b>No warranty yet</b><span>Parts with a warranty show here from the bill date, with the time left.</span></div>`}
+ <div class="c8-note">${c8ms('info')}<span>To claim, bring the part to Bike Pharma and show its bill here. No paper bill needed.</span></div>
+</div></div>`;};
+
+/* ---------- vehicle details: RC data, insurance / PUC / RC dates with days left, reminders ---------- */
+function c8Iso(s){s=String(s||'').trim();if(!s)return '';let m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);if(m)return m[1]+'-'+m[2]+'-'+m[3];m=s.match(/^(\d{1,2})[-\/. ](\d{1,2}|[A-Za-z]{3})[A-Za-z]*[-\/. ](\d{4})/);if(m){const mo=/\d/.test(m[2])?+m[2]:['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(m[2].toLowerCase())+1;if(mo>=1&&mo<=12)return m[3]+'-'+String(mo).padStart(2,'0')+'-'+String(+m[1]).padStart(2,'0');}return '';}
+function c8Docs(k){const out=[];const ins=c8Iso(k.ins),puc=c8Iso(k.puc),rd=c8Iso(k.rd);
+ if(ins)out.push({k:'ins',t:'Insurance',s:k.insBy||'Insurance policy',icn:'health_and_safety',d:ins});
+ if(puc)out.push({k:'puc',t:'PUC',s:'Pollution under control',icn:'eco',d:puc});
+ if(rd)out.push({k:'rc',t:'RC',s:'Registration · 15 years from '+fmtD(rd),icn:'badge',d:addDays(rd,15*365+3)});return out;}
+const c8Badge=n=>n<0?`<b class="x">Ended</b>`:n<=30?`<b class="w">${n} day${n===1?'':'s'} left</b>`:`<b class="ok">Valid</b>`;
+function c8Dues(){const out=[];myBikes().forEach(k=>{if(k.rem===0)return;c8Docs(k).forEach(d=>{const n=daysTo(d.d);if(n<=30&&n>=-60)out.push({k,d,n});});});return out.sort((a,b)=>a.n-b.n);}
+function docHomeCard(){const a=c8Dues();if(!a.length)return '';const t=a[0];return `<button class="c8-due ${t.n<0?'x':''}" onclick="go('vehicle',{r:'${esc(t.k.r)}'})">${c8ms('event')}<span><b>${t.d.t} of ${esc(t.k.r)}</b> ${t.n<0?'ended '+(-t.n)+' day'+(t.n===-1?'':'s')+' ago':t.n===0?'ends today':'ends in '+t.n+' day'+(t.n===1?'':'s')}${a.length>1?' · +'+(a.length-1)+' more':''}</span><span class="go">See</span></button>`;}
+/* Home: a bike card opens its Vehicle details (27a opened My vehicles; its pill still does); the card itself stays 27a's (photo, plate, colour) */
+const B27=cxBikes;
+cxBikes=function(){const L=myBikes();let i=0;return B27().replace(/(<button class="cx-bike(?! add)[^"]*") onclick="go\('garage'\)"/g,(m,a)=>{const k=L[i++];return k?a+` onclick="go('vehicle',{r:'${esc(k.r)}'})"`:m;}).replace(/<span class="cxsw">/g,'<span class="cxsw" onclick="event.stopPropagation();go(\'garage\')">');};
+/* the same card on the Vehicle details page (not a button there) */
+function c8BikeCard(k){const i=myBikes().indexOf(k),p=B27().split('<button class="cx-bike'),c=i>=0?p[i+1]:'';if(!c||c.indexOf('</button>')<0)return '';
+ return ('<div class="cx-bike'+c.slice(0,c.indexOf('</button>'))+'</div>').replace(/ onclick="go\('garage'\)"/,'').replace(/<span class="cxsw">[^<]*<\/span>/,'');}
+SCREENS.vehicle=(p)=>{const k=bikeOf(p&&p.r)||primBike();if(!k)return bar('Vehicle details')+`<div class="scroll cx"><div class="pad"><div class="cx-empty"><b>This bike is not in your garage</b><button class="cx-cta" onclick="addVehicle()">Add your bike</button></div></div></div>`;
+ const pr=(primBike()||{}).r,D=c8Docs(k),due=D.map(d=>({d,n:daysTo(d.d)})).filter(x=>x.n<=30).sort((a,b)=>a.n-b.n)[0],rc=!!(k.rc||k.rd||k.ins||k.puc);setTimeout(cxFit,0);
+ return bar('Vehicle details',{action:`<button class="iconbtn" onclick="vehEdit('${esc(k.r)}')" aria-label="Edit">${ic('edit','s20')}</button>`})+`<div class="scroll cx"><div class="pad">
+ <div class="c8-vd">${c8BikeCard(k)}</div>
+ ${due?`<div class="c8-due ${due.n<0?'x':''}">${c8ms('event')}<span><b>${due.d.t}</b> ${due.n<0?'ended '+(-due.n)+' day'+(due.n===-1?'':'s')+' ago':due.n===0?'ends today':'ends in '+due.n+' day'+(due.n===1?'':'s')}. Renew it in time.</span></div>`:''}
+ <div class="c8-sec">Documents</div>
+ ${D.map(d=>`<div class="c8-doc">${c8ms(d.icn)}<div class="tx"><b>${d.t}</b><span class="s">${esc(d.s)}</span></div><div class="r">${c8Badge(daysTo(d.d))}Till ${fmtD(d.d)}</div></div>`).join('')||`<div class="c8-note" style="margin-top:4px">${c8ms('info')}<span>Get the insurance, PUC and RC dates from your RC with one tap. We remind you before they end.</span></div><button class="cx-cta" style="width:100%;margin-top:0" onclick="c8RcGet('${esc(k.r)}')">Get the dates from the RC</button>`}
+ <div class="c8-sec">Reminders</div>
+ <button class="c8-tg2 ${k.rem===0?'':'on'}" onclick="c8Rem('${esc(k.r)}')">${c8ms('notifications')}<div><b>Remind me in the app</b><span class="s">On Home, 30, 7 and 1 day before a date ends</span></div><span class="c8-sw"></span></button>
+ <div class="c8-sec">${rc?'From RC':'Bike'}</div>
+ ${[['Registration no.',k.r],['Maker and model',k.rc||k.b+' '+k.m],['Registered on',c8Iso(k.rd)?fmtD(c8Iso(k.rd)):''],['Year · norm',[k.y,k.bs].filter(Boolean).join(' · ')],['Fuel',k.fuel],['Engine',k.cc?String(k.cc).replace(/\s*cc$/i,'')+' cc':''],['Colour',k.cRaw||k.c],['Insurer',k.insBy]].filter(x=>x[1]).map(([a,b])=>`<div class="c8-kv"><span>${a}</span><b>${esc(b)}</b></div>`).join('')}
+ ${rc?`<div class="c8-upd"><span>${k.rcAt?'Updated '+fmtD(k.rcAt):'From your RC'} · owner and chassis hidden</span><button class="c8-lk" onclick="c8RcGet('${esc(k.r)}')">${c8ms('sync')}Update</button></div>`:''}
+ <div class="c8-two"><button onclick="setPrimary('${esc(k.r)}')" ${k.r===pr?'disabled':''}>${k.r===pr?'Your main bike':'Make main bike'}</button><button class="y" onclick="shopFor('${esc(k.r)}')">${c8ms('grid_view')}Shop parts</button></div>
+ <div class="c8-sec">Papers you saved</div>
+ ${bikeDocs(k).map((d,i)=>`<div class="c8-doc">${c8ms('description')}<div class="tx"><b>${esc(d.t)}</b><span class="s">${esc(d.s||'Not uploaded yet')}</span></div>${d.s?`<button class="c8-lk" onclick="docView('${esc(k.r)}',${i})">View</button>`:''}<label class="c8-lk" style="cursor:pointer">${d.s?'Replace':'Upload'}<input type="file" accept="image/*,application/pdf" style="display:none" onchange="docUp('${esc(k.r)}',${i},this)"></label></div>`).join('')}
+ <div style="text-align:center;padding:18px 0 6px"><button class="c8-lk" style="color:#c2410c" onclick="vehDel('${esc(k.r)}')">Remove this bike</button></div>
+</div></div>`;};
+function c8Rem(r){const k=bikeOf(r);if(!k)return;k.rem=k.rem===0?1:0;save();toast(k.rem?'Reminders on':'Reminders off');refresh();}
+async function c8RcGet(r){const k=bikeOf(r);if(!k)return;const c=rcClean(r);if(!rcIsReg(c)){toastWarn('This number does not look like a registration number');return;}toast('Getting the details from the RC…');
+ let x;try{const q=await fetch('/api/rclook?r='+encodeURIComponent(c),{credentials:'same-origin'});if(q.status===401)return srvExpired();x=await q.json();if(!q.ok&&!x.error)x={error:'Could not get the details ('+q.status+')'};}catch(e){x={error:'No internet connection'};}
+ if(!x||x.error){toastWarn(x&&x.error||'Could not get the details');return;}if(x.off){toastWarn('Getting details from the RC is not on yet');return;}if(!x.found){toastWarn('No RC details found for '+r);return;}
+ Object.assign(k,{rc:[x.maker,x.model].filter(Boolean).join(' ')||k.rc||'',cRaw:x.colour||k.cRaw||'',fuel:x.fuel||k.fuel||'',cc:x.cc||k.cc||'',rd:x.regDate||k.rd||'',ins:x.insUpto||k.ins||'',insBy:x.insurer||k.insBy||'',puc:x.pucUpto||k.puc||'',rcAt:isoToday()});save();toast('Details updated from the RC');refresh();}
+
+/* ---------- refer and earn + wallet (server: /api/refer, the bonus is added by the server) ---------- */
+const C8F={d:null,busy:0};
+function c8FLoad(force){if((C8F.d&&!force)||C8F.busy)return;C8F.busy=1;api('GET','/api/refer').then(j=>{C8F.busy=0;if(j&&!j.error){C8F.d=j;refresh();}}).catch(()=>{C8F.busy=0;});}
+function referShare(){go('refer');}
+function c8ReferMsg(){const d=C8F.d;return d?`Get genuine bike spares from Bike Pharma Automobiles, delivered or ready at the shop. Sign up with my link: ${d.link}`:'';}
+function c8Copy(){const d=C8F.d;if(!d)return;const t=d.link;(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>toast('Link copied')).catch(()=>{sheet(`<div class="cx"><h3 class="h2">Your link</h3><p class="cap">Press and hold to copy.</p><div class="c8-code"><div><b style="font-size:14px;letter-spacing:0;user-select:all;word-break:break-all">${esc(t)}</b></div></div></div>`);});}
+const c8FrRow=f=>{const st={paid:['ok','+ ₹'+C8F.d.bonus,'Added '+c8d(f.on)],wait:['pd','₹'+C8F.d.bonus,'On '+c8d(f.on)],way:['pd','₹'+C8F.d.bonus,C8F.d.wait+' days after delivery'],none:['pd','—','']}[f.st]||['pd','—',''];
+ const sub={paid:'Joined '+f.joined,wait:'Joined '+f.joined+' · delivered '+(f.dl?c8d(f.dl):''),way:'Joined '+f.joined+' · order on the way',none:'Joined '+f.joined+' · no order yet'}[f.st]||'';
+ return `<div class="c8-fr"><div><b>${esc(f.n)}</b><span>${esc(sub)}</span></div><span class="am ${st[0]}">${st[1]}${st[2]?`<small>${esc(st[2])}</small>`:''}</span></div>`;};
+SCREENS.refer=()=>{c8FLoad();const d=C8F.d;if(!d)return bar('Refer and earn')+`<div class="scroll cx"><div class="pad"><div class="cx-empty"><b>Loading…</b></div></div></div>`;
+ return bar('Refer and earn')+`<div class="scroll cx"><div class="pad"><div class="c8-rf">
+ <h3>Get ₹${d.bonus} for every friend who orders</h3>
+ <p class="l">Share your link. When a friend signs up with it and orders, ₹${d.bonus} goes into your wallet ${d.wait} days after their first order of ₹${d.min} or more is delivered.</p>
+ <div class="c8-code"><div><span>Your code</span><b>${esc(d.code)}</b></div><button onclick="c8Copy()">Copy link</button></div>
+ <button class="c8-shr" onclick="shareText(c8ReferMsg())">${c8ms('chat')}Share on WhatsApp</button>
+ <div class="c8-sec">How it works</div>
+ <ol><li><div>Send your link to friends and family<span>WhatsApp, SMS or anywhere</span></div></li><li><div>They sign up with their number<span>The app remembers you sent them</span></div></li><li><div>Their first order of ₹${d.min} or more is delivered<span>The ${d.wait}-day return time ends</span></div></li><li><div>₹${d.bonus} lands in your wallet<span>On day ${d.wait} after delivery, if the order is not returned</span></div></li></ol></div>
+ <div class="c8-sec">Your friends</div>
+ ${d.friends.length?d.friends.map(c8FrRow).join(''):'<div class="c8-note" style="margin-top:4px">'+c8ms('group')+'<span>No friend has signed up with your link yet.</span></div>'}
+ <p class="c8-rfn">The bonus is given once per new customer, ${d.wait} days after their first order of ₹${d.min} or more is delivered, when the return time is over and nothing was returned. Wallet money pays up to ${Math.round(CW_RULES.cap*100)}% of an order.</p>
+</div></div>`;};
+SCREENS.cwallet=()=>{c8FLoad();const bal=cwBal(S.uid),l=cwList(S.uid).slice().reverse(),pend=C8F.d?C8F.d.friends.filter(f=>f.st==='wait'||f.st==='way'):[],cbp=myOrders().filter(o=>+o.cbDue>0&&!['Delivered','Cancelled'].includes(o.st));
+ return bar('Wallet')+`<div class="scroll cx"><div class="pad">
+ <div class="c8-wb"><span>Balance</span><b>${inr(bal)}</b><div class="r"><span>Use up to ${Math.round(CW_RULES.cap*100)}% of an order</span><span>${Math.round(CW_RULES.online*100)}% back on paid app orders</span></div></div>
+ <div class="c8-sec">History</div>
+ ${cbp.map(o=>`<div class="c8-fr"><div><b>Pending: cashback · ${esc(o.id)}</b><span>${o.pick?'After you collect the order':'After the order is delivered'}</span></div><span class="am pd">${inr(o.cbDue)}</span></div>`).join('')}
+ ${pend.map(f=>`<div class="c8-fr"><div><b>Pending: ${esc(f.n)}</b><span>${f.st==='wait'?'Comes on '+c8d(f.on)+', after the return time':C8F.d.wait+' days after their order is delivered'}</span></div><span class="am pd">₹${C8F.d.bonus}</span></div>`).join('')}
+ ${l.map(e=>`<div class="c8-fr"><div><b>${esc(e.t||'')}</b><span>${esc(e.d||'')}</span></div><span class="am ${+e.cr>0?'ok':'dr'}">${+e.cr>0?'+ '+inr(e.cr):'− '+inr(e.dr)}</span></div>`).join('')||(pend.length||cbp.length?'':`<div class="c8-note" style="margin-top:4px">${c8ms('account_balance_wallet')}<span>No wallet money yet. You get ${Math.round(CW_RULES.online*100)}% back on paid app orders and ₹${CW_RULES.refer} for every friend who orders.</span></div>`)}
+ <button class="cx-cta c8-cta" onclick="go('refer')">${c8ms('redeem')}Refer friends</button>
+</div></div>`;};
+/* the signup code from a refer link (bikepharma.com/app.html?ref=CODE), kept until the new customer signs up */
+function refGet(){try{const q=new URLSearchParams(location.search).get('ref');if(q){localStorage.setItem('bp_ref',q.slice(0,20));return q.slice(0,20);}return localStorage.getItem('bp_ref')||'';}catch(e){return '';}}
+refGet();
+
+/* ---------- Account: Refer and earn row; Shop: the black cart bar (v24); part page: ratings ---------- */
+{const A27=SCREENS.account;SCREENS.account=()=>A27().replace('<div class="card flush">','<div class="card flush">'+li('Refer and earn','Get ₹'+CW_RULES.refer+' for every friend who orders','','gift',"go('refer')"));}
+{const H27=SCREENS.home;SCREENS.home=(p)=>{const h=H27(p).replace('<b>Refer a friend</b><span>Share your code. They get genuine spares from Bike Pharma.</span>','<b>Refer and earn ₹'+CW_RULES.refer+'</b><span>For every friend whose first order is delivered</span>'),r=c8RateCard();return r?h.replace('<button class="cx-srch"',r+'<button class="cx-srch"'):h;};}
+{const P27=SCREENS.product;SCREENS.product=(p)=>{const h=P27(p);return h.includes('<div class="spec">')?h.replace('<div class="spec">',c8PartRev(p.id)+'<div class="spec">'):h;};}
+{const S27=SCREENS.shop;SCREENS.shop=(p)=>{let h=S27(p);if(!DB.cart.length)return h;h=h.replace('<div class="cx-tb"><div class="cx-hi"><b>Shop</b>',`<div class="cx-tb"><button class="cx-ib c8-sbk" onclick="tab('home')" aria-label="Back">${ic('chevL','s20')}</button><div class="cx-hi"><b>Shop</b>`);return h+c8Cbar();};}
+function c8Cbar(){const L=DB.cart.map(c=>[P(c.id),c.q]).filter(x=>x[0]),n=cartCount(),t=L.reduce((a,[x,q])=>a+x.price*q,0),del=t>=499?0:40;
+ return `<button class="c8-cbar" onclick="c8Cp(1)" aria-label="Open bag, ${n} item${n===1?'':'s'}"><span class="c8-hd"></span><b>Bag</b><span class="th3">${L.slice(0,4).map(([x])=>`<span>${c8ph(x,'s20')}</span>`).join('')}${L.length>4?`<em>+${L.length-4}</em>`:''}</span><span class="ct">${n}</span></button>
+ <div class="c8-cpan" id="c8Cp" aria-hidden="true"><div class="hd"><h2>Bag</h2><button class="x" onclick="c8Cp(0)" aria-label="Close">${c8ms('expand_more')}</button></div><div class="ls">${L.map(([x,q])=>`<div class="r"><span class="im">${c8ph(x,'s20')}</span><span class="q">${q} ×</span><span class="n">${esc(x.name)}<small>${esc(x.brand)}</small></span><span class="pr">${inr(x.price*q)}</span></div>`).join('')}
+ <div class="dl2"><span class="im">${c8ms('two_wheeler')}</span><div>Delivery · arrives ${etaTxt()}<small>${del?'Add '+inr(499-t)+' more for free delivery, or pick it up at the shop':'Free delivery on this order'}</small><div class="bar2"><i style="width:${Math.min(100,t/499*100)}%"></i></div></div><span class="pr">${del?inr(del):'Free'}</span></div></div>
+ <div class="tt2"><span>Items total<small>Pick up, offers and wallet on the next step</small></span><b>${inr(t+del)}</b></div><button class="nx" onclick="c8Cp(0);go('cart')">Next</button></div>`;}
+function c8Cp(on){const p=document.getElementById('c8Cp');if(!p)return;p.classList.toggle('on',!!on);p.setAttribute('aria-hidden',on?'false':'true');}
+
+/* ---------- staff: customer ratings (1-3 stars first, so someone calls) ---------- */
+const C8S={l:null,busy:0};
+function c8SLoad(){if(C8S.busy)return;C8S.busy=1;api('GET','/api/rate?staff=1').then(j=>{C8S.busy=0;C8S.l=j&&j.list?j.list:[];refresh();}).catch(()=>{C8S.busy=0;C8S.l=[];});}
+SCREENS.crate=()=>{if(!C8S.l)c8SLoad();const L=C8S.l||[],low=L.filter(r=>r.low&&!r.called).length;
+ return bar('Customer ratings')+`<div class="scroll"><div class="pad">${!C8S.l?'<div class="cap">Loading…</div>':''}
+ ${C8S.l?`<div class="row cap" style="background:${low?'var(--amber-soft)':'var(--g-soft)'};border-radius:12px;padding:10px 12px;gap:8px">${ic(low?'alert':'checkC','s16')}<span class="grow">${low?low+' low rating'+(low===1?'':'s')+' (1 to 3 stars) to call about':'No low rating waiting for a call'}</span></div>`:''}
+ ${L.map(r=>{const x=P(r.pid);return `<div class="card ${r.low&&!r.called?'c8-low':''}" style="gap:6px"><div class="row"><div class="grow"><div class="h3">${'★'.repeat(r.s)}${'☆'.repeat(5-r.s)} · ${esc(x?x.name:r.pid)}</div><div class="cap">${esc(r.name||'Customer')} · ${esc(r.mob)} · ${esc(r.oid)} · ${c8d(r.at)}</div></div></div>${r.c.length?`<div class="cap">${esc(r.c.join(' · '))}</div>`:''}${r.t?`<div>${esc(r.t)}</div>`:''}
+ ${r.low?`<div class="row" style="gap:8px">${r.called?`<span class="pill g">Called ${esc(r.called)}</span>`:`<button class="btn sm line" onclick="c8CallC('${esc(r.k)}')">${ic('phone','s16')}Call</button><button class="btn sm" onclick="c8Called('${esc(r.k)}')">Mark called</button>`}</div>`:''}</div>`;}).join('')||(C8S.l?'<div class="empty">No ratings yet.</div>':'')}
+</div></div>`;};
+function c8CallC(k){const r=(C8S.l||[]).find(x=>x.k===k);if(r)extOpen('tel:'+telOf(r.mob),'Calling '+(r.name||r.mob)+'…');}
+async function c8Called(k){const r=await api('POST','/api/rate/called',{k});if(r.error){toastWarn(r.error);return;}toast('Marked as called');C8S.l=null;c8SLoad();}
+{const O=SCREENS.oorders;if(O)SCREENS.oorders=(p)=>O(p).replace('<div class="pad">',`<div class="pad"><button class="row card" style="flex-direction:row;text-align:left" onclick="go('crate')">${ic('star','s20')}<span class="grow h3">Customer ratings</span>${ic('chevR','s18')}</button>`);}
+/* a referral code is for one signup on this phone: forget it after any login */
+{const L28=srvLogin;srvLogin=function(r){try{if(r&&!r.error)localStorage.removeItem('bp_ref');}catch(e){}return L28.apply(this,arguments);};}
+/* the page drew its first screen before this block was read: draw it again with these screens */
+try{if(S.user&&S.stack&&S.stack.length)render();}catch(e){}
+</script>
+<!--/28a-->
 </body></html>

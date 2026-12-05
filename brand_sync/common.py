@@ -1,5 +1,5 @@
 """Shared helpers: .env loading, polite HTTP session, state files, report."""
-import os, json, time, datetime, logging, requests
+import os, re, json, time, datetime, logging, requests
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 log = logging.getLogger('brand_sync')
@@ -88,6 +88,24 @@ def keep_gone(prev, rows, key='pn'):
         k = r.get(key)
         if not k or k in now or k in seen: continue
         seen.add(k); g = dict(r); g['gone'] = r.get('gone') or today(); out.append(g)
+    # 24zw (Sam 2026-12-05 "brand kuch hata ke uske badle me jo naya part number add karta he ... old part number new part number"):
+    # a part the brand took off and a part it put on the same diagram in its place are linked: the same number on the diagram
+    # (sn / ref) with a common word in the name, or the same name. The old line gets new_pn, the new one old_pn; links stay week to week.
+    pv = {r.get(key): r for r in prev or [] if r.get(key)}
+    for r in out:
+        if r.get('gone') or not r.get(key): continue
+        o = pv.get(r.get(key)) or {}
+        if o.get('old_pn') and not r.get('old_pn'): r['old_pn'] = o['old_pn']
+    added = [r for r in out if not r.get('gone') and r.get(key) and r.get(key) not in pv]
+    nm = lambda r: ' '.join(re.sub(r'[^A-Z0-9 ]+', ' ', str(r.get('desc') or '').upper()).split())
+    pos = lambda r: str(r.get('sn') or r.get('ref') or '').strip()
+    for g in out:
+        if not g.get('gone') or g.get('new_pn'): continue
+        c = [r for r in added if (pos(g) and pos(r) == pos(g) and set(nm(g).split()) & set(nm(r).split())) or (nm(g) and nm(r) == nm(g))]
+        if not c and pos(g):   # a part taken off in an earlier week: the one line now at its number, of the same kind
+            c = [r for r in out if not r.get('gone') and r.get(key) and pos(r) == pos(g) and set(nm(g).split()) & set(nm(r).split())]
+        if len(c) == 1 and c[0].get(key) != g.get(key):
+            g['new_pn'] = c[0][key]; c[0]['old_pn'] = g.get(key)
     return out
 
 

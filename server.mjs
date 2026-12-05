@@ -33,6 +33,7 @@ import { mech26 } from './lib/mech26.mjs';
 import { catGuard } from './lib/catguard.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { HERO_RAW, HERO_OPT, HERO_XL, writeApp } from './lib/herobuild.mjs';
+import { bikeImg } from './lib/bikeimg.mjs';
 import { HONDA_RAW } from './lib/hondabuild.mjs';
 import { BAJAJ_RAW, BAJAJ_ALT, BAJAJ_SPC, isBajajDms, bajajDmsFiles } from './lib/bajajbuild.mjs';
 import { YAMAHA_RAW, isYamahaExtra, extraFiles, isYamahaExtraDg, extraDgFiles } from './lib/yamahabuild.mjs';
@@ -298,6 +299,18 @@ async function api(req, res, url, user) {
   if (p === '/api/photo/status') return photoStatus(req, res, url, user);
   if (p === '/api/photo/wrong') return photoWrong(req, res, url, user);
   if (p === '/api/photo') return photoUpload(req, res, user, url);
+  if (p.startsWith('/api/bikeimg')) {   // 27f: GET /api/bikeimg/<file> the photo; POST /api/bikeimg {b,m,c,raw} finds it once on the maker's site
+    if (req.method === 'GET') { drain(req); if (!user) return json(res, 401, { error: 'Please log in again' });
+      const name = p.slice('/api/bikeimg/'.length), f = BIKEIMG.file(name); if (!f) return json(res, 404, { error: 'Not found' });
+      const etag = `"b${name.slice(0, 32)}"`, hd = { 'Content-Type': MIME['.' + name.split('.').pop()], 'ETag': etag, 'Cache-Control': 'private, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' };
+      if (req.headers['if-none-match'] === etag) { res.writeHead(304, hd); return res.end(); }
+      const st = fs.statSync(f); res.writeHead(200, { ...hd, 'Content-Length': st.size }); return fs.createReadStream(f).pipe(res); }
+    if (req.method !== 'POST' || p !== '/api/bikeimg') { drain(req); return json(res, 405, { error: 'Method not allowed' }); }
+    if (!user || !(user.role === 'customer' || roleClass(user) === 'staff')) { drain(req); return json(res, user ? 403 : 401, { error: user ? 'Not allowed' : 'Please log in again' }); }
+    if (limited('bimg:' + user.id, 20, 24 * 3600e3)) { drain(req); return json(res, 429, { error: 'Try again tomorrow' }); }
+    let q = {}; try { q = JSON.parse((await readBody(req, 4096)).toString('utf8') || '{}'); } catch (e) { return json(res, 400, { error: 'Bad request body' }); }
+    try { return json(res, 200, await BIKEIMG.find(q || {})); } catch (e) { console.log(new Date().toISOString(), 'bike photo failed', e.message); return json(res, 200, { none: 'error' }); }
+  }
   if (p === '/api/gphoto' || p.startsWith('/api/gphoto/')) return garagePhoto(req, res, user, p);   // 26a: garage photos (lib/mech26.mjs)
   if (p === '/api/hero-sync') {   // 14z: Admin: when the weekly Hero syncs last ran, and the newest report
     drain(req); if (!user || user.role !== 'admin') return json(res, user ? 403 : 401, { error: 'Only Admin' });
@@ -794,6 +807,7 @@ console.log(new Date().toISOString(), 'server started, pid ' + process.pid);
 const PHOTO_MAX = 25 * 1024 * 1024;
 const PHOTO_URL = /^\/photos\/([a-f0-9]{32})(?:-([cw]))?\.(jpg|png|webp)$/;
 // 26a: garage photos: the mechanic adds up to 4 for his garage profile (kept as sent, next to the product photos so the backups keep them once)
+const BIKEIMG = bikeImg({ photoDir: PHOTO_DIR, store, stateVal, python: process.env.BIKEIMG_PY || (fs.existsSync(path.join(ROOT, 'brand_sync/.venv/bin/python')) ? path.join(ROOT, 'brand_sync/.venv/bin/python') : '') });   // 27f: the customer's bike photo from the maker's website
 const M26 = mech26({ store, photoDir: PHOTO_DIR, photoKind, today, safeText, roleClass, review: REVIEW });
 M26.udhaarMove();   // once: the mechanics already here keep their Rs 25,000 udhaar limit; a new mechanic starts at Rs 0
 async function garagePhoto(req, res, user, p) {

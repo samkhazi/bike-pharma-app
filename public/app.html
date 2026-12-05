@@ -2032,9 +2032,14 @@ async function avRc(){const box=document.getElementById('av-rc'),err=document.ge
  btn.disabled=false;btn.textContent='Get details';if(!document.getElementById('av-rc'))return;
  if(r.off||r.error||!r.found){S.ui.avRc=null;box.innerHTML=`<div class="cx-note">${esc(r.off?'Getting details from the RC is not on yet.':r.error||'No RC found for this number.')} Fill in the bike below.</div>`;return;}
  S.ui.avRc={...r,c};const v=vqParse((r.maker||'')+' '+(r.model||''),{}).set;
- if(v.vb&&BRANDS_V[v.vb]){avSet('av-b',v.vb);avBrand(v.vb);if(v.vm&&v.vm!=='Any')avSet('av-m',modelBase(v.vm)[0]);}
+ if(v.vb&&BRANDS_V[v.vb]){avSet('av-b',v.vb);avBrand(v.vb);avSet('av-m',v.vm&&v.vm!=='Any'?modelBase(v.vm)[0]:rcModelPick(v.vb,r));}
  if(r.year)avSet('av-y',String(r.year));avSet('av-c',colWord(r.colour)||'Other');avSet('av-bs',+r.year>=2020?'BS6':+r.year>=2017?'BS4':+r.year?'BS3':'BS6');
  box.innerHTML=`<div class="cx-note" style="display:block"><b>${esc([r.maker,r.model].filter(Boolean).join(' · '))}</b><br>${esc([r.year,r.colour,r.fuel,r.cc?r.cc+' cc':''].filter(Boolean).join(' · '))}${r.insUpto?'<br>Insurance till '+esc(r.insUpto):''}${r.pucUpto?' · PUC till '+esc(r.pucUpto):''}<br><span class="cap">${v.vb&&BRANDS_V[v.vb]?'Filled in below. Check the model and colour, then save.':'Pick the brand and model below, then save.'}</span></div>`;}
+// 27m: the RC says only HIMALAYAN (or CLASSIC): the model of that name whose cc is nearest the RC's, a current one for a new bike
+function rcModelPick(b,r){const L=custModels(b),w=String(r.model||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').split(' ').filter(x=>x.length>2&&!/^(bs[346]|abs|cbs|disc|drum|std|new)$/.test(x));
+ const C=L.filter(m=>{const mw=m.toLowerCase();return w.some(x=>/[a-z]/.test(x)&&mw.includes(x));});if(!C.length)return L[0]||'';
+ const cc=+r.cc||0,y=+r.year||0,sc=m=>{const n=(m.match(/\d{2,4}/)||[])[0];let s=w.filter(x=>m.toLowerCase().includes(x)).length*100;if(cc&&n)s-=Math.abs(+n-cc);if(/\(old\)/i.test(m))s-=y>=2020?60:-10;return s;};
+ return C.slice().sort((p,q)=>sc(q)-sc(p))[0];}
 function saveVehicle(){const g=id=>document.getElementById(id).value.trim();const e=document.getElementById('av-err');const c=rcClean(g('regno'));const r=rcIsReg(c)&&regFmt(c);
  if(!r){e.textContent='Enter the number as on the plate, e.g. KA 01 AB 1234.';return;}
  if(bikeOf(r)){e.textContent='This bike is already in your garage.';return;}
@@ -7110,7 +7115,7 @@ const invBtns=()=>`<div class="grid2"><button class="btn" onclick="S.ui.ap=null;
 function bikePhList(){const m=new Map();const add=k=>{if(!k||!k.b||!k.m)return;const mm=modelBase(k.m)[0],c=bkCol(k),key=bpKey(k.b,mm,c);const o=m.get(key)||{b:k.b,m:mm,c,n:0};o.n++;m.set(key,o);};
  for(const c of Object.values(DB.cu||{}))for(const k of (c&&c.bikes)||[])add(k);return [...m.entries()].map(([key,o])=>({key,...o})).sort((a,b)=>(!!(DB.bikePh||{})[a.key])-(!!(DB.bikePh||{})[b.key])||b.n-a.n);}
 SCREENS.bikeph=()=>{const L=bikePhList(),P=DB.bikePh||{},up=S.ui.bpUp;return bar('Bike photos')+`<div class="scroll"><div class="pad">
- <p class="cap">Customers see their own bike on the app's Home. Upload one clear side photo of each bike (white or plain background, the bike facing right). It shows for every customer with that brand, model and colour.</p>
+ <p class="cap">Customers see their own bike on the app's Home. Upload one clear photo of each bike from the front left, like the app's photos (white or plain background, headlight and number plate in view). It shows for every customer with that brand, model and colour.</p>
  ${L.length?`<div class="card flush">${L.map(x=>`<div class="li"><div class="tile sm n" style="width:64px;height:44px;overflow:hidden;background:#fff">${P[x.key]?`<img src="${esc(phSrc(P[x.key]))}" alt="" style="width:100%;height:100%;object-fit:contain">`:ic('bike','s20')}</div><div class="grow"><div class="t">${esc(x.b+' '+x.m)}</div><div class="s">${esc(x.c)} · ${x.n} customer${x.n===1?'':'s'}${P[x.key]?'':' · no photo'}</div></div><label class="btn line sm" style="cursor:pointer">${up===x.key?'Uploading…':P[x.key]?'Change':'Upload'}<input type="file" accept="image/*" style="display:none" onchange="bikePhUp('${esc(x.key)}',this.files)"></label></div>`).join('')}</div>`:'<div class="empty">No customer has saved a bike yet.</div>'}
 </div></div>`;};
 async function bikePhUp(key,files){const f=files&&files[0];if(!f)return;S.ui.bpUp=key;refresh();

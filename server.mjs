@@ -32,7 +32,7 @@ import { mechOnboard, monbAllowed } from './lib/mechonb.mjs';
 import { mech26 } from './lib/mech26.mjs';
 import { catGuard } from './lib/catguard.mjs';
 import { spawn, execFileSync } from 'node:child_process';
-import { HERO_RAW, HERO_OPT, HERO_XL } from './lib/herobuild.mjs';
+import { HERO_RAW, HERO_OPT, HERO_XL, writeApp } from './lib/herobuild.mjs';
 import { HONDA_RAW } from './lib/hondabuild.mjs';
 import { BAJAJ_RAW, BAJAJ_ALT, BAJAJ_SPC, isBajajDms, bajajDmsFiles } from './lib/bajajbuild.mjs';
 import { YAMAHA_RAW, isYamahaExtra, extraFiles, isYamahaExtraDg, extraDgFiles } from './lib/yamahabuild.mjs';
@@ -1092,7 +1092,14 @@ function serveStatic(req, res, url, user) {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': b.length, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' }); return res.end(req.method === 'HEAD' ? undefined : b);
   }
   if (rel === '.well-known/assetlinks.json') file = path.join(ROOT, '.well-known', 'assetlinks.json');   // 20y: the Android app's link file (Chrome opens the app full screen only when this lists its key); nginx may give the same file from the site folder
-  if (HERO_SERVED.has(rel) && fs.existsSync(path.join(HERO_OUT, path.basename(rel)))) file = path.join(HERO_OUT, path.basename(rel));
+  /* 27b (Sam 2026-12-05 "page refresh karte waqt abhi bhi purana page show hota he starting me kabhi kabhi"): after an update the built
+     app.html (catalogue lines put in) was the old version until a catalogue build wrote a new one, so for a while the old app opened.
+     A built copy older than the new public/app.html is made again here first (a quick patch of the app lines), else the new one is sent. */
+  let staleApp = false;
+  if (rel === 'app.html') { const built = path.join(HERO_OUT, 'app.html'), pub = path.join(PUBLIC_DIR, 'app.html');
+    if (fs.existsSync(built) && mtime(built) < mtime(pub)) { try { writeApp(PUBLIC_DIR, HERO_OUT); } catch (e) { console.log(new Date().toISOString(), 'app.html remake failed', e.message); } }
+    if (fs.existsSync(built) && mtime(built) < mtime(pub)) staleApp = true; }
+  if (!staleApp && HERO_SERVED.has(rel) && fs.existsSync(path.join(HERO_OUT, path.basename(rel)))) file = path.join(HERO_OUT, path.basename(rel));
   // 13a: the aftermarket parts list, made on Sam's Mac from All Catalogues > After Market Brands and uploaded in Admin > More > Catalogue files
   if (rel === 'cat/am.json' && fs.existsSync(path.join(FILES_DIR, 'catalogues', 'aftermarket', 'am_build.json'))) file = path.join(FILES_DIR, 'catalogues', 'aftermarket', 'am_build.json');
   // 19s: Rolon's own weekly list (~/rolon_dump) joins the aftermarket list; on any trouble the list is served as before

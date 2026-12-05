@@ -39,7 +39,7 @@ const panel = http.createServer((q, r) => { const c = []; q.on('data', d => c.pu
 }); }).listen(PANEL);
 
 const env = { ...process.env, PORT: String(PORT), DATA_DIR: T + '/data', FILES_DIR: T + '/pf', PHOTO_AI: 'off', PUBLIC_DIR: 'public', OTP_MODE: 'fixed',
-  MECH_ONB_URL: 'http://127.0.0.1:' + PANEL + '/__pub/mech-onboard', MECH_ONB_TICK: '400', MECH_ONB_RETRY: '1500,1500,1500' };
+  MECH_ONB_URL: 'http://127.0.0.1:' + PANEL + '/__pub/mech-onboard', MECH_ONB_TICK: '400', MECH_ONB_RETRY: '1500,1500,1500', TEST_MECH_PHONE: 'off' };   // 25c's test mechanic has its own test
 let srv; const start = async (extra = {}) => { srv = spawn('node', ['--no-warnings', 'server.mjs'], { env: { ...env, ...extra }, stdio: 'ignore' }); await new Promise(r => setTimeout(r, 1600)); };
 const stop = async () => { if (srv) { srv.kill(); await new Promise(r => setTimeout(r, 600)); } };
 const call = async (p, b, cookie = '') => { const r = await fetch(BASE + p, { method: b ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) }, body: b ? JSON.stringify(b) : undefined });
@@ -109,7 +109,7 @@ try {
   mode = 'old'; const n0 = got.length;
   r = await call('/api/mech/onboard', { br: 'bs', mobile: '9900111222', name: 'Basavaraj H', garage: 'BH Auto', area: 'Motebennur' }, G);
   ok(r.j.ok && r.j.row.ps === 'wait' && got.length === n0 + 1, 'panel before its update (404): saved, "Waiting to send" ' + (r.j.row && r.j.row.ps));
-  const wid = r.j.row.id; await wait(1700);
+  const wid = r.j.row.id; await wait(1500); for (let i = 0; i < 15 && got.length < n0 + 2; i++) await wait(200);   // retry after 1.5 s, on the next 0.4 s tick
   ok(got.length >= n0 + 2 && (await monb(G)).find(x => x.id === wid).ps === 'wait', 'a 404 is tried again by itself (' + (got.length - n0) + ' tries)');
   mode = 'down'; await wait(2500);
   ok(got.length >= n0 + 2 && (await monb(G)).find(x => x.id === wid).ps === 'wait', 'tried again by itself, still waiting while the panel is down (' + (got.length - n0) + ' tries)');

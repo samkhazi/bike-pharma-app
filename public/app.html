@@ -6332,7 +6332,7 @@ IC.userplus='<circle cx="9" cy="7" r="4"/><path d="M2 21a7 7 0 0 1 14 0M19 8v6M1
 const MO_BR={bp:'Bike Pharma',bs:'Bike Surgeon'};
 const moRows=()=>Array.isArray(DB.monb)?DB.monb.filter(r=>r&&typeof r==='object'&&r.m&&typeof r.m==='object'):[];
 const moDay=at=>{const d=new Date(at);return isNaN(d)?'':d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
-const moCounted=r=>r.br==='bp'||r.ps==='wait'||r.ps==='sent';   /* refused or never reached = not onboarded */
+const moCounted=r=>!r.test&&(r.br==='bp'||r.ps==='wait'||r.ps==='sent');   /* refused or never reached = not onboarded; 25c: the test mechanic is not counted */
 const moToday=()=>{const t=isoToday();return moRows().filter(r=>moCounted(r)&&moDay(r.at)===t).length;};
 const moTime=at=>{const d=new Date(at);return isNaN(d)?'':d.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'});};
 const moWhen=at=>{const d=new Date(at);return isNaN(d)?'':d.toLocaleDateString('en-IN',{day:'numeric',month:'short'})+', '+moTime(at);};
@@ -6340,7 +6340,7 @@ const moMob=m=>String(m||'').replace(/^(\d{5})(\d{5})$/,'$1 $2');
 const moFirst=n=>String(n||'').trim().split(' ')[0];
 const moIni=n=>String(n||'').replace(/[^A-Za-z0-9 ]/g,' ').split(' ').filter(Boolean).map(x=>x[0]).join('').slice(0,2).toUpperCase()||'M';
 const moBy=r=>moFirst((r.by&&r.by.n)||'staff')+' on '+new Date(r.at).toLocaleDateString('en-IN',{day:'numeric',month:'short'});
-const moSt=r=>r.br==='bp'?null:r.ps==='sent'?['g','In the panel']:r.ps==='wait'?['a','Waiting to send']:['r','Not sent'];
+const moSt=r=>r.test?['a','Test login']:r.br==='bp'?null:r.ps==='sent'?['g','In the panel']:r.ps==='wait'?['a','Waiting to send']:['r','Not sent'];
 const moMobOf=v=>{let d=String(v||'').replace(/\D/g,'');if(d.length>10&&/^(91|0)/.test(d))d=d.slice(-10);return d;};
 function moPut(row){if(!row||!row.id)return;const L=moRows().slice(),i=L.findIndex(x=>x.id===row.id);if(i>=0)L[i]=row;else L.unshift(row);DB.monb=L;try{SRV.snap.monb=srvJ('monb');}catch(e){}}
 /* the same checks as the server: who already has this number (the form shows it) */
@@ -6413,7 +6413,7 @@ SCREENS.monbdone=(p={})=>{const r=moRows().find(x=>x.id===p.id);
  <div class="mo-ok"><span class="tile ${bad?'r':'g'} round" style="width:64px;height:64px">${ic(bad?'alert':'checkC','s28')}</span><h2 class="h2" style="margin:4px 0 0">${esc(m.n)} ${bad?'is not in the panel':'is onboarded'}</h2><span class="cap">${bp?'Bike Pharma · Ranebennur':bad?'The Bike Surgeon panel did not take it':r.ps==='wait'?'Waiting to send to the Bike Surgeon panel':'Sent to the Bike Surgeon panel list'}</span></div>
  <div class="card" style="gap:10px">${bp?kv('Mechanic code',`<b class="num" style="font-size:17px">${esc(r.code||'')}</b>`)+kv('Mobile (login)',esc(moMob(m.mob))):kv('Panel',`<b style="color:${tone}">${pan}</b>`)+kv('Mobile',esc(moMob(m.mob)))}
   ${kv('Garage',esc(m.g))}${kv('Area',esc(m.a))}${m.ad?kv('Address',esc(m.ad)):''}${m.gst?kv('GSTIN',esc(m.gst)):''}${m.lat!=null&&m.lng!=null?kv('Map pin',`<a href="https://www.google.com/maps?q=${+m.lat},${+m.lng}" target="_blank" rel="noopener">Open</a>`):''}${kv('Onboarded by',esc(moFirst(r.by&&r.by.n)+' · '+moWhen(r.at)))}</div>
- ${bp?`<div class="mo-box g"><div class="h3">Login ready</div><div class="cap" style="color:var(--ink)">${esc(moFirst(m.n))} opens the Bike Pharma app and logs in with ${esc(moMob(m.mob))} and the OTP.</div></div><p class="cap" style="margin:0">The Verified badge still comes only from purchases.</p>`
+ ${bp?`<div class="mo-box g"><div class="h3">${r.test?'Test login':'Login ready'}</div><div class="cap" style="color:var(--ink)">${r.test?`To see the mechanic app, log in with ${esc(moMob(m.mob))} and OTP <b class="num">${esc(r.otp||'')}</b>. No SMS goes out and this OTP stays the same. Customers don’t see this garage.`:`${esc(moFirst(m.n))} opens the Bike Pharma app and logs in with ${esc(moMob(m.mob))} and the OTP.`}</div></div><p class="cap" style="margin:0">The Verified badge still comes only from purchases.</p>`
   :bad?`<div class="mo-box r"><div class="h3">Not sent</div><div class="cap" style="color:var(--ink)">${esc(r.err||'The Bike Surgeon panel did not take it.')}</div><button class="btn line sm" style="align-self:flex-start" onclick="moAgain('${esc(r.id)}')" ${S.ui.moAg?'disabled':''}>${S.ui.moAg===r.id?'Sending…':'Send again'}</button></div>`
   :`<p class="cap" style="margin:0">No Bike Pharma login is made for a Bike Surgeon mechanic.</p><div class="mo-box n"><div class="h3">If the panel can’t be reached</div><div class="cap" style="color:var(--ink)">The mechanic shows “Waiting to send” in the list, and the app keeps trying by itself.</div>${r.ps==='wait'?`<button class="btn line sm" style="align-self:flex-start" onclick="moAgain('${esc(r.id)}')" ${S.ui.moAg?'disabled':''}>${S.ui.moAg===r.id?'Sending…':'Try now'}</button>`:''}</div>`}
 </div></div><div class="foot"><div class="grid2"><button class="btn line" onclick="moAnother()">Onboard another</button><button class="btn" onclick="moDone()">Done</button></div></div>`;};

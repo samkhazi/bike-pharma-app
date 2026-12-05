@@ -421,8 +421,8 @@ async function api(req, res, url, user) {
   // 22i: the garages a customer may have an order delivered to: the shop's active mechanics, garage name + area + code only (no phone, no dues)
   if (p === '/api/garages' && m === 'GET') {
     if (!user) return json(res, 401, { error: 'Please log in again' });
-    const off = new Set(stateVal('staffOff') || []);
-    return json(res, 200, { list: Object.entries(accounts()).filter(([k, a]) => a && a.role === 'mechanic' && a.code && a.status !== 'pending' && !off.has(k)).map(([, a]) => ({ code: String(a.code), n: String(a.shop || a.name || '').slice(0, 60), area: String(a.area || '').slice(0, 60) })).filter(g => g.n).sort((x, y) => x.n.localeCompare(y.n)).slice(0, 500) });
+    const off = new Set(stateVal('staffOff') || []), tOk = roleClass(user) === 'staff' || (!!REVIEW && String(user.id) === REVIEW.id);   // 25c: the test mechanic only for staff + the review login
+    return json(res, 200, { list: Object.entries(accounts()).filter(([k, a]) => a && a.role === 'mechanic' && a.code && a.status !== 'pending' && !off.has(k) && (a.test !== 1 || tOk)).map(([, a]) => ({ code: String(a.code), n: String(a.shop || a.name || '').slice(0, 60), area: String(a.area || '').slice(0, 60) })).filter(g => g.n).sort((x, y) => x.n.localeCompare(y.n)).slice(0, 500) });
   }
   if (p === '/api/same') {
     if (roleClass(user) !== 'staff') return json(res, user ? 403 : 401, { error: user ? 'Staff login needed' : 'Please log in again' });
@@ -476,9 +476,10 @@ async function api(req, res, url, user) {
     if (OTP.real && prev && prev.sent && Date.now() - prev.sent < 30e3) return json(res, 200, { error: 'Please wait ' + Math.ceil((30e3 - (Date.now() - prev.sent)) / 1000) + ' seconds before asking for a new OTP.' });
     if (OTP.real ? (limited('otph:' + id, 5, 3600e3) || limited('otphip:' + ipOf(req), 20, 3600e3)) : (limited('otp:' + id, 5, 600e3) || limited('otpip:' + ipOf(req), 40, 600e3))) return json(res, 200, { error: 'Too many OTP requests. Please try again later.' });
     const rv = !!REVIEW && id === REVIEW.id && (!acc || roleClass({ id, ...acc }) === 'customer');   // 21p: Google's reviewers: the fixed OTP, no SMS
-    const code = rv ? REVIEW.otp : makeOtp(OTP);
+    const tm = rv ? null : MONB.testLogin(id, acc);   // 25c: the test mechanic (lib/mechonb.mjs): its fixed OTP, no SMS
+    const code = rv ? REVIEW.otp : tm || makeOtp(OTP);
     store.kvSet('otp', id, { code, exp: Date.now() + 5 * 60e3, tries: 0, sent: Date.now() });
-    const d = rv ? { ok: true } : await deliverOtp(OTP, id, code);
+    const d = rv || tm ? { ok: true } : await deliverOtp(OTP, id, code);
     if (!d.ok) { store.kvDel('otp', id); return json(res, 200, { error: d.error }); }
     return json(res, 200, { kind: 'otp', signup: !acc });
   }

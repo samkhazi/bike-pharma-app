@@ -345,14 +345,20 @@ async function api(req, res, url, user) {
   }
   if (p === '/api/rclook') {   // update 10d: registration number -> RC details from the paid RC API (staff only; the key stays here)
     drain(req);
-    if (roleClass(user) !== 'staff') return json(res, user ? 403 : 401, { error: user ? 'Staff login needed' : 'Please log in again' });
+    // 27d (Sam 2026-12-05 "RC number se fetch karna he VR garage se"): a customer adding their own bike may look it up too, with a small
+    // daily limit (VR Garage credits) and without the owner's full name, chassis or engine number
+    const cust = user && user.role === 'customer';
+    if (roleClass(user) !== 'staff' && !cust) return json(res, user ? 403 : 401, { error: user ? 'Staff login needed' : 'Please log in again' });
     if (limited('rc:' + user.id, 40, 10 * 60 * 1000)) return json(res, 429, { error: 'Too many registration searches, try again in a few minutes' });
+    const hide = r => { if (!cust || !r || !r.found) return r; const m = s => s ? String(s).replace(/[A-Z0-9]/gi, (c, i) => i < 1 ? c : '*').replace(/\*{4,}/g, '****') : '', t = s => s ? '*****' + String(s).slice(-5) : '';
+      return { ...r, owner: String(r.owner || '').split(/\s+/).filter(Boolean).map(m).join(' '), chassis: t(r.chassis), engine: t(r.engine) }; };
     // Sam 2026-10-30: a number searched once is kept in our database for good; the same number again is read from there, not from VR Garage (saves credits)
     const reg = rcClean(url.searchParams.get('r')), sv = rcIsReg(reg) ? store.kvGet('rc', reg) : null;
-    if (sv && sv.r) return json(res, 200, { ...sv.r, saved: sv.at });
+    if (sv && sv.r) return json(res, 200, hide({ ...sv.r, saved: sv.at }));
+    if (cust && (limited('rcd:' + user.id, 5, 24 * 3600e3) || limited('rcd:cust', 300, 24 * 3600e3))) return json(res, 429, { error: 'RC lookups for today are used up. Fill in the bike details yourself, or try tomorrow.' });
     const rr = await rcLook(reg);
     if (rr && rr.found) store.kvSet('rc', reg, { at: new Date().toISOString(), by: user.id, r: rr });
-    return json(res, 200, rr);
+    return json(res, 200, hide(rr));
   }
   let body = {};
   if (m === 'POST') { try { const b = await readBody(req); body = b.length ? JSON.parse(b.toString('utf8')) : {}; } catch (e) { return json(res, 400, { error: 'Bad request body' }); } }

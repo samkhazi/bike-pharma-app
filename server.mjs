@@ -158,7 +158,7 @@ function catRun() {
     if (q[0] !== 'xref' && code === 0) xrefBuild(q[0]);   // 16r: other brands with the same part, made again after any brand's build
     catRun(); });
 }
-setInterval(() => { for (const [n, f] of [['hero', heroBuild], ['honda', hondaBuild], ['tvs', tvsBuild], ['yamaha', yamahaBuild], ['royal-enfield', reBuild], ['bajaj', bajajBuild], ['ktm', ktmBuild]]) try { f('sync'); } catch (e) { console.log(n + ' sync check:', e.message); } }, 3600e3).unref();   // 15d: Honda and TVS too   // 14z: the weekly Hero sync's new files make a new Hero build within the hour
+setInterval(() => { for (const [n, f] of [['hero', heroBuild], ['honda', hondaBuild], ['tvs', tvsBuild], ['yamaha', yamahaBuild], ['royal-enfield', reBuild], ['bajaj', bajajBuild], ['ktm', ktmBuild]]) try { f('sync'); } catch (e) { console.log(n + ' sync check:', e.message); } }, 600e3)   /* 24zv (Sam 2026-12-05, KL110440 not found after the TVS sync): a finished sync is in the catalogue within 10 minutes, not up to an hour */.unref();   // 15d: Honda and TVS too   // 14z: the weekly Hero sync's new files make a new Hero build within the hour
 // 19l: YPEC's number places (lib/ypecsync.mjs) are read again once a week, at night (IST), as its own process; only models whose YPEC catalogue changed are read again
 setInterval(() => { try {
   if (!env.YPEC_USER_ID || !env.YPEC_PASSWORD || !fs.existsSync(path.join(HERO_SYNC_DIR, 'yamaha', 'ypec', 'done.json'))) return;   // the first run is started by hand

@@ -5,7 +5,8 @@
 //   Bays             which vehicle is in which bay, with which mechanic
 //   Mechanics        a new mechanic (the page of live.js)
 //   a job card       the mechanic, bay and delivery time (the service starts), pause, the parts estimate, a parts request, a
-//                    part given back, the customer's issues, the 23 bike check points; and the 3-level check, whose Level 3
+//                    part given back, the customer's issues, the 23 bike check points (Sam 5 Dec: a job card made after that has
+//                    the 3 bike checks of insp.js instead, check 2 after the work); and the 3-level check, whose Level 3
 //                    (the test ride) the service advisors do on the same page
 //                    Sam 1 Dec (Figma "Sameer job card flow"): Work done (the live view stops, the mechanic is free) -> the
 //                    customer's issues open for Done / Not done -> Level 2 -> Service complete (the customer's app shows it);
@@ -318,8 +319,11 @@ function scHtml(d) {
   if (fl && fl.sc) return card('Service complete', `<div class="mm-ok">✓ Service complete · ${esc(B.when(fl.sc) || '')}${fl.scBy ? ' · ' + esc(fl.scBy) : ''}</div>
     <p class="note">The customer's app now shows Service complete. Next: the advisor's Level 3 check (test ride) and the bill.</p>`, '', pill('Done', 'green'));
   if (!n || (j.ms !== 'o' && j.ms !== 's')) return '';
+  // Sam 5 Dec: the bike check after the work (check 2 of 3, insp.js) on the job cards made after that update
+  const ik = d.insp, bike = !ik ? [] : ik.n1 < ik.N ? [[false, `Bike check 1 (arrival, the advisor): ${ik.n1} of ${ik.N}`], [false, `Bike check 2 (after work): ${ik.n2} of ${ik.N}`]]
+    : [[ik.n2 >= ik.N, `Bike check 2 (after work): ${ik.n2} of ${ik.N}`]];
   const conds = [[n.wd, 'Work done'], [n.marked === n.issues, n.issues ? `Every issue marked (${n.marked} of ${n.issues})` : 'Every issue marked (no issue written)'],
-    ...(n.l2 === null ? [] : [[n.l2, 'Level 2 check passed']])];
+    ...bike, ...(n.l2 === null ? [] : [[n.l2, 'Level 2 check passed']])];
   const ready = conds.every(c => c[0]);
   return card('Service complete', `<div class="scbar"><div class="scc">${conds.map(([ok, t]) => `<span class="${ok ? 'ok' : ''}">${ok ? '✓' : '○'} ${esc(t)}</span>`).join('')}</div>
     <button class="btn ${ready ? 'pri' : ''}" data-mm="sc" data-id="${j.id}" ${ready ? busy('sc') : 'disabled'}>✓ Service complete</button></div>
@@ -341,7 +345,8 @@ B.jcTop = () => {
     ${card('Mechanic and bay', assignHtml(d, f))}
     ${card('Parts', partsHtml(d, f))}
     ${card("Customer's issues", issuesHtml(d, f), '', issPill)}
-    ${card('Bike check · 23 points', pointsHtml(d, f))}</div>${qc}${scHtml(d)}` };
+    ${d.insp && B.inspCard ? card('Bike check · 3 times', B.inspCard(id), '', d.insp.n2 >= d.insp.N ? pill('Check 2 ✓', 'green') : pill(`Check 2: ${d.insp.n2} of ${d.insp.N}`, d.insp.n1 >= d.insp.N ? 'yel' : 'gray'))
+      : card('Bike check · 23 points', pointsHtml(d, f))}</div>${qc}${scHtml(d)}` };
 };
 
 // ---------------- events -----------------------------------------------------------------------------------------------------------

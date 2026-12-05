@@ -2,8 +2,9 @@
 // three steps of server/newjc.js, drawn inside the Service floor's own frame (live.js: the menu and the top bar).
 //   1 the customer and the vehicle: VR Garage and the billing fill in what they know (the last customer of the vehicle, the
 //     name of a known mobile number, the make, the model, the CC)
-//   2 the services: CC, labour at the rate card's price, the general service checklist, the 23-point bike check, the
-//     customer's issues, the delivery time (the free service of the vehicle is worked out by the server)
+//   2 the services: CC, labour at the rate card's price, the general service checklist, the 23-point bike check (check 1 of the
+//     3 bike checks on the new picture, insp.js: all 23 before it saves), the customer's issues, the delivery time (the free
+//     service of the vehicle is worked out by the server)
 //   3 the odometer, the fuel and the 5 photos; then the customer's WhatsApp goes by itself
 // Everything is saved in the billing like the service app's own steps, so the mechanic portal and the cashier see it at once.
 'use strict';
@@ -249,10 +250,21 @@ function setPoint(i, status, date) {
   if (status === 'done') S.issues = S.issues.filter(x => !(x.auto && x.t === label));
   const n = nextPoint(); S.pt = n; S.ptStep = ''; S.ptDate = '';
 }
+// check 1 in the page (insp.js): "Work now" puts the part on the customer's issue list (it leaves only when the part is marked
+// Done), as the old list did
+B.njInspSet = (label, status) => {
+  if (B.ui.route !== 'new' || !S.id || !BOOT) return;
+  S.points[label] = { status, date: null };
+  if (status === 'in_service' && !S.issues.some(x => x.auto && x.t === label)) S.issues.push({ t: label, r: '', auto: true });
+  if (status === 'done') S.issues = S.issues.filter(x => !(x.auto && x.t === label));
+};
 async function save2() {
   if (!S.cc) { S.err = 'Choose the engine CC.'; R(); return; }
   if (!S.lab.length) { S.err = 'Choose at least one service.'; R(); return; }
   if (!S.delivery) { S.err = 'Set the expected delivery time.'; R(); return; }
+  // check 1 of the bike check: all 23 parts before the job card saves (the server says so too)
+  const k1 = BOOT.insp && B.inspHas && B.inspHas(S.id) ? B.inspCount(S.id, 1) : -1;
+  if (k1 >= 0 && k1 < 23) { S.err = `Bike check: ${k1} of 23 checked. All 23 are needed before the job card saves.`; R(); const el = document.getElementById('nj-bike'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   await busy('save', async () => {
     const P = BOOT.points, points = {};
     for (const p of P) points[p] = S.points[p] || { status: 'not_checked', date: null };
@@ -426,6 +438,8 @@ function p2() {
   const gsc = b.gsc.map((g, i) => { const v = S.gsc[g] || {}, on = !!v.checked, a = on ? v.answer || 'yes' : '';
     return `<div class="nj-gs ${on ? 'on' : ''}"><button class="nj-tick" data-nj="gsc" data-i="${i}" aria-pressed="${on}"><i>${on ? '✓' : ''}</i><span>${esc(g)}</span></button><span class="nj-ynm">${[['yes', 'Yes'], ['maybe', 'Maybe'], ['not', 'No']].map(([k, l]) => `<button class="${a === k ? 'on ' + k : ''}" data-nj="gsa" data-i="${i}" data-a="${k}">${l}</button>`).join('')}</span></div>`; }).join('');
   const P = b.points, nxt = nextPoint(), doneN = P.filter(p => S.points[p] && S.points[p].status !== 'not_checked').length;
+  // Sam 5 Dec: check 1 of the 3 bike checks on the new bike picture (insp.js); null = a job card made before them (the old list)
+  const ib = b.insp && S.id && B.inspNj ? B.inspNj(S.id) : null;
   const pts = P.map((p, i) => {
     const v = S.points[p] || { status: 'not_checked' }, st = PST[v.status], locked = v.status === 'not_checked' && i > nxt && nxt !== -1, open = S.pt === i;
     const acts = !open ? '' : S.ptStep === 'later' ? `<div class="nj-pacts"><input id="nj-ptdate" type="date" value="${esc(S.ptDate)}" min="${b.today}"><button class="btn pri" data-nj="ptdate">Set the date</button><button class="btn" data-nj="pstep" data-s="">Back</button></div>`
@@ -450,9 +464,10 @@ function p2() {
    <div class="nj-cu"><input id="nj-issue" value="${esc(S.issueIn)}" placeholder="Type an issue, then Add" maxlength="300" enterkeyhint="done"><button class="btn" data-nj="addis">${ic('plus')}Add</button></div>
    ${prev}
   </section>
-  <section class="card nj-card"><button class="card-h nj-fold" data-nj="pts"><h2>Bike check<span class="sub">${doneN} / ${P.length}</span></h2><span class="nj-pbar"><i style="width:${Math.round(doneN / P.length * 100)}%"></i></span>${S.showPts ? '▴' : '▾'}</button>
+  ${ib !== null ? `<section class="card nj-card" id="nj-bike"><div class="card-h"><h2>Bike check<span class="sub">check 1 of 3 · arrival · all 23 parts</span></h2></div>${ib}</section>`
+    : `<section class="card nj-card" id="nj-bike"><button class="card-h nj-fold" data-nj="pts"><h2>Bike check<span class="sub">${doneN} / ${P.length}</span></h2><span class="nj-pbar"><i style="width:${Math.round(doneN / P.length * 100)}%"></i></span>${S.showPts ? '▴' : '▾'}</button>
    ${S.showPts ? `<p class="note">Walk round the bike in this order, from the front tyre to the rear tyre.</p>${B.bikePic ? B.bikePic(P.map(p => ({ label: p, st: (S.points[p] || {}).status || 'not_checked', date: (S.points[p] || {}).date || '' }))) : ''}<div class="nj-pts">${pts}</div>` : ''}
-  </section>
+  </section>`}
   <section class="card nj-card"><div class="card-h"><h2>Expected delivery</h2></div>
    <div class="nj-dl"><input id="nj-dl" type="datetime-local" value="${esc(S.delivery)}">${S.delivery ? `<b>${esc(showDT(S.delivery))}</b>` : ''}</div>
    <div class="chips">${dl.map(([k, l]) => `<button class="chip" data-nj="dl" data-v="${k}">${l}</button>`).join('')}</div>

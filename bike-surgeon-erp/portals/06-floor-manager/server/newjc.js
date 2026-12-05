@@ -202,7 +202,7 @@ async function boot(user) {
   const [lab, adv] = await Promise.all([labour(), advisorOf(user)]);
   const now = C.now(), sl = slotOf(now);
   const used = num(((await rows(`SELECT JSON_OBJECT('n', COUNT(*)) FROM \`job_card\` WHERE DATE(created_at) = ${q(C.ymd(now))} AND slot = ${q(sl.label)};`))[0] || {}).n);
-  return { on: true, labour: lab, cc: CC.map(([k, l]) => ({ k, l })), gsc: GSC, points: POINTS, fuel: FUEL.map(([v, l]) => ({ v, l })), photos: PHOTOS.map(([k, l]) => ({ k, l })),
+  return { on: true, insp: require('./insp').on(), labour: lab, cc: CC.map(([k, l]) => ({ k, l })), gsc: GSC, points: POINTS, fuel: FUEL.map(([v, l]) => ({ v, l })), photos: PHOTOS.map(([k, l]) => ({ k, l })),
     slot: { label: sl.label, used, free: Math.max(0, 14 - used) }, me: { name: adv ? adv.n : line(user.name, 60), advisor: !!adv },
     wa: !!waKey(), sms: !!smsKey(), photoDir: photoDirOk(), today: C.ymd(now) };
 }
@@ -361,11 +361,20 @@ async function services(user, id, b) {
     const v = g0[l], ck = !!(v && v.checked), an = ck ? (['yes', 'maybe', 'not'].includes(v.answer) ? v.answer : 'yes') : null;
     gsc[l] = { checked: ck, answer: an }; if (ck) gsel.push([l, an]);
   }
-  // the bike check: every point with its state (and the date of a "later")
-  const p0 = b.points && typeof b.points === 'object' ? b.points : {}, points = {};
-  for (const l of POINTS) {
-    const v = p0[l] || {}, s = POINT_ST.includes(v.status) ? v.status : 'not_checked';
-    points[l] = { status: s, date: s === 'scheduled' && /^\d{4}-\d{2}-\d{2}$/.test(String(v.date || '')) ? v.date : null };
+  // the bike check: every point with its state (and the date of a "later"). Sam 5 Dec: check 1 of the 3 bike checks
+  // (server/insp.js), all 23 parts before the job card saves
+  const I = require('./insp');
+  let points = {};
+  if (I.applies(n)) {
+    const k = I.need(n).n1;
+    if (k < I.N) throw fail(409, `Do the bike check first: ${k} of ${I.N} parts checked. All ${I.N} are needed before the job card saves.`);
+    points = I.points1(n);
+  } else {
+    const p0 = b.points && typeof b.points === 'object' ? b.points : {};
+    for (const l of POINTS) {
+      const v = p0[l] || {}, s = POINT_ST.includes(v.status) ? v.status : 'not_checked';
+      points[l] = { status: s, date: s === 'scheduled' && /^\d{4}-\d{2}-\d{2}$/.test(String(v.date || '')) ? v.date : null };
+    }
   }
   // the customer's issues: "1. text — Remark: remark", one per line (as the app's form sends it)
   const issues = (Array.isArray(b.issues) ? b.issues.slice(0, 40) : []).map(x => ({ t: line(x && x.t, 300), r: line(x && x.r, 300) })).filter(x => x.t);

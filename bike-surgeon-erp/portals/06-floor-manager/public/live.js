@@ -206,6 +206,7 @@ function routeLoad() {
   if (UI.route === 'jobs' && (!LIST || LIST.key !== listKey())) loadList();
   if (UI.route === 'jc' && (!JC || JC.jc.id !== +UI.param)) { JC = null; JCERR = ''; loadJc(); }
   if (UI.route === 'new' && window.BSF && BSF.onNew) BSF.onNew(UI.param);
+  if (UI.route === 'check' && window.BSF && BSF.onCheck) BSF.onCheck(UI.param);
 }
 function go(route, param = '') {
   UI.route = route; UI.param = String(param); UI.menu = false;
@@ -216,6 +217,8 @@ function fromHash() {
   const h = decodeURIComponent((location.hash || '').slice(1));
   let m = h.match(/^jc-(\d{1,9})$/); if (m) { UI.route = 'jc'; UI.param = m[1]; return true; }
   m = h.match(/^new(?:-(\d{1,9}|bk\d{1,9}))?$/); if (m) { UI.route = 'new'; UI.param = m[1] || ''; return true; }
+  // the bike check of a job card (insp.js, Sam 5 Dec): #check-<job card>-<1|2|3>
+  m = h.match(/^check-(\d{1,9}-[123])$/); if (m) { UI.route = 'check'; UI.param = m[1]; return true; }
   m = h.match(/^jobs(?:-([poncx]|all))?$/); if (m) { UI.route = 'jobs'; UI.param = ''; if (m[1]) UI.tab = m[1]; return true; }
   if (['today', 'bookings', 'mechanics', 'mm', 'trays', 'bays', 'pickups', 'parts', 'pa', 'reviews', 'calls', 'fu'].includes(h)) { UI.route = h; UI.param = ''; return true; }
   return false;
@@ -530,7 +533,7 @@ function isFu() { return !!(ME && ME.fu); }
 // New job cards are made only by the service advisors and the owners (Sam, 1 Dec: "Sultan will not make job card"): not the
 // service manager, the mechanic manager or the pickup login (server/newjc.js says the same)
 function canMake() { return NJON && !!ME && !ME.mech && !ME.pick && !ME.pp && !ME.fu && ['service_advisor', 'owner'].includes(ME.role); }
-const MECH_ROUTES = ['mm', 'trays', 'bays', 'jobs', 'jc', 'bookings', 'mechanics'];
+const MECH_ROUTES = ['mm', 'trays', 'bays', 'jobs', 'jc', 'bookings', 'mechanics', 'check'];
 // the parts login (the server marks it): the Parts push page and the job cards, nothing else (parts.js)
 function isPP() { return !!(ME && ME.pp); }
 const PP_ROUTES = ['parts', 'jobs', 'jc'];

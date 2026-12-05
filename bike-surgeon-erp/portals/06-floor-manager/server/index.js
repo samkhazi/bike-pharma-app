@@ -24,6 +24,9 @@ const cams = require('./cams');
 // 4 Dec 2026 (Sam, the workflow plan he said yes to, 10:19 IST): Reviews and Complete job card, the returns, Rihan's booking calls,
 // Misba's follow-ups, Ready for pickup, the next service items, the admin panel's Pending vehicles (server/wf.js)
 const wf = require('./wf');
+// 5 Dec 2026 (Sam: the 23-point bike check 3 times, compulsory; Figma "Inspection (5 Dec)", his OK 11:13 IST): arrival, after
+// work, final (server/insp.js)
+const insp = require('./insp');
 
 function createApp() {
   const app = express();
@@ -36,6 +39,7 @@ function createApp() {
     next();
   });
   app.use('/api/newjc', express.json({ limit: '4mb' }));   // a photo of the new job card (one per request, about 100 kB)
+  app.use('/api/insp', express.json({ limit: '2mb' }));     // a photo of one part of the bike check (under 900 kB)
   app.use(express.json({ limit: '50kb' }));
   // Writes must come from our own page (blocks cross-site form posts)
   app.use('/api', (req, res, next) => {
@@ -46,7 +50,7 @@ function createApp() {
   });
   // newjc: New job card is switched on, mm: the mechanic manager's buttons, pk: the pickups, pa: the customer's OK of a part from
 // outside, app: the customer's app linked (update.sh asks)
-  app.get('/healthz', (req, res) => res.json({ ok: true, newjc: newjc.on(), mm: mech.on(), pk: pickup.on(), pa: partask.on(), app: partask.appOn(), wf: true }));
+  app.get('/healthz', (req, res) => res.json({ ok: true, newjc: newjc.on(), mm: mech.on(), pk: pickup.on(), pa: partask.on(), app: partask.appOn(), wf: true, insp: insp.on() }));
   if (live.on()) {
     // the pages read the billing (server/billing.js); the design's sample floor (its own tables) is never shown or sent
     const wrapA = fn => (req, res, next) => Promise.resolve().then(() => fn(req, res)).then(v => { if (!res.headersSent) res.json(v); }, next);
@@ -76,6 +80,7 @@ function createApp() {
     if (partask.on()) partask.routes(app, requireUser);
     cams.routes(app, requireUser);
     wf.routes(app, requireUser);
+    insp.routes(app, requireUser);
     // read only until switch day: approvals, bookings and mechanics are changed in the service app (the billing); a new job
     // card is made above (/api/newjc). Sign in, sign out, a PIN change and the other panels' feeds still work.
     app.use('/api', (req, res, next) => {
@@ -118,7 +123,7 @@ function start(port = Number(process.env.PORT || 3000)) {
   backupTick(); setInterval(backupTick, 5 * 60 * 1000).unref();
   // mechanic / bay to the Spares Maintainer portal and QC to the cashier, every minute until they go (round 7); LIVE: off
   // (they would send the sample floor), the billing's job cards are read every few seconds instead
-  if (live.on()) { live.start().forEach(t => t.unref()); partask.start().forEach(t => t.unref()); wf.start().forEach(t => t.unref()); }
+  if (live.on()) { live.start().forEach(t => t.unref()); partask.start().forEach(t => t.unref()); wf.start().forEach(t => t.unref()); insp.start().forEach(t => t.unref()); }
   else require('./links').start().forEach(t => t.unref());
   return createApp().listen(port, () => console.log(`Service Manager Portal on http://localhost:${port}${live.on() ? ' (LIVE: the billing\'s job cards)' : ''}`));
 }

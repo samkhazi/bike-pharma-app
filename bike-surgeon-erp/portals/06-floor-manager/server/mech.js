@@ -10,8 +10,9 @@
 //              database like pause (the live view stops, the mechanic is free); this panel notes it apart (server/flow.js),
 //              so the job card is "Work done" and not "Paused". Only then the customer's issues are marked.
 //   again      Start work again, only when the bike needs more work: ONGOING, the stream ACTIVE, the mechanic BUSY; the marks stay
-//   complete   Service complete: Work done, every customer issue marked (Done, or Not done with the reason) and, when the
-//              advisor ticked General Service points, the Level 2 check passed. Noted here, and the customer's app message
+//   complete   Service complete: Work done, every customer issue marked (Done, or Not done with the reason), when the
+//              advisor ticked General Service points the Level 2 check passed, and (Sam 5 Dec, a job card made after that
+//              update) check 2 of the bike check, 23 of 23 (server/insp.js). Noted here, and the customer's app message
 //              "Service Complete" (a_notification, with the job card number; the customer app's bridge reads it)
 //   estimate   update_estimate (parts_estimate)
 //   parts      push_products (a parts request of the parts typed) and push_return (one part of the job card's latest bill)
@@ -176,6 +177,13 @@ async function complete(user, id) {
     if (st.sc) throw fail(409, 'Service complete is already saved for this job card.');
     const iss = await issuesOf(j.id), marked = iss.filter(x => isMarked(x.st)).length;
     if (marked < iss.length) throw fail(409, `Mark every customer issue first: ${marked} of ${iss.length} marked.`);
+    // Sam 5 Dec: check 2 of the 3 bike checks (server/insp.js), all 23 parts after the work
+    const I = require('./insp');
+    if (I.applies(j.id)) {
+      const k = I.need(j.id);
+      if (k.n1 < I.N) throw fail(409, `Check 1 (arrival) is ${k.n1} of ${I.N}: the advisor finishes it first, then check 2 (after work).`);
+      if (k.n2 < I.N) throw fail(409, `Do check 2 (after work) first: ${k.n2} of ${I.N} parts checked.`);
+    }
     if (advisorPoints(j).length && !passed((await qcGet(j.id))[2])) throw fail(409, 'The Level 2 check must be passed first.');
     const now = C.now();
     flow.complete(j.id, mb(String(user.name || ''), 80), C.stamp(now));
@@ -298,6 +306,8 @@ async function mark(user, id, b) {
 const pointsOf = j => { let cur = {}; try { const d = JSON.parse(j.cp || 'null'); if (d && typeof d === 'object') cur = Array.isArray(d) ? Object.assign({}, d) : d; } catch { /* not JSON */ } return cur; };
 async function point(user, id, b) {
   mmOnly(user);
+  // Sam 5 Dec: a job card with the 3 bike checks (server/insp.js) is changed only there (check 2 after the work)
+  if (require('./insp').applies(Math.floor(num(id)))) throw fail(409, 'This job card has the 3 bike checks: mark the parts in check 2 (after work).');
   return one(id, async () => {
     const j = await jcOf(id), label = String(b.label ?? '').trim(), st = String(b.status ?? '').trim(), date = String(b.date ?? '').trim();
     if (!NJ.POINTS.includes(label) || !NJ.POINT_ST.includes(st)) throw fail(422, 'Invalid input');
@@ -416,7 +426,8 @@ async function detail(user, id) {
     form = { level: next, ...QC[next], points: qcPoints(j, next, adv).map(p => ({ ...p, last: last.has(p.label) ? last.get(p.label) : null })),
       by: next === 1 ? (m ? m.n : '') : String(user.name || '') };
   }
-  const out = { on: on(), mm, levels, flow: fl,
+  const I = require('./insp'), ik = I.applies(n) ? I.need(n) : null;
+  const out = { on: on(), mm, levels, flow: fl, insp: ik ? { n1: ik.n1, n2: ik.n2, N: ik.N } : null,
     qc: { req: adv.length > 0, adv, recs, next, form, meta: Object.fromEntries([1, 2, 3].map(L => [L, { title: QC[L].title, who: QC[L].who, when: QC[L].when }])) } };
   // the parts login: only its part push
   if (!mm && user && user.pp) return { ...out, pp: true, j: { id: n, ms: j.ms, st: String(j.st ?? ''), ap: String(j.ap ?? '') } };

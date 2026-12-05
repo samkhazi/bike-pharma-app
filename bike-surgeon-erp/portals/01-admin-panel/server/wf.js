@@ -48,6 +48,8 @@ function tables() {
     CREATE TABLE IF NOT EXISTS wf_note (id INTEGER PRIMARY KEY, ph TEXT NOT NULL, at TEXT NOT NULL, by TEXT, text TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS wf_note_ph ON wf_note (ph);
     CREATE TABLE IF NOT EXISTS wf_day (d TEXT PRIMARY KEY, closed_at TEXT, closed_by TEXT, sum TEXT, reopen_at TEXT, reopen_by TEXT, mail TEXT);`);
+  // 5 Dec: the 3 bike checks as Complete job card saved them (the Service floor adds the column too, whichever runs first)
+  if (!db.get().prepare('PRAGMA table_info(wf_jc)').all().some(c => c.name === 'insp')) { try { db.get().exec('ALTER TABLE wf_jc ADD COLUMN insp TEXT'); } catch { /* added just now by the Service floor */ } }
   T = true;
 }
 // the payment lock starts with this update: the job cards made from now on (billwrite.js wfLock)
@@ -340,6 +342,187 @@ function pdfBike(pdf, x0, y0, s, pts, show) {
   }
   out.push('Q');
 }
+// Sam 5 Dec 2026 (the bike check 3 times): the new bike of the Service floor (bikeart.js, the same file) in the report PDF.
+// The SVG paths (M L C A Z) become PDF paths (an arc as Béziers); a gradient is painted as thin bands inside the shape.
+const ART = (() => { let a = null; return () => a || (a = require('./bikeart')); })();
+const hexC = h => [1, 3, 5].map(i => parseInt(String(h).slice(i, i + 2), 16) / 255);
+const onWhite = (c, op) => c.map(v => v * op + (1 - op));
+function arcBez(x1, y1, rx, ry, rot, fa, fs, x2, y2) {
+  if (!rx || !ry || (x1 === x2 && y1 === y2)) return [[x1, y1, x2, y2, x2, y2]];
+  const c = Math.cos(rot), s = Math.sin(rot), dx = (x1 - x2) / 2, dy = (y1 - y2) / 2, xp = c * dx + s * dy, yp = -s * dx + c * dy;
+  rx = Math.abs(rx); ry = Math.abs(ry);
+  const lam = xp * xp / (rx * rx) + yp * yp / (ry * ry);
+  if (lam > 1) { rx *= Math.sqrt(lam); ry *= Math.sqrt(lam); }
+  const num = rx * rx * ry * ry - rx * rx * yp * yp - ry * ry * xp * xp, den = rx * rx * yp * yp + ry * ry * xp * xp;
+  const co = (fa === fs ? -1 : 1) * Math.sqrt(Math.max(0, num / den)), cxp = co * rx * yp / ry, cyp = -co * ry * xp / rx;
+  const cx = c * cxp - s * cyp + (x1 + x2) / 2, cy = s * cxp + c * cyp + (y1 + y2) / 2;
+  const ang = (ux, uy, vx, vy) => Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+  const t1 = ang(1, 0, (xp - cxp) / rx, (yp - cyp) / ry);
+  let dt = ang((xp - cxp) / rx, (yp - cyp) / ry, (-xp - cxp) / rx, (-yp - cyp) / ry);
+  if (!fs && dt > 0) dt -= 2 * Math.PI; else if (fs && dt < 0) dt += 2 * Math.PI;
+  const n = Math.max(1, Math.ceil(Math.abs(dt) / (Math.PI / 2) - 1e-9)), d = dt / n, k = 4 / 3 * Math.tan(d / 4), out = [];
+  const at = t => [cx + rx * Math.cos(t) * c - ry * Math.sin(t) * s, cy + rx * Math.cos(t) * s + ry * Math.sin(t) * c];
+  const dv = t => [-rx * Math.sin(t) * c - ry * Math.cos(t) * s, -rx * Math.sin(t) * s + ry * Math.cos(t) * c];
+  for (let i = 0; i < n; i++) {
+    const a = t1 + i * d, b = a + d, p0 = at(a), p3 = at(b), d0 = dv(a), d3 = dv(b);
+    out.push([p0[0] + k * d0[0], p0[1] + k * d0[1], p3[0] - k * d3[0], p3[1] - k * d3[1], p3[0], p3[1]]);
+  }
+  return out;
+}
+// bikeart.js writes absolute M L C A Z only
+function pathOps(d) {
+  const tk = String(d).match(/[A-Za-z]|-?\d*\.?\d+(?:e[-+]?\d+)?/g) || [], out = [];
+  let i = 0, cmd = '', x = 0, y = 0, sx = 0, sy = 0;
+  const n = () => { const v = parseFloat(tk[i++]); if (!Number.isFinite(v)) throw new Error('bike path'); return v; };
+  while (i < tk.length) {
+    if (/[A-Za-z]/.test(tk[i])) cmd = tk[i++];
+    if (cmd === 'Z') { out.push(['Z']); x = sx; y = sy; cmd = ''; }
+    else if (cmd === 'M') { x = n(); y = n(); sx = x; sy = y; out.push(['M', x, y]); cmd = 'L'; }
+    else if (cmd === 'L') { x = n(); y = n(); out.push(['L', x, y]); }
+    else if (cmd === 'C') { const a = [n(), n(), n(), n(), n(), n()]; out.push(['C', ...a]); x = a[4]; y = a[5]; }
+    else if (cmd === 'A') {
+      const rx = n(), ry = n(), r = n(), fa = n(), fs = n(), x2 = n(), y2 = n();
+      for (const b of arcBez(x, y, rx, ry, r * Math.PI / 180, fa, fs, x2, y2)) out.push(['C', ...b]);
+      x = x2; y = y2;
+    } else throw new Error('bike path: ' + cmd);
+  }
+  return out;
+}
+const PATHS = new Map();
+const opsOf = d => { let o = PATHS.get(d); if (!o) { o = pathOps(d); PATHS.set(d, o); } return o; };
+// the colour of a gradient (stops [offset, rgb]) at t
+const stopAt = (st, t) => {
+  if (t <= st[0][0]) return st[0][1];
+  for (let i = 1; i < st.length; i++) if (t <= st[i][0]) { const a = st[i - 1], b = st[i], u = (t - a[0]) / (b[0] - a[0] || 1); return a[1].map((v, j) => v + (b[1][j] - v) * u); }
+  return st[st.length - 1][1];
+};
+// draw the bike: (x0, y0) top left on the page (from the top), s = PDF points per drawing unit, vb = [x, y, w, h] of the drawing;
+// status = { i: 'done' | 'not_approved' | ... } (the colours of bikeart.js), badges = the numbers
+function pdfArt(pdf, x0, y0, s, vb, status, badges) {
+  const A = ART(), PAL = A.PAL, out = pdf.cur, H = pdf.H, fx = v => String(Math.round(v * 100) / 100);
+  const X = x => x0 + (x - vb[0]) * s, Y = y => H - (y0 + (y - vb[1]) * s);
+  const pth = ops => ops.map(o => o[0] === 'M' ? `${fx(X(o[1]))} ${fx(Y(o[2]))} m` : o[0] === 'L' ? `${fx(X(o[1]))} ${fx(Y(o[2]))} l`
+    : o[0] === 'C' ? `${fx(X(o[1]))} ${fx(Y(o[2]))} ${fx(X(o[3]))} ${fx(Y(o[4]))} ${fx(X(o[5]))} ${fx(Y(o[6]))} c` : 'h').join(' ');
+  const col = c => c.map(fx).join(' ');
+  const box = ops => { let a = Infinity, b = Infinity, c = -Infinity, e = -Infinity; for (const o of ops) for (let i = 1; i < o.length; i += 2) { a = Math.min(a, o[i]); c = Math.max(c, o[i]); b = Math.min(b, o[i + 1]); e = Math.max(e, o[i + 1]); } return [a, b, c, e]; };
+  const quad = (p) => `${p.map((q, i) => `${fx(X(q[0]))} ${fx(Y(q[1]))} ${i ? 'l' : 'm'}`).join(' ')} h f`;
+  // a gradient along (x1, y1) -> (x2, y2) in bands, inside the shape
+  const bands = (ops, eo, st, g) => {
+    const [x1, y1, x2, y2] = g, vx = x2 - x1, vy = y2 - y1, L = Math.hypot(vx, vy) || 1, px = -vy / L * 900, py = vx / L * 900, N = 14, seg = [];
+    const strip = (t0, t1, c) => { const a = [x1 + vx * t0, y1 + vy * t0], b = [x1 + vx * t1, y1 + vy * t1];
+      seg.push(`${col(c)} rg ${quad([[a[0] + px, a[1] + py], [b[0] + px, b[1] + py], [b[0] - px, b[1] - py], [a[0] - px, a[1] - py]])}`); };
+    strip(-40, 0.001, st[0][1]);
+    for (let i = 0; i < N; i++) strip(i / N, (i + 1) / N + 0.004, stopAt(st, (i + 0.5) / N));
+    strip(0.999, 40, st[st.length - 1][1]);
+    out.push(`q ${pth(ops)} W${eo ? '*' : ''} n ${seg.join(' ')} Q`);
+  };
+  out.push('q 1 j 1 J');
+  // the soft shadow under the bike
+  for (const [r, o] of [[1, 0.05], [0.8, 0.09], [0.6, 0.13], [0.4, 0.17]]) out.push(`${col(onWhite(hexC('#1A1A1A'), o))} rg ${pth(opsOf(`M${410 - 350 * r} 404A${350 * r} ${14 * r} 0 1 0 ${410 + 350 * r} 404A${350 * r} ${14 * r} 0 1 0 ${410 - 350 * r} 404Z`))} f`);
+  for (const lay of A.layers()) {
+    const frame = lay.pt < 0, k = frame ? 'not_checked' : S(status && status[lay.pt]), st = PAL[k] ? k : 'not_checked', pal = PAL[st], nc = st === 'not_checked';
+    for (const sh of lay.shapes) {
+      if (sh.hit) continue;
+      const ops = opsOf(sh.d), m = sh.m, far = sh.t === 'f', eo = !!sh.eo;
+      if (m === 'shadow') { out.push(`${col(onWhite(hexC('#1A1A1A'), 0.16))} rg ${pth(ops)} f`); continue; }
+      const outline = hexC(frame ? '#B9C0CA' : far ? (nc ? '#A9B1BC' : pal.s) : pal.o);
+      if (sh.w) {
+        const c = sh.t === 'l' ? (nc ? (m === 'paint' ? '#FFFFFF' : '#E9EDF2') : pal.l) : sh.t === 'd' ? (nc ? (m === 'rubber' ? '#4E5560' : '#6B7380') : pal.d)
+          : (nc ? (m === 'rubber' ? '#5C646F' : m === 'metal' ? '#9AA3AF' : '#8A929E') : pal.s);
+        const op = sh.op || (sh.t === 'l' ? 0.85 : 1), dash = sh.dash ? `[${S(sh.dash).split(/\s+/).map(v => fx(+v * s)).join(' ')}] 0 d ` : '';
+        out.push(`${col(onWhite(hexC(c), op))} RG ${fx(sh.w * s)} w ${dash}${pth(ops)} S${dash ? ' [] 0 d' : ''}`);
+        continue;
+      }
+      const op = sh.op || 1, line = sh.nol ? '' : `${col(outline)} RG ${fx((frame || far ? 1.2 : 1.5) * s)} w `;
+      let solid = null, grad = null;
+      const cyl = (mm, stt, isFar) => { const c = isFar ? ['#E3E7EC', '#EEF1F4'] : stt === 'not_checked' || mm === 'frame' ? A.CYL[mm] : [pal.d, pal.l, pal.g[1], pal.d];
+        return { g: sh.cyl, st: isFar ? [[0, hexC(c[0])], [1, hexC(c[1])]] : [[0, hexC(c[0])], [0.38, hexC(c[1])], [0.72, hexC(c[2])], [1, hexC(c[3])]] }; };
+      if (far) { if (nc && sh.cyl) grad = cyl(m, st, true); else solid = nc ? '#E9ECF0' : pal.l; }
+      else if (sh.t === 'l') solid = nc ? '#FFFFFF' : pal.l;
+      else if (sh.t === 'd') { if (sh.cyl) grad = cyl(nc ? 'rubber' : m, st); else solid = nc ? '#7D8591' : pal.d; }
+      else if (sh.cyl) grad = cyl(m, st);
+      else { const c = nc || m === 'frame' ? A.MAT[m] : m === 'rubber' ? [pal.g[0], pal.d] : pal.g, b = box(ops); grad = { g: [0, b[1], 0, b[3]], st: [[0, hexC(c[0])], [1, hexC(c[1])]] }; }
+      if (grad) {
+        if (op < 1) grad.st = grad.st.map(([o, c]) => [o, onWhite(c, op)]);
+        bands(ops, eo, grad.st, grad.g);
+        if (line) out.push(`${line}${pth(ops)} S`);
+      } else out.push(`${col(onWhite(hexC(solid), op))} rg ${line}${pth(ops)} ${line ? 'B' : 'f'}${eo ? '*' : ''}`);
+    }
+  }
+  out.push('Q');
+  if (badges) A.BADGE.forEach((b, i) => {
+    const k = S(status && status[i]), st = PAL[k] ? k : 'not_checked', pal = PAL[st], fz = Math.max(5.5, 10 * s);
+    const fill = st === 'not_checked' ? [1, 1, 1] : hexC(pal.s), ink = st === 'not_checked' || st === 'in_service' ? [0.1, 0.1, 0.1] : [1, 1, 1];
+    out.push(`${col(fill)} rg ${col(st === 'not_checked' ? hexC('#59616C') : [1, 1, 1])} RG ${fx(1.4 * s)} w ${pth(opsOf(`M${b[0] - 10.5} ${b[1]}A10.5 10.5 0 1 0 ${b[0] + 10.5} ${b[1]}A10.5 10.5 0 1 0 ${b[0] - 10.5} ${b[1]}Z`))} B`);
+    pdf.text(X(b[0]), y0 + (b[1] - vb[1]) * s + fz * 0.36, String(i + 1), { size: fz, bold: true, color: ink, align: 'c' });
+  });
+}
+// the 3 bike checks (the Service floor, 5 Dec) as Complete job card saved them: [check 1, 2, 3] or null (an older job card)
+function inspOf(raw) {
+  let d = null; try { d = JSON.parse(S(raw) || 'null'); } catch { d = null; }
+  if (!d || d.v !== 1 || !Array.isArray(d.r) || d.r.length !== 3) return null;
+  const r = d.r.map(x => ({ at: S(x && x.at), who: S(x && (x.who || x.by)), ride: S(x && x.ride),
+    p: POINTS.map((_, i) => { const v = x && Array.isArray(x.p) ? x.p[i] : null; return Array.isArray(v) ? { st: S(v[0]), note: S(v[1]), date: S(v[2]) } : null; }) }));
+  return r[0].p.some(Boolean) ? r : null;
+}
+// the report's bike check part (Figma "Inspection (5 Dec)" C2): the bike after service with the numbers in the colours of the
+// last check, then every part's 3 checks (A = arrival, W = after work, F = final) in two columns, then what waits for the next visit
+const DOT = { done: PST.done[1], in_service: PST.in_service[1], scheduled: PST.scheduled[1], not_approved: PST.not_approved[1], ok: PST.done[1], not_ok: PST.not_approved[1] };
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const dMon = d => { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(S(d)); return m ? `${+m[3]} ${MON[+m[2] - 1]} ${m[1]}` : S(d); };
+function inspPage(pdf, y, k, wrap) {
+  const W = pdf.W, M = 36, GREY = [0.4, 0.4, 0.42], fx = v => String(Math.round(v * 100) / 100);
+  const dot = (x, yc, c, r = 3.6) => { const k2 = 0.5523 * r, Y = pdf.H - yc, P = (a, b) => `${fx(a)} ${fx(b)}`;
+    pdf.cur.push(`${c.map(fx).join(' ')} rg ${P(x + r, Y)} m ${P(x + r, Y + k2)} ${P(x + k2, Y + r)} ${P(x, Y + r)} c ${P(x - k2, Y + r)} ${P(x - r, Y + k2)} ${P(x - r, Y)} c ${P(x - r, Y - k2)} ${P(x - k2, Y - r)} ${P(x, Y - r)} c ${P(x + k2, Y - r)} ${P(x + r, Y - k2)} ${P(x + r, Y)} c f`); };
+  const fin = k[2].p.some(Boolean) ? 2 : k[1].p.some(Boolean) ? 1 : 0, F = k[fin];
+  const stF = i => { const p = F.p[i]; return !p ? 'not_checked' : p.st === 'ok' ? 'done' : p.st === 'not_ok' ? 'not_approved' : p.st; };
+  pdf.text(M, y + 4, `Bike check after service (check ${fin + 1})`, { size: 11, bold: true });
+  const vb = [50, 14, 720, 410], s = 0.58, pw = vb[2] * s;
+  pdfArt(pdf, (W - pw) / 2, y + 12, s, vb, Object.fromEntries(POINTS.map((_, i) => [i, stF(i)])), true);
+  y += 12 + vb[3] * s + 14;
+  // the legend
+  let lx = M;
+  const leg = (c, t, b) => { if (c) { dot(lx + 4, y - 3, c); lx += 11; } lx += pdf.text(lx, y, t, { size: 8, bold: !!b, color: c ? [0, 0, 0] : GREY }) + 10; };
+  leg(null, 'Colours:', 1); leg(DOT.ok, 'OK / Done'); leg(DOT.in_service, 'Work now'); leg(DOT.scheduled, 'Later'); leg(DOT.not_ok, 'Not OK / Next service');
+  y += 13; lx = M;
+  leg(null, 'Table: A = arrival (check 1), W = after work (check 2), F = final (check 3). The picture shows check ' + (fin + 1) + '.');
+  y += 14;
+  // the table: 1-12 on the left, 13-23 on the right
+  const cw = (W - 2 * M - 14) / 2, RH = 14.2, cols = [[0, 12], [12, 23]];
+  cols.forEach(([a, b], ci) => {
+    const x = M + ci * (cw + 14), cx = [x + cw - 62, x + cw - 37, x + cw - 12];
+    pdf.rect(x, y, cw, 15, [0.1, 0.1, 0.1]);
+    pdf.text(x + 6, y + 10.5, 'Part', { size: 8, bold: true, color: [1, 1, 1] });
+    ['A', 'W', 'F'].forEach((t, i) => pdf.text(cx[i], y + 10.5, t, { size: 8, bold: true, color: [1, 1, 1], align: 'c' }));
+    for (let i = a; i < b; i++) {
+      const ry = y + 15 + (i - a) * RH;
+      if ((i - a) % 2) pdf.rect(x, ry, cw, RH, [0.965, 0.965, 0.96]);
+      pdf.text(x + 6, ry + 10, String(i + 1), { size: 8, bold: true, color: GREY });
+      pdf.text(x + 22, ry + 10, POINTS[i], { size: 8.5 });
+      [0, 1, 2].forEach(r => { const p = k[r].p[i]; if (p && DOT[p.st]) dot(cx[r], ry + RH / 2, DOT[p.st]); else pdf.text(cx[r], ry + 10, '-', { size: 8, color: GREY, align: 'c' }); });
+    }
+  });
+  y += 15 + 12 * RH + 14;
+  // what waits for the next visit
+  const nv = [];
+  POINTS.forEach((lab, i) => {
+    const a = k[0].p[i], f = F.p[i], nt = t => S(t).trim().replace(/[.\s]+$/, '');
+    if (f && f.st === 'not_ok') nv.push(`${i + 1} ${lab}: ${nt(f.note) || 'not OK at the final check'}.`);
+    else if (a && a.st === 'scheduled') nv.push(`${i + 1} ${lab}: booked for ${dMon(a.date)}.`);
+    else if (a && a.st === 'not_approved') nv.push(`${i + 1} ${lab}: at the next service${nt(a.note) ? ` (${nt(a.note)})` : ''}.`);
+  });
+  const L = nv.length ? nv.flatMap(t => wrap(t, W - 2 * M - 20, 9, false, 3)) : ['Nothing is waiting: all 23 parts are OK.'], LH = 12.5;
+  for (let first = true; L.length; first = false) {   // a long list goes on to the next page
+    let room = Math.floor((pdf.H - 80 - y) / LH);
+    if (room < 2) { pdf.add(); y = 50; room = Math.floor((pdf.H - 80 - y) / LH); }
+    const part = L.splice(0, room);
+    pdf.rect(M, y, W - 2 * M, 26 + part.length * LH, [1, 0.949, 0.8]);
+    pdf.text(M + 10, y + 16, first ? 'For your next visit' : 'For your next visit (continued)', { size: 9.5, bold: true });
+    part.forEach((t, i) => pdf.text(M + 10, y + 30 + i * LH, t, { size: 9 }));
+    y += 26 + part.length * LH + 8;
+  }
+  return y;
+}
 async function reportData(jc) {
   await X.sqlMode();
   const n = iv(jc);
@@ -358,7 +541,7 @@ async function reportData(jc) {
 }
 async function reportPdf(jc) {
   const { Pdf, wrap, fit } = require('./reports')._;
-  const { j, pts, iss, qc, no, w } = await reportData(jc);
+  const { j, pts, iss, qc, no, w } = await reportData(jc), k = inspOf(w.insp);
   const pdf = new Pdf(`Service report JC ${j.id}`), W = pdf.W, M = 36, YEL = [0.945, 0.761, 0.196], GREY = [0.4, 0.4, 0.42];
   pdf.add();
   pdf.rect(0, 0, W, 64, [0.1, 0.1, 0.1]);
@@ -372,25 +555,28 @@ async function reportPdf(jc) {
   y += 34;
   kv(M, 'SERVICE', fit(S(j.service_type), 250, 10, true)); kv(M + 290, 'ADVISOR', S(w.adv || j.created_by_name)); kv(M + 430, 'COMPLETED BY', S(w.done_by));
   y += 40;
-  // the three pictures: done, still to do (in service / scheduled), next service
-  const groups = [['What was done', ['done']], ['In service / scheduled', ['in_service', 'scheduled']], ['Next service', ['not_approved']]];
-  const pw = (W - 2 * M - 20) / 3, s = pw / 400;
-  groups.forEach(([t, show], i) => {
-    const x = M + i * (pw + 10);
-    pdf.rect(x, y, pw, 220 * s + 30, [0.97, 0.97, 0.97]);
-    pdf.text(x + 8, y + 15, t, { size: 9, bold: true });
-    pdf.text(x + pw - 8, y + 15, String(pts.filter(p => show.includes(p.st)).length), { size: 9, bold: true, align: 'r', color: PST[show[0]][1] });
-    pdfBike(pdf, x, y + 24, s, pts, show);
-  });
-  y += 220 * s + 44;
-  // the legend
-  let lx = M;
-  for (const [k, [lab, col]] of Object.entries(PST)) { pdf.rect(lx, y - 7, 8, 8, col); pdf.text(lx + 12, y, lab, { size: 8 }); lx += 18 + lab.length * 4.6 + 14; void k; }
-  y += 18;
   const head = t => { y += 8; if (y > pdf.H - 80) { pdf.add(); y = 50; } pdf.rect(M, y - 11, W - 2 * M, 16, [1, 0.949, 0.8]); pdf.text(M + 6, y + 1, t, { size: 9.5, bold: true }); y += 18; };
   const line = (a, b, col) => { for (const l of wrap(a, W - 2 * M - 140, 9, false, 3)) { if (y > pdf.H - 50) { pdf.add(); y = 50; } pdf.text(M + 6, y, l, { size: 9 }); if (b) { pdf.text(W - M - 6, y, b, { size: 9, bold: true, align: 'r', color: col || [0, 0, 0] }); b = ''; } y += 13; } };
-  head('The 23 check points');
-  for (const p of pts) line(`${p.n}. ${p.label}`, `${PST[p.st][0]}${p.st === 'scheduled' && p.date ? ' · ' + p.date.split('-').reverse().join('-') : ''}`, PST[p.st][1]);
+  if (k) y = inspPage(pdf, y, k, wrap);
+  else {
+    // the three pictures: done, still to do (in service / scheduled), next service
+    const groups = [['What was done', ['done']], ['In service / scheduled', ['in_service', 'scheduled']], ['Next service', ['not_approved']]];
+    const pw = (W - 2 * M - 20) / 3, s = pw / 400;
+    groups.forEach(([t, show], i) => {
+      const x = M + i * (pw + 10);
+      pdf.rect(x, y, pw, 220 * s + 30, [0.97, 0.97, 0.97]);
+      pdf.text(x + 8, y + 15, t, { size: 9, bold: true });
+      pdf.text(x + pw - 8, y + 15, String(pts.filter(p => show.includes(p.st)).length), { size: 9, bold: true, align: 'r', color: PST[show[0]][1] });
+      pdfBike(pdf, x, y + 24, s, pts, show);
+    });
+    y += 220 * s + 44;
+    // the legend
+    let lx = M;
+    for (const [lab, col] of Object.values(PST)) { pdf.rect(lx, y - 7, 8, 8, col); pdf.text(lx + 12, y, lab, { size: 8 }); lx += 18 + lab.length * 4.6 + 14; }
+    y += 18;
+    head('The 23 check points');
+    for (const p of pts) line(`${p.n}. ${p.label}`, `${PST[p.st][0]}${p.st === 'scheduled' && p.date ? ' · ' + p.date.split('-').reverse().join('-') : ''}`, PST[p.st][1]);
+  }
   head('Your issues and what was done');
   if (!iss.length) line('No issues were written on the job card.');
   for (const x of iss) { const st = S(x.status).toLowerCase(); line(S(x.item), st === 'done' ? 'Done' : st === 'not_done' ? 'Not done' : 'Open', st === 'done' ? PST.done[1] : PST.not_approved[1]); if (st === 'not_done' && x.reason) line('   Why: ' + S(x.reason)); }
@@ -398,10 +584,12 @@ async function reportPdf(jc) {
   if (!no.length) line('Nothing.');
   for (const x of no) line(`${S(x.name)}${x.q > 1 ? ' × ' + x.q : ''}${x.ok_note ? ' · ' + S(x.ok_note) : ''}`, x.ap_amt ? 'Rs. ' + x.ap_amt : '');
   head('Checks and notes');
+  if (k) [['Bike check 1 (arrival)', k[0]], ['Bike check 2 (after work)', k[1]], ['Bike check 3 (final)', k[2]]].forEach(([t, x]) => {
+    if (x.at) line(`${t} · ${x.who}${x.who ? ' · ' : ''}${x.at.slice(0, 16)}${x === k[2] && x.ride ? ' · test ride taken' : ''}`, '23 of 23', PST.done[1]); });
   for (const x of qc) line(`Level ${x.level} check · ${S(x.checked_by)} · ${S(x.checked_at).slice(0, 16)}${x.notes ? ' · ' + S(x.notes) : ''}`, S(x.status) === 'passed' ? 'Passed' : 'Rework', S(x.status) === 'passed' ? PST.done[1] : PST.scheduled[1]);
   if (w.note) line('Advisor: ' + S(w.note));
-  if (!qc.length && !w.note) line('No notes.');
-  y += 8; line('Thank you for choosing Bike Surgeon. Show this report at your next service.');
+  if (!qc.length && !w.note && !k) line('No notes.');
+  y += 8; line(k ? 'Thank you for choosing Bike Surgeon. Checked 3 times: on arrival, after the work, and before delivery.' : 'Thank you for choosing Bike Surgeon. Show this report at your next service.');
   return { pdf: pdf.build(), j };
 }
 // the report on WhatsApp: once per completed job card, with the SmartPing template (campaign) service_report (document + 3

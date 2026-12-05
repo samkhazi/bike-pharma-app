@@ -1091,7 +1091,7 @@ function serveStatic(req, res, url, user) {
 const SYNC_PAGE = /^\/(honda-code|tvs-otp|yamaha-otp)\/[A-Za-z0-9_-]{8,40}(\/img\.png)?\/?$/;
 function syncPage(req, res, sp) {
   if (req.method !== 'GET' && req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
-  const port = sp[1] === 'honda-code' ? +(env.HONDA_CODE_PORT || 8766) : sp[1] === 'yamaha-otp' ? +(env.YAMAHA_OTP_PORT || 8767) : +(env.TVS_OTP_PORT || 8765);
+  const port = sp[1] === 'honda-code' ? +(env.HONDA_CODE_PORT || 8766) : sp[1] === 'yamaha-otp' ? +(env.YAMAHA_OTP_PORT || 8767) : +(env.TVS_OTP_PORT || 8768);
   const off = () => { if (!res.headersSent) { res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); res.end('<p style="font-family:sans-serif;padding:24px">Ye link ab band ho chuka hai (sync abhi code / OTP nahi maang raha).</p>'); } else res.end(); };
   // 15h: the body goes on with its Content-Length (Python's page reads exactly that many bytes; a chunked body read as empty)
   const send = body => {

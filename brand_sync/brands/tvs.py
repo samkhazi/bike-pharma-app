@@ -156,7 +156,7 @@ class TVS:
     def get_otp(self, page):
         f = os.path.join(self.dir, 'otp.txt')
         if os.path.exists(f): os.remove(f)
-        port = int(env('TVS_OTP_PORT', '8765'))
+        port = int(env('TVS_OTP_PORT', '8768'))   # 8765 is taken by another app on the server (Dec 2026)
         op = OtpPage(port)
         link = f"{env('TVS_OTP_LINK_BASE', f'http://SERVER-IP:{port}').rstrip('/')}/tvs-otp/{op.code}"
         msg = (f'TVS sent an OTP to your phone. Open this link and enter it:\n{link}\n\n'

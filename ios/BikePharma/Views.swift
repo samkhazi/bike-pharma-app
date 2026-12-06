@@ -1,8 +1,12 @@
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
-/// Same look as the launch screen. Stays on top until the first screen has loaded.
+/// Same look as the launch screen. Stays on top until the first app screen is up (and while the app screens reload).
 final class LaunchCoverView: UIView {
     private let spinner = UIActivityIndicatorView(style: .medium)
+    private var round = 0
+    /// true from show() until hide() starts
+    private(set) var showing = true
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -21,20 +25,78 @@ final class LaunchCoverView: UIView {
             spinner.centerXAnchor.constraint(equalTo: centerXAnchor),
             spinner.topAnchor.constraint(equalTo: logo.bottomAnchor, constant: 32),
         ])
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            guard let self = self, !self.isHidden else { return }
-            self.spinner.startAnimating()
-        }
+        spinLater(2.5)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// A turning wheel only when it takes long.
+    private func spinLater(_ seconds: TimeInterval) {
+        round += 1
+        let mine = round
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard let self = self, self.showing, self.round == mine else { return }
+            self.spinner.startAnimating()
+        }
+    }
+
+    func show() {
+        layer.removeAllAnimations()
+        showing = true
+        alpha = 1
+        isHidden = false
+        spinner.stopAnimating()
+        spinLater(0.8)
+    }
+
     func hide() {
-        guard !isHidden else { return }
-        UIView.animate(withDuration: 0.25, animations: { self.alpha = 0 }, completion: { _ in
+        guard showing else { return }
+        showing = false
+        round += 1
+        UIView.animate(withDuration: 0.2, animations: { self.alpha = 0 }, completion: { _ in
+            guard !self.showing else { return }
             self.isHidden = true
             self.spinner.stopAnimating()
         })
+    }
+}
+
+/// Notices a finger on the app screen without taking the touch away from it.
+final class TouchSpy: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    var onTouch: (() -> Void)?
+
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+        delegate = self
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        onTouch?()
+        state = .failed
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
+    }
+}
+
+extension UIColor {
+    /// "#rrggbb" from the app screens
+    convenience init?(hex: String) {
+        var s = hex.trimmingCharacters(in: .whitespaces)
+        if s.hasPrefix("#") { s.removeFirst() }
+        guard s.count == 6, let v = UInt32(s, radix: 16) else { return nil }
+        self.init(red: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
+    }
+
+    /// Light enough for dark status bar text.
+    var isLight: Bool {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard getRed(&r, green: &g, blue: &b, alpha: &a) else { return false }
+        return 0.299 * r + 0.587 * g + 0.114 * b > 0.6
     }
 }
 

@@ -36,6 +36,24 @@ jobs:
           xcodebuild -version
           mkdir -p "$RUNNER_TEMP/out"
 
+      - name: App screens into the app (it opens at once; newer copies come from bikepharma.com by themselves)
+        run: |
+          S=ios/BikePharma/Screens
+          mkdir -p "$S"
+          UA='Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari/604.1 BikePharmaApp-iOS'
+          FROM=live; ETAG=""
+          if curl -fsS --compressed --retry 2 -A "$UA" -H 'Cache-Control: no-cache' -D "$RUNNER_TEMP/h.txt" -o "$S/app.html" https://bikepharma.com/app.html \
+             && [ "$(wc -c < "$S/app.html")" -ge 200000 ] && tail -c 2048 "$S/app.html" | grep -qi '</html>'; then
+            ETAG=$(tr -d '\r' < "$RUNNER_TEMP/h.txt" | grep -i '^etag:' | tail -1 | sed 's/^[^:]*: *//')
+          else
+            echo "The live app.html could not be read; using the website branch."
+            git fetch -q --depth 1 origin website
+            git show FETCH_HEAD:public/app.html > "$S/app.html"
+            FROM=website-branch
+          fi
+          ETAG="$ETAG" FROM="$FROM" python3 -c 'import json,os,sys; json.dump({"etag":os.environ["ETAG"],"from":os.environ["FROM"],"bytes":os.path.getsize(sys.argv[1])},open(sys.argv[2],"w"))' "$S/app.html" "$S/app.json"
+          cat "$S/app.json"
+
       - name: Xcode project
         run: |
           brew install xcodegen
@@ -66,6 +84,7 @@ jobs:
           (cd "$RUNNER_TEMP/ipa" && zip -qry "$OUT/BikePharma.ipa" Payload)
           (cd ios && zip -qry "$OUT/BikePharma-iOS-Xcode.zip" . -x '*.DS_Store' '*/xcuserdata/*')
           /usr/libexec/PlistBuddy -c Print "$APP/Info.plist" > "$OUT/Info-plist.txt"
+          test -s "$APP/Screens/app.html" && cp ios/BikePharma/Screens/app.json "$OUT/APP-COPY.json"
           ls -la "$OUT"
 
       - name: Signed IPA and App Store Connect upload (only when the Apple key is in GitHub secrets)

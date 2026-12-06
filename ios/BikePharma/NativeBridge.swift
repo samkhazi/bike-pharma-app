@@ -17,6 +17,10 @@ final class NativeBridge: NSObject, WKScriptMessageHandler, WKDownloadDelegate, 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return }
         switch kind {
+        case "ready":
+            if message.webView === host?.webView { host?.pageReady() }
+        case "bars":
+            if message.webView === host?.webView { host?.pageBars(top: body["top"] as? String ?? "") }
         case "print":
             makePDF(html: body["html"] as? String ?? "", name: body["title"] as? String ?? "Bike Pharma")
         case "save":

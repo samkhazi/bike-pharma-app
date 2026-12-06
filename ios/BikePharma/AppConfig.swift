@@ -22,6 +22,12 @@ enum AppConfig {
         return siteHosts.contains(host)
     }
 
+    /// bikepharma.com/app.html (and /app, /app/): the app screens, opened from the copy on the iPhone.
+    static func isAppPage(_ url: URL?) -> Bool {
+        guard let url = url, url.scheme?.lowercased() == "https", isSite(url) else { return false }
+        return ["/app", "/app/", "/app.html"].contains(url.path.isEmpty ? "/" : url.path)
+    }
+
     static func isPayment(_ url: URL?) -> Bool {
         guard let host = url?.host?.lowercased() else { return false }
         return paymentHosts.contains { host == $0 || host.hasSuffix("." + $0) }

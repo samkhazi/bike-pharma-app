@@ -15,6 +15,13 @@ targets:
     platform: iOS
     sources:
       - path: BikePharma
+        excludes:
+          - "Screens/**"
+      # the app screens inside the app (app.html + app.json), put there by the GitHub build (ios.yml)
+      - path: BikePharma/Screens
+        type: folder
+        buildPhase: resources
+        optional: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.bikepharma.app

@@ -4873,7 +4873,7 @@ function DocViewer({ doc, vehicle, sample, onClose }: { doc: DocId; vehicle: str
         ) : (
           <div className="cx-viewer-empty">
             <ImageIcon />
-            <p>{doc === "rc" ? "We fetched these details from Vahan. Add a photo of the card to keep a copy here." : "Add a photo of the document to keep a copy here."}</p>
+            <p>{doc === "rc" ? "We filled these details from your registration number. Add a photo of the card to keep a copy here." : "Add a photo of the document to keep a copy here."}</p>
           </div>
         )}
       </div>

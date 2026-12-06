@@ -9,7 +9,7 @@ type Fetcher = typeof fetch;
 type Sharp = (typeof import("sharp"))["default"];
 
 /** Raise when the finder or the cut-out changes, so the photos found before are looked for again. */
-export const FINDER_VERSION = 1;
+export const FINDER_VERSION = 2;
 
 export type BikeQuery = { make: string; model: string; colour: string; year: number | null };
 export type FoundPhoto = {
@@ -315,6 +315,78 @@ export async function cutOut(input: Buffer, flip: boolean) {
     // the floor's shadow, only in the bottom band (under the wheels)
     for (let p = Math.max(0, floorFrom - 1) * w; p < n; p++) if (bg[p]) stack[top++] = p;
     grow(floor);
+    // its darker, steeper core: level grey runs along a row (24 px or more, as a floor shadow is; wheels, spokes and chrome
+    // are not), reached from the background without crossing a hard edge
+    const level = new Uint8Array(n);
+    for (let y = Math.max(0, floorFrom); y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; ) {
+        if (sat[row + x] > 24 || light[row + x] < 70) {
+          x++;
+          continue;
+        }
+        let e = x + 1;
+        while (e < w && sat[row + e] <= 24 && light[row + e] >= 70 && Math.abs(light[row + e] - light[row + e - 1]) <= 4) e++;
+        if (e - x >= 24) level.fill(1, row + x, row + e);
+        x = e;
+      }
+    }
+    for (let p = Math.max(0, floorFrom - 1) * w; p < n; p++) if (bg[p]) stack[top++] = p;
+    grow((q, p) => level[q] === 1 && step(q, p) <= 48);
+    // specks of the floor's reflection left under the bike: small pieces of the bottom band that do not reach up into the bike
+    const band = Math.max(0, floorFrom) * w;
+    const speck = Math.max(60, Math.round(n * 0.0004));
+    const done = new Uint8Array(n);
+    const piece: number[] = [];
+    for (let s = band; s < n; s++) {
+      if (bg[s] || done[s]) continue;
+      piece.length = 0;
+      piece.push(s);
+      done[s] = 1;
+      let reachesUp = false;
+      for (let i = 0; i < piece.length; i++) {
+        const p = piece[i], x = p % w;
+        if (p < band + w) reachesUp = true;
+        for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w >= band ? p - w : -1, p < n - w ? p + w : -1]) {
+          if (q >= 0 && !bg[q] && !done[q]) {
+            done[q] = 1;
+            piece.push(q);
+          }
+        }
+      }
+      if (!reachesUp && piece.length < speck) for (const p of piece) bg[p] = 1;
+    }
+    // and the light ones stuck to the tyres: small light grey pieces of the bottom band touching the outside background
+    const outside = new Uint8Array(n);
+    for (let x = 0; x < w; x++) for (const p of [x, (h - 1) * w + x]) if (bg[p] && !outside[p]) { outside[p] = 1; stack[top++] = p; }
+    for (let y = 0; y < h; y++) for (const p of [y * w, y * w + w - 1]) if (bg[p] && !outside[p]) { outside[p] = 1; stack[top++] = p; }
+    while (top) {
+      const p = stack[--top], x = p % w;
+      for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p >= w ? p - w : -1, p < n - w ? p + w : -1]) {
+        if (q >= 0 && bg[q] && !outside[q]) { outside[q] = 1; stack[top++] = q; }
+      }
+    }
+    const pale = (p: number) => !bg[p] && light[p] >= 150 && sat[p] <= 24;
+    done.fill(0);
+    for (let s = band; s < n; s++) {
+      if (done[s] || !pale(s)) continue;
+      piece.length = 0;
+      piece.push(s);
+      done[s] = 1;
+      let touches = false;
+      for (let i = 0; i < piece.length; i++) {
+        const p = piece[i], x = p % w;
+        for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w >= band ? p - w : -1, p < n - w ? p + w : -1]) {
+          if (q < 0) continue;
+          if (outside[q]) touches = true;
+          else if (!done[q] && pale(q)) {
+            done[q] = 1;
+            piece.push(q);
+          }
+        }
+      }
+      if (touches && piece.length < speck) for (const p of piece) bg[p] = 1;
+    }
     // the background goes, its shadow stays: black, as see-through as the background was light
     for (let p = 0, o = 0; p < n; p++, o += 4) {
       if (!bg[p]) continue;

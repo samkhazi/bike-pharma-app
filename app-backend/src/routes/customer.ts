@@ -191,7 +191,12 @@ export function registerCustomerRoutes(app: App, { db, config, providers, shop }
 
   app.openapi(
     createRoute({ method: "get", path: "/v1/vehicles", tags: ["Garage"], summary: "The customer's vehicles", ...secured, responses: { 200: json(z.array(S.Vehicle), "Vehicles"), ...errors } }),
-    async (c) => c.json((await vehicles.listVehicles(db, [c.get("customerId")])).map(({ customerId: _c, ...v }) => v), 200),
+    async (c) => {
+      const list = await vehicles.listVehicles(db, [c.get("customerId")]);
+      // a bike without its photo, or with one from an older finder, is looked for in the background (the app asks again)
+      for (const vehicle of list) void photos.ensure(vehicle);
+      return c.json(list.map(({ customerId: _c, ...v }) => v), 200);
+    },
   );
 
   app.openapi(

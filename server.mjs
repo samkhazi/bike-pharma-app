@@ -272,7 +272,7 @@ function userOf(req) {
   const s = store.kvGet('sess', t); if (!s) return null;
   if (Date.now() - s.t > SESSION_DAYS * 86400e3) { store.kvDel('sess', t); return null; }
   const a = accounts()[s.uid]; if (!a || a.status === 'pending') return null;
-  if ((stateVal('staffOff') || []).includes(s.uid)) return null;
+  if ((stateVal('staffOff') || []).includes(s.uid) || isBlocked(s.uid)) return null;
   return { id: s.uid, ...a };
 }
 function sessionCreate(uid) { const t = crypto.randomBytes(24).toString('hex'); store.kvSet('sess', t, { uid, t: Date.now() }); return t; }
@@ -284,7 +284,10 @@ const RATE = new Map();
 function limited(key, max, windowMs) { const now = Date.now(); const l = (RATE.get(key) || []).filter(t => now - t < windowMs); if (l.length >= max) { RATE.set(key, l); return true; } l.push(now); RATE.set(key, l); return false; }
 setInterval(() => { const now = Date.now(); for (const [k, l] of RATE) if (!l.some(t => now - t < 3600e3)) RATE.delete(k); }, 600e3).unref();
 const ipOf = req => (req.headers['x-forwarded-for'] || '').split(',').pop().trim() || req.socket.remoteAddress || '';
-const loginError = { off: 'This login has been deactivated by Admin. Please contact your Admin.', pending: 'Your account is waiting for Bike Pharma verification.' };
+const loginError = { off: 'This login has been deactivated by Admin. Please contact your Admin.', pending: 'Your account is waiting for Bike Pharma verification.', blocked: 'This user is blocked.' };
+// 28b (Sam 2026-12-06 "permanently block"): numbers blocked with block.sh (kv 'blocked', on the server only) never log in or sign up again, on the
+// website or in the Play Store app (same server); Admin's Active switch cannot undo it, only `block.sh --undo`
+const isBlocked = id => !!id && !!store.kvGet('blocked', String(id));
 
 // ---------- web agent for part numbers no catalogue has (lib/altagent.mjs, update 8h) ----------
 const ALT = makeAlt({ store, PUBLIC_DIR, env, json, roleClass, limited });
@@ -515,6 +518,7 @@ async function api(req, res, url, user) {
   if (p === '/api/otp' && m === 'POST') {
     const id = normId(body.id);
     if (!id) return json(res, 200, { error: 'Enter your mobile number or email.' });
+    if (isBlocked(id)) return json(res, 200, { error: loginError.blocked });
     const acc = accounts()[id];
     if ((stateVal('staffOff') || []).includes(id)) return json(res, 200, { error: loginError.off });
     if (acc && acc.status === 'pending') return json(res, 200, { error: loginError.pending });
@@ -540,6 +544,7 @@ async function api(req, res, url, user) {
 
   if (p === '/api/login' && m === 'POST') {
     const id = normId(body.id);
+    if (isBlocked(id)) return json(res, 200, { error: loginError.blocked });
     let acc = accounts()[id];
     if ((stateVal('staffOff') || []).includes(id)) return json(res, 200, { error: loginError.off });
     if (limited('login:' + id, 20, 600e3) || limited('loginip:' + ipOf(req), 100, 600e3)) return json(res, 200, { error: 'Too many tries. Please wait a few minutes.' });

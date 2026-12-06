@@ -5,6 +5,8 @@
 //   node admin.mjs list                                                      all logins
 //   node admin.mjs staff-off <staff ID or login> [--to <staff ID or login>]    switch a staff login off; --to gives the other staff the same role
 //   node admin.mjs has-admin                                                 exit 0 when an admin exists
+//   node admin.mjs block <staff ID or mobile> [more ...]                     block for good: never logs in or signs up again ("This user is blocked.")
+//   node admin.mjs unblock <staff ID or mobile> [more ...]                   take a block off (the login stays Inactive until Admin switches it on)
 //   node admin.mjs clear-demo                                                remove the old demo shop data again (the server does it once by itself;
 //                                                                            keeps logins, settings, real products and bills; a copy goes to data/)
 import fs from 'node:fs';
@@ -93,6 +95,33 @@ async function main() {
     let n = 0; for (const [t, s] of store.kvAll('sess')) if (s.uid === from[0]) { store.kvDel('sess', t); n++; }
     console.log(`login OFF: ${from[1].sid || ''} ${from[1].name} (${from[1].label}); ${n} open session(s) closed`);
     if (to) console.log(`${to[1].sid || ''} ${to[1].name}: ${w.accounts ? 'role changed ' + to[1].label + ' -> ' + from[1].label : 'already ' + to[1].label + ', same options, nothing to change'}; login is ON`);
+    return;
+  }
+  if (cmd === 'block' || cmd === 'unblock') {   // 28b (Sam 2026-12-06 "permanently block"): the server refuses a blocked number at the
+    // number box ("This user is blocked."), at login and on every request, on the website and in the Play Store app; Admin's Active switch cannot undo it
+    if (!pos.length) { console.error(`usage: node admin.mjs ${cmd} <staff ID or mobile> [more ...]`); process.exit(2); }
+    const a = accounts(), off = new Set(state('staffOff') || []), au = state('audit'), now = new Date(); let bad = 0, ch = 0;
+    const t = now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) + ' · ' + now.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+    for (const v of pos) {
+      const u = String(v).trim().toUpperCase(), e = Object.entries(a).find(([, x]) => x && String(x.sid || '').toUpperCase() === u) || (a[normId(v)] ? [normId(v), a[normId(v)]] : null);
+      const id = e ? e[0] : /^[6-9]\d{9}$/.test(normId(v)) ? normId(v) : '';
+      if (!id) { console.error(`${v}: not a login and not a 10-digit mobile number. Run: node admin.mjs list`); bad++; continue; }
+      const x = e ? e[1] : {}, who = [x.sid, x.name, x.label ? '(' + x.label + ')' : ''].filter(Boolean).join(' ') || id.slice(0, 2) + '******' + id.slice(-2) + ' (no login yet)';
+      if (cmd === 'unblock') {
+        if (!store.kvGet('blocked', id)) { console.log(`${who}: was not blocked, nothing changed`); continue; }
+        store.kvDel('blocked', id); ch++;
+        if (Array.isArray(au)) au.unshift({ who: 'Server command', a: 'Login unblocked', e: x.sid || id, o: 'Blocked', n: off.has(id) ? 'Inactive' : 'Active', t });
+        console.log(`UNBLOCKED: ${who}${off.has(id) ? '. The login stays Inactive until Admin switches it on' : ''}`); continue;
+      }
+      if (x.role === 'admin') { console.error(`${who}: an Admin login cannot be blocked. Nothing changed for it`); bad++; continue; }
+      const was = store.kvGet('blocked', id) ? 'Blocked' : off.has(id) ? 'Inactive' : 'Active';
+      store.kvSet('blocked', id, { at: now.toISOString(), sid: x.sid || '', name: x.name || '' }); if (e) off.add(id); ch++;
+      let n = 0; for (const [k, s] of store.kvAll('sess')) if (s && s.uid === id) { store.kvDel('sess', k); n++; }
+      if (Array.isArray(au) && was !== 'Blocked') au.unshift({ who: 'Server command', a: 'Login blocked', e: x.sid || id, o: was, n: 'Blocked', t });
+      console.log(`BLOCKED: ${who}${was === 'Blocked' ? ' (was already blocked)' : ''}; ${n} open session(s) closed`);
+    }
+    if (ch) { const w = { staffOff: JSON.stringify([...off]) }; if (Array.isArray(au)) w.audit = JSON.stringify(au); store.write(w); }
+    if (bad) process.exit(1);
     return;
   }
   if (cmd === 'clear-demo') {

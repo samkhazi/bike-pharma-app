@@ -242,6 +242,19 @@
   Object.defineProperty(window, '__bpBars', { value: function () { lastBars = ''; bars(); } });
 
   /* ---------- the first screen is up: the app's opening screen can go ---------- */
+  /* how long it took, by the app screens' own clock (ms since they began to load), for the app's log */
+  function timing() {
+    var o = {};
+    try {
+      o.t = Math.round(performance.now());
+      var n = performance.getEntriesByType('navigation')[0];
+      if (n) o.dom = Math.round(n.domContentLoadedEventEnd);
+      performance.getEntriesByType('resource').forEach(function (e) {
+        if (!o.boot && /\/api\/boot(\?|$)/.test(e.name)) o.boot = [Math.round(e.startTime), Math.round(e.responseEnd), Math.round((e.decodedBodySize || 0) / 1024)];
+      });
+    } catch (e) {}
+    return o;
+  }
   (function () {
     var done = false, mo = null;
     function check() {
@@ -252,7 +265,7 @@
       if (mo) mo.disconnect();
       setTimeout(function () {
         bars();
-        call('ready', {});
+        call('ready', timing());
         new MutationObserver(barsLater).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-theme', 'style'] });
         window.addEventListener('resize', barsLater);
         document.addEventListener('visibilitychange', function () { lastBars = ''; barsLater(); });

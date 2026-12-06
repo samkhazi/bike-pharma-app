@@ -29,6 +29,9 @@ tap() { adb shell am start -n $P/.MainActivity > /dev/null; }
 resumed() { adb shell dumpsys activity activities | tr -d '\r' | grep -E "ResumedActivity|chrome" > "$OUT/$1.txt"; }
 
 adb install -r -g "$APK" || exit 1
+# no "… isn't responding" boxes from the just-started emulator (its own home screen) over the app; Android closes such an
+# app by itself instead (an "ANR in" line in the log)
+adb shell settings put global hide_error_dialogs 1
 
 # the emulator has just started: wait until it reaches the internet (else the first open shows "Can't reach the server")
 for i in $(seq 1 60); do
@@ -36,6 +39,7 @@ for i in $(seq 1 60); do
   sleep 2
 done
 sleep 10
+adb shell input keyevent 3; sleep 2
 adb logcat -c
 adb logcat -v threadtime > "$OUT/logcat-full.txt" 2>/dev/null &
 LOGPID=$!
@@ -79,11 +83,13 @@ tap; burst 5-cold-open 6
 look 5-cold-open
 
 kill $LOGPID 2>/dev/null
-grep -E "BPApp|Displayed com.bikepharma|Fully drawn com.bikepharma|AndroidRuntime|FATAL|cr_AwContents|chromium.*(CONSOLE|Uncaught)" "$OUT/logcat-full.txt" | tail -800 > "$OUT/logcat.txt"
+grep -E "BPApp|Displayed com.bikepharma|Fully drawn com.bikepharma|AndroidRuntime|FATAL|ANR in|cr_AwContents|chromium.*(CONSOLE|Uncaught)" "$OUT/logcat-full.txt" | tail -800 > "$OUT/logcat.txt"
 rm -f "$OUT/logcat-full.txt"
 {
   echo "When the app screen showed (one line per open from cold: 1 first, 4 old copy, 5 cold):"
   grep "app screen shown" "$OUT/logcat.txt" | sed 's/^.*BPApp *: /  /'
+  echo "Each step (the app screens' own clock, and the first screen's data the app asked the server for):"
+  grep -E "app screens ready|first screen's data" "$OUT/logcat.txt" | sed 's/^.*BPApp *: /  /'
   echo "Android's own times (Displayed = first picture, the app's opening screen; Fully drawn = app screen shown):"
   grep -oE "(Displayed|Fully drawn) com.bikepharma.app/.MainActivity.*" "$OUT/logcat.txt" | sed 's/^/  /'
   echo "App screens made: $(grep -c 'BPApp *: app start' "$OUT/logcat.txt") (3 expected: open 1, 4 and 5)"
@@ -92,5 +98,6 @@ rm -f "$OUT/logcat-full.txt"
   echo "Copy before: $(cat "$OUT/4-before.json")"
   echo "Copy after : $(cat "$OUT/4-after.json")"
   echo "App crashes in log: $(grep -c 'FATAL EXCEPTION' "$OUT/logcat.txt")"
+  echo "Not responding (ANR) in log: $(grep 'ANR in' "$OUT/logcat.txt" | sed 's/^.*ANR in /  /' | tr '\n' ' ')"
 } > "$OUT/RESULT.txt"
 cat "$OUT/RESULT.txt"

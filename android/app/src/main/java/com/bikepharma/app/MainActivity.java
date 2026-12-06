@@ -71,6 +71,7 @@ import android.window.OnBackInvokedDispatcher;
 
 import androidx.core.content.FileProvider;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
@@ -108,6 +109,7 @@ public final class MainActivity extends Activity {
     private Speech speech;
     private Otp otp;
     private AppCopy copy;
+    private final Boot boot = new Boot();
     private FontCache fonts;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private String token = "", bridgeJs = "", ua = "";
@@ -120,6 +122,8 @@ public final class MainActivity extends Activity {
     /** ready: the page shows its first screen; drawn: the WebView has really drawn it; released: shown to the user */
     private boolean ready, drawn, released, checking, downloading, pending, touched, justPicked;
     private long startAt, freshUntil, pausedAt, lastCheck;
+    /** ms after start: the app screens said ready, were drawn, the update check ended (-1: not yet) */
+    private long readyAt = -1, drawnAt = -1, checkedAt = -1;
     private int pageGen, backGen, drawsLeft;
     private Runnable drawWaiter;
     private volatile boolean shownFromNet;
@@ -310,6 +314,7 @@ public final class MainActivity extends Activity {
 
     private void loadApp(Intent i) {
         Uri u = i == null ? null : i.getData();
+        boot.ask(ua);
         web.loadUrl(u != null && isAppLink(u) ? appUrl(u) : AppCopy.PAGE);
     }
 
@@ -348,10 +353,25 @@ public final class MainActivity extends Activity {
     private void onReady() {
         if (ready || web == null) return;
         ready = true;
+        if (readyAt < 0) readyAt = SystemClock.elapsedRealtime() - startAt;
         whenDrawn(pageGen, () -> {
             drawn = true;
+            if (drawnAt < 0) drawnAt = SystemClock.elapsedRealtime() - startAt;
             maybeRelease();
         });
+    }
+
+    /** How long the app screens took, from their own clock (ms since they began to load). */
+    private void logReady(JSONObject o) {
+        StringBuilder b = new StringBuilder("app screens ready ").append(SystemClock.elapsedRealtime() - startAt)
+                .append(" ms after the app screen was made: read in ").append(o.optLong("dom", -1)).append(" ms");
+        JSONArray s = o.optJSONArray("boot");
+        if (s != null && s.length() >= 3) {
+            b.append(", first screen's data ").append(s.optLong(0)).append("-").append(s.optLong(1)).append(" ms (")
+                    .append(s.optLong(2)).append(" KB)");
+        }
+        b.append(", ready at ").append(o.optLong("t", -1)).append(" ms");
+        Log.i(TAG, b.toString());
     }
 
     /**
@@ -433,7 +453,8 @@ public final class MainActivity extends Activity {
             getWindow().setBackgroundDrawable(new ColorDrawable(BLACK));
             long now = SystemClock.elapsedRealtime();
             Log.i(TAG, "app screen shown " + (now - startAt) + " ms after the app screen was made, "
-                    + (now - android.os.Process.getStartElapsedRealtime()) + " ms after the app started");
+                    + (now - android.os.Process.getStartElapsedRealtime()) + " ms after the app started (ready "
+                    + readyAt + ", drawn " + drawnAt + ", update check done " + checkedAt + ")");
             try {
                 reportFullyDrawn();
             } catch (RuntimeException ignored) {
@@ -480,6 +501,7 @@ public final class MainActivity extends Activity {
     private void onCheck(int r) {
         checking = false;
         downloading = false;
+        if (checkedAt < 0) checkedAt = SystemClock.elapsedRealtime() - startAt;
         if (isDestroyed()) return;
         if (r == AppCopy.NEW) {
             // put the newer app in now only while the app is just opening and nobody has touched it yet
@@ -494,6 +516,8 @@ public final class MainActivity extends Activity {
         if (web == null) return;
         ready = drawn = false;
         if (released) showCover();
+        else readyAt = drawnAt = -1;
+        boot.ask(ua);
         web.reload();
     }
 
@@ -558,6 +582,7 @@ public final class MainActivity extends Activity {
         if (isDestroyed()) return;
         switch (m) {
             case "ready":
+                if (!ready) logReady(o);
                 onReady();
                 break;
             case "bars":
@@ -1110,6 +1135,7 @@ public final class MainActivity extends Activity {
             Uri u = r.getUrl();
             try {
                 if (r.isForMainFrame() && AppCopy.isAppPage(u)) return appResponse();
+                if (!r.isForMainFrame() && Boot.isBoot(u)) return boot.take();
                 String h = u.getHost();
                 if (h != null && FontCache.isFontHost(h)) return fonts.get(u.toString(), ua);
             } catch (Exception e) {
@@ -1342,6 +1368,7 @@ public final class MainActivity extends Activity {
             noWebView();
             return;
         }
+        boot.ask(ua);
         web.loadUrl(AppCopy.PAGE);
     }
 
@@ -1422,6 +1449,7 @@ public final class MainActivity extends Activity {
         Uri u = i == null ? null : i.getData();
         if (u != null && isAppLink(u) && web != null) {
             closePopup();
+            boot.ask(ua);
             web.loadUrl(appUrl(u));
         }
     }

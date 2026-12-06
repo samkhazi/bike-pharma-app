@@ -35,7 +35,7 @@ Line numbers refer to `app-frontend/src/customer-app.tsx` at handoff.
 | Job card closed + pay | `Pay` (~3017), `paymentFromBooking()` (~489) | `GET /v1/bookings/{id}/bill`; `POST /v1/bookings/{id}/pay` with `{walletAmount, method}`; "Pay at delivery" → `POST /v1/bookings/{id}/pay-at-delivery`. Online methods return a `pendingPayment` that a payment gateway must complete (see [Open items](08-open-items.md)). |
 | Invoices / payment history | `Invoices` (~3178), `returningPayments` (~387) | `GET /v1/invoices`, `GET /v1/invoices/{id}`. `walletAmount` and `payments` give the "Paid with" breakdown. |
 | Wallet | `WalletScreen` (~3271), `returningTxns` (~291) | `GET /v1/wallet` |
-| Refer a friend | `referralCode = "SANATH200"` (~3334) | `GET /v1/referral` (`code`, `shareText`, `referrals`). Sharing keeps using `@capacitor/share`. |
+| Refer a friend | `referralCode = "NIKHIL200"` (~3334) | `GET /v1/referral` (`code`, `shareText`, `referrals`). Sharing keeps using `@capacitor/share`. |
 | Offers | `OffersScreen` (~3438), `offerList` | `GET /v1/offers`; apply by passing `offerId` when booking |
 | Garage & history | `Garage` (~4216), `vehicles` (~271), `garageBook` (~3462), `kmSchedule` (~3568); document photos saved to `localStorage` (`saveDoc`, ~3744) | `GET /v1/vehicles` (with `documents`), `GET /v1/vehicles/{id}/history`, `GET /v1/vehicles/{id}/maintenance`, `PATCH /v1/vehicles/{id}` (odometer), `PUT /v1/vehicles/{id}/documents/{kind}` (upload the photo to file storage first and send its URL), `DELETE /v1/vehicles/{id}` |
 | Add vehicle (from garage) | `AddVehicle` (~3972), same fake lookup | `POST /v1/vehicles/lookup`, `POST /v1/vehicles` |

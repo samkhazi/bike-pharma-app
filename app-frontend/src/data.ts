@@ -1,6 +1,6 @@
 export const booking = {
   id: "BS-2026-000124",
-  customer: "Sanath Naik",
+  customer: "Nikhil Naik",
   phone: "+91 98765 43210",
   bike: "Royal Enfield Guerrilla 450",
   shortBike: "Guerrilla 450",

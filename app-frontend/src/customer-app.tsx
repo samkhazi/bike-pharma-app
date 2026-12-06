@@ -221,7 +221,7 @@ type ProfileInfo = {
   backupPhone: string;
 };
 
-const defaultProfile: ProfileInfo = { name: "Sanath Naik", phone: "98765 43210", email: "", language: "English", backupName: "", backupPhone: "" };
+const defaultProfile: ProfileInfo = { name: "Nikhil Naik", phone: "98765 43210", email: "", language: "English", backupName: "", backupPhone: "" };
 
 function initials(name: string) {
   return name.trim().split(/\s+/).map((part) => part[0] ?? "").slice(0, 2).join("").toUpperCase() || "?";
@@ -246,8 +246,8 @@ type DemoState = {
 };
 
 const savedAddresses: SavedAddress[] = [
-  { id: "home", label: "Home", area: "BTM 2nd Stage", line: "Flat 302, Sai Residency, 16th Main Rd, BTM 2nd Stage, Bengaluru 560076", contact: "Sanath Naik", phone: "98765 43210" },
-  { id: "office", label: "Work", area: "Koramangala 6th Block", line: "3rd floor, Prestige Tower, 80 Feet Rd, Koramangala, Bengaluru 560095", contact: "Sanath Naik", phone: "98765 43210" },
+  { id: "home", label: "Home", area: "BTM 2nd Stage", line: "Flat 302, Sai Residency, 16th Main Rd, BTM 2nd Stage, Bengaluru 560076", contact: "Nikhil Naik", phone: "98765 43210" },
+  { id: "office", label: "Work", area: "Koramangala 6th Block", line: "3rd floor, Prestige Tower, 80 Feet Rd, Koramangala, Bengaluru 560095", contact: "Nikhil Naik", phone: "98765 43210" },
 ];
 
 type AppProps = {
@@ -1847,7 +1847,7 @@ function lookupLine(lookup: LookupResult | null, typeLabel: string) {
 }
 
 function CreateAccount({ open }: { open: (screen: string) => void }) {
-  const [name, setName] = useState(onServer ? "" : "Sanath Naik");
+  const [name, setName] = useState(onServer ? "" : "Nikhil Naik");
   const [reg, setReg] = useState(onServer ? "" : "MH12AB1234");
   const [lookup, setLookup] = useState<LookupResult | null>(null);
   const [saving, setSaving] = useState(false);
@@ -4295,7 +4295,7 @@ function WalletScreen({ state, open, firstTime }: AppProps) {
   );
 }
 
-let referralCode = "SANATH200";
+let referralCode = "NIKHIL200";
 let liveReferrals: { name: string; status: string; detail: string; amount: number }[] = [];
 let referralShareText = `Use my Bike Surgeon code ${referralCode}. You get ₹200 off your first completed service, and I get ₹200 in wallet credit.`;
 
@@ -4777,7 +4777,7 @@ function DocScan({ doc, vehicle }: { doc: DocId; vehicle: VehicleId }) {
           <rect x="24" y="80" width="58" height="44" rx="8" fill="#d4b35a" />
           <path d="M24 102 H82 M53 80 V124" stroke="#b08f3c" strokeWidth="2" />
           {field(108, 94, "Registration number", bike.plate, 24)}
-          {field(24, 168, "Owner", "Sanath Naik")}
+          {field(24, 168, "Owner", "Nikhil Naik")}
           {field(24, 226, "Maker and model", `${bike.make} ${bike.name}`, 15)}
           {lines(300, 162, [128, 100, 116], 24)}
         </g>
@@ -5547,7 +5547,7 @@ function Garage({ state, setState, open, firstTime }: AppProps) {
             <div className="cx-doc-body">
               <span className="cx-chip" />
               <strong>{bike.plate}</strong>
-              <small>{onServer ? state.profile.name : vehicle in vehicles ? "Sanath Naik, registered Mar 2025" : "Added just now"}</small>
+              <small>{onServer ? state.profile.name : vehicle in vehicles ? "Nikhil Naik, registered Mar 2025" : "Added just now"}</small>
             </div>
             {original("rc")}
           </article>

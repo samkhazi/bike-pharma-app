@@ -7,14 +7,14 @@ CREATE OR REPLACE FUNCTION pg_temp.ist(day_offset integer, hhmm text) RETURNS ti
 $$;
 
 INSERT INTO customers (id, phone, name, email, language, backup_contact_name, backup_contact_phone, referral_code) VALUES
-  ('00000000-0000-4000-8000-000000001001', '+919876543210', 'Sanath Naik', 'demo@example.com', 'English', 'Lakshmi Naik', '+919448120457', 'SANATH200')
+  ('00000000-0000-4000-8000-000000001001', '+919876543210', 'Nikhil Naik', 'demo@example.com', 'English', 'Lakshmi Naik', '+919448120457', 'NIKHIL200')
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO customer_addresses (id, customer_id, label, area, line, contact_name, contact_phone) VALUES
   ('00000000-0000-4000-8000-000000001101', '00000000-0000-4000-8000-000000001001', 'Home', 'PJ Extension',
-   'Flat 302, Sai Residency, 4th Main, PJ Extension, Davangere 577002', 'Sanath Naik', '+919876543210'),
+   'Flat 302, Sai Residency, 4th Main, PJ Extension, Davangere 577002', 'Nikhil Naik', '+919876543210'),
   ('00000000-0000-4000-8000-000000001102', '00000000-0000-4000-8000-000000001001', 'Work', 'MCC B Block',
-   '2nd floor, Shree Complex, MCC B Block, Davangere 577004', 'Sanath Naik', '+919876543210')
+   '2nd floor, Shree Complex, MCC B Block, Davangere 577004', 'Nikhil Naik', '+919876543210')
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO vehicles (id, customer_id, registration_number, make, model, body_type, colour_name, colour_hex, make_year, odometer_km, odometer_recorded_at, odometer_source) VALUES

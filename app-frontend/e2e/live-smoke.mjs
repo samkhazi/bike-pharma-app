@@ -50,7 +50,7 @@ try {
   });
   await step("code 4719 logs in and opens Home", async () => {
     for (const key of "4719") await page.getByRole("button", { name: key, exact: true }).click();
-    await page.getByText("Sanath", { exact: true }).waitFor({ timeout: 15000 });
+    await page.getByText("Nikhil", { exact: true }).waitFor({ timeout: 15000 });
     await page.getByLabel(/Wallet, ₹420/).waitFor({ timeout: 15000 });
     await page.waitForTimeout(1200);
     await page.screenshot({ path: `${SHOTS}/1-home.png` });

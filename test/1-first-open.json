@@ -1,0 +1,28 @@
+{
+ "url": "https://bikepharma.com/app.html",
+ "title": "Bike Pharma",
+ "userAgent": "Mozilla/5.0 (Linux; Android 15; sdk_gphone64_x86_64 Build/AE3A.240806.043; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/124.0.6367.219 Mobile Safari/537.36 BikePharmaApp-Android/2.0.0",
+ "appHelpers": true,
+ "appVersion": "2.0.0",
+ "otpFromSms": true,
+ "voiceSearch": "function",
+ "share": "function",
+ "print": "app",
+ "oldCopyMarker": false,
+ "screenTextLength": 256,
+ "firstWords": "EN KN HI Enter your mobile number Mobile number or staff email +91 We send a 6-digit OTP by SMS. It fills in by itself. Use email instead By continuing you agree to our Terms & Privacy Policy · Help v1.0 · Bike Pharma Automobiles, Ranebennu",
+ "timing": {
+  "domReadyMs": 3176,
+  "loadMs": 3185,
+  "type": "navigate"
+ },
+ "fontsLoaded": [
+  "Plus Jakarta Sans 400",
+  "Plus Jakarta Sans 500",
+  "Plus Jakarta Sans 600",
+  "Plus Jakarta Sans 700",
+  "Plus Jakarta Sans 800"
+ ],
+ "theme": "light",
+ "viewport": "412x842 @2.625"
+}

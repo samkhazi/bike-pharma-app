@@ -1,0 +1,27 @@
+12-06 08:14:07.449  2864  2864 I BPApp   : app start
+12-06 08:14:08.047  2864  2864 D BPApp   : bars #121212 #121212
+12-06 08:14:11.483   561   581 I ActivityTaskManager: Displayed com.bikepharma.app/.MainActivity for user 0: +5s840ms
+12-06 08:14:13.087  2864  3092 I BPApp   : first screen's data from the server: 200, 5252 KB in 2839 ms
+12-06 08:14:13.125  2864  3016 I BPApp   : first screen's data given from the app's own ask (it was there already)
+12-06 08:14:14.430  2864  2864 I BPApp   : app screens ready 6980 ms after the app screen was made: read in 3176 ms, first screen's data 2867-3328 ms (0 KB), ready at 4174 ms
+12-06 08:14:18.006  2864  2864 I BPApp   : app screen shown 10557 ms after the app screen was made, 11580 ms after the app started (ready 6980, drawn 10556, update check done 4684)
+12-06 08:14:18.007  2864  2864 D BPApp   : bars #ffffff #ffffff
+12-06 08:14:18.018   561   581 I ActivityTaskManager: Fully drawn com.bikepharma.app/.MainActivity: +12s400ms
+12-06 08:14:27.299  2991  2991 I AndroidRuntime: VM exiting with result code 0, cleanup skipped.
+12-06 08:14:31.206  3650  3650 I BPApp   : app start
+12-06 08:14:31.507  3650  3650 D BPApp   : bars #121212 #121212
+12-06 08:14:33.032   561   581 I ActivityTaskManager: Displayed com.bikepharma.app/.MainActivity for user 0: +3s870ms
+12-06 08:14:34.150  3650  3686 I BPApp   : first screen's data: the app screens wait for the app's own ask
+12-06 08:14:35.164  3650  3716 I BPApp   : first screen's data from the server: 200, 5252 KB in 2990 ms
+12-06 08:14:35.560  3650  3687 I BPApp   : first screen's data: the app screens wait for the app's own ask
+12-06 08:14:35.812  3650  3849 I BPApp   : first screen's data from the server: 200, 5252 KB in 915 ms
+12-06 08:14:36.930  3650  3650 I BPApp   : app screens ready 5724 ms after the app screen was made: read in 841 ms, first screen's data 577-1202 ms (0 KB), ready at 2031 ms
+12-06 08:14:40.192  3650  3650 I BPApp   : app screen shown 8986 ms after the app screen was made, 9421 ms after the app started (ready 5727, drawn 8986, update check done 3691)
+12-06 08:14:40.192   561   581 I ActivityTaskManager: Fully drawn com.bikepharma.app/.MainActivity: +11s50ms
+12-06 08:14:40.192  3650  3650 D BPApp   : bars #ffffff #ffffff
+12-06 08:14:44.298  4044  4044 I BPApp   : app start
+12-06 08:14:44.458  4044  4044 D BPApp   : bars #121212 #121212
+12-06 08:14:46.561   561   581 I ActivityTaskManager: Displayed com.bikepharma.app/.MainActivity for user 0: +4s555ms
+12-06 08:14:47.367  4044  4129 I BPApp   : first screen's data from the server: 200, 5252 KB in 2222 ms
+12-06 08:14:47.794  4044  4096 I BPApp   : first screen's data given from the app's own ask (it was there already)
+12-06 08:14:49.115  4044  4044 I BPApp   : app screens ready 4817 ms after the app screen was made: read in 2893 ms, first screen's data 2643-2953 ms (0 KB), ready at 3963 ms

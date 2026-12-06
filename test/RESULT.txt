@@ -1,0 +1,28 @@
+When the app screen showed (one line per open from cold: 1 first, 4 old copy, 5 cold):
+  app screen shown 10557 ms after the app screen was made, 11580 ms after the app started (ready 6980, drawn 10556, update check done 4684)
+  app screen shown 8986 ms after the app screen was made, 9421 ms after the app started (ready 5727, drawn 8986, update check done 3691)
+Each step (the app screens' own clock, and the first screen's data the app asked the server for):
+  first screen's data from the server: 200, 5252 KB in 2839 ms
+  first screen's data given from the app's own ask (it was there already)
+  app screens ready 6980 ms after the app screen was made: read in 3176 ms, first screen's data 2867-3328 ms (0 KB), ready at 4174 ms
+  first screen's data: the app screens wait for the app's own ask
+  first screen's data from the server: 200, 5252 KB in 2990 ms
+  first screen's data: the app screens wait for the app's own ask
+  first screen's data from the server: 200, 5252 KB in 915 ms
+  app screens ready 5724 ms after the app screen was made: read in 841 ms, first screen's data 577-1202 ms (0 KB), ready at 2031 ms
+  first screen's data from the server: 200, 5252 KB in 2222 ms
+  first screen's data given from the app's own ask (it was there already)
+  app screens ready 4817 ms after the app screen was made: read in 2893 ms, first screen's data 2643-2953 ms (0 KB), ready at 3963 ms
+Android's own times (Displayed = first picture, the app's opening screen; Fully drawn = app screen shown):
+  Displayed com.bikepharma.app/.MainActivity for user 0: +5s840ms
+  Fully drawn com.bikepharma.app/.MainActivity: +12s400ms
+  Displayed com.bikepharma.app/.MainActivity for user 0: +3s870ms
+  Fully drawn com.bikepharma.app/.MainActivity: +11s50ms
+  Displayed com.bikepharma.app/.MainActivity for user 0: +4s555ms
+App screens made: 3 (3 expected: open 1, 4 and 5)
+Chrome used: 0
+Back on the first screen: app went behind
+Copy before: {"apk":2,"etag":"W/\"old\""}
+Copy after : {"apk":2,"etag":"W\/\"283e2c-1a249e6e626\"","prevEtag":"W\/\"old\"","at":1796544874883}
+App crashes in log: 0
+Not responding (ANR) in log: 

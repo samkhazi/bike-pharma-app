@@ -1,0 +1,11 @@
+success 6c4addc 2026-12-06T08:14:54Z
+Run: https://github.com/samkhazi/bike-pharma-app/actions/runs/47626522594
+total 8448
+-rw-r--r-- 1 runner runner     110 Dec  6 08:12 APP-COPY.json
+-rw-r--r-- 1 runner runner     111 Dec  6 08:14 BUILD.txt
+-rw-r--r-- 1 runner runner 2039705 Dec  6 08:12 BikePharma-play.aab
+-rw-r--r-- 1 runner runner 2006099 Dec  6 08:12 BikePharma-play.apk
+-rw-r--r-- 1 runner runner 4575970 Dec  6 08:12 BikePharma-test.apk
+-rw-r--r-- 1 runner runner     265 Dec  6 08:12 PLAY.txt
+-rw-r--r-- 1 runner runner    4918 Dec  6 08:12 build.log
+drwxr-xr-x 2 runner runner    4096 Dec  6 08:14 test

@@ -1,0 +1,2 @@
+    topResumedActivity=ActivityRecord{c1898fb u0 com.bikepharma.app/.MainActivity t8}
+  ResumedActivity: ActivityRecord{c1898fb u0 com.bikepharma.app/.MainActivity t8}

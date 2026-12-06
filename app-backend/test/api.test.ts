@@ -57,6 +57,8 @@ const config = loadConfig({
   JWT_SECRET: "test-secret-test-secret-test-secret-1234",
   OTP_PROVIDER: "console",
   OTP_DEV_CODE: "4719",
+  REVIEW_PHONE: "9000000009",
+  REVIEW_CODE: "2468",
   INTEGRATION_API_KEYS: API_KEY,
   WEBHOOK_URL: `${upstreamUrl}/hook`,
   WEBHOOK_SECRET,
@@ -526,6 +528,43 @@ test("cancelling and deleting an account", async () => {
   assert.ok(sms.sent_at && /cancelled/.test(sms.last_error), JSON.stringify(sms));
   assert.equal((await call("DELETE", "/v1/me", { token: rider.accessToken })).status, 200);
   assert.equal((await call("POST", "/v1/auth/refresh", { body: { refreshToken: rider.refreshToken } })).status, 401);
+  // the bike leaves the deleted garage: its next owner can add it
+  const bike = (await db.query(`SELECT archived_at FROM ${SCHEMA}.vehicles WHERE id = $1`, [vehicle.data.id])).rows[0];
+  assert.ok(bike.archived_at, "archived");
+  const next = await signIn("9000000005");
+  const again = await call("POST", "/v1/vehicles", { token: next.accessToken, body: { registrationNumber: "KA17EF0001", make: "TVS", model: "Jupiter", bodyType: "scooter" } });
+  assert.equal(again.status, 201, JSON.stringify(again.data));
+});
+
+test("store pages, and the reviewers' login whose bookings send nothing and stay in the app", async () => {
+  for (const [path, text] of [["/privacy", "Privacy Policy"], ["/terms", "Terms of Use"], ["/support", "Help with the Bike Surgeon app"], ["/delete-account", "Delete your Bike Surgeon account"]]) {
+    const res = await app.request(path);
+    assert.equal(res.status, 200, path);
+    assert.match(res.headers.get("content-type") ?? "", /text\/html/);
+    assert.ok((await res.text()).includes(text), path);
+  }
+  assert.match((await app.request("/pages/style.css")).headers.get("content-type") ?? "", /text\/css/);
+  assert.equal((await app.request("/pages/logo.svg")).headers.get("content-type"), "image/svg+xml");
+
+  assert.equal((await call("POST", "/v1/auth/otp/request", { body: { phone: "90000 00009" } })).status, 200);
+  assert.equal((await call("POST", "/v1/auth/otp/verify", { body: { phone: "9000000009", code: "4719" } })).status, 401, "not the development code");
+  assert.equal((await call("POST", "/v1/auth/otp/request", { body: { phone: "9000000009" } })).status, 200);
+  const reviewer = await call("POST", "/v1/auth/otp/verify", { body: { phone: "9000000009", code: "2468" } });
+  assert.equal(reviewer.status, 200, JSON.stringify(reviewer.data));
+  const token = reviewer.data.accessToken;
+  const bike = await call("POST", "/v1/vehicles", { token, body: { registrationNumber: "KA17RV0009", make: "Honda", model: "Activa 6G", bodyType: "scooter" } });
+  const booking = await call("POST", "/v1/bookings", { token, body: { vehicleId: bike.data.id, serviceIds: ["wash"], mode: "visit", slotStart: tomorrow(16), slotEnd: tomorrow(17) } });
+  assert.equal(booking.status, 201, JSON.stringify(booking.data));
+  const sent: WhatsApp[] = [];
+  await deliverBookingWhatsapp(db, { ...config, bookingWhatsapp: true }, whatsappTo(sent));
+  const texts: string[] = [];
+  await deliverBookingSms(db, { ...config, bookingSms: true }, { ...createProviders(config), bookingSms: { send: async (phone: string) => void texts.push(phone) } });
+  assert.ok(!sent.some((m) => m.phone === "+919000000009") && !texts.includes("+919000000009"), "nothing sent to the reviewers' number");
+  const queued = await db.query(
+    `SELECT (SELECT count(*) FROM ${SCHEMA}.booking_sms WHERE job_card_id = $1) + (SELECT count(*) FROM ${SCHEMA}.booking_whatsapp WHERE job_card_id = $1) AS n`,
+    [booking.data.id],
+  );
+  assert.equal(Number(queued.rows[0].n), 0);
 });
 
 test("db:check reports a missing column", async () => {

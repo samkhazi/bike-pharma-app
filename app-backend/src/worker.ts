@@ -98,7 +98,9 @@ export async function deliverBookingSms(db: Db, config: Config, providers: Provi
     await client.query(
       `INSERT INTO booking_sms (job_card_id)
        SELECT id FROM job_cards WHERE source = 'app' AND created_at > now() - interval '30 minutes'
+         AND customer_id NOT IN (SELECT id FROM customers WHERE phone = $1)
        ON CONFLICT DO NOTHING`,
+      [config.reviewPhone],
     );
     const due = await many<{ job_card_id: string; attempts: number; number: string; status: string; slot_start: string; phone: string; old_booking_id: number | null; young: boolean }>(
       client,
@@ -170,9 +172,12 @@ export async function deliverBookingWhatsapp(db: Db, config: Config, providers: 
     await client.query(
       `INSERT INTO booking_whatsapp (job_card_id, kind)
        SELECT id, 'booked' FROM job_cards WHERE source = 'app' AND created_at > now() - interval '30 minutes'
+         AND customer_id NOT IN (SELECT id FROM customers WHERE phone = $1)
        UNION ALL
        SELECT id, 'cancelled' FROM job_cards WHERE source = 'app' AND status = 'cancelled' AND cancelled_at > now() - interval '30 minutes'
+         AND customer_id NOT IN (SELECT id FROM customers WHERE phone = $1)
        ON CONFLICT DO NOTHING`,
+      [config.reviewPhone],
     );
     const due = await many<{
       job_card_id: string; kind: "booked" | "cancelled"; attempts: number; number: string; status: string; mode: string; slot_start: Date; slot_end: Date;

@@ -660,7 +660,9 @@ async function sendBookings(deps: BridgeDeps) {
   await db.query(
     `INSERT INTO bridge_booking_requests (job_card_id)
      SELECT id FROM job_cards WHERE source = 'app' AND status = 'booked' AND created_at > now() - interval '3 days'
+       AND customer_id NOT IN (SELECT id FROM customers WHERE phone = $1)
      ON CONFLICT DO NOTHING`,
+    [config.reviewPhone],
   );
   const due = await many<{ job_card_id: string }>(db, "SELECT job_card_id FROM bridge_booking_requests WHERE sent_at IS NULL AND attempts < 20 ORDER BY created_at LIMIT 20");
   let sent = 0;

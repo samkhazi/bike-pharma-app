@@ -134,6 +134,9 @@ export async function deleteCustomer(client: pg.PoolClient, id: string) {
   await client.query("UPDATE auth_sessions SET revoked_at = now() WHERE customer_id = $1 AND revoked_at IS NULL", [id]);
   await client.query("DELETE FROM device_tokens WHERE customer_id = $1", [id]);
   await client.query("UPDATE customer_addresses SET deleted_at = now() WHERE customer_id = $1 AND deleted_at IS NULL", [id]);
+  // the bikes leave the garage (their next owner can add them); job cards and bills stay for the tax records
+  await client.query("UPDATE vehicles SET archived_at = now() WHERE customer_id = $1 AND archived_at IS NULL", [id]);
+  await client.query("DELETE FROM notifications WHERE customer_id = $1", [id]);
   await emit(client, "customer.deleted", "customer", id, { customerId: id });
 }
 

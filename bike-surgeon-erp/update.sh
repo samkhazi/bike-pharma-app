@@ -67,6 +67,10 @@
 #                                                       address and its password (nothing shows on the screen while you type
 #                                                       it), keeps them only in the admin panel's .env, a test mail if you like;
 #                                                       the password is never printed; again any time)
+#               bash /root/bs-erp-update.sh review     (the Google Play / App Store reviewers' login for the customer app: the number
+#                                                       90000 00001 with its own 4-digit code made here, no SMS, never a real
+#                                                       customer, its bookings send nothing and stay out of the workshop's list;
+#                                                       shows the number and the code only on this screen; again any time)
 # 3 Dec update 34 (Sam 8:41 AM; "HAA START ALL PHASE NOW IN ONESHOT" 9:02 AM): pre-orders at the Bike Pharma counter and The
 # Moto Lab (advance by cash or UPI, receipt PO-0001, WhatsApp, the list, the advance in the day's sales, taken off the final
 # bill); the service advance on the invoice; "Customer with Mechanic" bills (MRP for the customer, the mechanic's discount into
@@ -303,7 +307,7 @@ if [ "${BS_ERP_FRESH:-}" != 1 ]; then
   fi
 fi
 # the word is checked after the download: a word this copy does not know yet may be one the newest copy (which took over above) knows
-case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|order|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|orderdelete|billdelete|attpull|stock|aikey|mailbox|report) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, order, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete, orderdelete, billdelete, attpull, stock, aikey, mailbox or report). Nothing changed."; exit 1;; esac
+case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|order|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|orderdelete|billdelete|attpull|stock|aikey|mailbox|report|review) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, order, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete, orderdelete, billdelete, attpull, stock, aikey, mailbox, report or review). Nothing changed."; exit 1;; esac
 CODE=$SRC/bike-surgeon-erp
 case "$MODE" in ""|names) echo "Code from GitHub: $(TZ=Asia/Kolkata git -C "$SRC" log -1 --format='%h, %cd' --date=format-local:'%d %b %H:%M IST' 2>/dev/null)";; esac
 
@@ -1160,6 +1164,45 @@ if [ "$MODE" = attpull ]; then
   echo "NEXT    Just before the staff start marking on the new app: export the old app again (phpMyAdmin > Export), upload"
   echo "        it the same way and run this line again. It adds only what is still missing (late lunch, exits)."
   echo "All done."; exit 0
+fi
+if [ "$MODE" = review ]; then
+  # The store reviewers' login (Sam 6 Dec: the customer app on Google Play and the App Store). Google and Apple must log in
+  # without a real customer's phone: the number 90000 00001 gets its own 4-digit code, made here once (no SMS is ever sent to
+  # it, it never opens a workshop customer's bikes or bills, its bookings send no SMS or WhatsApp and stay out of the
+  # workshop's list). The number and the code are shown only on this screen, for Play Console (App content > App access)
+  # and App Store Connect (App Review > Sign-in information). Again any time: the same code is shown.
+  AU=bikesurgeon-api; AENV=/home/$AU/shared/.env
+  [ -f "$AENV" ] || { echo "The customer app is not on this server ($AENV not found). Nothing changed."; exit 1; }
+  ANB=$(ls -d /home/$AU/.nvm/versions/node/v22*/bin 2>/dev/null | sort -V | tail -1)
+  [ -n "$ANB" ] && [ -x "$ANB/pm2" ] || { echo "The customer app's pm2 was not found. Nothing changed. Send me a screenshot of this."; exit 1; }
+  APORT=$(getenv "$AENV" PORT); [ -n "$APORT" ] || APORT=3050
+  grep -qs REVIEW_PHONE /home/$AU/current/app-backend/dist/src/config.js \
+    || { echo "The app on this server does not have the store update yet (it updates itself every 5 minutes). Nothing changed. Run this again in 10 minutes."; exit 1; }
+  RP=$(getenv "$AENV" REVIEW_PHONE); RC=$(getenv "$AENV" REVIEW_CODE)
+  reviewshow() {
+    echo "== Store review login (only for Google Play and Apple)"
+    echo "   Mobile number: 90000 00001"
+    echo "   Code:          $RC   (no SMS comes for this number; type this code)"
+    echo "   Put both in Play Console > App content > App access, and in App Store Connect > the app > App Review >"
+    echo "   Sign-in information. The code works only for this number. Type  clear  here after copying it."; }
+  if [ "$RP" = 9000000001 ] && [[ "$RC" =~ ^[0-9]{4}$ ]]; then reviewshow; echo "All done: nothing changed."; exit 0; fi
+  [ -z "$RP" ] && [ -z "$RC" ] || { echo "The app's .env already has another review login (REVIEW_PHONE / REVIEW_CODE). Nothing changed. Send me a screenshot of this."; exit 1; }
+  TC=$(getenv "$AENV" TEST_LOGIN_CODE)
+  RC=$(shuf -i 1000-9999 -n 1); while [ "$RC" = 4719 ] || [ "$RC" = "$TC" ]; do RC=$(shuf -i 1000-9999 -n 1); done
+  setenv "$AENV" REVIEW_PHONE 9000000001; setenv "$AENV" REVIEW_CODE "$RC"
+  chown "$AU" "$AENV"; chmod 600 "$AENV"
+  rvup() { su - "$AU" -s /bin/bash -c "export PATH=$ANB:\$PATH; pm2 restart bs-app --update-env >/dev/null" || return 1
+    local i; for i in $(seq 1 30); do sleep 2; curl -fsS -m 3 "http://127.0.0.1:$APORT/health/ready" >/dev/null 2>&1 && return 0; done; return 1; }
+  # the login is tried the way the app does it: ask for a code (nothing is sent for this number), then the code
+  rvtry() { local a b
+    a=$(curl -s -o /dev/null -w '%{http_code}' -m 10 -H 'content-type: application/json' -d '{"phone":"9000000001","channel":"sms"}' "http://127.0.0.1:$APORT/v1/auth/otp/request")
+    b=$(curl -s -o /dev/null -w '%{http_code}' -m 10 -H 'content-type: application/json' -d "{\"phone\":\"9000000001\",\"code\":\"$RC\"}" "http://127.0.0.1:$APORT/v1/auth/otp/verify")
+    [ "${a:0:1}" = 2 ] && [ "$b" = 200 ]; }
+  if rvup && rvtry; then reviewshow; echo "OK      the app is up and this login works (tried just now)"; echo "All done."; exit 0; fi
+  { grep -v '^REVIEW_\(PHONE\|CODE\)=' "$AENV" || true; } > "$T/env" && cat "$T/env" > "$AENV"; rm -f "$T/env"
+  chown "$AU" "$AENV"; chmod 600 "$AENV"; rvup
+  echo "FAILED  the review login did not work, so it is taken out again. Send me a screenshot of:  su - $AU -c 'pm2 logs bs-app --lines 30 --nostream'"
+  exit 1
 fi
 if [ "$MODE" = sms ]; then
   # The customer app's SMS like before (Sam 1 Dec 12:46 IST: "the OTP SMS now says Thank you for using BIGDOP, the sender

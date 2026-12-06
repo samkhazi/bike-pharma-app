@@ -1,0 +1,4 @@
+# The store version of the Bike Surgeon app (Google Play and the App Store). Changing this file builds new store files on
+# GitHub (.github/workflows/bike-surgeon-store.yml). BUILD goes up by 1 for every upload (Play's version code, Apple's build).
+VERSION=1.0.0
+BUILD=1

@@ -1319,6 +1319,7 @@ span.cx-plate.small > b { padding: 4px 6px 3px 4px; }
 .cx-auth-sheet .cx-fine { line-height: 1.5; padding: 0 8px; }
 .cx-auth-alt { justify-self: center; padding: 6px 0; }
 .cx-auth-sheet .cx-fine .cx-link { font-size: 13px; font-weight: 600; }
+a.cx-link { color: inherit; }
 .cx-auth.typing .cx-auth-sheet { padding-bottom: 0; }
 .cx-auth.typing .cx-auth-sheet .cx-keyboard { margin: 6px -20px 0; }
 .cx-auth.typing .cx-story-art, .cx-auth.typing .cx-story p { display: none; }

@@ -1539,7 +1539,7 @@ function Auth({ open }: { open: (screen: string) => void }) {
           else if (valid) send("whatsapp");
           else toast("Enter your mobile number first");
         }}>Get the code on WhatsApp instead</button>}
-        <p className="cx-fine">Only used to log in and send service updates. By continuing you agree to our <button className="cx-link">terms</button> and <button className="cx-link">privacy policy</button>.</p>
+        <p className="cx-fine">Only used to log in and send service updates. By continuing you agree to our <a className="cx-link" href={apiAddress("/terms")} target="_blank" rel="noopener noreferrer">terms</a> and <a className="cx-link" href={apiAddress("/privacy")} target="_blank" rel="noopener noreferrer">privacy policy</a>.</p>
         {typing && !mail && (
           <div className="cx-keyboard">
             {!onServer && (
@@ -5930,6 +5930,16 @@ function Profile({ state, open, firstTime, theme, setTheme }: AppProps) {
       <Group title="Our other brand">
         <a className="cx-row" href="https://bikepharma.com/" target="_blank" rel="noopener noreferrer">
           <span className="cx-row-text"><b>Bike Pharma</b><small>{Capacitor.isNativePlatform() ? "Opens in your browser" : "Opens in a new tab"}</small></span>
+          <ExternalLink className="cx-chevron" />
+        </a>
+      </Group>
+      <Group title="About">
+        <a className="cx-row" href={apiAddress("/privacy")} target="_blank" rel="noopener noreferrer">
+          <span className="cx-row-text"><b>Privacy policy</b><small>What we keep and why</small></span>
+          <ExternalLink className="cx-chevron" />
+        </a>
+        <a className="cx-row" href={apiAddress("/terms")} target="_blank" rel="noopener noreferrer">
+          <span className="cx-row-text"><b>Terms of use</b><small>Bookings, bills and warranty</small></span>
           <ExternalLink className="cx-chevron" />
         </a>
       </Group>

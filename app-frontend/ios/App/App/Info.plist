@@ -28,6 +28,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Take a photo of your RC or bike documents so we can fill in your bike details.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Bike Surgeon uses your location only when you ask for a pickup or roadside help, to fill in where you are.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Pick a photo of your RC or bike documents so we can fill in your bike details.</string>
 	<key>UIApplicationSceneManifest</key>

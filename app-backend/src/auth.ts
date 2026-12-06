@@ -66,10 +66,10 @@ function addressAllowed(address: string | null | undefined, perHour: number) {
 
 export async function requestOtp(db: Db, config: Config, providers: Providers, rawPhone: string, channel: "sms" | "whatsapp", address?: string | null) {
   const phone = normalizePhone(rawPhone);
-  if (config.loginAllowlist.length > 0 && !config.loginAllowlist.includes(phone)) {
+  if (config.loginAllowlist.length > 0 && !config.loginAllowlist.includes(phone) && phone !== config.reviewPhone) {
     throw new AppError(403, "testing_only", "The app is being tested right now. It opens for everyone soon.");
   }
-  const testCode = config.TEST_LOGIN_CODE;
+  const testCode = config.reviewPhone && phone === config.reviewPhone ? config.REVIEW_CODE : config.TEST_LOGIN_CODE;
   if (!testCode && !addressAllowed(address, config.OTP_PER_IP_HOUR)) {
     throw new AppError(429, "too_many_codes", "Too many codes were asked from this network. Try again in an hour.");
   }
@@ -88,7 +88,7 @@ export async function requestOtp(db: Db, config: Config, providers: Providers, r
     "INSERT INTO otp_challenges (phone, code_hash, channel, expires_at) VALUES ($1, $2, $3, now() + make_interval(secs => $4))",
     [phone, otpHash(config, phone, code), channel, ttl],
   );
-  // On a test server the code is known to the testers, so nothing is sent.
+  // On a test server (and for the store reviewers' number) the code is known to the testers, so nothing is sent.
   if (!testCode) await providers.otp.send(phone, code, channel);
   return { phone, channel, expiresInSeconds: ttl };
 }
@@ -137,7 +137,8 @@ export async function verifyOtp(db: Db, config: Config, input: { phone: string; 
     const session = await issueSession(client, config, customer.id, userAgent);
     return { ...session, isNewCustomer: isNew, customer };
   });
-  if (!shop || (!signedIn.isNewCustomer && signedIn.customer.name)) return { ...signedIn, shopRecords: "none" as const };
+  // (the store reviewers' number is never matched with the workshop's customers)
+  if (!shop || phone === config.reviewPhone || (!signedIn.isNewCustomer && signedIn.customer.name)) return { ...signedIn, shopRecords: "none" as const };
   // A customer the workshop already knows (old app, job cards) is no new customer: the app does not ask their name again.
   const link = await withTimeLimit(shop.firstLogin(signedIn.customer.id, phone), 10_000).catch((error: Error) => {
     console.warn(`[login] shop records not read: ${error.message}`);

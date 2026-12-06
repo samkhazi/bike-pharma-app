@@ -1,0 +1,139 @@
+name: Bike Surgeon store apps
+
+# The customer app for Google Play (AAB) and the App Store (iPhone app + Xcode project), built when
+# app-frontend/store-version.txt changes. Nothing is signed on GitHub: this repository is public, so the Play upload key
+# and Apple's certificates never come here. The AAB is signed with the upload key outside GitHub; the iPhone app is signed
+# and sent to App Store Connect from Xcode with the Apple developer account.
+on:
+  push:
+    branches: [claude/project-thread-vczbd1]
+    paths: [app-frontend/store-version.txt, .github/workflows/bike-surgeon-store.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bike-surgeon-store
+  cancel-in-progress: true
+
+env:
+  APP_URL: https://api.bikesurgeon.online
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        id: v
+        run: |
+          . app-frontend/store-version.txt
+          echo "name=$VERSION" >> "$GITHUB_OUTPUT"; echo "code=$BUILD" >> "$GITHUB_OUTPUT"
+          echo "Bike Surgeon $VERSION ($BUILD)"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Build the AAB (not signed)
+        working-directory: app-frontend
+        env:
+          APP_VERSION_CODE: ${{ steps.v.outputs.code }}
+          APP_VERSION_NAME: ${{ steps.v.outputs.name }}
+        run: |
+          npm ci --no-audit --no-fund
+          VITE_API_URL="$APP_URL" npm run build
+          npx cap sync android
+          cd android && ./gradlew bundleRelease --no-daemon --console=plain -q
+          mkdir -p "$RUNNER_TEMP/out"
+          cp app/build/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/out/bike-surgeon-${{ steps.v.outputs.name }}-${{ steps.v.outputs.code }}-unsigned.aab"
+          ls -la "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bike-surgeon-android
+          path: ${{ runner.temp }}/out/
+          retention-days: 14
+          if-no-files-found: error
+
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        id: v
+        run: |
+          . app-frontend/store-version.txt
+          echo "name=$VERSION" >> "$GITHUB_OUTPUT"; echo "code=$BUILD" >> "$GITHUB_OUTPUT"
+      - name: Newest Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | grep -v -i -E 'beta|_rc|release_candidate' | sort -V | tail -1)
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: The app's screens into the iPhone project
+        working-directory: app-frontend
+        run: |
+          npm ci --no-audit --no-fund
+          VITE_API_URL="$APP_URL" npm run build
+          npx cap sync ios
+      - name: Build the iPhone app (not signed)
+        working-directory: app-frontend/ios/App
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          xcodebuild -list -project App.xcodeproj
+          set +e
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/BikeSurgeon.xcarchive" \
+            MARKETING_VERSION="${{ steps.v.outputs.name }}" CURRENT_PROJECT_VERSION="${{ steps.v.outputs.code }}" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" archive > "$RUNNER_TEMP/build-log.txt" 2>&1
+          rc=$?
+          set -e
+          grep -E '(error|warning):' "$RUNNER_TEMP/build-log.txt" | sort -u | head -100 || true
+          tail -30 "$RUNNER_TEMP/build-log.txt"
+          exit $rc
+      - name: IPA and the Xcode project
+        env:
+          V: ${{ steps.v.outputs.name }}
+          N: ${{ steps.v.outputs.code }}
+        run: |
+          OUT="$RUNNER_TEMP/out"
+          APP="$RUNNER_TEMP/BikeSurgeon.xcarchive/Products/Applications/App.app"
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c Print "$APP/Info.plist" > "$OUT/Info-plist.txt"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload" && cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$OUT/BikeSurgeon-$V-$N-unsigned.ipa" Payload)
+          # the Xcode project with its screens and the plugin packages it points to (../../../node_modules/@capacitor/...),
+          # in the same folders, so it opens on any Mac with Xcode and needs no npm
+          X="$RUNNER_TEMP/xc/BikeSurgeon-iPhone"
+          mkdir -p "$X/node_modules/@capacitor"
+          rsync -a --exclude xcuserdata --exclude .DS_Store --exclude DerivedData --exclude build app-frontend/ios "$X/"
+          for p in $(grep -o 'node_modules/@capacitor/[a-z-]*' app-frontend/ios/App/CapApp-SPM/Package.swift | sort -u); do
+            rsync -a "app-frontend/$p" "$X/node_modules/@capacitor/"
+          done
+          printf '%s\n' "Bike Surgeon iPhone app $V ($N)" "" \
+            "Open ios/App/App.xcodeproj in Xcode 26 or newer (keep this folder as it is: the project uses node_modules next to it)." \
+            "Signing & Capabilities: choose the Apple developer team. Then Product > Archive > Distribute App > App Store Connect." \
+            "Bundle ID com.bikesurgeon.customer, iPhone only, iOS 15 or newer." > "$X/READ-ME.txt"
+          (cd "$RUNNER_TEMP/xc" && zip -qry "$OUT/BikeSurgeon-iPhone-Xcode-$V-$N.zip" BikeSurgeon-iPhone)
+          tail -n 3000 "$RUNNER_TEMP/build-log.txt" > "$OUT/build-log-tail.txt"
+          ls -la "$OUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bike-surgeon-iphone
+          path: ${{ runner.temp }}/out/
+          retention-days: 14
+          if-no-files-found: error
+      - name: Keep the log when the build fails
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: bike-surgeon-iphone-log
+          path: ${{ runner.temp }}/build-log.txt
+          retention-days: 7

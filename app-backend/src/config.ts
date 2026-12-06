@@ -64,6 +64,10 @@ const schema = z
     LOGIN_ALLOWLIST: z.string().default(""),
     // With LOGIN_ALLOWLIST: the allowed numbers log in with this fixed code and no SMS is sent. Allowed in production.
     TEST_LOGIN_CODE: z.string().regex(/^\d{4}$/, "TEST_LOGIN_CODE must be 4 digits").optional(),
+    // Play Store / App Store reviewers: this one number logs in with REVIEW_CODE (no SMS), everyone else as usual. Its
+    // bookings stay in the app: no SMS, no WhatsApp, not in the workshop's booking list.
+    REVIEW_PHONE: z.string().regex(/^(\+?91|0)?[6-9]\d{9}$/, "REVIEW_PHONE must be a 10-digit mobile number").optional(),
+    REVIEW_CODE: z.string().regex(/^\d{4}$/, "REVIEW_CODE must be 4 digits").optional(),
 
     // Folder of the built web app (app-frontend/dist). When set, the API also serves the app at /.
     WEB_DIR: z.string().optional(),
@@ -131,6 +135,7 @@ const schema = z
     if (env.INVENTORY_URL && !env.INVENTORY_FEED_KEY) fail("INVENTORY_FEED_KEY", "required when INVENTORY_URL is set (the Inventory's FEED_KEY)");
     const allowlist = list(env.LOGIN_ALLOWLIST);
     if (allowlist.some((phone) => !/^(\+?91|0)?[6-9]\d{9}$/.test(phone.replace(/[\s-]/g, "")))) fail("LOGIN_ALLOWLIST", "10-digit Indian mobile numbers, comma separated");
+    if (Boolean(env.REVIEW_PHONE) !== Boolean(env.REVIEW_CODE)) fail("REVIEW_CODE", "REVIEW_PHONE and REVIEW_CODE go together");
     if (env.TEST_LOGIN_CODE && allowlist.length === 0) fail("LOGIN_ALLOWLIST", "required with TEST_LOGIN_CODE: the fixed code works only for these numbers");
     if (env.NODE_ENV === "production") {
       if (env.OTP_DEV_CODE) fail("OTP_DEV_CODE", "must not be set in production");
@@ -155,6 +160,8 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env) {
     corsOrigins: list(env.CORS_ORIGINS),
     integrationApiKeys: list(env.INTEGRATION_API_KEYS),
     loginAllowlist: list(env.LOGIN_ALLOWLIST).map((phone) => `+91${phone.replace(/\D/g, "").slice(-10)}`),
+    // "" when there is none, so SQL can always compare with it
+    reviewPhone: env.REVIEW_PHONE && env.REVIEW_CODE ? `+91${env.REVIEW_PHONE.replace(/\D/g, "").slice(-10)}` : "",
     isProduction: env.NODE_ENV === "production",
     bookingSms: env.BOOKING_SMS === "renflair" || (env.BOOKING_SMS === "auto" && env.OTP_PROVIDER === "renflair"),
     // (auto: a key that does not look like one leaves it off instead of stopping the app)

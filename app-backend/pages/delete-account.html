@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delete your account · Bike Surgeon</title>
+<link rel="stylesheet" href="/pages/style.css">
+</head>
+<body>
+<header><a href="/support"><img src="/pages/logo.svg" alt="Bike Surgeon"></a></header>
+<main>
+<h1>Delete your Bike Surgeon account</h1>
+<p class="m">Bike Surgeon app · for customers of the Bike Surgeon workshop, Davangere</p>
+
+<h2>In the app</h2>
+<ol class="steps">
+<li>Open the Bike Surgeon app and go to <b>Profile</b>.</li>
+<li>Tap <b>Edit</b>, then <b>Delete my account</b>, and confirm.</li>
+</ol>
+
+<h2>Here, without the app</h2>
+<div class="box">
+<form id="ask">
+<label for="phone">Your mobile number</label>
+<input id="phone" inputmode="numeric" autocomplete="tel" placeholder="10-digit mobile number" maxlength="14" required>
+<button id="send" type="submit">Send me a code</button>
+</form>
+<form id="confirm" hidden>
+<label for="code">The code we sent by SMS</label>
+<input id="code" inputmode="numeric" autocomplete="one-time-code" placeholder="4-digit code" maxlength="4" required>
+<button id="delete" class="danger" type="submit">Delete my account</button>
+</form>
+<p id="msg" class="msg" role="status"></p>
+</div>
+<p class="note">Or write to <a href="mailto:bikesurgeon25@gmail.com">bikesurgeon25@gmail.com</a> from any email with your registered mobile number. We delete the account within 7 days and reply when it is done.</p>
+
+<h2>What is deleted</h2>
+<ul>
+<li>Your name, email, language and backup contact.</li>
+<li>Your bikes, saved addresses, notifications and logins on all phones.</li>
+<li>Your wallet credit and referral rewards.</li>
+</ul>
+<h2>What is kept</h2>
+<ul>
+<li>Bills and tax records, for as long as Indian law (GST) requires. They are no longer shown in any app.</li>
+</ul>
+<p class="note">A bike with an open booking must be delivered or the booking cancelled before the account can be deleted.</p>
+</main>
+<footer><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/support">Support</a><a href="/delete-account">Delete account</a></footer>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const msg = (text, kind) => { $("msg").textContent = text; $("msg").className = "msg" + (kind ? " " + kind : ""); };
+  const digits = (value) => value.replace(/\D/g, "").slice(-10);
+  const call = async (path, options) => {
+    const res = await fetch(path, { ...options, headers: { "content-type": "application/json", ...(options.headers || {}) } });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error((body.error && body.error.message) || "Something went wrong. Try again.");
+    return body;
+  };
+  let phone = "";
+  $("ask").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    phone = digits($("phone").value);
+    if (!/^[6-9]\d{9}$/.test(phone)) return msg("Enter your 10-digit mobile number.", "bad");
+    $("send").disabled = true;
+    msg("Sending the code…");
+    try {
+      await call("/v1/auth/otp/request", { method: "POST", body: JSON.stringify({ phone, channel: "sms" }) });
+      $("confirm").hidden = false;
+      $("code").focus();
+      msg("We sent a code by SMS to the number ending " + phone.slice(-4) + ".");
+    } catch (error) {
+      msg(error.message, "bad");
+    } finally {
+      $("send").disabled = false;
+    }
+  });
+  $("confirm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const code = $("code").value.replace(/\D/g, "");
+    if (code.length !== 4) return msg("Enter the 4-digit code.", "bad");
+    if (!confirm("Delete your Bike Surgeon account? This cannot be undone.")) return;
+    $("delete").disabled = true;
+    msg("Deleting…");
+    try {
+      const session = await call("/v1/auth/otp/verify", { method: "POST", body: JSON.stringify({ phone, code }) });
+      await call("/v1/me", { method: "DELETE", headers: { authorization: "Bearer " + session.accessToken } });
+      $("ask").hidden = true;
+      $("confirm").hidden = true;
+      msg("Your account is deleted.", "good");
+    } catch (error) {
+      msg(error.message, "bad");
+      $("delete").disabled = false;
+    }
+  });
+})();
+</script>
+</body>
+</html>

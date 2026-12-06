@@ -9,6 +9,7 @@ import { AppError } from "./errors.js";
 import { registerCustomerRoutes } from "./routes/customer.js";
 import { registerIntegrationRoutes } from "./routes/integration.js";
 import type { Deps } from "./routes/shared.js";
+import { registerPages } from "./routes/pages.js";
 import { registerSystemRoutes } from "./routes/system.js";
 import { serveWebApp } from "./web.js";
 
@@ -75,6 +76,7 @@ export function createApp(deps: Deps) {
 
   app.doc31("/openapi.json", openApiDocument(deps.config));
   app.get("/docs", swaggerUI({ url: "/openapi.json" }));
+  registerPages(app);
   if (deps.config.WEB_DIR) serveWebApp(app, deps.config.WEB_DIR);
   return app;
 }

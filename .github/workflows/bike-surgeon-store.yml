@@ -139,3 +139,34 @@ jobs:
           name: bike-surgeon-iphone-log
           path: ${{ runner.temp }}/build-log.txt
           retention-days: 7
+
+  # The files come back to the branch (store-builds/, replaced each time): the build machines' artifact storage cannot be
+  # reached from where the AAB is signed, git can. Only unsigned files; nothing secret.
+  publish:
+    needs: [android, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/art
+      - name: Store files on the branch (store-builds/)
+        run: |
+          A="$RUNNER_TEMP/art"
+          ls -laR "$A"
+          git rm -q -r --ignore-unmatch store-builds
+          mkdir -p store-builds
+          cp "$A"/bike-surgeon-android/*.aab store-builds/
+          cp "$A"/bike-surgeon-iphone/*.ipa "$A"/bike-surgeon-iphone/BikeSurgeon-iPhone-Xcode-*.zip "$A"/bike-surgeon-iphone/Info-plist.txt store-builds/
+          . app-frontend/store-version.txt
+          { echo "Bike Surgeon store files: version $VERSION, build $BUILD (not signed)"; echo "Commit: $GITHUB_SHA"
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"; date -u; } > store-builds/BUILD.txt
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -f store-builds
+          git commit -q -m "CI: store files $VERSION ($BUILD), not signed (run ${{ github.run_number }})"
+          for i in 1 2 3; do git pull -q --rebase origin "$GITHUB_REF_NAME" && git push -q origin "HEAD:$GITHUB_REF_NAME" && break; sleep 5; done

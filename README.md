@@ -1,34 +1,42 @@
 # Bike Pharma mobile app
 
-The app is bikepharma.com's own app page (/app.html: login, billing, Find Part, shop) opened full screen.
-Nothing is copied into the app: logins, data and every screen come from the server, so a website update
-shows in the app at once. A new store version is needed only for the name, icon, splash or phone settings.
+The app shows bikepharma.com's app screens (/app.html: login, shop, bills, warranty) inside its own app: no
+Chrome, no address bar, no "Running in Chrome" note. Logins and data come from the server as on the website.
 
-## Android (android/)
+## Android (android/, version 2 onwards)
 
-- Trusted Web Activity made with Bubblewrap 1.27 (androidbrowserhelper 2.7.4): the site runs in the phone's
-  Chrome engine, so voice search, scanner, camera, print, downloads, WhatsApp share and OTP auto-read work
-  exactly as on the website. Settings: android/app/build.gradle (twaManifest block) and android/twa-manifest.json.
-- Package `com.bikepharma.app` (permanent once on Play). Raise versionCode/versionName in
-  android/app/build.gradle for every Play upload.
-- Full screen (no address bar) needs https://bikepharma.com/.well-known/assetlinks.json (branch `website`,
-  file .well-known/assetlinks.json) to list this app's key fingerprints: the test key below now, and the
-  Play App Signing key (Play Console > Test and release > App signing) once the app is on Play.
-- Build: GitHub Actions (.github/workflows/android.yml) on every push to this branch. The files land on
-  branch `app-builds` (one commit, replaced each build):
+- Its own app (Java, Android WebView), package `com.bikepharma.app` (the same app on Play since Nov 2026).
+  Raise versionCode/versionName in android/app/build.gradle for every Play upload.
+- Opens at once: app.html is kept on the phone. The copy built into the app (tools/seed.mjs puts the live
+  app.html, its ETag and its Google fonts into android/app/src/main/assets; the GitHub build runs it) is used
+  until a newer one has come from bikepharma.com. On every open (and on return after 5 minutes) the app asks
+  the server only "has it changed?" (If-None-Match); a changed app.html is downloaded in the background and
+  shown on that open when it arrives within the first seconds, else on the next open. A downloaded copy that
+  does not draw a screen is dropped and never used again (AppCopy.java). A Play update drops older downloads.
+  So website updates reach the app without a store upload; a store version is needed only for the app itself
+  (Java, icon, permissions).
+- Phone features the app screens use (assets/bridge.js + Java): print and save bills (BPNative.print, the
+  phone's print screen / Save as PDF), files into Downloads/Bike Pharma, share, copy, voice search (the phone's
+  speech recognizer behind SpeechRecognition), OTP from the SMS (Google SMS User Consent behind
+  navigator.credentials.get({otp})), camera for the scanner and photos, location, Back closes a sheet first.
+  Calls, WhatsApp, UPI apps and maps open in their own apps; other bikepharma.com pages (privacy, delete
+  account) and payment pages open in a window over the app.
+- Deep links: https://bikepharma.com/app... opens in the app (assetlinks.json on the website lists the keys).
+- Build: GitHub Actions (.github/workflows/android.yml) on every push to this branch. Files land on branch
+  `app-builds` (one commit, replaced each build):
   - BikePharma-test.apk: signed with the test key android/app/debug.keystore (NOT secret, password
     `android`). For checking on phones only, never for Play.
-    SHA-256: 16:A7:1D:FF:A5:B6:47:D8:35:9E:28:01:C6:39:CB:7A:BD:3E:AE:77:25:A8:14:D5:31:33:D8:7D:F8:66:87:A7
-  - BikePharma-play.aab: only when the GitHub secrets BP_UPLOAD_KEYSTORE_B64, BP_UPLOAD_STORE_PASSWORD,
-    BP_UPLOAD_KEY_ALIAS and BP_UPLOAD_KEY_PASSWORD exist. The upload key is made once on Sam's Mac and
-    kept by him; it is never committed or sent in chat.
-- Local build with the Android SDK: `cd android && ./gradlew assembleDebug`
+  - BikePharma-play.aab (+ .apk): signed with the Play upload key (SHA-256 70:57:90:E1:...:C7:01:9F) from the
+    secrets BP_UPLOAD_KEYSTORE_B64, BP_UPLOAD_STORE_PASSWORD, BP_UPLOAD_KEY_ALIAS, BP_UPLOAD_KEY_PASSWORD.
+    The key is never committed or sent in chat.
+  - test/: the test APK opened on an Android 15 emulator (pictures, open times, a self-update check).
+- Local build with the Android SDK: `node tools/seed.mjs android/app/src/main/assets && cd android && ./gradlew assembleDebug`
 
-## iPhone (ios/, not made yet)
+## iPhone
 
-App Store needs a native shell (WKWebView) built on a Mac with Xcode, plus an Apple Developer account.
+Branch `ios-app` (Swift, WKWebView), built by its own GitHub workflow.
 
 ## Icons (store/)
 
-icon.png (splash, old phones), maskable.png (launcher icon), monochrome.png (notifications),
-play-store-icon-512.png (Play listing). Made from Sam's logo zip (png/Bike Pharma Automobiles-07 and -09).
+icon.png, maskable.png (launcher icon), monochrome.png, play-store-icon-512.png (Play listing). Made from
+Sam's logo zip (png/Bike Pharma Automobiles-07 and -09).

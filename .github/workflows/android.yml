@@ -1,12 +1,12 @@
 # Builds the Bike Pharma Android app on every push to this branch (mobile-app).
-#   Test APK  (BikePharma-test.apk): always, signed with the test key in android/app/debug.keystore.
-#   Play files (BikePharma-play.aab for the Play Console, BikePharma-play.apk = the same app to install on a
-#             phone): only when there is a Play upload key, from
-#               - the four BP_UPLOAD_* secrets (Settings > Secrets and variables > Actions), or
-#               - ONE TIME only: a new key made in this build, when no secrets are set and the commit message
-#                 has [make-upload-key]. That key never goes into the repo: it is offered only as this run's
-#                 download "KEEP-SAFE-bikepharma-upload-key" (30 days), with its password and the four
-#                 secret values, so Sam can keep it and put it in the secrets for later builds.
+# The app is its own app (no Chrome): the app screens (bikepharma.com/app.html) are inside it, so it opens at once,
+# and newer copies come from bikepharma.com by themselves (README.md).
+#   Test APK (BikePharma-test.apk): always, signed with the test key in android/app/debug.keystore.
+#   Play files (BikePharma-play.aab for the Play Console, BikePharma-play.apk = the same app to install on a phone):
+#     when the Play upload key is here: the four BP_UPLOAD_* secrets (Settings > Secrets and variables > Actions),
+#     or else, until it expires on 12 Dec 2026, the KEEP-SAFE-bikepharma-upload-key download of run 43242753069.
+#   Then the test APK is opened on an Android 15 emulator like a customer would: pictures, open times and checks
+#   go to app-builds/test/ (RESULT.txt first).
 # The files (and build.log) are put on the branch app-builds, one commit, replaced on every build; a build
 # without an upload key keeps the last Play files there (PLAY.txt says which build they are from).
 name: Android app
@@ -16,70 +16,69 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+  actions: read
 concurrency:
   group: android-app
   cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
+    env:
+      # the Play upload key made on 12 Nov 2026 (the one Google Play knows for com.bikepharma.app)
+      UPLOAD_SHA256: 70:57:90:E1:8D:DC:97:0F:7C:61:D6:CC:25:82:B6:FE:92:3C:D2:0C:2B:00:50:AD:35:6C:2E:87:4A:C7:01:9F
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - name: Play upload key
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: App screens and fonts into the app
+        run: node tools/seed.mjs android/app/src/main/assets
+      - name: Play upload key from the secrets?
         id: key
+        env:
+          B64: ${{ secrets.BP_UPLOAD_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$B64" ]; then echo "from=secrets" >> "$GITHUB_OUTPUT"; else echo "No BP_UPLOAD_* secrets yet: trying the KEEP-SAFE key download."; fi
+      - name: Play upload key from the KEEP-SAFE download (until the secrets are set)
+        if: steps.key.outputs.from != 'secrets'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: KEEP-SAFE-bikepharma-upload-key
+          run-id: 43242753069
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/keep-safe
+      - name: Use the upload key
         env:
           B64: ${{ secrets.BP_UPLOAD_KEYSTORE_B64 }}
           SP: ${{ secrets.BP_UPLOAD_STORE_PASSWORD }}
           KA: ${{ secrets.BP_UPLOAD_KEY_ALIAS }}
           KP: ${{ secrets.BP_UPLOAD_KEY_PASSWORD }}
-          MSG: ${{ github.event.head_commit.message }}
         run: |
-          KS="$RUNNER_TEMP/upload.jks"; NEW=""
+          KS="$RUNNER_TEMP/upload.jks"; K="$RUNNER_TEMP/keep-safe"
           if [ -n "$B64" ]; then
-            printf '%s' "$B64" | base64 -d > "$KS"
-          elif printf '%s' "$MSG" | grep -qF '[make-upload-key]'; then
-            SP=$(openssl rand -hex 16); KP="$SP"; KA=upload; NEW=1
-            echo "::add-mask::$SP"
-            keytool -genkeypair -storetype PKCS12 -keystore "$KS" -alias "$KA" -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass "$SP" -keypass "$KP" -dname "CN=Bike Pharma, O=Bike Pharma Automobiles, C=IN"
+            printf '%s' "$B64" | base64 -d > "$KS"; FROM="the BP_UPLOAD_* secrets"
+          elif [ -f "$K/bikepharma-upload-key.jks" ] && [ -f "$K/READ-ME.txt" ]; then
+            SP=$(sed -n 's/^Password : *\([0-9a-f]\{16,\}\).*/\1/p' "$K/READ-ME.txt" | head -1)
+            [ -n "$SP" ] && echo "::add-mask::$SP"
+            KP="$SP"; KA=upload
+            cp "$K/bikepharma-upload-key.jks" "$KS"; FROM="the KEEP-SAFE download (it expires on 12 Dec 2026: add the 4 secrets)"
           else
-            echo "No Play upload key: only the test APK is built."
-            exit 0
+            echo "No Play upload key: only the test APK is built."; exit 0
           fi
-          FP=$(keytool -list -v -keystore "$KS" -storepass "$SP" -alias "$KA" | sed -n 's/^[[:space:]]*SHA256: *//p' | head -1)
-          [ -n "$FP" ] || { echo "The upload key could not be read: check the four BP_UPLOAD_* secrets."; exit 1; }
-          echo "Upload key SHA-256: $FP"
-          echo "$FP" > "$RUNNER_TEMP/upload-sha256.txt"
+          rm -rf "$K"
+          FP=$(keytool -list -v -keystore "$KS" -storepass "$SP" -alias "$KA" 2>/dev/null | sed -n 's/^[[:space:]]*SHA256: *//p' | head -1)
+          if [ "$FP" != "$UPLOAD_SHA256" ]; then
+            echo "::warning::The upload key from $FROM is not the one Google Play knows ($FP). No Play files in this build."
+            rm -f "$KS"; exit 0
+          fi
+          echo "Upload key from $FROM (SHA-256 $FP)"
           { echo "BP_UPLOAD_KEYSTORE=$KS"; echo "BP_UPLOAD_STORE_PASSWORD=$SP"; echo "BP_UPLOAD_KEY_ALIAS=$KA"; echo "BP_UPLOAD_KEY_PASSWORD=$KP"; } >> "$GITHUB_ENV"
-          if [ -n "$NEW" ]; then
-            K="$RUNNER_TEMP/KEEP-SAFE"; mkdir -p "$K"
-            cp "$KS" "$K/bikepharma-upload-key.jks"
-            base64 -w0 "$KS" > "$K/BP_UPLOAD_KEYSTORE_B64.txt"
-            {
-              echo "Bike Pharma - Play Store UPLOAD KEY (sambhal ke rakhna)"
-              echo
-              echo "1. Ye poora zip Google Drive aur Mac dono me rakh lo. Play Store ka har update isi key se banega."
-              echo "2. Ye key aur password kisi ko mat dena (developer ko bhi nahi). Developer ko sirf BikePharma-play.aab bhejo."
-              echo "3. GitHub me ek baar daal do, taki aage ke update apne aap isi key se bane:"
-              echo "   $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/settings/secrets/actions > New repository secret"
-              echo "   BP_UPLOAD_KEYSTORE_B64   = BP_UPLOAD_KEYSTORE_B64.txt ka poora text"
-              echo "   BP_UPLOAD_STORE_PASSWORD = niche wala password"
-              echo "   BP_UPLOAD_KEY_ALIAS      = upload"
-              echo "   BP_UPLOAD_KEY_PASSWORD   = niche wala password"
-              echo "4. Phir GitHub ke build page se ye download (Artifacts) delete kar do."
-              echo
-              echo "Key file : bikepharma-upload-key.jks (PKCS12, RSA 2048, 10000 din)"
-              echo "Alias    : upload"
-              echo "Password : $SP   (store aur key dono ka yahi)"
-              echo "SHA-256  : $FP"
-              echo "Bana     : $(date -u +%FT%TZ), $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-            } > "$K/READ-ME.txt"
-            echo "new=1" >> "$GITHUB_OUTPUT"
-          fi
       - name: Build
         working-directory: android
         run: |
@@ -89,20 +88,34 @@ jobs:
           if [ -n "$BP_UPLOAD_KEYSTORE" ]; then tasks="$tasks bundleRelease assembleRelease"; fi
           chmod +x gradlew
           ./gradlew --no-daemon --stacktrace $tasks 2>&1 | tee ../out/build.log
+          rm -f "$RUNNER_TEMP/upload.jks"
           cp app/build/outputs/apk/debug/app-debug.apk ../out/BikePharma-test.apk
           if [ -f app/build/outputs/bundle/release/app-release.aab ]; then cp app/build/outputs/bundle/release/app-release.aab ../out/BikePharma-play.aab; fi
           if [ -f app/build/outputs/apk/release/app-release.apk ]; then cp app/build/outputs/apk/release/app-release.apk ../out/BikePharma-play.apk; fi
+          VC=$(sed -n 's/^ *versionCode *\([0-9]*\).*/\1/p' app/build.gradle | head -1)
+          VN=$(sed -n "s/^ *versionName *'\([^']*\)'.*/\1/p" app/build.gradle | head -1)
+          echo "VC=$VC" >> "$GITHUB_ENV"
           if [ -f ../out/BikePharma-play.aab ]; then
-            { echo "Play files from build $(git rev-parse --short HEAD) $(date -u +%FT%TZ)"; echo "Upload key SHA-256: $(cat "$RUNNER_TEMP/upload-sha256.txt")"; echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"; } > ../out/PLAY.txt
+            { echo "Play files from build $(git rev-parse --short HEAD) $(date -u +%FT%TZ): version $VN (code $VC)"; echo "Upload key SHA-256: $UPLOAD_SHA256"; echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"; } > ../out/PLAY.txt
           fi
-      - name: KEEP-SAFE upload key (download once, keep it safe, then delete it here)
-        if: steps.key.outputs.new == '1'
-        uses: actions/upload-artifact@v4
+          cp app/src/main/assets/app/app.json ../out/APP-COPY.json
+      - name: Emulator can use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Open the test APK on an Android 15 phone (emulator)
+        continue-on-error: true
+        timeout-minutes: 30
+        uses: reactivecircus/android-emulator-runner@v2
         with:
-          name: KEEP-SAFE-bikepharma-upload-key
-          path: ${{ runner.temp }}/KEEP-SAFE/
-          retention-days: 30
-          if-no-files-found: error
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: bash tools/smoke.sh out/BikePharma-test.apk out/test "$VC"
       - name: Put the files on the app-builds branch
         if: always()
         env:

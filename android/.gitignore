@@ -7,3 +7,6 @@ local.properties
 captures/
 *.jks
 !app/debug.keystore
+# made by tools/seed.mjs (the GitHub build runs it): the app screens and fonts that go inside the app
+app/src/main/assets/app/
+app/src/main/assets/fonts/

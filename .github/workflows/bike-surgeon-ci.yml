@@ -94,7 +94,8 @@ jobs:
           [ -d e2e-shots ] && git add e2e-shots
           if ! git diff --cached --quiet; then
             git commit -m "CI: regenerated openapi.json and end-to-end screenshots"
-            git push
+            # the store build may push to the branch at the same time: take its commit first
+            for i in 1 2 3; do git pull -q --rebase origin "$GITHUB_REF_NAME" && git push -q origin "HEAD:$GITHUB_REF_NAME" && break; sleep 5; done
           fi
 
   # The server setup (scripts/server/setup.sh) run on a copy of the Bike Surgeon CloudPanel server: a plain Ubuntu

@@ -1,0 +1,54 @@
+/* Cover access (Sam 6 Dec 2026, Figma "Cover access (6 Dec)" 634:2): Sultan's page, the give box, the stand-in's line (cover.js) */
+.cv-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}
+.cv-card{gap:16px}
+.cv-h{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.cv-h h2{font-size:17px;font-weight:800}
+.cv-h small{display:block;color:var(--muted);font-size:13px;margin-top:3px}
+.cv-pp{display:grid;grid-template-columns:minmax(0,1.3fr) auto minmax(0,1fr);gap:10px;align-items:center}
+.cv-col{display:flex;flex-direction:column;gap:8px;min-width:0}
+.cv-who{display:flex;align-items:center;gap:12px;background:var(--soft);border-radius:14px;padding:12px 14px;min-width:0}
+.cv-who .avatar{background:var(--card);border:1px solid var(--line);color:var(--fg)}
+.cv-wt{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}
+.cv-wt b{font-size:14px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cv-wt .pill{max-width:100%;white-space:normal}
+.cv-ar{display:grid;place-items:center;color:var(--muted)}
+.cv-ar svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.cv-state{border-radius:14px;padding:12px 14px;background:var(--soft);border:1px solid var(--line);display:flex;flex-direction:column;gap:4px;font-size:13px}
+.cv-state b{font-size:14px}
+.cv-state span{color:var(--muted)}
+.cv-state.on{background:color-mix(in srgb,var(--green) 9%,var(--card));border-color:color-mix(in srgb,var(--green) 38%,var(--line))}
+.cv-state.warn{background:color-mix(in srgb,var(--orange) 8%,var(--card));border-color:color-mix(in srgb,var(--orange) 40%,var(--line))}
+.cv-gets h4{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 6px;font-weight:700}
+.cv-gets ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px;font-size:13.5px}
+.cv-act{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.cv-log{gap:10px}
+.cv-lh,.cv-lr{display:grid;grid-template-columns:170px minmax(0,1fr) 130px;gap:12px;padding:12px}
+.cv-lh{font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);background:var(--soft);border-radius:10px;font-weight:700}
+.cv-lr{border-bottom:1px solid var(--line);font-size:13.5px}
+.cv-lr:last-child{border-bottom:0}
+.cv-foot{border:1px solid var(--line);background:var(--soft);border-radius:14px;padding:12px 14px;font-size:13px;color:var(--muted)}
+/* the stand-in's line on top of every page (Figma C5) and in the phone menu (C3) */
+.cv-top{background:color-mix(in srgb,var(--yel) 16%,var(--card));border:1px solid color-mix(in srgb,var(--yel) 60%,var(--line));border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:3px;font-size:13px}
+.cv-top span{color:color-mix(in srgb,var(--fg) 75%,transparent)}
+.cv-side{display:none}
+.cv-idle{display:flex;flex-direction:column;align-items:center;gap:8px}
+.cv-idle b{color:var(--fg);font-size:16px}
+.cv-idle span{max-width:420px;line-height:1.5}
+.cv-idle svg.cv-ic{width:28px;height:28px;stroke:var(--muted);fill:none;stroke-width:1.8}
+/* the give / take back box (Figma C2) */
+.cv-dim{position:fixed;inset:0;background:rgba(20,20,20,.38);z-index:80}
+.cv-dlg{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(540px,calc(100% - 24px));max-height:calc(100% - 24px);overflow:auto;z-index:81;background:var(--card);border-radius:20px;padding:22px;display:flex;flex-direction:column;gap:14px;box-shadow:0 12px 40px rgba(0,0,0,.25)}
+.cv-dlg h3{font-size:20px;font-weight:800;margin:0}
+.cv-dlg p{margin:0;color:var(--muted);font-size:13.5px;line-height:1.55}
+.cv-btns{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+.cv-btns .btn{padding:11px 16px;font-size:14px}
+.pill.cv-yel{background:var(--yel);color:var(--onYel)}
+.nav[data-go="cover"] .badge{background:var(--yel);color:var(--onYel)}
+@media (max-width:1100px){.cv-grid{grid-template-columns:1fr}}
+@media (max-width:900px){
+ .cv-side{display:flex;flex-direction:column;gap:3px;font-size:12.5px;border-radius:12px;padding:10px 12px;background:color-mix(in srgb,var(--yel) 18%,transparent);border:1px solid color-mix(in srgb,var(--yel) 55%,transparent);color:var(--sideTxt)}
+ .cv-side span{opacity:.85}
+ .cv-lh{display:none}
+ .cv-lr{grid-template-columns:1fr;gap:2px;padding:10px 4px}
+}
+@media (max-width:520px){.cv-pp{grid-template-columns:1fr}.cv-ar{transform:rotate(90deg)}}

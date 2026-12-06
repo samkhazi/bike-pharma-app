@@ -39,6 +39,9 @@ const gate = require('../server/index');
 // (Accept, Start with Google Maps, the customer's code), its number goes on the Service floor's setting pickup.
 // parts: the parts login of the Service floor (Sam 1 Dec: "पार्ट पुश खाली प्रसाद करेगा"): only the Parts push page and the job
 // cards there (the parts of the job card's own vehicle, pushed to the parts desk); its number goes on the setting parts_push.
+// cover: a stand-in of the Service floor's Cover access (Sam 6 Dec, Saddam's ask): 'pp' = gets Prasad's part push, 'mech' =
+// gets Sameer's mechanic floor, for a day Sultan gives it while that person is away (server/cover.js); its number goes on the
+// setting cover_to ({"pp": [..], "mech": [..]}). A stand-in with no other page there sees only a page that says so.
 const C1 = 'C1', C2 = 'C2', C3 = 'C3', C4 = 'C4';
 // the front door's own pages of a person: tools true = Vehicle number + Find Part, 'cat' = only Find Part, none = neither; the
 // owners have both. Prasad and Sameer have none in the menu (Sam 1 Dec 23:18 IST): their Find Part opens only inside a job card's
@@ -95,7 +98,10 @@ const PEOPLE = [
   // attendance app is not known here, so he is found by name
   { key: 'samiulla', name: 'Samiulla', from: ['staff', 0, 'samiulla'], tools: '', sample: '', alias: [], panels: [['floor', 'service_advisor', { mech: true }]] },
   // the home pickups: Rihan, no. 66 in the attendance app (Sam chose him by that number, not the other Rihan)
-  { key: 'rihan', name: 'Rihan', from: ['staff', 66, 'rihan'], sample: '', alias: [], panels: [['floor', 'service_advisor', { pick: true }]] },
+  { key: 'rihan', name: 'Rihan', from: ['staff', 66, 'rihan'], sample: '', alias: [], panels: [['floor', 'service_advisor', { pick: true, cover: 'pp' }]] },
+  // Cover access (Sam 6 Dec): Ravi, no. 64 in the attendance app (the only Ravi there), gets Sameer's mechanic floor on a day
+  // Sultan gives it; no other page
+  { key: 'ravi', name: 'Ravi', from: ['staff', 64, 'ravi'], sample: '', alias: [], panels: [['floor', 'service_advisor', { cover: 'mech' }]] },
   { key: 'mehek', name: 'Mehek Taj', from: ['staff', 24, 'meh'], sample: '9845000333', alias: ['mehek', 'mehak', 'mehak taj'],
     panels: [['motolab', 'manager'], ['inventory', 'store'], ['accounts', 'manager', { business: 'ml' }]] },
 ];
@@ -192,7 +198,7 @@ function backup(dir, files) {
   fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ at: new Date().toISOString(), files: list }, null, 1), { mode: 0o600 });
 }
 // undo: the account tables of every panel and the logins of the front door get the rows of the backup again
-const SETTING_KEYS = { admin: ['bill_desk', 'report_view'], floor: ['mech_mgr', 'pickup', 'parts_push', 'followup'] };
+const SETTING_KEYS = { admin: ['bill_desk', 'report_view'], floor: ['mech_mgr', 'pickup', 'parts_push', 'followup', 'cover_to'] };
 function undo(dir) {
   const man = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
   const keys = Object.keys(man.files).sort((a, b) => (a === 'front') - (b === 'front'));   // the front door last
@@ -430,7 +436,7 @@ for (const portal of Object.keys(ALL)) {
             peopleRows.push([portal, p.phone, name, p.sample && (how === 'demo' || demo || link) ? p.sample : a && a.phone !== p.phone ? a.phone : '',
               extra.desk ? 'Bills' : extra.reports ? 'Reports' : '']);
             const what = !a ? 'added' : how === 'demo' ? 'demo account made theirs' : 'their account updated';
-            note(p, portal, true, `${ALL[portal].name}${ALL[portal].hidden ? ' (in the menu later)' : ''}: ${what} as ${name}, ${role}${extra.counter || extra.ctr ? ' ' + (extra.counter || extra.ctr) : ''}${extra.desk ? ' (only the bills, the parts requests and the invoice lists)' : ''}${extra.reports ? ' (only the sales report and the invoice lists)' : ''}${extra.mech ? ' (with the mechanic manager pages)' : ''}${extra.pick ? ' (only the pickup page)' : ''}${extra.parts ? ' (only the part push and the job cards)' : ''}${extra.fu ? ' (only the booking follow-ups)' : ''}${demo ? ' (demo account switched off)' : ''}${linkNote}`);
+            note(p, portal, true, `${ALL[portal].name}${ALL[portal].hidden ? ' (in the menu later)' : ''}: ${what} as ${name}, ${role}${extra.counter || extra.ctr ? ' ' + (extra.counter || extra.ctr) : ''}${extra.desk ? ' (only the bills, the parts requests and the invoice lists)' : ''}${extra.reports ? ' (only the sales report and the invoice lists)' : ''}${extra.mech ? ' (with the mechanic manager pages)' : ''}${extra.pick ? ' (only the pickup page)' : ''}${extra.parts ? ' (only the part push and the job cards)' : ''}${extra.fu ? ' (only the booking follow-ups)' : ''}${extra.cover ? ` (stand-in for the ${extra.cover === 'pp' ? 'part push' : 'mechanic floor'}: Cover access)` : ''}${demo ? ' (demo account switched off)' : ''}${linkNote}`);
           }
           // the Admin panel's bill desk logins (desk above): their numbers, in the same change as their accounts. A number stays
           // on the list until its person is in the Admin panel with another role here, so a desk person who is missing from the
@@ -479,6 +485,19 @@ for (const portal of Object.keys(ALL)) {
             const isFu = p => !!((p.panels.find(x => x[0] === 'floor') || [])[2] || {}).fu;
             const made = who.filter(p => isFu(p) && (results[p.key] || []).some(x => x.portal === portal && x.ok)).map(p => p.phone).sort();
             if (made.length && !DRY) D.prepare("INSERT INTO settings (key, value) VALUES ('followup', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(made));
+          }
+          // the stand-ins of Cover access (cover above): their numbers on the setting cover_to by the pages they stand in for; a
+          // pair none could be made for this time keeps its old list
+          if (portal === 'floor' && hasTable(D, 'settings')) {
+            const coverOf = p => ((p.panels.find(x => x[0] === 'floor') || [])[2] || {}).cover || '';
+            const row = D.prepare("SELECT value FROM settings WHERE key = 'cover_to'").get();
+            let was = {}; try { was = JSON.parse(row ? row.value : '{}') || {}; } catch { was = {}; }
+            const out = {};
+            for (const k of ['pp', 'mech']) {
+              const made = who.filter(p => coverOf(p) === k && (results[p.key] || []).some(x => x.portal === portal && x.ok)).map(p => p.phone).sort();
+              out[k] = made.length ? made : Array.isArray(was[k]) ? was[k].map(String) : [];
+            }
+            if ((out.pp.length || out.mech.length) && !DRY) D.prepare("INSERT INTO settings (key, value) VALUES ('cover_to', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(out));
           }
           if (!DRY) D.exec('COMMIT');
         } catch (e) { if (!DRY) D.exec('ROLLBACK'); throw e; }

@@ -13,7 +13,7 @@ const { esc, ic, pill, toast, card } = B;
 
 let PA = null, OFF = false, SEQ = 0, LAST = 0, SAVING = false, BOX = null, SEEN = null;
 const R = () => { if (B.ui.route !== 'new' && !B.hold()) B.render(); };
-const who = () => { const m = B.me(); return !!m && !m.mech && !m.pick && !m.pp; };
+const who = () => { const m = B.me(); return !!m && !m.mech && !m.pick && !m.pp && !m.idle; };   // (6 Dec: not a stand-in with no cover today)
 const L = () => (PA && PA.ready && PA.adv ? PA.list : []);
 const toSend = () => L().filter(x => x.st === 'send' || x.st === 'wait');
 const waiting = () => [];

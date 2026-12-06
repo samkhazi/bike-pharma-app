@@ -2369,6 +2369,18 @@ if [ -f "$ATTW/lib/boot.php" ] && [ -f "$ATTCFG" ] && [ -f "$CODE/attendance/web
       else echo "WARN    incentives: the admin panel did not give the numbers yet ($FR): the Incentives page shows attendance only until it does"; fi
     else echo "FAILED  incentives: the key for the billing numbers could not be made"; fi
   else echo "WARN    incentives: the admin panel was not found: the Incentives page shows attendance only"; fi
+  # Cover access (Sam 6 Dec): the Service floor asks the attendance who is in the shop today (api/feed.php, only read, only from
+  # this server) with the same key: ATT_FEED_KEY in the Service floor's .env too (it reads its .env again by itself, no restart)
+  FK=$( [ -n "$ADM" ] && getenv "$ADM/.env" ATT_FEED_KEY )
+  if [ ${#FK} -ge 32 ] && [ -n "$FLD" ] && [ -f "$FLD/.env" ]; then
+    [ "$(getenv "$FLD/.env" ATT_FEED_KEY)" = "$FK" ] || { setenv "$FLD/.env" ATT_FEED_KEY "$FK" && { [ "$(stat -c %U "$FLD/.env")" != "$PU" ] || chmod 600 "$FLD/.env"; }; }
+    ( umask 077; printf 'X-Att-Key: %s\n' "$FK" > "$T/fhdr" )
+    CVC=$(curl -sk -m 20 -o /dev/null -w '%{http_code}' --resolve billing.bikesurgeon.online:443:127.0.0.1 -H @"$T/fhdr" -H 'Content-Type: application/json' \
+      -X POST -d '{"phones":[]}' https://billing.bikesurgeon.online/attendance/api/feed.php 2>/dev/null)
+    rm -f "$T/fhdr"
+    if [ "$CVC" = 400 ]; then echo "OK      Cover access: the Service floor reads the attendance (who is in the shop today)"
+    else echo "WARN    Cover access: the Service floor cannot read the attendance yet (answer ${CVC:-none}): Sultan can still give a cover, on Sultan's word. Send me a screenshot of this."; fi
+  else echo "WARN    Cover access: no attendance key for the Service floor yet: Sultan can still give a cover, on Sultan's word"; fi
   if [ -n "$APHP" ] && IS=$("$APHP" -r 'date_default_timezone_set("Asia/Kolkata"); $c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
       $g=$d->prepare("SELECT setting_value FROM system_settings WHERE setting_key=?"); $g->execute(["inc_setup_1dec"]);
       if ($g->fetchColumn() === "1") { echo "types already set (Admin > Staff changes them)"; exit; }

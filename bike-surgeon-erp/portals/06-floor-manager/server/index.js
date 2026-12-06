@@ -27,6 +27,9 @@ const wf = require('./wf');
 // 5 Dec 2026 (Sam: the 23-point bike check 3 times, compulsory; Figma "Inspection (5 Dec)", his OK 11:13 IST): arrival, after
 // work, final (server/insp.js)
 const insp = require('./insp');
+// 6 Dec 2026 (Sam's "HAA OKAY" 9:30 IST, Saddam's ask; Figma "Cover access (6 Dec)"): Sultan gives Prasad's parts push to Rihan and
+// Sameer's mechanic floor to Ravi for one day, only while that person is away per the attendance (server/cover.js)
+const cover = require('./cover');
 
 function createApp() {
   const app = express();
@@ -57,13 +60,20 @@ function createApp() {
     // the signed-in user, marked when the login is the mechanic manager's (its number on the setting mech_mgr), the parts
     // login (parts_push) or the pickup's (the setting pickup); the pickup login changes nothing but its pickups, the parts login
     // nothing but its part push
+    // (6 Dec, Cover access: a stand-in also gets the covered person's flag for the day, cover.js; a stand-in with no cover today
+    // reads nothing but who they are; a login with more than one of these may change what any of them may)
     const requireUser = (req, res, next) => auth.requireUser(req, res, () => {
-      mech.flag(req.user); pickup.flag(req.user); wf.flag(req.user);
-      if (req.user.pick && req.method !== 'GET' && !req.path.startsWith('/api/pk/') && !req.path.startsWith('/api/wf/bk/')) return res.status(403).json({ error: 'The pickup login can only do the pickups and the booking calls.' });
-      // (Sam 4 Dec: and Given to the counter of a part For checking)
-      if (req.user.pp && req.method !== 'GET' && !/^\/api\/mm\/jc\/\d+\/parts$/.test(req.path) && !/^\/api\/wf\/pp\/\d+\/picked$/.test(req.path) && req.path !== '/api/wf/chk/given') return res.status(403).json({ error: 'The parts login can only push parts.' });
-      // Misba's login (the setting followup): only the booking follow-ups
-      if (req.user.fu && req.method !== 'GET' && !req.path.startsWith('/api/wf/fu/')) return res.status(403).json({ error: 'This login can only follow up the bookings.' });
+      mech.flag(req.user); pickup.flag(req.user); wf.flag(req.user); cover.flag(req.user);
+      if (req.user.idle && !(req.method === 'GET' && (req.path === '/api/state' || req.path === '/api/cover/me'))) return res.status(403).json({ error: 'Nothing for this login today: Sultan opens the pages on a day they are needed.' });
+      const lim = [
+        [req.user.pick, p => p.startsWith('/api/pk/') || p.startsWith('/api/wf/bk/'), 'The pickup login can only do the pickups and the booking calls.'],
+        // (Sam 4 Dec: and Given to the counter of a part For checking)
+        [req.user.pp, p => /^\/api\/mm\/jc\/\d+\/parts$/.test(p) || /^\/api\/wf\/pp\/\d+\/picked$/.test(p) || p === '/api/wf/chk/given', 'The parts login can only push parts.'],
+        // Misba's login (the setting followup): only the booking follow-ups
+        [req.user.fu, p => p.startsWith('/api/wf/fu/'), 'This login can only follow up the bookings.'],
+      ].filter(x => x[0]);
+      // the mechanic manager's login has no such limit (mech.js says what it may do)
+      if (lim.length && !req.user.mech && req.method !== 'GET' && !lim.some(x => x[1](req.path))) return res.status(403).json({ error: lim.length === 1 ? lim[0][2] : 'This login can only change its own pages.' });
       next();
     });
     app.get('/api/live', requireUser, wrapA(req => live.live(req.user, (req.query || {}).rev)));
@@ -81,6 +91,7 @@ function createApp() {
     cams.routes(app, requireUser);
     wf.routes(app, requireUser);
     insp.routes(app, requireUser);
+    cover.routes(app, requireUser);
     // read only until switch day: approvals, bookings and mechanics are changed in the service app (the billing); a new job
     // card is made above (/api/newjc). Sign in, sign out, a PIN change and the other panels' feeds still work.
     app.use('/api', (req, res, next) => {
@@ -123,7 +134,7 @@ function start(port = Number(process.env.PORT || 3000)) {
   backupTick(); setInterval(backupTick, 5 * 60 * 1000).unref();
   // mechanic / bay to the Spares Maintainer portal and QC to the cashier, every minute until they go (round 7); LIVE: off
   // (they would send the sample floor), the billing's job cards are read every few seconds instead
-  if (live.on()) { live.start().forEach(t => t.unref()); partask.start().forEach(t => t.unref()); wf.start().forEach(t => t.unref()); insp.start().forEach(t => t.unref()); }
+  if (live.on()) { live.start().forEach(t => t.unref()); partask.start().forEach(t => t.unref()); wf.start().forEach(t => t.unref()); insp.start().forEach(t => t.unref()); cover.start().forEach(t => t.unref()); }
   else require('./links').start().forEach(t => t.unref());
   return createApp().listen(port, () => console.log(`Service Manager Portal on http://localhost:${port}${live.on() ? ' (LIVE: the billing\'s job cards)' : ''}`));
 }

@@ -37,7 +37,7 @@ B.hold = () => !!(before && before()) || (() => { const a = document.activeEleme
 
 const get = url => B.api('GET', url);
 async function meLoad() {
-  if (OFF || !B.ui.authed) return;
+  if (OFF || !B.ui.authed || (B.isIdle && B.isIdle())) return;   // (a stand-in with no cover today has no pages: Cover access)
   const seq = ++WMSEQ;
   try {
     const d = await get('/wf/me');
@@ -69,7 +69,7 @@ async function ppLoad() {
   catch { /* the next try */ }
 }
 async function jiLoad(id) {
-  if (!(id > 0) || B.isFu() || B.isPick()) return;
+  if (!(id > 0) || B.isFu() || (B.isPick() && !B.isPP())) return;   // (the pickup login with Prasad's parts push for the day: Cover access)
   const seq = ++JISEQ;
   JIAT[id] = Date.now();
   try {

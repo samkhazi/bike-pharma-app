@@ -143,18 +143,17 @@ async function api(method, url, body) {
   return d;
 }
 async function load() {
-  try { const st = await api('GET', '/state'); ME = st.me || null; NJON = !!st.newjc; MMON = !!st.mm; PKON = !!st.pk; UI.authed = true; } catch { UI.authed = false; }
-  // the mechanic manager's login opens on his own floor (it has no Today, bookings or New job card), the pickup login on its pickups
-  if (UI.authed && isMech() && !MECH_ROUTES.includes(UI.route)) { UI.route = 'mm'; UI.param = ''; }
-  if (UI.authed && isPick() && !PICK_ROUTES.includes(UI.route)) { UI.route = 'pickups'; UI.param = ''; }
-  if (UI.authed && isFu() && UI.route !== 'fu') { UI.route = 'fu'; UI.param = ''; }
-  if (UI.authed && isPP() && !PP_ROUTES.includes(UI.route)) { UI.route = 'parts'; UI.param = ''; }
+  try { const st = await api('GET', '/state'); ME = st.me || null; NJON = !!st.newjc; MMON = !!st.mm; PKON = !!st.pk && !isIdle(); UI.authed = true; } catch { UI.authed = false; }
+  // the mechanic manager's login opens on the mechanic floor (it has no Today, bookings or New job card), the pickup login on its
+  // pickups, Misba's on the follow-ups, the parts login on its part push; a stand-in (Cover access, Sam 6 Dec) has its own pages
+  // and the covered person's, or only the page that says so
+  if (UI.authed) { const ok = myRoutes(); if (ok && !ok.includes(UI.route)) { UI.route = ok[0]; UI.param = ''; } }
   UI.ready = true; render();
   if (UI.authed) { await poll(); routeLoad(); }
 }
 let polling = false;
 async function poll(force) {
-  if (!UI.authed || polling || (document.hidden && !force)) return;
+  if (!UI.authed || polling || isIdle() || (document.hidden && !force)) return;
   polling = true;
   try {
     const d = await api('GET', '/live?rev=' + encodeURIComponent(D ? D.rev : ''));
@@ -207,6 +206,7 @@ function routeLoad() {
   if (UI.route === 'jc' && (!JC || JC.jc.id !== +UI.param)) { JC = null; JCERR = ''; loadJc(); }
   if (UI.route === 'new' && window.BSF && BSF.onNew) BSF.onNew(UI.param);
   if (UI.route === 'check' && window.BSF && BSF.onCheck) BSF.onCheck(UI.param);
+  if ((UI.route === 'cover' || UI.route === 'idle') && window.BSF && BSF.onCover) BSF.onCover(UI.route);
 }
 function go(route, param = '') {
   UI.route = route; UI.param = String(param); UI.menu = false;
@@ -220,7 +220,7 @@ function fromHash() {
   // the bike check of a job card (insp.js, Sam 5 Dec): #check-<job card>-<1|2|3>
   m = h.match(/^check-(\d{1,9}-[123])$/); if (m) { UI.route = 'check'; UI.param = m[1]; return true; }
   m = h.match(/^jobs(?:-([poncx]|all))?$/); if (m) { UI.route = 'jobs'; UI.param = ''; if (m[1]) UI.tab = m[1]; return true; }
-  if (['today', 'bookings', 'mechanics', 'mm', 'trays', 'bays', 'pickups', 'parts', 'pa', 'reviews', 'calls', 'fu'].includes(h)) { UI.route = h; UI.param = ''; return true; }
+  if (['today', 'bookings', 'mechanics', 'mm', 'trays', 'bays', 'pickups', 'parts', 'pa', 'reviews', 'calls', 'fu', 'cover', 'idle'].includes(h)) { UI.route = h; UI.param = ''; return true; }
   return false;
 }
 function toast(t) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = t; document.body.appendChild(el); setTimeout(() => el.remove(), 2600); }
@@ -253,11 +253,23 @@ function nav() {
   if (ME && ME.role === 'service_manager' && !mech && !isPick() && mb) items.push(['bays', 'Live bays', 'dash', `${mb.bays.filter(b => b.now.length).length}/${mb.bays.length}`]);
   // the workflow's pages (wf.js, Sam 4 Dec): Reviews after the job cards; the booking calls and follow-ups after the bookings
   const wfN = window.BSF.wfNav ? BSF.wfNav() : {};
+  const a = UI.route === 'jc' ? (isPP() && !isMech() ? 'parts' : 'jobs') : UI.route;
+  const grp = (h, list) => `<nav class="navg" aria-label="${esc(h)}"><h4>${esc(h)}</h4>${list.map(([r, l, i, b, hot]) => `<button class="nav ${a === r ? 'on' : ''}" data-go="${r}">${ic(i)}<span>${l}</span>${b !== '' && b !== undefined ? `<span class="badge${hot ? ' blink' : ''}">${esc(b)}</span>` : ''}</button>`).join('')}</nav>`;
+  const meBtn = `<button class="me" data-act="logout" title="Sign out"><span class="avatar">${esc(initials(ME ? ME.name : ''))}</span><span><b>${esc(ME ? ME.name : '')}</b><span>Sign out</span></span></button>`;
+  // a stand-in's line (Cover access, cover.js): in the phone menu; its menu says whose pages it has today
+  const cvSide = window.BSF.coverSide ? BSF.coverSide() : '', cvOn = !!(ME && ME.cover && ME.cover.length);
+  const forOf = k => { const c = cvOn && ME.cover.find(x => x.k === k); return c ? ` · FOR ${String(c.who).toUpperCase()}` : ''; };
+  // a stand-in with no cover today: one page that says so
+  if (isIdle()) return `<aside class="side ${UI.menu ? 'open' : ''}" id="side"><button class="brand" data-go="idle">${logo('#FFFFFF')}<small>Service floor · Stand-in</small></button>
+ ${grp('STAND-IN', [['idle', 'Service floor', 'clock', '']])}
+ ${meBtn}</aside>`;
   if (isPick() || isFu()) {
     const own = isFu() ? [wfN.fu || ['fu', 'Booking follow-ups', 'cal', '']] : [...(wfN.calls ? [wfN.calls] : []), ['pickups', 'Pickups', 'bike', pkB[0], pkB[1]]];
-    return `<aside class="side ${UI.menu ? 'open' : ''}" id="side"><button class="brand" data-go="${own[0][0]}">${logo('#FFFFFF')}<small>Service floor · ${isFu() ? 'Follow-ups' : 'Pickup'}</small></button>
- <nav class="navg" aria-label="BOOKINGS"><h4>${isFu() ? 'BOOKINGS' : 'PICKUP'}</h4>${own.map(([r, l, i, b, hot]) => `<button class="nav ${UI.route === r ? 'on' : ''}" data-go="${r}">${ic(i)}<span>${l}</span>${b !== '' && b !== undefined ? `<span class="badge${hot ? ' blink' : ''}">${esc(b)}</span>` : ''}</button>`).join('')}</nav>
- <button class="me" data-act="logout" title="Sign out"><span class="avatar">${esc(initials(ME ? ME.name : ''))}</span><span><b>${esc(ME ? ME.name : '')}</b><span>Sign out</span></span></button></aside>`;
+    // the pickup login with Prasad's parts push for the day (Cover access): its Parts push page and the job cards too
+    const ppG = isPP() ? grp('PARTS' + forOf('pp'), [['parts', 'Parts push', 'box', k ? String(open) : ''], ['jobs', 'Job cards', 'doc', '']]) : '';
+    return `<aside class="side ${UI.menu ? 'open' : ''}" id="side"><button class="brand" data-go="${own[0][0]}">${logo('#FFFFFF')}<small>Service floor · ${esc(cvOn ? ME.roleLabel : isFu() ? 'Follow-ups' : 'Pickup')}</small></button>
+ ${cvSide}${grp(isFu() ? 'BOOKINGS' : 'PICKUP', own)}${ppG}
+ ${meBtn}</aside>`;
   }
   // the mechanic manager's own pages (mech.js): his login and the owner's
   const m = D && D.mm, mmItems = mech || (ME && ME.role === 'owner' && m) ? [
@@ -265,15 +277,16 @@ function nav() {
     ['trays', 'Trays', 'box', m && m.has ? String(m.counts.tp) : '', !!(m && m.counts.tp)],
     ['bays', 'Bays', 'dash', m ? `${m.bays.filter(b => b.now.length).length}/${m.bays.length}` : ''],
   ] : [];
-  const a = UI.route === 'jc' ? (isPP() ? 'parts' : 'jobs') : UI.route;
-  const grp = (h, list) => `<nav class="navg" aria-label="${esc(h)}"><h4>${h}</h4>${list.map(([r, l, i, b, hot]) => `<button class="nav ${a === r ? 'on' : ''}" data-go="${r}">${ic(i)}<span>${l}</span>${b !== '' ? `<span class="badge${hot ? ' blink' : ''}">${b}</span>` : ''}</button>`).join('')}</nav>`;
   // the parts login (parts.js, Sam 1 Dec: "पार्ट पुश खाली प्रसाद करेगा"): its Parts push page and the job cards
-  if (isPP()) return `<aside class="side ${UI.menu ? 'open' : ''}" id="side"><button class="brand" data-go="parts">${logo('#FFFFFF')}<small>Service floor · Parts</small></button>
- ${grp('PARTS', [['parts', 'Parts push', 'box', k ? String(open) : ''], ['jobs', 'Job cards', 'doc', '']])}
- <button class="me" data-act="logout" title="Sign out"><span class="avatar">${esc(initials(ME ? ME.name : ''))}</span><span><b>${esc(ME ? ME.name : '')}</b><span>Sign out</span></span></button></aside>`;
-  return `<aside class="side ${UI.menu ? 'open' : ''}" id="side"><button class="brand" data-go="${mech ? 'mm' : 'today'}">${logo('#FFFFFF')}<small>Service floor · ${mech ? 'Mechanic manager' : 'Job cards'}</small></button>
- ${mech ? grp('MECHANIC MANAGER', mmItems) + grp('JOB CARDS', items) : grp('JOB CARDS', items) + (mmItems.length ? grp('MECHANIC MANAGER', mmItems) : '')}
- <button class="me" data-act="logout" title="Sign out"><span class="avatar">${esc(initials(ME ? ME.name : ''))}</span><span><b>${esc(ME ? ME.name : '')}</b><span>Sign out</span></span></button></aside>`;
+  if (isPP() && !mech) return `<aside class="side ${UI.menu ? 'open' : ''}" id="side"><button class="brand" data-go="parts">${logo('#FFFFFF')}<small>Service floor · ${esc(cvOn ? ME.roleLabel : 'Parts')}</small></button>
+ ${cvSide}${grp('PARTS' + forOf('pp'), [['parts', 'Parts push', 'box', k ? String(open) : ''], ['jobs', 'Job cards', 'doc', '']])}
+ ${meBtn}</aside>`;
+  // Cover access (cover.js, Sam 6 Dec): Sultan and the owners give a person's pages to a stand-in for the day
+  const cvN = window.BSF.coverN ? BSF.coverN() : 0;
+  const staff = window.BSF.coverMgr && BSF.coverMgr() ? grp('STAFF', [['cover', 'Cover access', 'user', cvN ? String(cvN) : '']]) : '';
+  return `<aside class="side ${UI.menu ? 'open' : ''}" id="side"><button class="brand" data-go="${mech ? 'mm' : 'today'}">${logo('#FFFFFF')}<small>Service floor · ${esc(cvOn ? ME.roleLabel : mech ? 'Mechanic manager' : 'Job cards')}</small></button>
+ ${cvSide}${mech ? grp('MECHANIC MANAGER' + forOf('mech'), mmItems) + grp('JOB CARDS', items) : grp('JOB CARDS', items) + (mmItems.length ? grp('MECHANIC MANAGER', mmItems) : '')}${staff}
+ ${meBtn}</aside>`;
 }
 function chipTxt() {
   if (NET) return ['bad', 'Not connected', NET];
@@ -286,7 +299,7 @@ function chipHtml() { const [c, t, title] = chipTxt(); return `<span class="live
 function chip() { const el = document.getElementById('chip'); if (el) el.outerHTML = chipHtml(); }
 function top(title, sub, crumb, extra = '') {
   return `<div class="top"><div>${crumb ? `<button class="crumb" data-go="${crumb[0]}">‹ ${esc(crumb[1])}</button>` : ''}<h1>${title}</h1>${sub ? `<p>${sub}</p>` : ''}</div>
- <div class="tools">${isPick() || isFu() ? '' : `<label class="sbox">${ic('search')}<input id="q" autocomplete="off" enterkeyhint="search" aria-label="Search job cards" placeholder="Vehicle no., name, phone or job card no." value="${esc(UI.q)}">${UI.q ? '<button type="button" data-act="clearq" aria-label="Clear the search">×</button>' : ''}</label>`}
+ <div class="tools">${isIdle() || ((isPick() || isFu()) && !isPP()) ? '' : `<label class="sbox">${ic('search')}<input id="q" autocomplete="off" enterkeyhint="search" aria-label="Search job cards" placeholder="Vehicle no., name, phone or job card no." value="${esc(UI.q)}">${UI.q ? '<button type="button" data-act="clearq" aria-label="Clear the search">×</button>' : ''}</label>`}
  ${chipHtml()}${extra}${canMake() ? (UI.route === 'new' ? '' : `<button class="btn pri" data-go="new">${ic('plus')}New job card</button>`)
     : ''}</div></div>`;
 }
@@ -537,16 +550,28 @@ const MECH_ROUTES = ['mm', 'trays', 'bays', 'jobs', 'jc', 'bookings', 'mechanics
 // the parts login (the server marks it): the Parts push page and the job cards, nothing else (parts.js)
 function isPP() { return !!(ME && ME.pp); }
 const PP_ROUTES = ['parts', 'jobs', 'jc'];
+// a stand-in with no cover today (the server marks it, cover.js): only the page that says so
+function isIdle() { return !!(ME && ME.idle); }
+// the pages a login may open, its first page first; null = every page (the advisors, Sultan, the owners). A login with more than
+// one of these (a stand-in with a cover, Sam 6 Dec) has all of their pages.
+function myRoutes() {
+  if (!ME) return null;
+  if (isIdle()) return ['idle'];
+  const l = [...(isMech() ? MECH_ROUTES : []), ...(isPick() ? PICK_ROUTES : []), ...(isFu() ? ['fu'] : []), ...(isPP() ? PP_ROUTES : [])];
+  return l.length ? [...new Set(l)] : null;
+}
+function pIdleWait() { return '<div class="top"><div><h1>Service floor</h1></div></div><div class="card"><div class="empty">Reading…</div></div>'; }
 const hold = () => !!(window.BSF && BSF.hold && BSF.hold());
 const root = document.getElementById('root');
 function render() {
   const a = document.activeElement, fid = a && a.id, pos = fid && a.selectionStart;
   if (!UI.ready) { root.innerHTML = ''; return; }
   if (!UI.authed) { root.innerHTML = pLogin(); const p = document.getElementById('lp'); if (p) p.focus(); return; }
-  if (isPP() && !PP_ROUTES.includes(UI.route)) { UI.route = 'parts'; UI.param = ''; }
-  const page = ((isPick() ? (PICK_ROUTES.includes(UI.route) && ROUTES[UI.route]) || ROUTES.pickups : isFu() ? ROUTES.fu || pFuWait : ROUTES[UI.route]) || (isMech() ? ROUTES.mm : null) || pToday)();
+  { const ok = myRoutes(); if (ok && !ok.includes(UI.route)) { UI.route = ok[0]; UI.param = ''; } }
+  // a page whose file has not loaded yet: the login's own first page, else Today
+  const page = (ROUTES[UI.route] || (isIdle() ? pIdleWait : isFu() ? pFuWait : null) || (isPick() ? ROUTES.pickups : null) || (isMech() ? ROUTES.mm : null) || (isPP() ? ROUTES.parts : null) || pToday)();
   const keep = [...root.querySelectorAll('[data-keep]')].map(el => [el.dataset.keep, el.scrollTop]);
-  root.innerHTML = `<div class="mobilebar">${logo('#FFFFFF', 'logo')}<div class="row"><button data-act="menu" aria-label="Menu">${ic('menu')}</button></div></div><div class="app">${nav()}<main class="main">${page}</main></div>`;
+  root.innerHTML = `<div class="mobilebar">${logo('#FFFFFF', 'logo')}<div class="row"><button data-act="menu" aria-label="Menu">${ic('menu')}</button></div></div><div class="app">${nav()}<main class="main">${(window.BSF.coverTop && BSF.coverTop()) || ''}${page}</main></div>`;
   for (const [k, y] of keep) { const el = root.querySelector(`[data-keep="${CSS.escape(k)}"]`); if (el) el.scrollTop = y; }
   if (fid) { const el = document.getElementById(fid); if (el) { el.focus(); try { if (pos != null) el.setSelectionRange(pos, pos); } catch { /* not a text box */ } } }
 }
@@ -604,7 +629,7 @@ window.BSF = { api, esc, ic, pill, inr, toast, go, render: () => render(), top, 
   // for mech.js (the mechanic manager's pages)
   data: () => D, jc: () => JC, mmOn: () => MMON, isMech,
   // for pickup.js (the pickups)
-  pkOn: () => PKON, isPick, isPP, isFu, loadMe: () => load(), njOn: () => canMake(), poll: () => poll(true), loadJc, when, dur, since, left, stat, plural, initials, waiting, warnings,
+  pkOn: () => PKON, isPick, isPP, isFu, isIdle, loadMe: () => load(), njOn: () => canMake(), poll: () => poll(true), loadJc, when, dur, since, left, stat, plural, initials, waiting, warnings,
   ms, nowMs, ymdOf, todayYmd, DAYS, MONTHS };
 fromHash();
 load();

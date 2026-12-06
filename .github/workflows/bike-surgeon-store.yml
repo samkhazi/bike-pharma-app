@@ -7,7 +7,7 @@ name: Bike Surgeon store apps
 on:
   push:
     branches: [claude/project-thread-vczbd1]
-    paths: [app-frontend/store-version.txt, .github/workflows/bike-surgeon-store.yml]
+    paths: [app-frontend/store-version.txt]
   workflow_dispatch:
 
 permissions:
@@ -39,6 +39,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
       - name: Build the AAB (not signed)
         working-directory: app-frontend
         env:
@@ -49,7 +50,9 @@ jobs:
           VITE_API_URL="$APP_URL" npm run build
           rm -f dist/bay-cam.mp4   # the sample camera clip is only for the demo app, never in the store app
           npx cap sync android
-          cd android && ./gradlew bundleRelease --no-daemon --console=plain -q
+          cd android
+          # Maven Central sometimes answers 429 (too many requests) to the build machines: try again after a minute
+          for i in 1 2 3; do ./gradlew bundleRelease --no-daemon --console=plain -q && break; [ "$i" = 3 ] && exit 1; echo "Gradle failed (try $i), again in 60 s"; sleep 60; done
           mkdir -p "$RUNNER_TEMP/out"
           cp app/build/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/out/bike-surgeon-${{ steps.v.outputs.name }}-${{ steps.v.outputs.code }}-unsigned.aab"
           ls -la "$RUNNER_TEMP/out"

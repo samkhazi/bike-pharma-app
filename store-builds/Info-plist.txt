@@ -1,0 +1,76 @@
+Dict {
+    UIRequiredDeviceCapabilities = Array {
+        arm64
+    }
+    CFBundleInfoDictionaryVersion = 6.0
+    UISupportedInterfaceOrientations~ipad = Array {
+        UIInterfaceOrientationPortrait
+        UIInterfaceOrientationPortraitUpsideDown
+        UIInterfaceOrientationLandscapeLeft
+        UIInterfaceOrientationLandscapeRight
+    }
+    DTPlatformVersion = 26.5
+    CFBundleName = App
+    DTSDKName = iphoneos26.5
+    NSPhotoLibraryUsageDescription = Pick a photo of your RC or bike documents so we can fill in your bike details.
+    UIViewControllerBasedStatusBarAppearance = true
+    CFBundleIcons = Dict {
+        CFBundlePrimaryIcon = Dict {
+            CFBundleIconFiles = Array {
+                AppIcon60x60
+            }
+            CFBundleIconName = AppIcon
+        }
+    }
+    CFBundleDisplayName = Bike Surgeon
+    LSRequiresIPhoneOS = true
+    NSLocationWhenInUseUsageDescription = Bike Surgeon uses your location only when you ask for a pickup or roadside help, to fill in where you are.
+    DTSDKBuild = 23F81a
+    NSCameraUsageDescription = Take a photo of your RC or bike documents so we can fill in your bike details.
+    CFBundleShortVersionString = 1.0.0
+    CFBundleSupportedPlatforms = Array {
+        iPhoneOS
+    }
+    CAPACITOR_DEBUG = 
+    UISupportedInterfaceOrientations = Array {
+        UIInterfaceOrientationPortrait
+    }
+    BuildMachineOSBuild = 25G332
+    DTPlatformBuild = 23F81a
+    CFBundlePackageType = APPL
+    DTXcodeBuild = 17F113
+    CFBundleDevelopmentRegion = en
+    MinimumOSVersion = 15.0
+    CFBundleVersion = 1
+    UIDeviceFamily = Array {
+        1
+    }
+    UILaunchStoryboardName = LaunchScreen
+    CFBundleIdentifier = com.bikesurgeon.customer
+    UIApplicationSceneManifest = Dict {
+        UIApplicationSupportsMultipleScenes = false
+        UISceneConfigurations = Dict {
+            UIWindowSceneSessionRoleApplication = Array {
+                Dict {
+                    UISceneDelegateClassName = App.SceneDelegate
+                    UISceneStoryboardFile = Main
+                    UISceneConfigurationName = Default Configuration
+                }
+            }
+        }
+    }
+    DTXcode = 2660
+    CFBundleExecutable = App
+    CFBundleIcons~ipad = Dict {
+        CFBundlePrimaryIcon = Dict {
+            CFBundleIconFiles = Array {
+                AppIcon60x60
+                AppIcon76x76
+            }
+        }
+    }
+    UIMainStoryboardFile = Main
+    DTPlatformName = iphoneos
+    ITSAppUsesNonExemptEncryption = false
+    DTCompiler = com.apple.compilers.llvm.clang.1_0
+}

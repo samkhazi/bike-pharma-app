@@ -2249,7 +2249,7 @@ function SparesNote({ fitFor }: { fitFor: string }) {
 const bookingIntent: { vehicle: VehicleId | null; services: string[] | null } = { vehicle: null, services: null };
 
 function takeBookingIntent() {
-  const next = bookingIntent.vehicle ? { vehicle: bookingIntent.vehicle, services: bookingIntent.services ?? ["general"] } : null;
+  const next = bookingIntent.vehicle ? { vehicle: bookingIntent.vehicle, services: bookingIntent.services } : null;
   bookingIntent.vehicle = null;
   bookingIntent.services = null;
   return next;
@@ -2605,18 +2605,26 @@ function BookingScreen({ state, setState, open, firstTime, theme, setTheme }: Ap
     };
   }, [viaOffer]);
   const [step, setStep] = useState(0);
-  const [bike, setBike] = useState<VehicleId>(() => intent?.vehicle
-    ?? (onServer ? liveGarage.find((key) => !state.bookings.some((item) => item.vehicleId === key && item.stage < 6)) ?? liveGarage[0] : firstTime ? "guerrilla" : "access"));
+  const [bike, setBike] = useState<VehicleId>(() => {
+    if (intent?.vehicle) return intent.vehicle;
+    if (!onServer) return firstTime ? "guerrilla" : "access";
+    // the bike last picked in My Garage when it is free to book (Sam 6 Dec), else the first free bike
+    const free = (key: string) => !state.bookings.some((item) => item.vehicleId === key && item.stage < 6);
+    return [garageMemory.vehicle, ...liveGarage].find((key) => liveGarage.includes(key) && free(key)) ?? liveGarage[0];
+  });
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
   const [createdId, setCreatedId] = useState<string | null>(null);
   const [outOfArea, setOutOfArea] = useState(false);
+  useEffect(() => {
+    if (onServer) void refreshRange();
+  }, []);
   const vehicle = vehicles[bike];
   const bikeChoices = onServer ? liveGarage : (firstTime ? ["guerrilla"] : ["guerrilla", "classic", "access"]) as VehicleId[];
   const [category, setCategory] = useState("All");
   const [applied, setApplied] = useState<string | null>(() => state.offer ?? (firstTime ? "first" : null));
   const [cart, setCart] = useState(() => {
-    if (intent?.services.length) return intent.services;
+    if (intent?.services?.length) return intent.services;
     return state.offer ? offerServices(state.offer) : ["general"];
   });
   const [couponsOpen, setCouponsOpen] = useState(false);
@@ -2762,7 +2770,7 @@ function BookingScreen({ state, setState, open, firstTime, theme, setTheme }: Ap
         })
         .catch((error) => {
           if (error instanceof ApiError && error.code === "out_of_area") {
-            setOutOfArea(true);
+            void refreshRange().then(() => setOutOfArea(true));
             return;
           }
           toast.error(messageOf(error));
@@ -5497,7 +5505,7 @@ function Garage({ state, setState, open, firstTime }: AppProps) {
         {leaving && title(leaving, "out")}
         {title(vehicle, arrivals ? "roll" : "")}
       </div>
-      <PopButton className="block" onClick={() => leaveGarage(open, "Book service")}>{firstTime ? "Book your first service" : "Book a service"}</PopButton>
+      <PopButton className="block" onClick={() => { if (vehicles[vehicle]) bookingIntent.vehicle = vehicle; leaveGarage(open, "Book service"); }}>{firstTime ? "Book your first service" : "Book a service"}</PopButton>
 
       <section className="cx-group">
         <div className="cx-group-head">
@@ -5737,6 +5745,12 @@ function hereNow(): Promise<{ latitude: number; longitude: number }> {
       { enableHighAccuracy: false, timeout: 15000, maximumAge: 120000 },
     );
   });
+}
+/** Reads the range again (Sam 6 Dec: a km changed in the ERP counts at once): when the booking opens and after an out of area. */
+function refreshRange() {
+  return api<{ bookingRange?: { km: number; latitude: number; longitude: number } | null }>("/v1/workshop")
+    .then((workshop) => void Object.assign(shopRange, workshop.bookingRange ? { on: true, ...workshop.bookingRange } : { on: false }))
+    .catch(() => undefined);
 }
 const shopDirections = () => `https://www.google.com/maps/dir/?api=1&destination=${(shopRange.on ? shopRange.latitude : SHOP_PIN.latitude).toFixed(7)},${(shopRange.on ? shopRange.longitude : SHOP_PIN.longitude).toFixed(7)}`;
 

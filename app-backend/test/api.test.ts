@@ -25,6 +25,7 @@ const WEBHOOK_SECRET = "test-webhook-secret";
 const received: { headers: Record<string, string | string[] | undefined>; body: string }[] = [];
 let upstream: Server;
 let upstreamUrl = "";
+let rangeKm = 40; // the km set in the fake ERP (a test changes it)
 
 function listen(server: Server) {
   return new Promise<string>((resolve) => server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)));
@@ -42,7 +43,7 @@ upstream = createServer((req, res) => {
     return;
   }
   // the ERP's admin panel: the online booking range (Sam 4 Dec 2026)
-  if (req.url === "/api/pub/range") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ on: true, lat: 14.4734864, lng: 75.8880148, km: 40 }));
+  if (req.url === "/api/pub/range") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ on: true, lat: 14.4734864, lng: 75.8880148, km: rangeKm }));
   if (req.url === "/cam/bay03/index.m3u8") return void res.writeHead(200, { "content-type": "application/vnd.apple.mpegurl" }).end("#EXTM3U\nseg1.ts\n");
   if (req.url === "/cam/bay03/seg1.ts") return void res.writeHead(200, { "content-type": "video/mp2t" }).end("segment");
   res.writeHead(404).end();
@@ -218,6 +219,22 @@ test("online bookings only within the range of the showroom; the Service floor's
   });
   assert.equal(near.status, 409, JSON.stringify(near.data));
   assert.equal(near.data.error.code, "vehicle_has_open_booking");
+  // Sam 6 Dec: the km changed in the ERP counts for the very next booking (no wait for the minute the app's details keep it).
+  // Ranebennur is about 33 km in a straight line: inside 40 km, outside 30 km.
+  const ranebennur = { latitude: 14.623, longitude: 75.6216 };
+  rangeKm = 30;
+  const outside = await call("POST", "/v1/bookings", {
+    token: state.token,
+    body: { vehicleId: state.vehicleId, serviceIds: ["wash"], mode: "visit", slotStart: tomorrow(16), slotEnd: tomorrow(17), ...ranebennur },
+  });
+  assert.equal(outside.status, 422, JSON.stringify(outside.data));
+  assert.equal(outside.data.error.code, "out_of_area");
+  rangeKm = 40;
+  const inside = await call("POST", "/v1/bookings", {
+    token: state.token,
+    body: { vehicleId: state.vehicleId, serviceIds: ["wash"], mode: "visit", slotStart: tomorrow(16), slotEnd: tomorrow(17), ...ranebennur },
+  });
+  assert.equal(inside.data.error.code, "vehicle_has_open_booking", JSON.stringify(inside.data));
 
   const slots = await call("GET", "/integration/v1/slots");
   assert.equal(slots.status, 200, JSON.stringify(slots.data));

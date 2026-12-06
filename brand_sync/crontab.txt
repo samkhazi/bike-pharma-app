@@ -22,7 +22,7 @@ LOG=/home/bikepharma/htdocs/bikepharma.com/data/project-files/catalogues/hero-sy
 # Bajaj spares catalogue PDFs (DLAP portal's Spares Catalogue, Bajaj's public storage, no login; newest revision of each book) (24zn, Sam 2026-11-29)
 30 18 * * 6 cd $BS && .venv/bin/python bajaj_spc.py >> $LOG 2>&1
 # Honda (login code: link comes by email)
-30 18 * * 6 cd $BS && .venv/bin/python sync.py honda >> $LOG 2>&1
+30 5 * * 0 cd $BS && .venv/bin/python sync.py honda >> $LOG 2>&1   # Honda Sunday 11:00 AM IST, alone: at midnight with every brand the server ran out of memory and killed its browser (5 Dec; Sam 6 Dec "day me hi chala de")
 # Royal Enfield (spares store + EPC)
 30 18 * * 6 cd $BS && ./run_re_weekly.sh >> $LOG 2>&1
 # KTM

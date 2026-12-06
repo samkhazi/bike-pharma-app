@@ -2,6 +2,7 @@ import { isUniqueViolation, many, one, type Queryable } from "../db.js";
 import { normalizePlate } from "../domain.js";
 import { conflict, notFound } from "../errors.js";
 import type { BODY_TYPES } from "../schemas.js";
+import { savedPhotos, photoKey } from "./bike-photos.js";
 import { emit } from "./events.js";
 
 type BodyType = (typeof BODY_TYPES)[number];
@@ -45,6 +46,8 @@ async function withDocuments(db: Queryable, rows: VehicleRow[]) {
   const docs = rows.length
     ? await many<DocumentRow>(db, "SELECT * FROM vehicle_documents WHERE vehicle_id = ANY($1) ORDER BY kind", [rows.map((row) => row.id)])
     : [];
+  const bike = (row: VehicleRow) => ({ make: row.make, model: row.model, colourName: row.colour_name, makeYear: row.make_year });
+  const photos = await savedPhotos(db, rows.map(bike));
   return rows.map((row) => ({
     id: row.id,
     registrationNumber: row.registration_number,
@@ -58,6 +61,7 @@ async function withDocuments(db: Queryable, rows: VehicleRow[]) {
     odometerKm: row.odometer_km,
     odometerRecordedAt: row.odometer_recorded_at,
     documents: docs.filter((doc) => doc.vehicle_id === row.id).map(toDocument),
+    photoUrl: photos.get(photoKey(bike(row))) ?? null,
     createdAt: row.created_at,
   }));
 }

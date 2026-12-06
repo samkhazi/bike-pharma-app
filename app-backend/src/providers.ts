@@ -1,3 +1,4 @@
+import { findBikePhoto, type BikeQuery, type FoundPhoto, type NoPhoto } from "./bikewale.js";
 import type { Config } from "./config.js";
 import { AppError, notConfigured } from "./errors.js";
 
@@ -12,7 +13,10 @@ export type Providers = {
   /** A WhatsApp message of an approved template through a SmartPing API campaign (a no-op without the key). */
   whatsapp: { send(phone: string, campaign: string, userName: string, params: string[]): Promise<void> };
   push: { send(target: { customerId: string; tokens: { provider: string; token: string }[] }, message: { title: string; body: string; data: Record<string, string> }): Promise<void> };
-  vehicleLookup: { lookup(registrationNumber: string): Promise<VehicleLookupResult | null> };
+  /** who: the customer asking (the panel caps how many new numbers one customer can look up in a day). */
+  vehicleLookup: { lookup(registrationNumber: string, who?: string): Promise<VehicleLookupResult | null> };
+  /** The bike's studio photo from BikeWale, cut out for My Garage (BIKE_PHOTOS). */
+  bikePhotos: { find(bike: BikeQuery): Promise<FoundPhoto | NoPhoto> };
 };
 
 export type VehicleLookupResult = {
@@ -175,12 +179,14 @@ export function createProviders(config: Config, fetcher: typeof fetch = fetch): 
 
   const vehicleLookup: Providers["vehicleLookup"] = config.VEHICLE_LOOKUP_URL
     ? {
-        async lookup(registrationNumber) {
-          const response = await fetch(`${config.VEHICLE_LOOKUP_URL}?registration=${encodeURIComponent(registrationNumber)}`, {
+        async lookup(registrationNumber, who) {
+          const query = `registration=${encodeURIComponent(registrationNumber)}${who ? `&who=${encodeURIComponent(who)}` : ""}`;
+          const response = await fetcher(`${config.VEHICLE_LOOKUP_URL}?${query}`, {
             headers: config.VEHICLE_LOOKUP_TOKEN ? { authorization: `Bearer ${config.VEHICLE_LOOKUP_TOKEN}` } : {},
-            signal: AbortSignal.timeout(10_000),
+            signal: AbortSignal.timeout(20_000),
           });
           if (response.status === 404) return null;
+          if (response.status === 429) throw new AppError(429, "too_many_lookups", "Too many vehicle numbers today. Enter the details yourself.");
           if (!response.ok) throw new AppError(502, "upstream_failed", `Vehicle lookup answered ${response.status}`);
           const data = (await response.json()) as Partial<VehicleLookupResult>;
           return {
@@ -208,5 +214,12 @@ export function createProviders(config: Config, fetcher: typeof fetch = fetch): 
     ? { send: (phone, campaign, userName, params) => sendSmartping(config, phone, campaign, userName, params, fetcher) }
     : { send: async () => {} };
 
-  return { otp, push, vehicleLookup, bookingSms, whatsapp };
+  const bikePhotos: Providers["bikePhotos"] = {
+    find: (bike) =>
+      config.BIKE_PHOTOS === "bikewale"
+        ? findBikePhoto(bike, { site: config.BIKEWALE_URL, images: config.BIKEWALE_IMAGE_URL, fetcher })
+        : Promise.resolve({ none: "bike photos are off", trouble: true }),
+  };
+
+  return { otp, push, vehicleLookup, bookingSms, whatsapp, bikePhotos };
 }

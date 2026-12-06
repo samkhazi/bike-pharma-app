@@ -18,6 +18,7 @@ const KEY = "edge-integration-key-0123456789abcdef";
 const env = {
   ...process.env,
   NODE_ENV: "test",
+  BIKE_PHOTOS: "off",
   DB_SCHEMA: SCHEMA,
   JWT_SECRET: "edge-secret-edge-secret-edge-secret-12",
   OTP_PROVIDER: "console",

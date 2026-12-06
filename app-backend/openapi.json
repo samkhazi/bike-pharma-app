@@ -752,6 +752,14 @@
               "$ref": "#/components/schemas/VehicleDocument"
             }
           },
+          "photoUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The bike's real photo for My Garage, an address on this API (put the server in front); null until it is found",
+            "example": "/v1/bike-photos/0f3c2a9b8d7e6f5a4b3c2d1e0f9a8b7c.webp"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -771,6 +779,7 @@
           "odometerKm",
           "odometerRecordedAt",
           "documents",
+          "photoUrl",
           "createdAt"
         ]
       },
@@ -994,6 +1003,30 @@
         },
         "required": [
           "registrationNumber"
+        ]
+      },
+      "BikePhoto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "none",
+              "pending"
+            ],
+            "description": "ready: photoUrl is set; none: no photo of this bike; pending: still looking, ask again"
+          },
+          "photoUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "photoUrl"
         ]
       },
       "VehicleUpdate": {
@@ -5208,6 +5241,16 @@
               }
             }
           },
+          "429": {
+            "description": "Too many new numbers looked up today (enter the details yourself)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "501": {
             "description": "No lookup provider configured",
             "content": {
@@ -5220,6 +5263,82 @@
           },
           "502": {
             "description": "Lookup provider failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/vehicles/{id}/photo": {
+      "get": {
+        "tags": [
+          "Garage"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The bike's real photo for My Garage: the saved copy, or looked for once on BikeWale (waits up to 20 seconds)",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ready, none, or pending (ask again)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BikePhoto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (code: validation_failed or a specific code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state of the record",
             "content": {
               "application/json": {
                 "schema": {

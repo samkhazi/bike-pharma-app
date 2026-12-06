@@ -75,6 +75,13 @@ const schema = z
     VEHICLE_LOOKUP_URL: z.url().optional(),
     VEHICLE_LOOKUP_TOKEN: z.string().optional(),
 
+    // My Garage shows the customer's own bike as a real photo (Sam, 6 Dec 2026): found once on BikeWale by brand, model, colour
+    // and year, cut out of its white studio background and kept in the database (bike_photos). The next customer with the same
+    // bike gets the saved copy and BikeWale is not asked again. off = the app keeps its drawing of the bike.
+    BIKE_PHOTOS: z.enum(["bikewale", "off"]).default("bikewale"),
+    BIKEWALE_URL: z.url().default("https://www.bikewale.com"),
+    BIKEWALE_IMAGE_URL: z.url().default("https://imgd.aeplcdn.com"),
+
     INTEGRATION_API_KEYS: z.string().default(""),
     WEBHOOK_URL: z.url().optional(),
     WEBHOOK_SECRET: z.string().optional(),

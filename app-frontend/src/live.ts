@@ -6,6 +6,8 @@ import { store } from "./native";
  */
 const base = String(import.meta.env.VITE_API_URL ?? "").trim().replace(/\/$/, "");
 export const live = base !== "";
+/** An address on the API (such as a bike photo's /v1/bike-photos/...) as a full link. */
+export const apiAddress = (path: string) => (/^https?:\/\//.test(path) ? path : `${base}${path}`);
 
 /** hls.js for Android's WebView (Safari and iOS play HLS natively). Loaded only when a camera is opened. */
 const HLS_URL = "https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.mjs";

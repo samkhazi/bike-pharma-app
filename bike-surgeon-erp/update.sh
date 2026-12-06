@@ -2555,6 +2555,13 @@ aprune() { local l ap ab u=${PAU:-bikesurgeon-api}
   echo "FAILED  App: it did not come up with BRIDGE_PRUNE=on, so it is put back. Send me a screenshot of:  su - $u -c 'pm2 logs bs-app --lines 30 --nostream'"
   return 1; }
 aprune || true
+# the customer app's Add vehicle > Find asks VR Garage through the front door (Sam 6 Dec): a key of its own, made here once and
+# kept only in the front door's and the app's .env (never printed); the front door reads it when it starts (below)
+AV=0; AVK=$(getenv "$FD/.env" APP_VEHICLE_KEY)
+if [ ${#AVK} -lt 24 ] || ! [[ "$AVK" =~ ^[A-Za-z0-9]+$ ]]; then
+  AVK=$("$B/node" -e 'process.stdout.write(require("crypto").randomBytes(24).toString("hex"))')
+  if [ ${#AVK} = 48 ]; then setenv "$FD/.env" APP_VEHICLE_KEY "$AVK"; else AVK=""; fi
+fi
 OLDPID=$(pidof_port 3022); T0=$(date +%s%3N)
 cp -r "$CODE/front-door/." "$FD/" && chown -R "$PU:" "$FD/server" "$FD/public" "$FD/tools" "$FD/tests" "$FD/package.json" "$FD/README.md"
 su - "$PU" -c "$NODE; cd $PANEL && npx pm2 restart front-door >/dev/null" || echo "FAILED  restart of the front door"
@@ -2567,6 +2574,28 @@ if [ $UP != 1 ]; then
   echo "Send me a screenshot of this."; exit 1
 fi
 echo "OK      front door restarted with the new code"
+# ... then the app's .env gets the front door's address + that key and the app restarts once (put back if it does not come up).
+# The check asks for a half number: the front door answers it without asking VR Garage (nothing is paid).
+appvr() { local u=${PAU:-bikesurgeon-api} fp url l1 l2 ap ab code
+  [ -f "$APENV" ] || return 0
+  [ -n "$AVK" ] || { echo "FAILED  App Find (VR Garage): no key could be made for it. Send me a screenshot of this."; return 1; }
+  fp=$(getenv "$FD/.env" PORT); [ -n "$fp" ] || fp=3022; url=http://127.0.0.1:$fp/__gate/app-vehicle
+  code=$(curl -s -o /dev/null -w '%{http_code}' -m 5 -H "Authorization: Bearer $AVK" "$url?registration=KA1&who=check" 2>/dev/null)
+  [ "$code" = 404 ] || { echo "FAILED  App Find (VR Garage): the front door did not take its key (answer $code). Send me a screenshot of this."; return 1; }
+  if [ "$(getenv "$APENV" VEHICLE_LOOKUP_URL)" = "$url" ] && [ "$(getenv "$APENV" VEHICLE_LOOKUP_TOKEN)" = "$AVK" ]; then
+    echo "OK      App: Add vehicle > Find asks VR Garage (each number once, only the bike, never the owner)"; return 0; fi
+  l1=$(grep '^VEHICLE_LOOKUP_URL=' "$APENV" | tail -1); l2=$(grep '^VEHICLE_LOOKUP_TOKEN=' "$APENV" | tail -1)
+  setenv "$APENV" VEHICLE_LOOKUP_URL "$url"; setenv "$APENV" VEHICLE_LOOKUP_TOKEN "$AVK"; chown "$u" "$APENV"; chmod 600 "$APENV"
+  ap=$(getenv "$APENV" PORT); [ -n "$ap" ] || ap=3050
+  ab=$(ls -d /home/$u/.nvm/versions/node/v22*/bin 2>/dev/null | sort -V | tail -1)
+  vup() { [ -n "$ab" ] && [ -x "$ab/pm2" ] && su - "$u" -s /bin/bash -c "export PATH=$ab:\$PATH; pm2 restart bs-app --update-env >/dev/null" || return 1
+    for i in $(seq 1 30); do sleep 2; curl -fsS -m 3 "http://127.0.0.1:$ap/health/ready" >/dev/null 2>&1 && return 0; done; return 1; }
+  if vup; then echo "OK      App: Add vehicle > Find now asks VR Garage (each number once, only the bike, never the owner)"; return 0; fi
+  { grep -v '^VEHICLE_LOOKUP_\(URL\|TOKEN\)=' "$APENV" || true; [ -z "$l1" ] || printf '%s\n' "$l1"; [ -z "$l2" ] || printf '%s\n' "$l2"; } > "$T/env" && cat "$T/env" > "$APENV"; rm -f "$T/env"
+  chown "$u" "$APENV"; chmod 600 "$APENV"; vup
+  echo "FAILED  App: it did not come up with the VR Garage link, so it is put back. Send me a screenshot of:  su - $u -c 'pm2 logs bs-app --lines 30 --nostream'"
+  return 1; }
+appvr || AV=1
 # the attendance on the panel link, checked through this server's web server the way a phone opens it (the page and the
 # app's own answer); only then the old link (billing.bikesurgeon.online/attendance) opens the new one (moved.json)
 if [ -f "$ATTW/lib/boot.php" ] && [ -n "$AU" ] && [ -n "$(getenv "$FD/.env" ATT_PROXY_KEY)" ]; then
@@ -2631,4 +2660,4 @@ if [ $RUN_NAMES = 1 ]; then
 else
   echo "Logins not changed: everyone keeps their password and PIN. Front door code backup: $BK"
 fi
-[ $N = 0 ] && [ $C = 0 ] && [ $MISS = 0 ] && [ $ML = 0 ] && [ $CS = 0 ] && [ $IV = 0 ] && [ $FL = 0 ] && [ $GA = 0 ] && [ $AT = 0 ] && echo "All done." || echo "Something failed: send me a screenshot of this (it shows no passwords)."
+[ $N = 0 ] && [ $C = 0 ] && [ $MISS = 0 ] && [ $ML = 0 ] && [ $CS = 0 ] && [ $IV = 0 ] && [ $FL = 0 ] && [ $GA = 0 ] && [ $AT = 0 ] && [ $AV = 0 ] && echo "All done." || echo "Something failed: send me a screenshot of this (it shows no passwords)."

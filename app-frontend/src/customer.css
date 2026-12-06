@@ -2110,6 +2110,89 @@ button.cx-booking-card:hover .cx-chevron { color: var(--ink); }
 .cx-bay-bike .cx-spokes { transform-box: fill-box; transform-origin: center; }
 .cx-bay-bike.roll .cx-spokes { animation: cx-spin 1s 180ms cubic-bezier(0.2, 0.75, 0.25, 1) both; }
 .cx-bay-bike.out .cx-spokes { animation: cx-spin-out 560ms cubic-bezier(0.55, 0, 0.8, 0.2) both; }
+
+/* The customer's own bike as a real photo (Sam, 6 Dec 2026): on a turning stage under the bay's light, swaying a little in 3D,
+   the light sweeping over its paint; a finger turns it. The photo is a cut-out (see-through background) from the server. */
+.cx-bay-bike.photo { bottom: 48px; width: 300px; margin-left: -150px; }
+.cx-photo3d {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  height: 184px;
+  perspective: 760px;
+  touch-action: pan-y;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.cx-photo3d.dragging { cursor: grabbing; }
+.cx-photo3d-wait { position: absolute; right: 14px; bottom: 6px; left: 14px; opacity: 0.45; }
+.cx-photo3d-stage {
+  position: absolute;
+  bottom: -128px;
+  left: 50%;
+  width: 272px;
+  height: 272px;
+  margin-left: -136px;
+  border-radius: 50%;
+  background:
+    conic-gradient(from 0deg, transparent 0 14%, rgb(255 236 186 / 20%) 22%, transparent 30% 64%, rgb(255 236 186 / 12%) 72%, transparent 80%),
+    radial-gradient(closest-side, #2b2824 0 86%, rgb(255 228 170 / 50%) 91%, rgb(255 228 170 / 8%) 95%, transparent 97%);
+  box-shadow: 0 0 46px 4px rgb(255 236 186 / 9%);
+  transform: rotateX(80deg);
+  animation: cx-stage 16s linear infinite;
+}
+.cx-photo3d-turn {
+  position: relative;
+  z-index: 1;
+  display: inline-block;
+  line-height: 0;
+  opacity: 0;
+  transform: rotateY(var(--turn));
+  transform-origin: 50% 90%;
+  transition: transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.5s ease;
+  animation: cx-sway 6.5s ease-in-out infinite alternate;
+}
+.cx-photo3d.ready .cx-photo3d-turn { opacity: 1; }
+.cx-photo3d.dragging .cx-photo3d-turn { transition: opacity 0.5s ease; }
+.cx-photo3d-turn > img:first-child {
+  max-width: 300px;
+  max-height: 184px;
+  filter: drop-shadow(0 7px 10px rgb(0 0 0 / 42%)) saturate(1.06) contrast(1.03);
+  -webkit-user-drag: none;
+}
+.cx-photo3d-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(104deg, transparent 38%, rgb(255 248 228 / 62%) 50%, transparent 62%) 130% 0 / 260% 100% no-repeat,
+    linear-gradient(rgb(255 236 186 / 30%), transparent 48%);
+  mix-blend-mode: soft-light;
+  -webkit-mask: var(--photo) center / 100% 100% no-repeat;
+  mask: var(--photo) center / 100% 100% no-repeat;
+  animation: cx-sheen 6.5s 1.4s ease-in-out infinite;
+}
+.cx-photo3d-mirror {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 100%;
+  margin-top: -3px;
+  opacity: 0.16;
+  transform: scaleY(-1);
+  -webkit-mask-image: linear-gradient(to top, #000, transparent 42%);
+  mask-image: linear-gradient(to top, #000, transparent 42%);
+  pointer-events: none;
+}
+@keyframes cx-sway { from { rotate: y -9deg; } to { rotate: y 9deg; } }
+@keyframes cx-stage { to { transform: rotateX(80deg) rotate(360deg); } }
+@keyframes cx-sheen { 0% { background-position: 130% 0, 0 0; } 42%, 100% { background-position: -30% 0, 0 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .cx-photo3d-turn, .cx-photo3d-stage, .cx-photo3d-sheen { animation: none; }
+}
 @keyframes cx-roll-in { from { transform: translateX(calc(var(--dir) * 118%)); } }
 @keyframes cx-roll-out { to { transform: translateX(calc(var(--dir) * -118%)); } }
 @keyframes cx-spin { from { transform: rotate(calc(var(--dir) * 510deg)); } }

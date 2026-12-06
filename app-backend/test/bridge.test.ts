@@ -77,6 +77,7 @@ const base = await new Promise<string>((resolve) => upstream.listen(0, "127.0.0.
 const config = loadConfig({
   ...process.env,
   NODE_ENV: "test",
+  BIKE_PHOTOS: "off",
   DB_SCHEMA: SCHEMA,
   JWT_SECRET: "bridge-secret-bridge-secret-bridge-1234",
   OTP_PROVIDER: "console",

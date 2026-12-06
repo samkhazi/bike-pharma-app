@@ -216,9 +216,20 @@ export const Vehicle = z
     odometerKm: z.number().int().nullable(),
     odometerRecordedAt: timestamp.nullable(),
     documents: z.array(VehicleDocument),
+    photoUrl: z.string().nullable().openapi({
+      description: "The bike's real photo for My Garage, an address on this API (put the server in front); null until it is found",
+      example: "/v1/bike-photos/0f3c2a9b8d7e6f5a4b3c2d1e0f9a8b7c.webp",
+    }),
     createdAt: timestamp,
   })
   .openapi("Vehicle");
+
+export const BikePhoto = z
+  .object({
+    status: z.enum(["ready", "none", "pending"]).openapi({ description: "ready: photoUrl is set; none: no photo of this bike; pending: still looking, ask again" }),
+    photoUrl: z.string().nullable(),
+  })
+  .openapi("BikePhoto");
 
 export const VehicleInput = z
   .object({

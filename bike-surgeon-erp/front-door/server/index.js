@@ -497,6 +497,7 @@ async function gateRoute(req, res, u) {
   if (p === '/__gate/app-login') return await appLogin(req, res, m);   // the customer app's staff sign-in (its own origin check)
   if (p === '/__gate/app-resume') return await appResume(req, res, m);   // the app opened again: its key (its own origin check)
   if (m === 'GET' && p === '/__gate/app-in') return appIn(req, res, u);
+  if (p === '/__gate/app-vehicle') return await vehicles.appLookup(req, res, u, { json, err });   // the customer app's server: Add vehicle -> Find (VR Garage), its own key
   if (m !== 'GET' && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) throw err(403, 'Cross-site request blocked.');
   if (m === 'GET' && p === '/__gate/login') {
     if (session(req)) return redirect(res, '/');

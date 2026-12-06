@@ -15,6 +15,7 @@ const SCHEMA = "bs_del";
 const env = {
   ...process.env,
   NODE_ENV: "test",
+  BIKE_PHOTOS: "off",
   DB_SCHEMA: SCHEMA,
   JWT_SECRET: "delete-secret-delete-secret-delete-12",
   OTP_PROVIDER: "console",

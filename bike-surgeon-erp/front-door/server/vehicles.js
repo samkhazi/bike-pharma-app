@@ -162,6 +162,10 @@ const monthFrom = () => new Date(Date.parse(istDay().slice(0, 8) + '01T00:00:00Z
 const usedToday = who => (who ? one("SELECT count(*) n FROM vr_calls WHERE at >= ? AND who = ? AND kind = 'manual'", dayFrom(), who).n
   : one(`SELECT count(*) n FROM vr_calls WHERE at >= ? AND ${PAID}`, dayFrom()).n);
 const MAXDAY = () => Number(env('VR_MAX_DAY')) || 300, MAXPERSON = () => Number(env('VR_MAX_PERSON_DAY')) || 60;
+// the customer app (appLookup below): every number a customer asked today, and the numbers VR Garage answered for all customers
+const appToday = who => (who ? one("SELECT count(*) n FROM vr_calls WHERE at >= ? AND who = ? AND kind = 'app' AND result <> 'saved'", dayFrom(), who).n
+  : one(`SELECT count(*) n FROM vr_calls WHERE at >= ? AND kind = 'app' AND ${PAID}`, dayFrom()).n);
+const MAXAPP = () => Number(env('VR_MAX_APP_DAY')) || 100, MAXAPPPERSON = () => Number(env('VR_MAX_APP_PERSON_DAY')) || 6;
 function save(reg, res, who) {
   const d = JSON.stringify(res.d || {}), raw = res.raw ? JSON.stringify(res.raw).slice(0, 30000) : null;
   const found = res.state === 'found' ? 1 : res.state === 'unread' ? 2 : 0;
@@ -175,6 +179,7 @@ function lookup(reg, who, kind) {
     if (!vrOn()) return { state: 'off' };
     if (usedToday() >= MAXDAY()) return { state: 'cap', msg: `Today's ${MAXDAY()} VR Garage searches are used up. It opens again tomorrow.` };
     if (kind === 'manual' && usedToday(who) >= MAXPERSON()) return { state: 'cap', msg: `You asked VR Garage ${MAXPERSON()} times today. Ask the owner, or try tomorrow.` };
+    if (kind === 'app' && (appToday(who) >= MAXAPPPERSON() || appToday() >= MAXAPP())) return { state: 'cap', msg: 'Too many vehicle numbers today' };
     const t0 = Date.now(); let res;
     try { res = await ask(reg); } catch (e) { res = { state: 'error', msg: reach(e) }; }
     run('INSERT INTO vr_calls (at, reg, who, kind, result, ms, note) VALUES (?,?,?,?,?,?,?)', now(), reg, String(who).slice(0, 80), kind, res.state, Date.now() - t0, String(res.msg || res.note || '').slice(0, 200));
@@ -381,6 +386,56 @@ async function rcFor(raw, who) {
   return { found: false };
 }
 
+// ---------------- the customer app's Add vehicle -> Find (Sam 6 Dec: "VR Garage ka API bhi hit hona hai") -----------------------
+// GET /__gate/app-vehicle?registration=KA17AB1234&who=<customer id>, asked only by the app's own server on this machine: Bearer
+// APP_VEHICLE_KEY (update.sh makes it once and writes it into both .env files), and never through the website (the web server
+// adds the visitor's address: such a request is refused). The same ask-once list and daily caps as the Vehicle number page, plus
+// the app's own: VR_MAX_APP_DAY (numbers VR Garage answered for all customers a day, 100) and VR_MAX_APP_PERSON_DAY (numbers one
+// customer asks a day, 6). Only the bike goes back: maker, model, colour, year, the chassis number's last 4. Never the owner's name,
+// address, phone or the RC's other details: anyone can type any number in the app.
+const MAKERS = [   // the RC's maker (and model) -> the app's brand names (app-frontend/src/bike-catalog.ts)
+  [/HARLEY/, 'Harley-Davidson'], [/\bKTM\b/, 'KTM'], [/HUSQVARNA/, 'Husqvarna'], [/TRIUMPH/, 'Triumph'], [/\bBMW\b/, 'BMW'],
+  [/ROYAL ?ENFIELD|EICHER/, 'Royal Enfield'], [/\bJAWA\b/, 'Jawa'], [/YEZDI/, 'Yezdi'], [/\bBSA\b/, 'BSA'], [/APRILIA/, 'Aprilia'], [/VESPA/, 'Vespa'],
+  [/HERO/, 'Hero'], [/HONDA/, 'Honda'], [/BAJAJ/, 'Bajaj'], [/\bTVS\b|T ?V ?S MOTOR/, 'TVS'], [/YAMAHA/, 'Yamaha'], [/SUZUKI/, 'Suzuki'],
+  [/KAWASAKI/, 'Kawasaki'], [/DUCATI/, 'Ducati'], [/ATHER/, 'Ather'], [/\bOLA\b/, 'Ola'], [/ULTRAVIOLETTE/, 'Ultraviolette'], [/REVOLT/, 'Revolt'],
+  [/SIMPLE ENERGY/, 'Simple Energy'], [/BENELLI/, 'Benelli'], [/KEEWAY/, 'Keeway'], [/MAHINDRA/, 'Mahindra'], [/PIAGGIO/, 'Piaggio'], [/KINETIC/, 'Kinetic'],
+];
+const NOISE = /\b(BS ?-?(?:III|IV|VI|[346])|OBD ?-?2B?|E20|FI|EFI|ABS|CBS|ES|KS|DTS ?-?I|DLX|STD|STANDARD|SELF|KICK|ALLOY|DRUM|DISC|DISK|SPOKE|CAST|WHEEL|START|BRAKE|EDITION|VARIANT|MOTORCYCLE|SCOOTER)\b/g;
+const tc = s => String(s || '').toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase());
+function appBike(d, staffModel) {
+  const maker = String(d.maker || '').toUpperCase(), model0 = String(staffModel || d.model || '').toUpperCase();
+  const hit = MAKERS.find(([re]) => re.test(model0) || re.test(maker));
+  const make = hit ? hit[1] : tc(maker.replace(/\(.*?\)|\b(PVT|PRIVATE|LTD|LIMITED|INDIA|MOTORS?|MOTORCYCLES?|AUTO|COMPANY|CO|CORP|CORPORATION|AND|SCOOTERS?|TWO WHEELERS?|THE|UNIT OF)\b|[^A-Z ]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 2).join(' ')) || null;
+  // the model without the maker's name and the RC's noise (BS VI, OBD2, DISC...): "HIMALAYAN BS VI" -> Himalayan, "APACHE RTR 160 4V" -> Apache RTR 160 4V
+  const drop = new RegExp('\\b(' + [...new Set([...(make || '').toUpperCase().split(/[\s-]+/), 'HERO', 'HONDA', 'ROYAL', 'ENFIELD', 'RE'])].filter(Boolean).join('|') + ')\\b', 'g');
+  const words = model0.replace(/[^A-Z0-9 .+-]/g, ' ').replace(drop, ' ').replace(NOISE, ' ').replace(/[.]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(w => w && w !== '-');
+  const model = words.map(w => (/\d/.test(w) || (w.length <= 3 && !/^(PRO|NEO|MAX|ONE|AIR|BOB|GO|NEW|ZX)$/.test(w)) ? w : tc(w))).join(' ').slice(0, 60) || null;
+  const col = String(d.colour || '').replace(/[^A-Za-z ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const colourName = col && !/^(N ?A|NOT AVAILABLE|NA|NIL|NONE|OTHERS?|MULTI|MULTICOLOU?R|ANY)$/i.test(col) ? tc(col).slice(0, 40) : null;
+  const year = Number(d.year) || null, ch = String(d.chassis || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return { make, model, colourName, makeYear: year && year >= 1950 && year <= 2100 ? year : null, chassisLast4: ch.length >= 8 ? ch.slice(-4) : null };
+}
+const sameKey = (a, b) => { const h = x => require('node:crypto').createHash('sha256').update(String(x)).digest(); return require('node:crypto').timingSafeEqual(h(a), h(b)); };
+async function appLookup(req, res, u, h) {
+  const key = env('APP_VEHICLE_KEY'), got = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+  const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.headers['x-forwarded-for'] && !req.headers['x-real-ip'] && !req.headers['cf-connecting-ip'];
+  if (key.length < 24 || !local || !got || !sameKey(got, key)) throw h.err(403, 'Not allowed.');
+  if (req.method !== 'GET') throw h.err(405, 'GET only.');
+  const reg = clean(u.searchParams.get('registration')), who = 'app:' + String(u.searchParams.get('who') || 'customer').replace(/[^A-Za-z0-9-]/g, '').slice(0, 60);
+  if (!isReg(reg)) return h.json(res, 404, { error: 'Not a full vehicle number' });
+  if (!asked(reg)) {
+    const look = await lookup(reg, who, 'app');
+    if (look.state === 'off') return h.json(res, 503, { error: 'VR Garage is not set on the server' });
+    if (look.state === 'cap') return h.json(res, 429, { error: look.msg || 'Too many vehicle numbers today' });
+    if (look.state === 'error') return h.json(res, 502, { error: 'VR Garage did not answer, try again in a minute' });
+  } else run('INSERT INTO vr_calls (at, reg, who, kind, result, ms, note) VALUES (?,?,?,?,?,?,?)', now(), reg, who, 'app', 'saved', 0, 'saved answer, no search');
+  const v = savedView(reg, false);
+  if (!v || v.found !== 1) return h.json(res, 404, { error: 'Not found' });
+  const bike = appBike(v.d || {}, v.model);
+  if (!bike.make || !bike.model) return h.json(res, 404, { error: 'Not found' });
+  return h.json(res, 200, { registrationNumber: reg, ...bike });
+}
+
 // ---------------- start -----------------------------------------------------------------------------------------------------
 function init(database) {
   db = database;
@@ -409,4 +464,4 @@ function start() {
 }
 function stop() { timers.forEach(t => clearTimeout(t)); timers = []; }
 
-module.exports = { init, start, stop, api, loginTest, rcMap, clean, isReg, rcFor, mysql, _: { L, VR, queue, readCards, work, wantNew, lookup } };
+module.exports = { init, start, stop, api, appLookup, loginTest, rcMap, clean, isReg, rcFor, mysql, _: { L, VR, queue, readCards, work, wantNew, lookup, appBike } };

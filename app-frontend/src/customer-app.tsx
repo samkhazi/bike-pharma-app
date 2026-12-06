@@ -70,7 +70,8 @@ import { createContext, useContext, type ReactNode } from "react";
 import { BikeArt } from "./bike-art";
 import { bikeTypeOrder, bikeTypes, catalog, popularBrands, typeForModel, type BikeType } from "./bike-catalog";
 import { booking } from "./data";
-import { ApiError, api, hasSession, live as onServer, logout, onSignedOut, playStream, saveSession } from "./live";
+import { ApiError, api, apiAddress, hasSession, live as onServer, logout, onSignedOut, playStream, saveSession } from "./live";
+import { BayBike } from "./bay-photo";
 import "./customer.css";
 import "./home.css";
 import "./tracker.css";
@@ -298,7 +299,8 @@ const stageHeadline = [
   "Delivered to your door",
 ];
 
-type GarageBike = { name: string; make: string; plate: string; tone: string; colour: string; km: string; services: number; type: BikeType };
+/** photo: the bike's real photo (found once on BikeWale by the server); year: its make year, which picks the right generation. */
+type GarageBike = { name: string; make: string; plate: string; tone: string; colour: string; km: string; services: number; type: BikeType; year?: number | null; photo?: string | null };
 
 const vehicles: Record<string, GarageBike> = {
   guerrilla: { name: "Guerrilla 450", make: "Royal Enfield", plate: booking.registration, tone: "#2f5b8a", colour: "Brava Blue", km: "6,842", services: 3, type: "naked" as BikeType },
@@ -5027,6 +5029,7 @@ function AddVehicle({
         km: "0",
         services: 0,
         type: bikeType,
+        year: lookup?.makeYear ?? null,
       });
       return;
     }
@@ -5039,6 +5042,7 @@ function AddVehicle({
       km: "0",
       services: 0,
       type: bikeType,
+      year: Number(year) || null,
     });
   };
   useEffect(() => {
@@ -5198,6 +5202,9 @@ function useFromGarage() {
   return fromGarage;
 }
 
+/** How many times this session asked the server for each bike's photo (99: it has none). */
+const photoTries = new Map<string, number>();
+
 function Garage({ state, setState, open, firstTime }: AppProps) {
   const [restoring] = useState(() => garageMemory.restore);
   const [picked, setVehicle] = useState<string>(() => (restoring ? garageMemory.vehicle : garageMemory.select ?? "guerrilla"));
@@ -5274,6 +5281,33 @@ function Garage({ state, setState, open, firstTime }: AppProps) {
     return () => window.clearTimeout(timer);
   }, [leaving, arrivals]);
   const bike = shown[vehicle];
+  const [photoTick, setPhotoTick] = useState(0);
+  useEffect(() => {
+    // a bike without its real photo yet: the server finds it once on BikeWale (a few seconds the first time), then keeps it
+    if (!onServer || !bike || bike.photo || !/^[0-9a-f-]{36}$/.test(vehicle)) return;
+    const tries = photoTries.get(vehicle) ?? 0;
+    if (tries >= 4) return;
+    photoTries.set(vehicle, tries + 1);
+    let gone = false;
+    let timer = 0;
+    api<{ status: "ready" | "none" | "pending"; photoUrl: string | null }>(`/v1/vehicles/${vehicle}/photo`)
+      .then((answer) => {
+        if (gone) return;
+        if (answer.photoUrl) {
+          if (vehicles[vehicle]) vehicles[vehicle] = { ...vehicles[vehicle], photo: apiAddress(answer.photoUrl) };
+          setPhotoTick((value) => value + 1);
+        } else if (answer.status === "pending") {
+          timer = window.setTimeout(() => setPhotoTick((value) => value + 1), 4000);
+        } else {
+          photoTries.set(vehicle, 99);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      gone = true;
+      window.clearTimeout(timer);
+    };
+  }, [vehicle, bike?.photo, photoTick]);
   const book = garageRecord(vehicle);
   const recorded = saved[vehicle];
   const blank = recorded === undefined && freshBike && !editing;
@@ -5373,7 +5407,11 @@ function Garage({ state, setState, open, firstTime }: AppProps) {
   const acceptVehicle = (next: GarageBike) => {
     if (onServer) {
       api<{ id: string }>("/v1/vehicles", {
-        body: { registrationNumber: next.plate, make: next.make, model: next.name, bodyType: next.type, colourName: next.colour, colourHex: /^#[0-9a-f]{6}$/i.test(next.tone) ? next.tone : null },
+        body: {
+          registrationNumber: next.plate, make: next.make, model: next.name, bodyType: next.type,
+          colourName: next.colour === "Colour not set" ? null : next.colour, colourHex: /^#[0-9a-f]{6}$/i.test(next.tone) ? next.tone : null,
+          makeYear: next.year ?? null,
+        },
       })
         .then(async (created) => {
           await reloadLive();
@@ -5446,14 +5484,12 @@ function Garage({ state, setState, open, firstTime }: AppProps) {
         <span className="cx-bay-light" />
         <span className="cx-bay-cone" />
         {leaving && (
-          <div className="cx-bay-bike out" key={`out-${leaving}-${arrivals}`} style={slide} aria-hidden="true">
-            <BikeArt tone={shown[leaving].tone} type={shown[leaving].type} />
-            <BikeArt tone={shown[leaving].tone} type={shown[leaving].type} className="mirror" />
+          <div className={`cx-bay-bike out${shown[leaving].photo ? " photo" : ""}`} key={`out-${leaving}-${arrivals}`} style={slide} aria-hidden="true">
+            <BayBike photo={shown[leaving].photo} tone={shown[leaving].tone} type={shown[leaving].type} />
           </div>
         )}
-        <div className={`cx-bay-bike ${arrivals ? "roll" : ""}`} key={`${vehicle}-${arrivals}`} style={slide}>
-          <BikeArt tone={bike.tone} type={bike.type} />
-          <BikeArt tone={bike.tone} type={bike.type} className="mirror" />
+        <div className={`cx-bay-bike ${arrivals ? "roll" : ""}${bike.photo ? " photo" : ""}`} key={`${vehicle}-${arrivals}`} style={slide}>
+          <BayBike photo={bike.photo} tone={bike.tone} type={bike.type} />
         </div>
       </section>
 
@@ -6731,6 +6767,7 @@ type ApiVehicle = {
   id: string; registrationNumber: string; make: string; model: string; bodyType: BikeType; colourName: string | null; colourHex: string | null;
   makeYear: number | null; odometerKm: number | null; odometerRecordedAt: string | null;
   documents: { kind: "rc" | "insurance" | "puc"; provider: string | null; policyType: string | null; reading: string | null; validUntil: string | null }[];
+  photoUrl?: string | null;
 };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -6888,6 +6925,8 @@ async function loadLiveState(): Promise<Omit<DemoState, "selectedBookingId" | "o
       km: bike.odometerKm != null ? bike.odometerKm.toLocaleString("en-IN") : "0",
       services: delivered(bike.id).length,
       type: bike.bodyType,
+      year: bike.makeYear,
+      photo: bike.photoUrl ? apiAddress(bike.photoUrl) : null,
     };
   });
   const remember = (id: string, make: string, model: string, plate: string) => {

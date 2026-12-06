@@ -15,6 +15,7 @@ import { slotDays } from "../services/slots.js";
 import { counterBillsDb, counterBillsOf } from "../services/counter-bills.js";
 import { listNotifications, markRead } from "../services/notifications.js";
 import * as vehicles from "../services/vehicles.js";
+import { createBikePhotos, photoFile } from "../services/bike-photos.js";
 import { bearer, body, errors, json, type App, type Deps } from "./shared.js";
 import { bookingRange } from "../services/range.js";
 
@@ -24,6 +25,7 @@ export function registerCustomerRoutes(app: App, { db, config, providers, shop }
   const auth = requireCustomer(config);
   const secured = { security: bearer, middleware: auth } as const;
   const shopBilling = counterBillsDb(config);
+  const photos = createBikePhotos(db, config, providers);
 
   // ---------------------------------------------------------------- auth
 
@@ -197,22 +199,61 @@ export function registerCustomerRoutes(app: App, { db, config, providers, shop }
       method: "post", path: "/v1/vehicles", tags: ["Garage"], summary: "Add a vehicle", ...secured,
       request: body(S.VehicleInput), responses: { 201: json(S.Vehicle, "Added"), ...errors },
     }),
-    async (c) => c.json(await vehicles.createVehicle(db, c.get("customerId"), c.req.valid("json")), 201),
+    async (c) => {
+      const vehicle = await vehicles.createVehicle(db, c.get("customerId"), c.req.valid("json"));
+      // its real photo for My Garage: found while the app shows the bike rolling in (the app asks for it next)
+      void photos.ensure(vehicle);
+      return c.json(vehicle, 201);
+    },
   );
 
   app.openapi(
     createRoute({
       method: "post", path: "/v1/vehicles/lookup", tags: ["Garage"], summary: "Fill in make, model and year from the registration (RC) number", ...secured,
       request: body(S.VehicleLookup),
-      responses: { 200: json(S.VehicleLookupResult, "Found"), 501: json(S.ErrorBody, "No lookup provider configured"), 502: json(S.ErrorBody, "Lookup provider failed"), ...errors },
+      responses: {
+        200: json(S.VehicleLookupResult, "Found"),
+        429: json(S.ErrorBody, "Too many new numbers looked up today (enter the details yourself)"),
+        501: json(S.ErrorBody, "No lookup provider configured"),
+        502: json(S.ErrorBody, "Lookup provider failed"),
+        ...errors,
+      },
     }),
     async (c) => {
       const plate = normalizePlate(c.req.valid("json").registrationNumber);
-      const result = await providers.vehicleLookup.lookup(plate);
+      const result = await providers.vehicleLookup.lookup(plate, c.get("customerId"));
       if (!result) throw new AppError(404, "not_found_in_registry", "We could not find that number. Enter the details yourself.");
+      // start looking for the bike's photo now, so it is ready when the customer adds it
+      if (result.make && result.model) void photos.ensure({ make: result.make, model: result.model, colourName: result.colourName, makeYear: result.makeYear });
       return c.json(result, 200);
     },
   );
+
+  app.openapi(
+    createRoute({
+      method: "get", path: "/v1/vehicles/{id}/photo", tags: ["Garage"], ...secured,
+      summary: "The bike's real photo for My Garage: the saved copy, or looked for once on BikeWale (waits up to 20 seconds)",
+      request: { params: IdParam }, responses: { 200: json(S.BikePhoto, "ready, none, or pending (ask again)"), ...errors },
+    }),
+    async (c) => {
+      const vehicle = await vehicles.getVehicle(db, c.req.valid("param").id, c.get("customerId"));
+      return c.json(await photos.answer(vehicle), 200);
+    },
+  );
+
+  // The photo itself: public (an image tag cannot send a token), named by its content, so it never changes and caches for good.
+  // Open to every origin: the app's bay also uses it as a CSS mask, which is fetched with CORS.
+  app.get("/v1/bike-photos/:file", async (c) => {
+    const photo = await photoFile(db, c.req.param("file"));
+    if (!photo) return c.json({ error: { code: "not_found", message: "No such photo" } }, 404);
+    return c.body(new Uint8Array(photo.image), 200, {
+      "content-type": photo.mime,
+      "cache-control": "public, max-age=31536000, immutable",
+      "access-control-allow-origin": "*",
+      "cross-origin-resource-policy": "cross-origin",
+      "x-content-type-options": "nosniff",
+    });
+  });
 
   app.openapi(
     createRoute({ method: "get", path: "/v1/vehicles/{id}", tags: ["Garage"], summary: "One vehicle", ...secured, request: { params: IdParam }, responses: { 200: json(S.Vehicle, "Vehicle"), ...errors } }),

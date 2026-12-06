@@ -52,6 +52,7 @@ upstreamUrl = await listen(upstream);
 const config = loadConfig({
   ...process.env,
   NODE_ENV: "test",
+  BIKE_PHOTOS: "off",
   DB_SCHEMA: SCHEMA,
   JWT_SECRET: "test-secret-test-secret-test-secret-1234",
   OTP_PROVIDER: "console",

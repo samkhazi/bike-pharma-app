@@ -88,6 +88,11 @@ jobs:
           VITE_API_URL="$APP_URL" npm run build
           rm -f dist/bay-cam.mp4   # the sample camera clip is only for the demo app, never in the store app
           npx cap sync ios
+      - name: Version and build number into the iPhone project (the Xcode zip carries them too)
+        working-directory: app-frontend/ios/App
+        run: |
+          sed -i '' -E "s/MARKETING_VERSION = [^;]+;/MARKETING_VERSION = ${{ steps.v.outputs.name }};/; s/CURRENT_PROJECT_VERSION = [^;]+;/CURRENT_PROJECT_VERSION = ${{ steps.v.outputs.code }};/" App.xcodeproj/project.pbxproj
+          grep -E 'MARKETING_VERSION|CURRENT_PROJECT_VERSION|PRODUCT_BUNDLE_IDENTIFIER' App.xcodeproj/project.pbxproj
       - name: Build the iPhone app (not signed)
         working-directory: app-frontend/ios/App
         run: |
@@ -125,7 +130,7 @@ jobs:
           printf '%s\n' "Bike Surgeon iPhone app $V ($N)" "" \
             "Open ios/App/App.xcodeproj in Xcode 26 or newer (keep this folder as it is: the project uses node_modules next to it)." \
             "Signing & Capabilities: choose the Apple developer team. Then Product > Archive > Distribute App > App Store Connect." \
-            "Bundle ID com.bikesurgeon.customer, iPhone only, iOS 15 or newer." > "$X/READ-ME.txt"
+            "Bundle ID $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"), version $V (build $N), iPhone only, iOS 15 or newer." > "$X/READ-ME.txt"
           (cd "$RUNNER_TEMP/xc" && zip -qry "$OUT/BikeSurgeon-iPhone-Xcode-$V-$N.zip" BikeSurgeon-iPhone)
           tail -n 3000 "$RUNNER_TEMP/build-log.txt" > "$OUT/build-log-tail.txt"
           ls -la "$OUT"

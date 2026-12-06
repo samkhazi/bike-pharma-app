@@ -1,6 +1,6 @@
 # Bike Surgeon customer app
 
-React 19, TypeScript, Vite 7 and Tailwind 4, packaged for iOS and Android with Capacitor 8. App id: `com.bikesurgeon.customer`.
+React 19, TypeScript, Vite 7 and Tailwind 4, packaged for iOS and Android with Capacitor 8. App id: `com.bikesurgeon.customer` (Android); the iPhone app uses `renflair.in.Bike-surgeon`, the bundle ID of the existing App Store app it updates.
 
 ```bash
 npm install

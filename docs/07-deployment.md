@@ -105,4 +105,4 @@ npm run android:sync && npm run android:open   # Android Studio: build a signed 
 - Capacitor 8. iOS: minimum iOS 15, Swift Package Manager (no CocoaPods), a current Xcode and an Apple Developer account. `npm run ios:device` (`scripts/ios-device.sh`) installs a debug build on a connected iPhone.
 - Android: `compileSdk`/`targetSdk` 36, `minSdk` 24 (`android/variables.gradle`). Use a current Android Studio.
 - App icons and splash screens come from `assets/`; regenerate them with `npm run icons`.
-- Bundle id / application id: `com.bikesurgeon.customer`.
+- Android application id: `com.bikesurgeon.customer`. iPhone bundle ID: `renflair.in.Bike-surgeon` (the existing App Store app, last version 6.0, so the store version is 7.0).

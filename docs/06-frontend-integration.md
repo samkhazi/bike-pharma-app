@@ -89,6 +89,6 @@ The API already writes every customer-facing update to `notifications`. When `PU
 
 ## Native configuration to check
 
-- `capacitor.config.ts`: `appId` is `com.bikesurgeon.customer`. Signing teams and store listings belong to the client's Apple and Google accounts.
+- `capacitor.config.ts`: `appId` is `com.bikesurgeon.customer`. Signing teams and store listings belong to the client's Apple and Google accounts. The iPhone project's bundle ID is `renflair.in.Bike-surgeon` (set in `ios/App/App.xcodeproj`, the existing App Store app); `npx cap add ios` would reset it, `npx cap sync ios` keeps it.
 - The API's `CORS_ORIGINS` must include `capacitor://localhost` (iOS) and `https://localhost` (Android) for the native apps, and your web origin if you ship the web build.
 - Use HTTPS for `VITE_API_URL` in builds. iOS blocks plain HTTP by default.

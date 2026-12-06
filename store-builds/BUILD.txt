@@ -1,4 +1,4 @@
-Bike Surgeon store files: version 1.0.0, build 2 (not signed)
-Commit: e3c4c169a1dc33e6e0c4cd2b37f0cf2c1ceeb849
-Run: https://github.com/samkhazi/bike-pharma-app/actions/runs/47626839904
-Sun Dec  6 08:16:39 UTC 2026
+Bike Surgeon store files: version 7.0, build 3 (not signed)
+Commit: 1f83ff70ffdffa19561c95f29f6b7cc4202708c4
+Run: https://github.com/samkhazi/bike-pharma-app/actions/runs/47670296914
+Sun Dec  6 16:03:12 UTC 2026

@@ -27,7 +27,7 @@ Dict {
     NSLocationWhenInUseUsageDescription = Bike Surgeon uses your location only when you ask for a pickup or roadside help, to fill in where you are.
     DTSDKBuild = 23F81a
     NSCameraUsageDescription = Take a photo of your RC or bike documents so we can fill in your bike details.
-    CFBundleShortVersionString = 1.0.0
+    CFBundleShortVersionString = 7.0
     CFBundleSupportedPlatforms = Array {
         iPhoneOS
     }
@@ -41,12 +41,12 @@ Dict {
     DTXcodeBuild = 17F113
     CFBundleDevelopmentRegion = en
     MinimumOSVersion = 15.0
-    CFBundleVersion = 2
+    CFBundleVersion = 3
     UIDeviceFamily = Array {
         1
     }
     UILaunchStoryboardName = LaunchScreen
-    CFBundleIdentifier = com.bikesurgeon.customer
+    CFBundleIdentifier = renflair.in.Bike-surgeon
     UIApplicationSceneManifest = Dict {
         UIApplicationSupportsMultipleScenes = false
         UISceneConfigurations = Dict {

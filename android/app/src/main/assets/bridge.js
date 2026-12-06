@@ -238,6 +238,8 @@
     if (key !== lastBars) { lastBars = key; call('bars', { top: top, bottom: bottom }); }
   }
   function barsLater() { if (!barsSoon) barsSoon = setTimeout(bars, 120); }
+  /* the app asks again when its opening screen has gone */
+  Object.defineProperty(window, '__bpBars', { value: function () { lastBars = ''; bars(); } });
 
   /* ---------- the first screen is up: the app's opening screen can go ---------- */
   (function () {

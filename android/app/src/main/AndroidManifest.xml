@@ -39,7 +39,7 @@
 
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|touchscreen|uiMode|density|fontScale|fontWeightAdjust|locale|layoutDirection|colorMode|grammaticalGender|mcc|mnc"
             android:exported="true"
             android:launchMode="singleTask"
             android:theme="@style/Theme.BikePharma.Launch"

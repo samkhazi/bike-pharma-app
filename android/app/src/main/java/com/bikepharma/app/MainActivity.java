@@ -14,6 +14,7 @@ import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Typeface;
@@ -38,7 +39,6 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -97,7 +97,9 @@ public final class MainActivity extends Activity {
     private static final int BLACK = 0xFF121212, WHITE = 0xFFFFFFFF, YELLOW = 0xFFFFC20E;
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT, WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
     /** the opening screen waits this long for "is there a newer app?" (FRESH_FOR when a newer one is already coming) */
-    private static final long HOLD_FOR_CHECK = 1800, FRESH_FOR = 4500, LONGEST_SPLASH = 7000;
+    private static final long HOLD_FOR_CHECK = 1200, FRESH_FOR = 4500;
+    /** a turning wheel shows on the opening screen after SPINNER_AFTER; by GIVE_UP the app screen shows whatever happens */
+    private static final long SPINNER_AFTER = 2500, GIVE_UP = 10_000;
     /** back after this long away: a newer app copy goes in at once; the server is asked again after RECHECK */
     private static final long AWAY_RELOAD = 10 * 60_000L, RECHECK = 5 * 60_000L;
 
@@ -115,9 +117,11 @@ public final class MainActivity extends Activity {
     private View topBar, bottomBar, spinner, snackView;
     private WebView web;
 
-    private boolean ready, released, checking, downloading, pending, touched, justPicked;
+    /** ready: the page shows its first screen; drawn: the WebView has really drawn it; released: shown to the user */
+    private boolean ready, drawn, released, checking, downloading, pending, touched, justPicked;
     private long startAt, freshUntil, pausedAt, lastCheck;
-    private int pageGen, backGen;
+    private int pageGen, backGen, drawsLeft;
+    private Runnable drawWaiter;
     private volatile boolean shownFromNet;
     private int pageTop = BLACK, pageBottom = BLACK, barTop, barBottom;
 
@@ -152,6 +156,12 @@ public final class MainActivity extends Activity {
         if (spinner != null) spinner.setVisibility(View.VISIBLE);
     };
     private final Runnable dropSnackLater = this::dropSnack;
+    /** the app screen never said it was ready: show what is there */
+    private final Runnable giveUp = () -> {
+        if (released || web == null) return;
+        Log.w(TAG, "the app screen did not say it was ready; showing it anyway");
+        if (!ready) onReady();
+    };
 
     // ---------------------------------------------------------------- start
 
@@ -159,6 +169,7 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         startAt = SystemClock.elapsedRealtime();
+        Log.i(TAG, "app start" + (saved != null ? " (again, after Android closed it)" : ""));
         freshUntil = startAt + FRESH_FOR;
         copy = new AppCopy(this);
         fonts = new FontCache(this);
@@ -168,7 +179,8 @@ public final class MainActivity extends Activity {
         token = newToken();
         bridgeJs = readAsset("bridge.js").replace("%TOKEN%", token).replace("%VERSION%", BuildConfig.VERSION_NAME);
         buildViews();
-        holdSplash();
+        ui.postDelayed(showSpinner, SPINNER_AFTER);
+        ui.postDelayed(giveUp, GIVE_UP);
         try {
             WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
             makeWeb();
@@ -195,10 +207,11 @@ public final class MainActivity extends Activity {
         column.addView(topBar, new LinearLayout.LayoutParams(MATCH, 0));
         column.addView(bottomBar, new LinearLayout.LayoutParams(MATCH, 0));
         root.addView(column, new FrameLayout.LayoutParams(MATCH, MATCH));
-        cover = makeCover();
-        cover.setVisibility(View.GONE);
-        root.addView(cover, new FrameLayout.LayoutParams(MATCH, MATCH));
         setContentView(root);
+        // the opening screen (black, yellow gear, like the phone's own opening screen) is the app's first picture and
+        // stays over the whole window until the app screen under it is really drawn: never a white page in between
+        cover = makeCover();
+        ((ViewGroup) w.getDecorView()).addView(cover, new FrameLayout.LayoutParams(MATCH, MATCH));
         if (Build.VERSION.SDK_INT >= 30) {
             // the app draws under the phone's top and bottom bars and colours them like the screen under them
             w.setDecorFitsSystemWindows(false);
@@ -242,23 +255,15 @@ public final class MainActivity extends Activity {
         return c;
     }
 
-    /** The phone keeps its opening screen until the app screen is ready (see release()). */
-    private void holdSplash() {
-        final View content = findViewById(android.R.id.content);
-        content.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
-            @Override
-            public boolean onPreDraw() {
-                if (!released) return false;
-                content.getViewTreeObserver().removeOnPreDrawListener(this);
-                return true;
-            }
-        });
-        ui.postDelayed(this::release, LONGEST_SPLASH);
-    }
-
     @SuppressLint({"SetJavaScriptEnabled", "ClickableViewAccessibility"})
     private void makeWeb() {
-        WebView w = new WebView(this);
+        WebView w = new WebView(this) {
+            @Override
+            protected void onDraw(Canvas c) {
+                super.onDraw(c);
+                if (this == web) webDrew();
+            }
+        };
         WebSettings s = w.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -343,22 +348,48 @@ public final class MainActivity extends Activity {
     private void onReady() {
         if (ready || web == null) return;
         ready = true;
-        final int gen = pageGen;
+        whenDrawn(pageGen, () -> {
+            drawn = true;
+            maybeRelease();
+        });
+    }
+
+    /**
+     * Runs then once the app screen is really drawn under the opening screen (not a white page): the page's state is
+     * ready to draw and the WebView has drawn it a few times since. Never waits long.
+     */
+    private void whenDrawn(final int gen, final Runnable then) {
         final boolean[] done = {false};
         final Runnable go = () -> {
             if (done[0] || gen != pageGen) return;
             done[0] = true;
-            hideCover();
-            maybeRelease();
+            drawWaiter = null;
+            then.run();
         };
-        // wait until the screen is really drawn (not a white page), but never long
         web.postVisualStateCallback(gen, new WebView.VisualStateCallback() {
             @Override
             public void onComplete(long requestId) {
-                ui.post(go);
+                ui.post(() -> {
+                    if (done[0] || gen != pageGen || web == null) return;
+                    drawsLeft = 3;
+                    drawWaiter = go;
+                    web.postInvalidateOnAnimation();
+                });
             }
         });
-        ui.postDelayed(go, 300);
+        ui.postDelayed(go, 1500);
+    }
+
+    /** The WebView drew a frame (makeWeb). */
+    private void webDrew() {
+        if (drawWaiter == null) return;
+        if (--drawsLeft > 0) {
+            web.postInvalidateOnAnimation();
+            return;
+        }
+        Runnable r = drawWaiter;
+        drawWaiter = null;
+        ui.post(r);
     }
 
     /** Fallback when the page never said "ready": look at what it shows. */
@@ -385,26 +416,30 @@ public final class MainActivity extends Activity {
         });
     }
 
+    /** The opening screen goes once the app screen is drawn (the first time also after "is there a newer app?"). */
     private void maybeRelease() {
-        if (released || !ready) return;
-        long hold = downloading ? FRESH_FOR : HOLD_FOR_CHECK;
-        long waited = SystemClock.elapsedRealtime() - startAt;
-        if (!checking || waited >= hold) {
-            release();
-        } else {
+        if (!ready || !drawn || isFinishing()) return;
+        if (!released) {
+            long hold = downloading ? FRESH_FOR : HOLD_FOR_CHECK;
+            long waited = SystemClock.elapsedRealtime() - startAt;
+            if (checking && waited < hold) {
+                ui.removeCallbacks(releaseCheck);
+                ui.postDelayed(releaseCheck, hold - waited);
+                return;
+            }
+            released = true;
             ui.removeCallbacks(releaseCheck);
-            ui.postDelayed(releaseCheck, hold - waited);
+            ui.removeCallbacks(giveUp);
+            getWindow().setBackgroundDrawable(new ColorDrawable(BLACK));
+            long now = SystemClock.elapsedRealtime();
+            Log.i(TAG, "app screen shown " + (now - startAt) + " ms after the app screen was made, "
+                    + (now - android.os.Process.getStartElapsedRealtime()) + " ms after the app started");
+            try {
+                reportFullyDrawn();
+            } catch (RuntimeException ignored) {
+            }
         }
-    }
-
-    /** The phone's opening screen goes; the app screen shows. */
-    private void release() {
-        if (released || isFinishing()) return;
-        released = true;
-        ui.removeCallbacks(releaseCheck);
-        getWindow().setBackgroundDrawable(new ColorDrawable(BLACK));
-        if (!ready) showCover();
-        root.invalidate();
+        hideCover();
     }
 
     private void showCover() {
@@ -424,6 +459,10 @@ public final class MainActivity extends Activity {
         cover.animate().alpha(0f).setDuration(160).withEndAction(() -> {
             cover.setVisibility(View.GONE);
             cover.setAlpha(1f);
+            spinner.setVisibility(View.INVISIBLE);
+            // the bars again from what the app screen shows now (Android may have reset their icon colour meanwhile)
+            if (web != null) web.evaluateJavascript("window.__bpBars&&window.__bpBars()", null);
+            applyBars(pageTop, pageBottom);
         }).start();
     }
 
@@ -453,7 +492,7 @@ public final class MainActivity extends Activity {
     private void reloadApp() {
         pending = false;
         if (web == null) return;
-        ready = false;
+        ready = drawn = false;
         if (released) showCover();
         web.reload();
     }
@@ -468,12 +507,15 @@ public final class MainActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     private void applyBars(int top, int bottom) {
-        if (top == barTop && bottom == barBottom) return;
-        barTop = top;
-        barBottom = bottom;
-        topBar.setBackgroundColor(top);
-        bottomBar.setBackgroundColor(bottom);
-        root.setBackgroundColor(bottom);
+        if (top != barTop || bottom != barBottom) {
+            barTop = top;
+            barBottom = bottom;
+            topBar.setBackgroundColor(top);
+            bottomBar.setBackgroundColor(bottom);
+            root.setBackgroundColor(bottom);
+            if (BuildConfig.DEBUG) Log.d(TAG, String.format(Locale.ROOT, "bars #%06x #%06x", top & 0xFFFFFF, bottom & 0xFFFFFF));
+        }
+        // the icon colour is set every time: Android can reset it (for example when its own opening screen goes)
         boolean lightTop = light(top), lightBottom = light(bottom);
         Window w = getWindow();
         if (Build.VERSION.SDK_INT >= 30) {
@@ -1085,7 +1127,7 @@ public final class MainActivity extends Activity {
         public void onPageStarted(WebView v, String url, Bitmap icon) {
             if (v != web || !isAppUrl(url)) return;
             pageGen++;
-            ready = false;
+            ready = drawn = false;
         }
 
         @Override
@@ -1292,7 +1334,7 @@ public final class MainActivity extends Activity {
             web = null;
             ui.post(dead::destroy);
         }
-        ready = false;
+        ready = drawn = false;
         if (released) showCover();
         try {
             makeWeb();
@@ -1305,6 +1347,9 @@ public final class MainActivity extends Activity {
 
     private void noWebView() {
         released = true;
+        ui.removeCallbacks(showSpinner);
+        ui.removeCallbacks(giveUp);
+        if (cover != null) cover.setVisibility(View.GONE);
         getWindow().setBackgroundDrawable(new ColorDrawable(BLACK));
         root.removeAllViews();
         LinearLayout box = new LinearLayout(this);
@@ -1434,6 +1479,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        Log.i(TAG, "app screen closed" + (isChangingConfigurations() ? " (to be made again)" : ""));
         ui.removeCallbacksAndMessages(null);
         if (otp != null) otp.destroy();
         if (speech != null) speech.stopNow();

@@ -230,12 +230,14 @@ export async function touch(client: Queryable, id: string) {
   await client.query("UPDATE job_cards SET updated_at = now() WHERE id = $1", [id]);
 }
 
+/**
+ * A booking gets no advisor: the advisor who makes its job card at the workshop becomes its advisor (the bridge copies
+ * that from the shop's job card), or the workshop sets one through the integration API.
+ */
 async function workshopFor(db: Queryable, config: Config) {
   const workshop = await one<{ id: string }>(db, "SELECT id FROM workshops WHERE code = $1", [config.WORKSHOP_CODE]);
   if (!workshop) throw new Error(`Workshop ${config.WORKSHOP_CODE} is missing. Run npm run db:seed or create it.`);
-  const advisor = await one<{ id: string }>(
-    db, "SELECT id FROM staff WHERE workshop_id = $1 AND role = 'advisor' AND active ORDER BY created_at LIMIT 1", [workshop.id]);
-  return { workshopId: workshop.id, advisorId: advisor?.id ?? null };
+  return { workshopId: workshop.id };
 }
 
 function slotLabel(slotStart: string, slotEnd: string, timeZone: string) {
@@ -319,7 +321,7 @@ export async function createBooking(db: Db, config: Config, customerId: string, 
       discount = Math.min(offer.discount_amount, subtotal);
     }
 
-    const { workshopId, advisorId } = await workshopFor(client, config);
+    const { workshopId } = await workshopFor(client, config);
     const numbered = await one<{ number: string }>(
       client,
       "SELECT 'BS-' || to_char(now() AT TIME ZONE $1, 'YYYY') || '-' || lpad(nextval('job_card_number_seq')::text, 6, '0') AS number",
@@ -332,10 +334,10 @@ export async function createBooking(db: Db, config: Config, customerId: string, 
       created = await one<{ id: string }>(
         client,
         `INSERT INTO job_cards (number, workshop_id, customer_id, vehicle_id, mode, source, pickup_address_id, slot_start, slot_end,
-                                advisor_id, offer_id, package_subtotal, discount_amount, estimate_amount, customer_note)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
+                                offer_id, package_subtotal, discount_amount, estimate_amount, customer_note)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
         [numbered!.number, workshopId, customerId, vehicle.id, input.mode, source, addressId, input.slotStart, input.slotEnd,
-          advisorId, discount > 0 ? input.offerId : null, subtotal, discount, money(subtotal - discount), input.note ?? null],
+          discount > 0 ? input.offerId : null, subtotal, discount, money(subtotal - discount), input.note ?? null],
       );
       await client.query("RELEASE SAVEPOINT create_job_card");
     } catch (error) {

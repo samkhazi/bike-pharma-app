@@ -170,7 +170,8 @@ test("garage, address and catalogue", async () => {
   const offers = await call("GET", "/v1/offers");
   assert.ok(offers.data.some((offer: Json) => offer.id === "first"));
   const workshop = await call("GET", "/v1/workshop");
-  assert.equal(workshop.data.advisor.name, "Amit Patil");
+  // the workshop's own desk and number, not the first advisor on the list
+  assert.deepEqual(workshop.data.advisor, { name: "Advisor desk", phone: workshop.data.phone });
 
   assert.equal((await call("POST", "/v1/vehicles/lookup", { token: state.token, body: { registrationNumber: "KA17AB1234" } })).status, 501);
 });
@@ -184,7 +185,7 @@ test("booking with an offer creates a job card", async () => {
   assert.match(booking.data.number, /^BS-\d{4}-\d{6}$/);
   assert.equal(booking.data.status, "booked");
   assert.equal(booking.data.estimateAmount, 1349);
-  assert.equal(booking.data.advisor.name, "Amit Patil");
+  assert.equal(booking.data.advisor, null, "a booking has no advisor until its job card is made at the workshop");
   state.bookingId = booking.data.id;
   state.number = booking.data.number;
 

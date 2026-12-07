@@ -151,6 +151,7 @@ const JC_COLS = {
   service_type: "service_type", package: "service_package", estimate: "estimated_cost", odo: "odo_reading", created: "created_at",
   dd: "dd", mm: "mm", yy: "yy", slot_start: "slot_start", slot_end: "slot_end", delivery: "delivery_time", status: "status",
   stream: "stream_status", mechanic: "mechanic_id", bay: "bay_id", completed: "completed_at", initiated: "initiated_at", note: "issue_text",
+  by: "created_by", // the advisor who made the job card (service_adviser id): the job card's advisor in the app
 };
 
 type OldJob = OldRow;
@@ -392,6 +393,7 @@ async function upsertOldJob(deps: BridgeDeps, job: OldJob, extras: JobExtras, hi
     const odometer = int(job.odo) > 0 && int(job.odo) < 2_000_000 ? int(job.odo) : null;
     const bayId = int(job.bay) ? await bayIdByCode(client, `BAY-${int(job.bay)}`) : null;
     const mechanicId = int(job.mechanic) ? await staffIdByCode(client, `MEC-${int(job.mechanic)}`) : null;
+    const advisorId = int(job.by) ? await staffIdByCode(client, `ADV-${int(job.by)}`) : null;
     const ready = istTime(job.delivery);
     const paused = !/^active$/i.test(str(job.stream)) || /^STREAM_STOPPED$/i.test(str(job.status));
 
@@ -455,8 +457,8 @@ async function upsertOldJob(deps: BridgeDeps, job: OldJob, extras: JobExtras, hi
     if (!finished || created) {
       await client.query(
         `UPDATE job_cards SET bay_id = COALESCE($2, bay_id), mechanic_id = COALESCE($3, mechanic_id), promised_ready_at = COALESCE($4, promised_ready_at),
-           odometer_km_at_intake = COALESCE($5, odometer_km_at_intake), camera_paused = $6 WHERE id = $1`,
-        [jobCardId, bayId, mechanicId, ready, odometer, paused],
+           odometer_km_at_intake = COALESCE($5, odometer_km_at_intake), camera_paused = $6, advisor_id = COALESCE($7, advisor_id) WHERE id = $1`,
+        [jobCardId, bayId, mechanicId, ready, odometer, paused, advisorId],
       );
       if (!hasInvoice) await setServices(client, jobCardId, job, labour);
     }
@@ -648,6 +650,45 @@ async function syncLiveJobs(deps: BridgeDeps) {
   }
   const top = Math.max(cursor, ...rows.map((row) => int(row.id)));
   if (top > cursor) await setState(db, "old_job_card_last_id", String(top));
+  return changed;
+}
+
+/**
+ * Once: until 7 Dec 2026 every app booking got the first advisor on the list, and the shop's job cards got none. Now the
+ * advisor of a job card is whoever made it in the shop, and a booking has none until then. This puts the job cards the
+ * app already has right: from the shop's job card where there is one, else no advisor on an app booking.
+ */
+async function advisorsOnce(deps: BridgeDeps) {
+  const { db, old } = deps;
+  const key = "job_card_advisors";
+  if ((await getState(db, key)) === "made-by") return 0;
+  const linked = await many<{ id: string; old_id: string }>(
+    db,
+    `SELECT jc.id, er.external_id AS old_id FROM external_references er JOIN job_cards jc ON jc.id::text = er.entity_id
+     WHERE er.entity_type = 'job_card' AND er.system = $1 ORDER BY jc.created_at`,
+    [SYSTEM],
+  );
+  let changed = 0;
+  for (let i = 0; i < linked.length; i += 500) {
+    const part = linked.slice(i, i + 500);
+    const madeBy = new Map((await old!.select("job_card", { id: "id", by: "created_by" }, `id IN (${sqlIds(part.map((row) => int(row.old_id)))})`))
+      .map((row) => [int(row.id), int(row.by)] as const));
+    for (const row of part) {
+      if (!madeBy.has(int(row.old_id))) continue; // no longer in the shop's list: left as it is
+      const by = madeBy.get(int(row.old_id))!;
+      const advisorId = by ? await staffIdByCode(db, `ADV-${by}`) : null;
+      const done = await db.query("UPDATE job_cards SET advisor_id = $2 WHERE id = $1 AND advisor_id IS DISTINCT FROM $2", [row.id, advisorId]);
+      changed += done.rowCount ?? 0;
+    }
+  }
+  const unmade = await db.query(
+    `UPDATE job_cards jc SET advisor_id = NULL WHERE jc.source = 'app' AND jc.advisor_id IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM external_references er WHERE er.entity_type = 'job_card' AND er.system = $1 AND er.entity_id = jc.id::text)`,
+    [SYSTEM],
+  );
+  changed += unmade.rowCount ?? 0;
+  await setState(db, key, "made-by");
+  deps.log?.(`[bridge] job card advisors set from the shop's job cards: ${changed} changed`);
   return changed;
 }
 
@@ -884,6 +925,7 @@ export async function runBridgeOnce(deps: BridgeDeps): Promise<BridgeSummary> {
   if (deps.old) {
     await step("customers", async () => { summary.customersImported = await importCustomers(deps); });
     await step("job cards", async () => { summary.jobCards = await syncLiveJobs(deps); });
+    await step("job card advisors", async () => { await advisorsOnce(deps); });
     await step("service complete", async () => { summary.serviceComplete = await followServiceComplete(deps); });
     if (deps.config.BRIDGE_PRUNE === "on") {
       await step("deleted in the shop", async () => { summary.removed = await pruneDeleted(deps); });

@@ -45,8 +45,6 @@ export async function getWorkshop(db: Queryable, config: Config) {
   const row = await one<{ id: string; name: string; address: string; city: string; phone: string | null; whatsapp: string | null; roadside_phone: string | null }>(
     db, "SELECT * FROM workshops WHERE code = $1", [config.WORKSHOP_CODE]);
   if (!row) throw notFound("Workshop");
-  const advisor = await one<{ name: string; phone: string | null }>(
-    db, "SELECT name, phone FROM staff WHERE workshop_id = $1 AND role = 'advisor' AND active ORDER BY created_at LIMIT 1", [row.id]);
   return {
     name: row.name,
     address: row.address,
@@ -54,7 +52,9 @@ export async function getWorkshop(db: Queryable, config: Config) {
     phone: row.phone,
     whatsapp: row.whatsapp,
     roadsidePhone: row.roadside_phone,
-    advisor: advisor ?? null,
+    // The workshop's own desk, not one of its advisors: a booking has no advisor until its job card is made at the
+    // workshop (whoever makes it is then its advisor). "Call the advisor" in the app reaches the workshop's number.
+    advisor: { name: "Advisor desk", phone: row.phone ?? row.whatsapp },
   };
 }
 

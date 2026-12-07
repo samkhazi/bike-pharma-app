@@ -436,15 +436,72 @@ case 'salary': {
     $ad = admin(); need_full($ad);
     $m = (string)arg('month', substr(today(), 0, 7));
     if (!valid_month($m)) fail('Pick a month');
+    require_once __DIR__ . '/../lib/salsheet.php';
+    $sheet = bs_sal_view(db(), $m);          // the owner's salary sheet of the month (what was paid), or null
+    $sheetNet = [];
+    foreach ($sheet['rows'] ?? [] as $x) if ($x['user_id'] > 0) $sheetNet[$x['user_id']] = $x['net'];
     $rows = []; $tot = ['net' => 0, 'fine' => 0, 'pf' => 0, 'week_off_pay' => 0, 'base' => 0];
     $from = $m . '-01'; $to = date('Y-m-t', strtotime($from));
     foreach (my_staff($ad, true) as $u) {
-        if ($u['status'] !== 'active' && !qv('SELECT id FROM attendance WHERE user_id = ? AND attendance_date BETWEEN ? AND ? LIMIT 1', [$u['id'], $from, $to])) continue;
+        if ($u['status'] !== 'active' && !isset($sheetNet[(int)$u['id']]) && !qv('SELECT id FROM attendance WHERE user_id = ? AND attendance_date BETWEEN ? AND ? LIMIT 1', [$u['id'], $from, $to])) continue;
         $s = salary_month($u, $m);
-        $rows[] = ['user_id' => (int)$u['id'], 'name' => $u['name'], 'department' => dept_label($u['department'])] + $s;
+        $rows[] = ['user_id' => (int)$u['id'], 'name' => $u['name'], 'department' => dept_label($u['department']), 'sheet_net' => $sheetNet[(int)$u['id']] ?? null] + $s;
         foreach ($tot as $k => $v) $tot[$k] += $s[$k];
     }
-    ok(['month' => $m, 'rows' => $rows, 'total' => $tot, 'running' => $to >= today()]);
+    $staff = [];
+    if ($sheet && boss($ad)) {
+        $ids = array_values(array_filter(array_map(function ($x) { return (int)$x['user_id']; }, $sheet['rows'])));
+        foreach (qall("SELECT id, name, department, status FROM users WHERE status = 'active' OR id IN (" . in_list($ids) . ') ORDER BY name', $ids ?: [0]) as $u)
+            $staff[] = ['id' => (int)$u['id'], 'name' => $u['name'], 'dept' => dept_label($u['department']), 'left' => $u['status'] !== 'active'];
+    }
+    ok(['month' => $m, 'rows' => $rows, 'total' => $tot, 'running' => $to >= today(), 'sheet' => $sheet, 'can_sheet' => boss($ad), 'sheet_staff' => $staff]);
+}
+
+/* The owner's salary sheet of a month (Sam 7 Dec 9:44 PM IST: "this is everyone's salary as paid; the pay slip must show it
+ * properly"): the page reads the Excel, the rows come here; each name is linked to a staff member by itself or by Link name.
+ * The pay slips then show the sheet's figures. lib/salsheet.php */
+case 'sal_sheet_save': {
+    $ad = admin(); need_boss($ad);
+    require_once __DIR__ . '/../lib/salsheet.php';
+    $month = (string)arg('month');
+    if (!valid_month($month) || $month > substr(today(), 0, 7)) fail('Pick a month');
+    $rows = bs_sal_match(db(), $month, bs_sal_clean((array)arg('rows', [])));
+    $file = mb_substr(basename(str_replace('\\', '/', (string)arg('file', ''))), 0, 200);
+    bs_sal_put(db(), $month, $file, $rows, who($ad));
+    $n = count($rows); $linked = count(array_filter($rows, function ($r) { return $r['user_id'] > 0; }));
+    audit(who($ad), 'salary sheet', $month . ': ' . $file . ', ' . $n . ' names, ' . $linked . ' linked');
+    ok(['message' => 'Saved ' . $n . ' names' . ($n - $linked ? ' · ' . ($n - $linked) . ' to link' : ' · all linked')]);
+}
+
+case 'sal_sheet_link': {
+    $ad = admin(); need_boss($ad);
+    require_once __DIR__ . '/../lib/salsheet.php';
+    $month = (string)arg('month');
+    if (!valid_month($month)) fail('Pick a month');
+    $s = bs_sal_get(db(), $month);
+    if (!$s) fail('No salary sheet for this month');
+    $i = (int)arg('i', -1); $uid = (int)arg('user_id', 0);
+    if (!isset($s['rows'][$i])) fail('That row is not in the sheet');
+    if ($uid > 0) {
+        $u = user_row($uid);
+        if (!$u) fail('Pick a staff member');
+        foreach ($s['rows'] as $j => $r) if ($j !== $i && (int)($r['user_id'] ?? 0) === $uid)
+            fail($u['name'] . ' is already linked to "' . $r['name'] . '"' . ($r['sl'] !== '' ? ' (SL ' . $r['sl'] . ')' : '') . '. Unlink that first.');
+    }
+    $s['rows'][$i]['user_id'] = max(0, $uid); $s['rows'][$i]['auto'] = false; unset($s['rows'][$i]['sure']);
+    bs_sal_put_rows(db(), $month, $s['rows']);
+    audit(who($ad), 'salary sheet link', $month . ': ' . $s['rows'][$i]['name'] . ' = ' . ($uid > 0 ? 'user ' . $uid : 'not linked'));
+    ok(['message' => $uid > 0 ? 'Linked' : 'Unlinked']);
+}
+
+case 'sal_sheet_remove': {
+    $ad = admin(); need_boss($ad);
+    require_once __DIR__ . '/../lib/salsheet.php';
+    $month = (string)arg('month');
+    if (!valid_month($month)) fail('Pick a month');
+    bs_sal_delete(db(), $month);
+    audit(who($ad), 'salary sheet removed', $month);
+    ok(['message' => 'The salary sheet is removed: the slips show the system\'s own numbers']);
 }
 
 /* ---------- fines ---------- */
@@ -875,7 +932,7 @@ case 'export': { // CSV files (open in Excel)
 case 'slip': {
     $ad = admin(); need_full($ad);
     require_once __DIR__ . '/../lib/reports.php';
-    salary_slips_html($ad, (string)arg('month', substr(today(), 0, 7)), arg('user_id') ? (int)arg('user_id') : null);
+    salary_slips_html($ad, (string)arg('month', substr(today(), 0, 7)), arg('user_id') ? (int)arg('user_id') : null, arg('row') !== null && arg('row') !== '' ? (int)arg('row') : null);
 }
 
 default:

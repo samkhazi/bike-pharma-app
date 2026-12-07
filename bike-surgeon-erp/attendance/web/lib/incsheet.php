@@ -95,28 +95,34 @@ function bs_name_score(array $ts, array $tu): float {
     return $first ? $hit / max(count($ts), count($tu)) : 0.0;
 }
 
+/** The owner's own links of a sheet name (Link name) in one sheet table, the newest month first: [name key => user_id]. */
+function bs_sheet_links(PDO $db, string $table): array {
+    $mine = [];
+    try {
+        if ($table === 'incentive_sheets') bs_sheet_table($db);
+        foreach (qall('SELECT month, rows_json FROM ' . $table . ' ORDER BY month DESC') as $s) {
+            foreach (json_decode((string)$s['rows_json'], true) ?: [] as $r) {
+                $k = bs_name_key((string)($r['name'] ?? ''));
+                if ($k !== '' && empty($r['auto']) && (int)($r['user_id'] ?? 0) > 0 && !isset($mine[$k])) $mine[$k] = (int)$r['user_id'];
+            }
+        }
+    } catch (PDOException $e) { error_log($table . ' links: ' . $e->getMessage()); }
+    return $mine;
+}
+
 /**
  * Links each row to a staff member: a link the owner made before for the same name (this month's earlier file or another
  * month) first, then the surest name match (at least half; two staff equally sure = not linked, the owner picks). A staff
  * member is linked to one row only. $rows: [['name' => ...], ...]; returns the rows with user_id (0 = not linked), auto and
  * sure (how much of the name matched, on a name linked by itself).
  */
-function bs_sheet_match(PDO $db, string $month, array $rows): array {
+function bs_sheet_match(PDO $db, string $month, array $rows, ?array $mine = null): array {
     $users = qall("SELECT id, name, status FROM users WHERE status = 'active' OR id IN (SELECT DISTINCT user_id FROM attendance WHERE attendance_date BETWEEN ? AND ?)",
         [$month . '-01', date('Y-m-t', strtotime($month . '-01'))]);
     $byId = [];
     foreach ($users as $u) $byId[(int)$u['id']] = $u;
-    // the owner's own links of a name, the newest month first (this month's earlier file too)
-    $mine = [];
-    try {
-        bs_sheet_table($db);
-        foreach (qall('SELECT month, rows_json FROM incentive_sheets ORDER BY month DESC') as $s) {
-            foreach (json_decode((string)$s['rows_json'], true) ?: [] as $r) {
-                $k = bs_name_key((string)($r['name'] ?? ''));
-                if ($k !== '' && empty($r['auto']) && (int)($r['user_id'] ?? 0) > 0 && !isset($mine[$k])) $mine[$k] = (int)$r['user_id'];
-            }
-        }
-    } catch (PDOException $e) { error_log('incentive sheet links: ' . $e->getMessage()); }
+    // the owner's own links of a name, the newest month first (this month's earlier file too); the salary sheet passes its own
+    if ($mine === null) $mine = bs_sheet_links($db, 'incentive_sheets');
     $taken = [];
     foreach ($rows as $i => $r) {
         $rows[$i]['user_id'] = 0; $rows[$i]['auto'] = true; unset($rows[$i]['sure']);

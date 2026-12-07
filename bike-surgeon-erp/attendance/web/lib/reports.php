@@ -187,18 +187,38 @@ function export_csv(array $ad, string $kind, array $in): never {
     exit;
 }
 
-/* ---------------- salary slips (print page) ---------------- */
-function salary_slips_html(array $ad, string $month, ?int $userId): never {
+/* ---------------- salary slips (print page) ----------------
+ * A month with the owner's salary sheet (Admin > Salary, lib/salsheet.php): the slips are the sheet's (what was paid), one for
+ * each of its names; a staff member's own slip is the sheet's when the name is linked to them. Else the system's own slip. */
+function salary_slips_html(array $ad, string $month, ?int $userId, ?int $row = null): never {
     if (!preg_match('/^\d{4}-\d{2}$/', $month)) fail('Pick a month');
+    require_once __DIR__ . '/salsheet.php';
     $from = $month . '-01'; $to = date('Y-m-t', strtotime($from));
     $title = date('F Y', strtotime($from));
+    $sheet = bs_sal_get(db(), $month);
+    $bySheet = [];
+    foreach ($sheet['rows'] ?? [] as $r) if ((int)($r['user_id'] ?? 0) > 0) $bySheet[(int)$r['user_id']] = $r;
     $o = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Salary slips ' . h($title) . '</title><style>'
         . 'body{font-family:Arial,sans-serif;margin:0;background:#eee;color:#111}.slip{background:#fff;max-width:640px;margin:16px auto;padding:20px;border-top:6px solid #fc0;page-break-after:always}'
         . 'h1{font-size:18px;margin:0}small{color:#666}table{width:100%;border-collapse:collapse;margin-top:12px;font-size:14px}td{padding:6px;border-bottom:1px solid #eee}td:last-child{text-align:right}'
         . '.net td{font-weight:bold;font-size:16px;border-top:2px solid #111}.bar{max-width:640px;margin:16px auto;text-align:right}button{background:#111;color:#fc0;border:0;padding:10px 16px;border-radius:8px;font-weight:bold}'
+        . bs_sal_css()
         . '@media print{body{background:#fff}.bar{display:none}.slip{margin:0;max-width:none}}</style></head><body><div class="bar"><button onclick="print()">Print / Save PDF</button></div>';
-    foreach (my_staff($ad, true) as $u) {
+    $n = 0;
+    if ($sheet && $row !== null) {                       // one name of the sheet (Admin > Salary > Salary sheet > Slip)
+        $r = $sheet['rows'][$row] ?? null;
+        $uid = (int)($r['user_id'] ?? 0); $u = $uid > 0 ? user_row($uid) : null;
+        if ($r && (!$u || admin_can_staff($ad, $u))) { $o .= bs_sal_slip_html($r, $u, $month); $n++; }
+    } elseif ($sheet && !$userId) {
+        foreach ($sheet['rows'] as $r) {
+            $uid = (int)($r['user_id'] ?? 0); $u = $uid > 0 ? user_row($uid) : null;
+            if ($u && !admin_can_staff($ad, $u)) continue;
+            $o .= bs_sal_slip_html($r, $u, $month); $n++;
+        }
+    }
+    foreach ($sheet && (!$userId || $row !== null) ? [] : my_staff($ad, true) as $u) {
         if ($userId && (int)$u['id'] !== $userId) continue;
+        if (isset($bySheet[(int)$u['id']])) { $o .= bs_sal_slip_html($bySheet[(int)$u['id']], $u, $month); $n++; continue; }
         if ($u['status'] !== 'active' && !qv('SELECT id FROM attendance WHERE user_id = ? AND attendance_date BETWEEN ? AND ? LIMIT 1', [$u['id'], $from, $to])) continue;
         $s = salary_month($u, $month);
         if (!$s['salary_set']) continue;
@@ -210,7 +230,9 @@ function salary_slips_html(array $ad, string $month, ?int $userId): never {
             . $line('Monthly salary (26 days)', $s['base']) . $line('Absent cut (' . $s['eff_absent'] . ' days after ' . $s['sick_free'] . ' free)', $s['absent_cut'], true)
             . $line('Late fines', $s['late_fine'], true) . ($s['ret_fine'] ? $line('Return fines', $s['ret_fine'], true) : '') . $line('PF', $s['pf'], true) . $line('Week off worked pay', $s['week_off_pay']) . ($s['extra_pay'] ? $line('Extra pay', $s['extra_pay']) : '')
             . '<tr class="net"><td>Net pay</td><td>' . rs($s['net']) . '</td></tr></table></div>';
+        $n++;
     }
+    if (!$n) $o .= '<div class="slip"><h1>No salary slip</h1><small>' . h($title) . '</small><p>' . ($userId ? 'This staff member has no salary set and is not on this month\'s salary sheet.' : 'Nobody has a salary set this month, and no salary sheet is uploaded.') . '</p></div>';
     $o .= '</body></html>';
     if (PHP_SAPI !== 'cli') header('Content-Type: text/html; charset=utf-8');
     echo $o;

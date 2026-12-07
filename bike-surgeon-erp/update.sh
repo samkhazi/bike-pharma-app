@@ -2369,6 +2369,15 @@ if [ -f "$ATTW/lib/boot.php" ] && [ -f "$ATTCFG" ] && [ -f "$CODE/attendance/web
       $d->exec("CREATE TABLE IF NOT EXISTS incentive_sheets (month char(7) NOT NULL, file_name varchar(200) DEFAULT NULL, rows_json longtext NOT NULL, total decimal(12,2) NOT NULL DEFAULT 0, uploaded_by varchar(100) DEFAULT NULL, uploaded_at datetime DEFAULT NULL, PRIMARY KEY (month)) DEFAULT CHARSET=utf8mb4"); echo "added";' "$ATTCFG" 2>&1); then
     [ "$OS" != added ] || echo "OK      attendance: Admin > Incentives can keep the owner's Excel (Owner's sheet)"
   else AT=1; echo "FAILED  attendance: the table for the owner's incentive Excel could not be made (${OS:0:160}): Owner's sheet cannot save"; fi
+  # The month's salary sheet as paid (Sam 7 Dec: Admin > Salary > Upload salary sheet; the pay slips show its figures), in its
+  # own table, made once (the app makes it too the first time; here a failure shows at once)
+  SS=""
+  if [ -n "$APHP" ] && SS=$("$APHP" -r '$c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+      $s=$d->prepare("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?"); $s->execute(["salary_sheets"]);
+      if ((int)$s->fetchColumn() > 0) { echo "there"; exit; }
+      $d->exec("CREATE TABLE IF NOT EXISTS salary_sheets (month char(7) NOT NULL, file_name varchar(200) DEFAULT NULL, rows_json longtext NOT NULL, uploaded_by varchar(100) DEFAULT NULL, uploaded_at datetime DEFAULT NULL, PRIMARY KEY (month)) DEFAULT CHARSET=utf8mb4"); echo "added";' "$ATTCFG" 2>&1); then
+    [ "$SS" != added ] || echo "OK      attendance: Admin > Salary can keep the month's salary sheet (the pay slips show its figures)"
+  else AT=1; echo "FAILED  attendance: the table for the salary sheet could not be made (${SS:0:160}): Upload salary sheet cannot save"; fi
   # Staff roles for the org chart (Sam 3 Dec: Staff > Edit > Role, Reports to, Extra roles; Nagaraj = Bike Pharma Supervisor)
   # in their own table, made once (the app makes it too the first time; here a failure shows at once)
   if [ -n "$APHP" ] && SR=$("$APHP" -r '$c=(include $argv[1])["db"]; $d=new PDO($c["dsn"],$c["user"]??null,$c["pass"]??null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);

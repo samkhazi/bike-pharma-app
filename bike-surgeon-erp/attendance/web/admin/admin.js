@@ -674,15 +674,176 @@ PAGES.fines = async (pg, arg) => {
 PAGES.salary = async (pg, arg) => {
   const m = arg.month || thisMonth();
   const r = await api('salary', { month: m });
-  pg.innerHTML = pageTop('Salary · ' + mL(m), (r.running ? 'Month running: numbers so far. ' : '') + '26 days = full salary · per day = salary ÷ 26 · leave beyond free sick days and absents are cut',
-    monthPicker('sm', m) + '<a class="btn" href="' + exportUrl('salary', { month: m }) + '">Export</a><a class="btn y" target="_blank" href="' + API + '?a=slip&month=' + m + '">Salary slips</a>') +
-    '<div class="tiles"><div class="tile"><b>' + rs(r.total.net) + '</b><span>Net to pay</span></div><div class="tile"><b class="r">' + rs(r.total.fine) + '</b><span>Fines</span></div><div class="tile"><b>' + rs(r.total.pf) + '</b><span>PF</span></div><div class="tile"><b class="g">' + rs(r.total.week_off_pay) + '</b><span>Week off worked pay</span></div></div>' +
+  A.sal = r;
+  const sh = r.sheet;
+  pg.innerHTML = pageTop('Salary · ' + mL(m), (sh ? 'Pay slips follow the salary sheet: what was paid · the table is the system\'s own count from attendance, to compare'
+      : (r.running ? 'Month running: numbers so far. ' : '') + '26 days = full salary · per day = salary ÷ 26 · leave beyond free sick days and absents are cut'),
+    monthPicker('sm', m) + (sh || r.can_sheet ? '<button class="btn" id="ssb">' + (sh ? 'Salary sheet' : 'Upload salary sheet') + '</button>' : '') +
+    '<a class="btn" href="' + exportUrl('salary', { month: m }) + '">Export</a><a class="btn y" target="_blank" href="' + API + '?a=slip&month=' + m + '">Salary slips</a>') +
+    (sh ? '<div class="alert b ishb"><span>Salary sheet <b>' + esc(sh.file || 'Excel') + '</b> · ' + sh.count + ' names · net pay <b>' + inr(sh.net) + '</b>. The pay slips show these figures.' +
+      (sh.unlinked ? ' <b class="o">' + sh.unlinked + ' to link</b>' : '') + (sh.checks ? ' · <b class="o">' + sh.checks + ' to check</b>' : '') + '</span>' +
+      '<span class="acts"><button class="btn s" id="sso">Open sheet</button></span></div>' : '') +
+    '<div class="tiles"><div class="tile"><b>' + rs(r.total.net) + '</b><span>Net to pay' + (sh ? ' (system)' : '') + '</span></div><div class="tile"><b class="r">' + rs(r.total.fine) + '</b><span>Fines</span></div><div class="tile"><b>' + rs(r.total.pf) + '</b><span>PF</span></div><div class="tile"><b class="g">' + rs(r.total.week_off_pay) + '</b><span>Week off worked pay</span></div></div>' +
     table(['Staff', { t: 'Salary', n: 1 }, { t: 'Present', n: 1 }, { t: 'Absent', n: 1 }, { t: 'Half', n: 1 }, { t: 'Leave', n: 1 }, { t: 'Cut', n: 1 }, { t: 'Fines', n: 1 }, { t: 'PF', n: 1 }, { t: 'Week off +', n: 1 }, { t: 'Net', n: 1 }, ''], r.rows.map(x =>
       '<tr><td><b>' + esc(x.name) + '</b><div class="mut">' + esc(x.department) + '</div></td><td class="n">' + (x.salary_set ? rs(x.base) : '<span class="r">not set</span>') + '</td><td class="n">' + x.present + '</td><td class="n">' + x.absent + '</td><td class="n">' + x.half_days + '</td><td class="n">' + x.leaves + '</td>' +
-      '<td class="n r">' + rs(x.absent_cut) + '</td><td class="n r">' + rs(x.fine) + '</td><td class="n">' + rs(x.pf) + '</td><td class="n g">' + rs(x.week_off_pay + x.extra_pay) + '</td><td class="n bold">' + rs(x.net) + '</td>' +
+      '<td class="n r">' + rs(x.absent_cut) + '</td><td class="n r">' + rs(x.fine) + '</td><td class="n">' + rs(x.pf) + '</td><td class="n g">' + rs(x.week_off_pay + x.extra_pay) + '</td><td class="n' + (sh ? '' : ' bold') + '">' + rs(x.net) +
+      (sh ? '<div style="white-space:nowrap">' + (x.sheet_net === null || x.sheet_net === undefined ? '<span class="mut">not on the sheet</span>' : '<b>Paid ' + inr(x.sheet_net) + '</b>') + '</div>' : '') + '</td>' +
       '<td><a class="btn s" target="_blank" href="' + API + '?a=slip&month=' + m + '&user_id=' + x.user_id + '">Slip</a></td></tr>'));
   $('#sm').onchange = e => go('salary', { month: e.target.value });
+  if ($('#ssb')) $('#ssb').onclick = () => sh ? salSheetBox() : salSheetUpload();
+  if ($('#sso')) $('#sso').onclick = salSheetBox;
 };
+
+/* ---------- the salary sheet (Sam 7 Dec 9:44 PM IST, with the November salary sheet: "the pay slip must show it properly: the days
+ * present, the 2 leaves from the company (1 sick, 1 casual), the absent day cut, the advance taken"). The Excel is read here like the
+ * incentive sheet; the rows go to the server (lib/salsheet.php), each name is linked to a staff member and the slips show its figures. */
+async function salReload() {
+  const y = window.scrollY;
+  try { await PAGES.salary($('#page'), { month: A.sal.month }); window.scrollTo(0, y); } catch (e) { toast(e.message, true); }
+}
+function salSheetBox() {
+  const r = A.sal, sh = r.sheet, m = r.month;
+  if (!sh) return salSheetUpload();
+  const at = sh.at ? dL(sh.at) + ', ' + t12(sh.at.slice(11, 16)) : '';
+  modal('<h2>Salary sheet · ' + mL(m) + '</h2>' +
+    '<div class="alert b ishb"><span>Salary sheet <b>' + esc(sh.file || 'Excel') + '</b>' + (sh.by ? ' · uploaded by ' + esc(sh.by) : '') + (at ? ' · ' + at : '') + '. The pay slips show these figures: they are what was paid.</span>' +
+    (r.can_sheet ? '<span class="acts"><button class="btn s" id="ssr">Upload again</button><button class="btn s r" id="ssx">Remove</button></span>' : '') + '</div>' +
+    '<div class="tiles"><div class="tile"><b>' + inr(sh.net) + '</b><span>Net pay · ' + sh.count + ' names</span></div>' +
+    '<div class="tile"><b class="' + (sh.unlinked ? 'o' : 'g') + '">' + sh.linked + ' of ' + sh.count + '</b><span>linked to staff' + (sh.unlinked ? ' · <b class="o">' + sh.unlinked + ' to link</b>' : ' · all linked') + '</span></div>' +
+    '<div class="tile"><b class="' + (sh.checks ? 'o' : 'g') + '">' + sh.checks + '</b><span>' + (sh.checks ? 'to check: the sheet\'s figures do not add up' : 'all add up') + '</span></div></div>' +
+    '<div class="ichips"><input id="sqo" placeholder="Search a name" value="' + esc(A.salQ || '') + '"></div><div id="ssbx"></div>' +
+    '<p class="ifoot">Slip = the pay slip as per the sheet: days present, the 2 paid leaves (1 sick, 1 casual), the absent days cut, earnings, deductions (the advance too) and the net pay. ' +
+    'Each name is linked to a staff member by itself ("auto"; "auto · check" = only part of the name matched, check it); a name it is not sure of waits for Link name, and a link you pick is remembered for the next months. ' +
+    'An orange line = the sheet\'s own figures do not add up there; the slip still shows the sheet\'s net pay.</p><div class="mbtns"><button class="btn" onclick="closeModal()">Close</button></div>', true);
+  $('#modal .box').style.maxWidth = '1140px';     // 8 columns: wider than the usual wide box
+  const again = async () => { await salReload(); salSheetBox(); };
+  const draw = () => {
+    const b = $('#ssbx'); b.innerHTML = salSheetTable(r, sh);
+    $$('[data-sl]', b).forEach(s => s.onchange = () => act(s, async () => { toast((await api('sal_sheet_link', { month: m, i: +s.dataset.sl, user_id: +s.value })).message); await again(); }));
+    $$('[data-okl]', b).forEach(x => x.onclick = () => act(x, async () => { toast((await api('sal_sheet_link', { month: m, i: +x.dataset.okl, user_id: +x.dataset.u })).message); await again(); }));
+  };
+  draw();
+  $('#sqo').oninput = e => { A.salQ = e.target.value; draw(); };
+  if ($('#ssr')) $('#ssr').onclick = salSheetUpload;
+  if ($('#ssx')) $('#ssx').onclick = () => {
+    modal('<h2>Remove the salary sheet?</h2><p>' + mL(m) + ': the pay slips then show the system\'s own numbers again. You can upload the sheet again any time.</p>' +
+      '<div class="mbtns"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn r" id="yes">Remove</button></div>');
+    $('#yes').onclick = ev => act(ev.target, async () => { toast((await api('sal_sheet_remove', { month: m })).message); closeModal(); await salReload(); });
+  };
+}
+const salDn = v => v === null || v === undefined ? '—' : String(Math.round(v * 10) / 10);
+function salSheetTable(r, sh) {
+  const q = (A.salQ || '').trim().toLowerCase(), staff = r.sheet_staff || [], on = {}, m = r.month;
+  sh.rows.forEach(x => { if (x.user_id) on[x.user_id] = x; });
+  const rows = sh.rows.filter(x => !q || (x.name + ' ' + x.user_name + ' ' + x.remarks).toLowerCase().includes(q));
+  const pick = x => '<select data-sl="' + x.i + '" class="isel' + (x.user_id ? '' : ' o') + '"><option value="0">' + (x.user_id ? '— Not linked' : 'Link name…') + '</option>' +
+    staff.map(u => { const t = on[u.id] && u.id !== x.user_id ? on[u.id] : null;
+      return '<option value="' + u.id + '"' + (u.id === x.user_id ? ' selected' : '') + (t ? ' disabled' : '') + '>' + esc(u.name) + ' · ' + esc(u.dept) + (u.left ? ' · left' : '') + (t ? ' · on ' + esc(t.name) : '') + '</option>'; }).join('') + '</select>';
+  const tag = x => x.user_id && x.auto ? (x.check ? ' <span class="chip o" title="Only part of the name matched: check it">auto · check</span> <button class="btn s" data-okl="' + x.i + '" data-u="' + x.user_id + '" title="The right person: keep this link">OK</button>'
+    : ' <span class="chip">auto</span>') : '';
+  const who = x => r.can_sheet ? pick(x) + tag(x) : x.user_id ? esc(x.user_name) : '<span class="o">Not linked</span>';
+  const days = x => x.present === null ? '<span class="mut">—</span>' : '<div style="white-space:nowrap"><b>' + salDn(x.paid) + '</b> of ' + x.days + ' paid' +
+    (x.absent > 0 ? ' · <span class="r">' + salDn(x.absent) + ' absent</span>' : '') + '</div><div class="mut" style="white-space:nowrap">' + salDn(x.present) + ' present' +
+    (x.paid > x.present ? ' + ' + salDn(x.paid - x.present) + ' leave' : '') + '</div>';
+  const sum = k => sh.rows.reduce((a, x) => a + (x[k] || 0), 0);
+  return table([{ t: 'SL', n: 1 }, 'Name (sheet)', 'Staff in the system', 'Days', { t: 'Earned', n: 1 }, { t: 'Deductions', n: 1 }, { t: 'Net pay', n: 1 }, ''],
+    rows.map(x => '<tr' + (x.user_id ? '' : ' class="unl"') + '><td class="n">' + esc(x.sl) + '</td><td><b>' + esc(x.name) + '</b>' + (x.remarks ? '<div class="mut">' + esc(x.remarks) + '</div>' : '') +
+      (x.warn.length ? '<div class="o"><small>' + x.warn.map(esc).join(' · ') + '</small></div>' : '') + '</td><td>' + who(x) + '</td><td>' + days(x) + '</td>' +
+      '<td class="n">' + inr(x.gross) + '</td><td class="n">' + (x.ded ? '<span class="r">' + inr(x.ded) + '</span>' : '<span class="mut">—</span>') +
+      (x.advance ? '<div class="mut" style="white-space:nowrap">advance ' + inr(x.advance) + '</div>' : '') + '</td><td class="n bold">' + inr(x.net) + '</td>' +
+      '<td><a class="btn s" target="_blank" href="' + API + '?a=slip&month=' + m + '&row=' + x.i + '">Slip</a></td></tr>')
+      .concat(q || !rows.length ? [] : ['<tr class="itot2"><td></td><td><b>TOTAL</b></td><td class="mut">' + sh.linked + ' of ' + sh.count + ' linked</td><td></td><td class="n bold">' + inr(sum('gross')) + '</td><td class="n bold">' + inr(sum('ded')) + '</td><td class="n bold">' + inr(sh.net) + '</td><td></td></tr>']),
+    { empty: 'Nobody matches.' });
+}
+/** The salary sheet's columns, by the header's own words (any case or spacing): the first column that matches, left of the
+ *  incentive table (Sam's sheet has SL NO, Employee Name, Insentives, After deduction on the right). */
+const SAL_HEADS = { salary: /^(monthly\s*salary|salary|gross\s*salary|ctc)(\s*\(.*\))?$/, present: /present/, paid: /free\s*leave|paid\s*days|including/, payout: /payout/,
+  inc_main: /^in[cs]en/, net_salary: /^net\s*salary/, basic: /^basic(?!\s*\+)/, retaining: /^retaining/, hra: /^hra/, conveyance: /^conveyance/, medical: /^medical/,
+  special: /^special/, other_allow: /^other\s*allowance/, esic_on: /^esic\s*applicable/, esic_emp: /^employee\s*esic/, esic_er: /^employer\s*esic/,
+  pf_on: /^pf\s*applicable/, pf_emp: /^employee\s*pf(?!\s*%)/, pf_er: /^employer\s*pf(?!\s*%)/, pt: /^pt\b|professional\s*tax/, fine: /^fines?$/,
+  advance: /advance/, psb: /pending\s*service/, ded_total: /total\s*(statutory|deduction)/, final: /final\s*net|net\s*payable/ };
+const SAL_FLAGS = ['esic_on', 'pf_on'];
+const SAL_NUMK = Object.keys(SAL_HEADS).filter(k => !SAL_FLAGS.includes(k)).concat(['incentive', 'incentive_paid']);
+/** A cell as a number: null = empty, undefined = not a number. */
+const salNum = v => { const t = String(v ?? '').replace(/[,₹\s ]|rs\.?/gi, ''); return t === '' || t === '-' ? null : isFinite(+t) ? +t : undefined; };
+function salSheetPick(sheets) {
+  const TOT = /^(grand\s*)?total$/i, key = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  for (const s of sheets) {
+    for (let h = 0; h < Math.min(20, s.rows.length); h++) {
+      const hr = (s.rows[h] || []).map(x => String(x ?? '').replace(/\s+/g, ' ').trim()), lo = hr.map(x => x.toLowerCase());
+      const f = (re, from = 0, to = lo.length) => { for (let i = from; i < to; i++) if (re.test(lo[i] || '')) return i; return -1; };
+      const name = f(/name/), sal = f(SAL_HEADS.salary);
+      if (name < 0 || sal < 0) continue;
+      const name2 = f(/name/, Math.max(name, sal) + 1), end = name2 < 0 ? lo.length : name2, col = {};
+      Object.entries(SAL_HEADS).forEach(([k, re]) => { const i = f(re, 0, end); if (i >= 0 && i !== name) col[k] = i; });
+      if (col.present === undefined && col.payout === undefined && col.final === undefined) continue;
+      const sl = f(/^(sl|s\.?\s?no|sr|serial|#)/, 0, end), rem = f(/remark|note/, 0, end);
+      const inc2 = name2 < 0 ? -1 : f(/^in[cs]en|^incentive/, name2 + 1), aft2 = name2 < 0 ? -1 : f(/^after/, name2 + 1), right = {}, rows = [];
+      let stop = false;
+      for (let i = h + 1; i < s.rows.length; i++) {
+        const c = s.rows[i] || [], v = k => k < 0 ? '' : String(c[k] ?? '').trim();
+        if ((inc2 >= 0 || aft2 >= 0) && v(name2) && !TOT.test(v(name2))) right[key(v(name2))] = { incentive: v(inc2), incentive_paid: v(aft2) };
+        if (stop) continue;
+        const nm = v(name).replace(/\s+/g, ' ');
+        if (TOT.test(nm) || TOT.test(v(sl)) || TOT.test(v(0))) { stop = true; continue; }
+        if (!nm) continue;
+        const x = { sl: v(sl), name: nm, remarks: v(rem) };
+        Object.entries(col).forEach(([k, j]) => x[k] = v(j));
+        if (Object.keys(col).some(k => !SAL_FLAGS.includes(k) && salNum(x[k]) !== null)) rows.push(x);   // a heading line has no figures
+      }
+      rows.forEach(x => { const t = right[key(x.name)]; if (t) Object.assign(x, t); });
+      if (!rows.length) continue;
+      const heads = {};
+      Object.entries(col).forEach(([k, j]) => heads[k] = hr[j]);
+      if (inc2 >= 0) heads.incentive = hr[inc2] + ' (incentive table)';
+      if (aft2 >= 0) heads.incentive_paid = hr[aft2] + ' (incentive table)';
+      return { sheet: s.name, heads, rows, right: Object.keys(right).length > 0 };
+    }
+  }
+  throw new Error('No columns "Employee Name" and "Monthly Salary" were found in the file. The header row needs both, like the salary sheet (SL NO, Employee Name, Remarks, Monthly Salary, Actual Present Day ...).');
+}
+function salSheetUpload() {
+  const m = A.sal.month, had = A.sal.sheet;
+  modal('<h2>Salary sheet · ' + mL(m) + '</h2><p class="mut">Upload the month\'s salary sheet as it was paid: in Google Sheets File > Download > Microsoft Excel (.xlsx), or a .csv. ' +
+    'It needs Employee Name and Monthly Salary; the slips also use Actual Present Day, Including 2 Free leaves, Total Payouts, Basic, HRA, Special Allowance, Employee ESIC, Employee PF, PT, Fine, ' +
+    'Advance Deduction, Pending Service Bills, Total Deductions and Final Net Payable. Each name is linked to a staff member by itself; you link the rest.' +
+    (had ? ' <b>This replaces the sheet uploaded before.</b>' : '') + '</p>' +
+    '<input type="file" id="ssf" accept=".xlsx,.csv"><div id="ssp"></div>' +
+    '<div class="mbtns"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn y" id="sss" disabled>Save</button></div>', true);
+  let got = null;
+  const cell = (v, days) => { const n = salNum(v); return n === undefined ? '<b class="r">' + esc(v) + '</b>' : n === null ? '<span class="mut">—</span>' : days ? salDn(n) : inr(n); };
+  $('#ssf').onchange = async e => {
+    const f = e.target.files[0], box = $('#ssp'); got = null; $('#sss').disabled = true;
+    if (!f) { box.innerHTML = ''; return; }
+    box.innerHTML = '<p class="mut">Reading…</p>';
+    try {
+      if (f.size > 5e6) throw new Error('The file is too big (more than 5 MB).');
+      if (/\.xls$/i.test(f.name)) throw new Error('This is an old .xls file: open it in Excel, save it as .xlsx (or CSV) and upload that.');
+      const p = salSheetPick(/\.csv$/i.test(f.name) ? [{ name: f.name, rows: csvRows(await f.text()) }] : await xlsxSheets(await f.arrayBuffer()));
+      const bad = [];
+      p.rows.forEach(x => SAL_NUMK.forEach(k => {
+        const n = salNum(x[k]);
+        if (n === undefined || ((k === 'present' || k === 'paid') && n !== null && (n < 0 || n > 31))) bad.push(esc(p.heads[k] || k) + ' of ' + esc(x.name) + ': "' + esc(x[k]) + '"');
+      }));
+      const tot = p.rows.reduce((a, x) => a + Math.round(salNum(x.final) || 0), 0);   // paid in whole rupees, as the slips
+      const miss = [['present', 'Actual Present Day'], ['paid', 'Including 2 Free leaves'], ['payout', 'Total Payouts'], ['ded_total', 'Total Deductions'], ['final', 'Final Net Payable']]
+        .filter(([k]) => p.heads[k] === undefined).map(([, l]) => l);
+      box.innerHTML = '<div class="alert b">' + esc(p.sheet) + ': <b>' + p.rows.length + ' names</b> · net payable <b>' + inr(tot) + '</b> · ' + Object.keys(p.heads).length + ' columns read' +
+        (p.right ? ', the incentive table too' : '') + '</div>' +
+        (miss.length ? '<div class="alert">No column ' + miss.map(esc).join(', ') + ': the slips show less.</div>' : '') +
+        (bad.length ? '<div class="alert">Not a number: ' + bad.slice(0, 6).join(', ') + (bad.length > 6 ? ' … ' + bad.length + ' cells' : '') + '. Fix these in the sheet and upload again.</div>' : '') +
+        table(['SL', 'Name', { t: 'Salary', n: 1 }, { t: 'Present', n: 1 }, { t: 'Paid days', n: 1 }, { t: 'Payout', n: 1 }, { t: 'Deductions', n: 1 }, { t: 'Net payable', n: 1 }],
+          p.rows.slice(0, 6).map(x => '<tr><td>' + esc(x.sl) + '</td><td>' + esc(x.name) + '</td>' + ['salary', 'present', 'paid', 'payout', 'ded_total', 'final']
+            .map(k => '<td class="n">' + cell(x[k], k === 'present' || k === 'paid') + '</td>').join('') + '</tr>')) +
+        (p.rows.length > 6 ? '<p class="mut">… and ' + (p.rows.length - 6) + ' more.</p>' : '');
+      if (!bad.length) { got = { file: f.name, rows: p.rows }; $('#sss').disabled = false; }
+    } catch (er) { box.innerHTML = '<div class="alert">' + esc(er.message) + '</div>'; }
+  };
+  $('#sss').onclick = e => act(e.target, async () => {
+    if (!got) return;
+    toast((await api('sal_sheet_save', { month: m, file: got.file, rows: got.rows })).message); closeModal(); await salReload(); salSheetBox();
+  });
+}
 
 /* ---------- Incentives (Sam 1 Dec: every role, who gets how much, what is reached, at this pace) ---------- */
 const inr = n => n === null || n === undefined ? '—' : (n < 0 ? '−' : '') + '₹' + Math.round(Math.abs(n)).toLocaleString('en-IN');

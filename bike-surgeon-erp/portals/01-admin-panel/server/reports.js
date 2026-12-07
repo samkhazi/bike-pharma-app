@@ -44,14 +44,23 @@ const payOf = x => (x.payment_method === 'split'
 const bizOf = x => (x.source === 'motolab' ? 'The Moto Lab' : x.invoice_type === 'service' ? 'Bike Surgeon' : 'Bike Pharma');
 const billSort = (a, b) => byYmd(ymd(a.date), ymd(b.date)) || byYmd(a.source || '', b.source || '') || (a.invoice_id - b.invoice_id);
 async function advSafe(me, R) { try { return await ctr.advances(me, { from: R.from, to: R.to }); } catch (e) { return { err: e.message }; } }
+// Sam 7 Dec: the money of these dates, each rupee once on the day it came (as the Sales report shows it)
+async function moneySafe(D, R) { try { return await ctr.moneyIn(D, R.from, R.to, R.staff || ''); } catch (e) { console.error('report money:', e.message); return null; } }
+const moneyRows = MI => { const M = MI.money, g = (l, o, neg) => [l, ...['cash', 'upi', 'card', 'bank', 'total'].map(k => (neg && o[k] ? '−' : '') + rs(o[k]))];
+  return [g('Paid bills: money taken at the bill', M.bills), g(`Advances taken (${MI.taken})`, M.adv), ...(M.dealer.total ? [g('Received from dealers', M.dealer)] : []),
+    ...(M.back.total ? [g(`Given back to customers (${MI.given})`, M.back, 1)] : [])]; };
+const MONEY_NOTE = 'Each rupee once, on the day it came: an advance counts on the day it was taken; when its bill is paid, only the rest counts that day. Sales show each paid bill in full.';
 const prodMap = S => memo(S, 'rp:prod', () => new Map((S.T.bs.cms_products || []).map(p => [B.iv(p.id), { brand: String(p.brand ?? '').trim(), part: String(p.serial_no ?? '').trim() }])));
 const typeRows = T => ['regular', 'mechanic', 'wholesale', 'credit'].map(k => [{ v: T[k].label, s: T[k].note }, T[k].bills, rs(T[k].cash), rs(T[k].upi), rs(T[k].card), rs(T[k].total)]);
 
 /* ---- 1 Sales report ---- */
 async function rSales(S, q, me, R) {
-  const D = B.sales(S, R.from, R.to, R.staff), Cm = D.combined, ml = D.motolab && D.motolab.success ? D.motolab : null, A = await advSafe(me, R), out = [];
+  const D = B.sales(S, R.from, R.to, R.staff), Cm = D.combined, ml = D.motolab && D.motolab.success ? D.motolab : null, A = await advSafe(me, R), MI = await moneySafe(D, R), out = [];
   out.push(kp([['Total sales', rs(Cm.total), `${Cm.bills} bills paid`], ['Cash', rs(Cm.cash)], ['UPI', rs(Cm.upi)], ['Card', rs(Cm.card)],
-    ['Money in', rs(Cm.money_in), 'Paid bills + advances on open bills + dealer credit received'], ['Not paid yet', rs(Cm.pending_value), `${Cm.pending_count} bills`]]));
+    MI ? ['Money received', rs(MI.money.total.total), `Bills, advances taken, dealers · cash ${ind(MI.money.total.cash)}`] : ['Money in', rs(Cm.money_in), 'Paid bills + advances on open bills + dealer credit received'],
+    ['Not paid yet', rs(Cm.pending_value), `${Cm.pending_count} bills`]]));
+  if (MI) out.push(...sec('Money received (on the day it came)', tbl([['From'], ['Cash', 1], ['UPI', 1], ['Card', 1], ['Bank', 1], ['Total', 1]], moneyRows(MI),
+    ['Total money received', ...['cash', 'upi', 'card', 'bank', 'total'].map(k => rs(MI.money.total[k]))]), MONEY_NOTE));
   out.push(...sec('By business', tbl([['Business'], ['Bills', 1], ['Cash', 1], ['UPI', 1], ['Card', 1], ['Total', 1]],
     Cm.businesses.map(b => [{ v: b.name, s: b.note + (b.ok ? '' : ' (not read)') }, b.bills, rs(b.cash), rs(b.upi), rs(b.card), rs(b.total)]),
     ['Total', Cm.bills, rs(Cm.cash), rs(Cm.upi), rs(Cm.card), rs(Cm.total)])));
@@ -149,17 +158,22 @@ async function rRecon(S, q, me, R) {
   out.push(kp([['Bills paid', String(all.length)], ['Cash', rs(Cm.cash)], ['UPI', rs(Cm.upi)], ['Card', rs(Cm.card)], ['Total', rs(Cm.total)]]));
   out.push(...sec('By business', tbl([['Business'], ['Bills', 1], ['Cash', 1], ['UPI', 1], ['Card', 1], ['Total', 1]],
     [...per.entries()].map(([k, o]) => [k, o.n, rs(o.cash), rs(o.upi), rs(o.card), rs(o.total)]), ['Total', all.length, rs(Cm.cash), rs(Cm.upi), rs(Cm.card), rs(Cm.total)])));
-  const PA = D.reconcile.pending_advance_by_mode, DC = D.dealer_credit.received;
-  const mi = [['Paid bills', Cm.cash, Cm.upi, Cm.card, 0, Cm.total], ['Advances on bills not paid yet', PA.cash, PA.upi, PA.card, 0, D.reconcile.pending_advance],
-    ['Dealer credit received', DC.cash, DC.upi, DC.card, DC.bank, DC.total]];
-  out.push(...sec('Money in', tbl([['From'], ['Cash', 1], ['UPI', 1], ['Card', 1], ['Bank', 1], ['Total', 1]], mi.map(([l, ...v]) => [l, ...v.map(rs)]),
-    ['Total', ...[1, 2, 3, 4, 5].map(i => rs(sum(mi, r => r[i])))]), 'The same money in as the Sales report.'));
+  const MI = await moneySafe(D, R);
+  if (MI) out.push(...sec('Money in (on the day it came)', tbl([['From'], ['Cash', 1], ['UPI', 1], ['Card', 1], ['Bank', 1], ['Total', 1]], moneyRows(MI),
+    ['Total money received', ...['cash', 'upi', 'card', 'bank', 'total'].map(k => rs(MI.money.total[k]))]), 'The same money received as the Sales report. ' + MONEY_NOTE));
+  else {
+    const PA = D.reconcile.pending_advance_by_mode, DC = D.dealer_credit.received;
+    const mi = [['Paid bills', Cm.cash, Cm.upi, Cm.card, 0, Cm.total], ['Advances on bills not paid yet', PA.cash, PA.upi, PA.card, 0, D.reconcile.pending_advance],
+      ['Dealer credit received', DC.cash, DC.upi, DC.card, DC.bank, DC.total]];
+    out.push(...sec('Money in', tbl([['From'], ['Cash', 1], ['UPI', 1], ['Card', 1], ['Bank', 1], ['Total', 1]], mi.map(([l, ...v]) => [l, ...v.map(rs)]),
+      ['Total', ...[1, 2, 3, 4, 5].map(i => rs(sum(mi, r => r[i])))]), 'The advances could not be read: paid bills and the advance on open bills of these dates.'));
+  }
   const A = await advSafe(me, R);
   if (A && A.rows) {
     const po = A.rows.filter(r => !r.void && (r.kind === 'po' || (r.kind === 'ret' && /^(PO|MA)-/.test(r.ref))));
     const by = m => sum(po.filter(r => r.mode === m), r => r.amount);
     out.push(...sec('Pre-order advances (Bike Pharma and The Moto Lab)', tbl([['Mode'], ['Amount', 1]], [['Cash', rs(by('cash'))], ['UPI', rs(by('upi'))]], ['Net', rs(sum(po, r => r.amount))]),
-      'Shown for the tally, not added above: an order’s advance goes into its bill when the order is billed.'));
+      'Already inside Advances taken above (shown alone for the tally). When the order is billed, only the rest of its bill counts that day.'));
   }
   out.push(...sec(`Bills (${all.length})`, tbl([['Invoice'], ['Date'], ['Time'], ['Customer'], ['Business'], ['Method'], ['Advance', 1], ['Cash', 1], ['UPI', 1], ['Card', 1], ['Total', 1]],
     all.map(x => [x.invoice_no, x.date, tm(x.collected_at), x.customer_name, bizOf(x), PAY[x.payment_method] || x.payment_method, x.advance_amount > 0 ? rs(x.advance_amount) : '',
@@ -327,13 +341,13 @@ const fx = v => String(Math.round(v * 100) / 100);
 const rgb = c => c.map(fx).join(' ');
 function fit(s, w, size, bold) {
   s = String(s ?? '');
-  if (tw(s, size, bold) <= w) return s;
+  if (tw(s, size, bold) <= w + 0.01) return s;                      // + 0.01: a width measured as text + 8 and given back as width - 8 can come back a hair short ("6,000.…")
   let t = s; while (t.length > 1 && tw(t + '…', size, bold) > w) t = t.slice(0, -1);
   return t.trimEnd() + '…';
 }
 function wrap(s, w, size, bold, max = 2) {
   const words = String(s ?? '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean), out = []; let cur = '';
-  for (const wd of words) { const t = cur ? cur + ' ' + wd : wd; if (!cur || tw(t, size, bold) <= w) cur = t; else { out.push(cur); cur = wd; } }
+  for (const wd of words) { const t = cur ? cur + ' ' + wd : wd; if (!cur || tw(t, size, bold) <= w + 0.01) cur = t; else { out.push(cur); cur = wd; } }
   if (cur) out.push(cur);
   if (out.length > max) { out.length = max; out[max - 1] += ' …'; }
   return (out.length ? out : ['']).map(l => fit(l, w, size, bold));

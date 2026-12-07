@@ -560,38 +560,28 @@ async function waMl(no, kind) {
 
 /* ============================== Customer advances (the full record, by the day the money came) ============================== */
 const okDay = v => (/^\d{4}-\d\d-\d\d$/.test(String(v || '')) ? String(v) : null);
-async function advances(me, qy) {
+// the old panel's advance on a bill: its first receipt time (advance-process.php writes advance_paid_at, Indian time)
+const advAt = inv => { const s = String(inv.advance_paid_at ?? '').trim(); return /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d/.test(s) ? s.replace('T', ' ').slice(0, 19) : ''; };
+const modeKey = m => (m === 'upi' || m === 'card' || m === 'bank' ? m : 'cash');
+// Every advance receipt of these days, on the day the money came: the ERP's own (bill advances, Bike Pharma pre-orders, what
+// went back), the old panel's bill advances (from the bill itself: the old panel seldom writes advance_payments; a bill with
+// receipts here is not counted twice) and The Moto Lab customer orders (booked, cancelled, an advance above its bill given back).
+async function advRows(from, to) {
   tables();
-  const t = nowT();
-  let from, to, label = '';
-  // the Sales report's presets (Today … Last month, or From/To), worked out like its own range; or plain from/to days
-  if (qy.range) { const r = B.dateRange(qy, t.ymd); from = r.from; to = r.to; label = r.text; }
-  else { to = okDay(qy.to) || t.ymd; from = okDay(qy.from) || to; }
-  if (from > to) throw fail(400, 'From is after To.');
   const out = [];
   for (const r of db.all('SELECT * FROM cust_adv WHERE day >= ? AND day <= ? ORDER BY at, id', from, to))
     out.push({ at: r.at, day: r.day, biz: r.biz, kind: r.kind, ref: r.ref, bill: r.bill_id, cust: r.cust, phone: r.phone, vehicle: r.vehicle, item: r.item, amount: r.amount, mode: r.mode, by: r.by_name, note: r.note,
       void: r.void_at ? { at: r.void_at, by: r.void_by, why: r.void_why } : null, src: 'erp' });
-  // advances taken in the billing itself (its advance-process.php): its advance_payments rows of these days, the bills not here
-  let note = '';
-  try {
-    if (BW.isOn() && (await X.cols('advance_payments')).length) {
-      await X.sqlMode();
-      const ac = await X.cols('advance_payments'), mc = ac.includes('advance_payment_method') ? 'advance_payment_method' : ac.includes('advance_method') ? 'advance_method' : null;
-      const mine = new Set(db.all("SELECT DISTINCT bill_id FROM cust_adv WHERE bill_id IS NOT NULL").map(r => r.bill_id));
-      const L = await X.rows(`SELECT JSON_OBJECT('b', ap.invoice_id, 'at', CAST(ap.paid_at AS CHAR), 'amt', CAST(ap.advance_amount AS CHAR), 'm', ${mc ? `CAST(ap.\`${mc}\` AS CHAR)` : "''"},
-          'c', CAST(ap.customer_name AS CHAR), 'p', CAST(ap.customer_phone AS CHAR), 'v', CAST(ap.vehicle_number AS CHAR), 'by', CAST(ap.created_by AS CHAR), 'n', CAST(ap.advance_note AS CHAR),
-          'no', CAST(i.invoice_no AS CHAR), 'jc', CAST(i.job_card_id AS CHAR))
-        FROM advance_payments ap LEFT JOIN invoice i ON i.id = ap.invoice_id
-        WHERE ap.paid_at >= ${X.q(from + ' 00:00:00')} AND ap.paid_at <= ${X.q(to + ' 23:59:59')} ORDER BY ap.paid_at;`);
-      for (const r of L) {
-        const b = iv(r.b); if (mine.has(b)) continue;
-        const m = String(r.m || 'cash').toLowerCase();
-        out.push({ at: String(r.at || '').slice(0, 19), day: String(r.at || '').slice(0, 10), biz: iv(r.jc) > 0 ? 'bs' : 'bp', kind: 'bill', ref: String(r.no || '') || '#' + b, bill: b, cust: String(r.c || ''),
-          phone: PH(r.p), vehicle: String(r.v || '').toUpperCase(), item: '', amount: R2(fl(r.amt)), mode: MODES[m] ? m : m || 'cash', by: String(r.by || ''), note: String(r.n || ''), void: null, src: 'billing' });
-      }
-    }
-  } catch (e) { note = 'The old panel’s advances could not be read: ' + String(e.message).slice(0, 120); }
+  const mine = new Set(db.all('SELECT DISTINCT bill_id FROM cust_adv WHERE bill_id IS NOT NULL').map(r => r.bill_id));
+  let note = '', S = null;
+  try { if (B.on()) S = await B.snapshot(); } catch (e) { note = 'The old panel’s advances could not be read: ' + String(e.message).slice(0, 120); }
+  if (S) for (const c of S.bs.values()) {
+    if (!(c.advance > 0) || mine.has(c.id)) continue;
+    const inv = c.invoice, at = advAt(inv), day = at.slice(0, 10);
+    if (!day || day < from || day > to) continue;
+    out.push({ at, day, biz: c.job_card_id > 0 ? 'bs' : 'bp', kind: 'bill', ref: c.invoice_no, bill: c.id, cust: String(inv.customer_name ?? ''), phone: PH(inv.customer_phone),
+      vehicle: String((c.job_card || {}).vehicle_number ?? '').toUpperCase(), item: '', amount: c.advance, mode: B.bsPayBucket(c.advance_method), by: '', note: String(inv.advance_note ?? ''), void: null, src: 'billing' });
+  }
   // The Moto Lab customer orders (MA-…), as its panel sends them
   for (const r of db.all('SELECT j FROM ml_orders')) {
     let o; try { o = JSON.parse(r.j); } catch { continue; }
@@ -609,17 +599,78 @@ async function advances(me, qy) {
       amount: -R2(o.back.amt), mode: o.back.mode === 'UPI' ? 'upi' : 'cash', by: o.back.by || '', note: `Advance above bill ${o.bill || ''} given back`, void: null, src: 'ml' });
   }
   out.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-  const tot = { in: { cash: 0, upi: 0, total: 0 }, out: { cash: 0, upi: 0, total: 0 }, net: 0, biz: { bs: 0, bp: 0, ml: 0 } };
-  for (const r of out) {
+  return { out, note, S, mine };
+}
+function advTotals(rows) {
+  const tot = { in: { cash: 0, upi: 0, card: 0, total: 0 }, out: { cash: 0, upi: 0, card: 0, total: 0 }, net: 0, biz: { bs: 0, bp: 0, ml: 0 } };
+  for (const r of rows) {
     if (r.void) continue;
-    const k = r.amount >= 0 ? 'in' : 'out', m = r.mode === 'upi' ? 'upi' : 'cash';
+    const k = r.amount >= 0 ? 'in' : 'out', m = r.mode === 'upi' || r.mode === 'card' ? r.mode : 'cash';
     tot[k][m] = R2(tot[k][m] + Math.abs(r.amount)); tot[k].total = R2(tot[k].total + Math.abs(r.amount));
     tot.net = R2(tot.net + r.amount); tot.biz[r.biz] = R2((tot.biz[r.biz] || 0) + r.amount);
   }
-  // pre-orders waiting (open, ordered, arrived): the advance held for them
+  return tot;
+}
+// pre-orders waiting (open, ordered, arrived): the advance held for them
+function advHeld() {
   const held = db.one("SELECT COUNT(*) AS n, COALESCE(SUM(advance), 0) AS s FROM preorders WHERE status IN ('open', 'ordered', 'arrived')") || { n: 0, s: 0 };
   for (const r of db.all('SELECT j FROM ml_orders')) { try { const o = JSON.parse(r.j); if (o.st === 'ordered' || o.st === 'arrived') { held.n++; held.s += fl(o.adv); } } catch { /* skipped */ } }
-  return { from, to, label, rows: out.map(r => ({ ...r, phone: r.phone ? '••••••' + r.phone.slice(-4) : '' })), totals: tot, held: { count: held.n, amount: R2(held.s) }, note };
+  return { count: held.n, amount: R2(held.s) };
+}
+const advOut = r => ({ ...r, phone: r.phone ? '••••••' + r.phone.slice(-4) : '' });
+async function advances(me, qy) {
+  tables();
+  const t = nowT();
+  let from, to, label = '';
+  // the Sales report's presets (Today … Last month, or From/To), worked out like its own range; or plain from/to days
+  if (qy.range) { const r = B.dateRange(qy, t.ymd); from = r.from; to = r.to; label = r.text; }
+  else { to = okDay(qy.to) || t.ymd; from = okDay(qy.from) || to; }
+  if (from > to) throw fail(400, 'From is after To.');
+  const { out, note } = await advRows(from, to);
+  return { from, to, label, rows: out.map(advOut), totals: advTotals(out), held: advHeld(), note };
+}
+// The Sales report's money of these dates, each rupee once, on the day it came (Sam 7 Dec: an advance taken today shows today):
+// the paid bills' money without the advance inside them that has its own receipt day (that advance counts on its day, with the
+// advances taken), the advances taken (bills, pre-orders, Moto Lab orders), the dealers' payments, minus what went back.
+// D = the Sales report of these dates (billing.js sales()); an employee picked: that employee's bills and receipts.
+async function moneyIn(D, from, to, staff = '') {
+  const { out, note, S, mine } = await advRows(from, to);
+  staff = String(staff || '').trim();
+  const lw = v => String(v || '').trim().toLowerCase();
+  const rows = !staff ? out : out.filter(r => (staff === '__none__' ? lw(r.by) === '' : lw(r.by) === lw(staff)));
+  const Z = () => ({ cash: 0, upi: 0, card: 0, bank: 0, total: 0 });
+  const add = (o, m, a) => { const k = modeKey(m); o[k] = R2(o[k] + a); o.total = R2(o.total + a); };
+  const paid = Z(), used = Z(), adv = Z(), back = Z(), dealer = Z(), bills = Z(), total = Z();
+  const CB = D.combined || {};
+  for (const k of ['cash', 'upi', 'card']) add(paid, k, fl(CB[k]));
+  // Bike Surgeon and Bike Pharma bills: the advance on the bill with a receipt day (the ERP's or the old panel's)
+  let usedN = 0;
+  for (const [id, part, mode] of (D.reconcile && D.reconcile.paid_adv) || []) {
+    const c = S && S.bs.get(id);
+    if (mine.has(id) || (c && advAt(c.invoice))) { add(used, mode, part); usedN++; }
+  }
+  // The Moto Lab bills paid with a customer order's advance (saved paid in full there): that advance came on the order day
+  if (S && S.mlOk && D.motolab && D.motolab.success) {
+    const day = new Map(S.mlDay), byNo = new Map();
+    for (const c of S.ml.values()) byNo.set(String(c.invoice_no || '').toUpperCase(), c);
+    for (const r of db.all('SELECT j FROM ml_orders')) {
+      let o; try { o = JSON.parse(r.j); } catch { continue; }
+      const A = R2(fl(o.used));
+      if (o.st !== 'given' || !o.linked || !(A > 0) || !o.bill) continue;
+      const c = byNo.get(String(o.bill).toUpperCase()), d = c ? day.get(c.id) : null;
+      if (!c || !c.paid || !d || d < from || d > to) continue;
+      if (staff && (staff === '__none__' ? lw(c.staff) !== '' : lw(c.staff) !== lw(staff))) continue;
+      const ca = R2(Math.min(o.mode === 'Cash' ? A : o.mode === 'Split' ? fl(o.cash) : 0, A));
+      add(used, 'cash', ca); add(used, 'upi', R2(A - ca)); usedN++;
+    }
+  }
+  for (const r of rows) { if (r.void) continue; if (r.amount >= 0) add(adv, r.mode, r.amount); else add(back, r.mode, -r.amount); }
+  const DR = (D.dealer_credit && D.dealer_credit.received) || {};
+  for (const k of ['cash', 'upi', 'card', 'bank']) add(dealer, k, fl(DR[k]));
+  for (const k of ['cash', 'upi', 'card', 'bank', 'total']) { bills[k] = R2(paid[k] - used[k]); total[k] = R2(bills[k] + adv[k] + dealer[k] - back[k]); }
+  const live = rows.filter(r => !r.void);
+  return { from, to, note, money: { paid, used, used_bills: usedN, bills, adv, dealer, back, total },
+    taken: live.filter(r => r.amount >= 0).length, given: live.filter(r => r.amount < 0).length, rows: rows.slice(-300).map(advOut), count: rows.length, held: advHeld() };
 }
 const ymdOf = v => { const s = String(v || ''); const m = /^(\d{2})-(\d{2})-(\d{4})$/.exec(s); return m ? `${m[3]}-${m[2]}-${m[1]}` : /^\d{4}-\d\d-\d\d$/.test(s) ? s : ''; };
 const hm = v => { const m = /(\d{1,2}):(\d{2})\s*([ap]m)?/i.exec(String(v || '')); if (!m) return '00:00:00'; let h = +m[1]; const ap = (m[3] || '').toLowerCase(); if (ap === 'pm' && h < 12) h += 12; if (ap === 'am' && h === 12) h = 0; return `${String(h).padStart(2, '0')}:${m[2]}:00`; };
@@ -1069,6 +1120,6 @@ function counts(me) {
 const bump = () => { try { db.setSetting('revision', Number(db.setting('revision', '0')) + 1); } catch { /* the pages ask again later */ } };
 
 module.exports = { pubMl, tables, takeAdvance, removeAdvance, billAdv, afterPay, poList, poCreate, poAct, poLink, poFor, poGet: id => poOut(poGet(id), true), poPrint, pubPo, pubMw, mwPrint,
-  advances, mlOrders, mechAdd, mechSet, mechFind, mechList, mechOne, mechOnb, mechPh, mechFromApp, cmCreate, isCm, cmOf, billMech, walletUse, walletRelease, reconcile, pushAll, counts, tplMap, saveTpl,
+  advances, moneyIn, mlOrders, mechAdd, mechSet, mechFind, mechList, mechOne, mechOnb, mechPh, mechFromApp, cmCreate, isCm, cmOf, billMech, walletUse, walletRelease, reconcile, pushAll, counts, tplMap, saveTpl,
   // for the tests
   cmLines, poOut, ymdOf, hm };

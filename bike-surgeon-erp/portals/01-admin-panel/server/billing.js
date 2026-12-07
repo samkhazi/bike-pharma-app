@@ -753,7 +753,7 @@ function sales(S, from, to, staff = '') {
     payment_methods: { cash: { count: 0, total: 0, percentage: 0 }, upi: { count: 0, total: 0, percentage: 0 }, card: { count: 0, total: 0, percentage: 0 },
       split: { count: 0, total: 0, percentage: 0, split_cash: 0, split_upi: 0, split_card: 0 } },
     reconcile: { total_count: 0, paid_count: 0, pending_count: 0, paid_sales: 0, pending_value: 0, pending_advance: 0, pending_advance_by_mode: { cash: 0, upi: 0, card: 0 },
-      money_in: 0, credit_count: 0, credit_value: 0 },
+      money_in: 0, credit_count: 0, credit_value: 0, paid_adv: [] },
     entry_warnings: [], staff, staff_list: [], staff_wise: [], brands: { details: [] }, daily_breakdown: [] };
   const allIds = inRange(S.bsDay, from, to);
   const BIZ = { pharma: { bills: 0, cash: 0, upi: 0, card: 0, total: 0 }, service: { bills: 0, cash: 0, upi: 0, card: 0, total: 0 } };
@@ -781,6 +781,8 @@ function sales(S, from, to, staff = '') {
     if (svc) Sm.service_total += amount;
     if (c.free_service) { Sm.free_service_count++; Sm.free_service_saved += c.labour_sum.free_saved; }
     Sm.advance_total += c.advance;
+    // the advance inside this bill's money (as paySplit counts it): the Sales report's Money received counts it on the day it was taken
+    if (c.advance > 0 && amount > 0) R.paid_adv.push([id, rp(Math.min(c.advance, amount), 2), bsPayBucket(c.advance_method)]);
     for (const k of ['cash', 'upi', 'card']) { Cm[k] += c.collected[k]; if (c.collected[k] > 0) Cm.count[k]++; }
     if (c.payment_method === 'split') {
       const entered = rp(fl(inv.split_cash ?? 0) + fl(inv.split_upi ?? 0) + fl(inv.split_card ?? 0), 2), due = rp(amount - Math.min(c.advance, amount), 2);

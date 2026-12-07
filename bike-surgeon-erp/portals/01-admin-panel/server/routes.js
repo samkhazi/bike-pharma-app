@@ -816,6 +816,12 @@ router.get('/billing/:what', async (req, res) => {
   if (!billing.on()) return res.json({ off: true });
   try {
     const out = await billing.api(what, req.query, { role: req.me.role, nextPay: db.setting('zoho_next_payment_no', '') });
+    // Sam 7 Dec: the Sales report's money of these dates, each rupee on the day it came (an advance taken today shows today)
+    if (what === 'sales' && out && out.range && out.reconcile) {
+      try { out.money = await ctr.moneyIn(out, out.range.from, out.range.to, out.staff || ''); }
+      catch (e) { console.error('sales money:', e.message); out.money = { error: 'The advances could not be read: ' + String(e.message).slice(0, 120) }; }
+      delete out.reconcile.paid_adv;
+    }
     if ((req.me.rep || req.me.svc) && out && typeof out === 'object') {   // the Zoho files stay with the owner and the accounts
       if ('zoho' in out) { out.zoho = false; out.zoho_next_pay = ''; }
       if (Array.isArray(out.rows)) for (const r of out.rows) if (r && typeof r === 'object') r.zoho = false;
@@ -860,7 +866,8 @@ router.get('/bill/parts/history', bwRun(req => bw.prHistory(req.me, req.query.jc
 // Sam 2 Dec: the parts request flow's overview for the owner (today / this month)
 router.get('/bill/parts/overview', bwRun(req => bw.prfOverview(req.me, String(req.query.p || ''))));
 const PARTS_ACTS = {
-  attend: (me, b) => bw.attend(me, b.ids), done: (me, b) => bw.markDone(me, b.id), 'return': (me, b) => bw.approveReturn(me, b.id), 'delete': (me, b) => bw.delRequest(me, b.id),
+  // olddone (Sam 7 Dec): the owner marks the old open requests done, the history stays
+  attend: (me, b) => bw.attend(me, b.ids), done: (me, b) => bw.markDone(me, b.id), olddone: me => bw.oldDone(me), 'return': (me, b) => bw.approveReturn(me, b.id), 'delete': (me, b) => bw.delRequest(me, b.id),
   assign: (me, b) => bw.assign(me, b), unassign: (me, b) => bw.unassign(me, b.id), weekly: (me, b) => bw.weekly(me, b),
   order: (me, b) => bw.orderPart(me, b),   // Sam 1 Dec: a requested part onto the billing's Daily Order Sheet, brand-wise
   // Sam 2 Dec, the parts request flow: the brand's counter attends, adds each part, sends the rest to Nagaraj; Nagaraj arranges

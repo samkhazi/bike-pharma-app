@@ -77,7 +77,9 @@ function list(user) {
   if (!on()) return { on: false, list: [] };
   if (!ready()) return { on: true, ready: false, app: appOn(), adv: isAdv(user), list: [], today: ymd(), now: stamp() };
   const since = stamp(new Date(Date.now() - 3 * 864e5));
+  // a part still open on a request that is done = an old request the owner marked done (Sam 7 Dec): history, not shown here
   const L = q(`SELECT ${COLS()} FROM prf_item i JOIN prf_req r ON r.id = i.rid WHERE i.ap_at IS NOT NULL AND r.gone = 0
+    AND NOT (r.done_at IS NOT NULL AND i.arr_at IS NULL AND i.nf_at IS NULL AND i.add_at IS NULL AND (i.ok IS NULL OR i.ok = 'yes'))
     AND ((i.arr_at IS NULL AND i.nf_at IS NULL AND i.add_at IS NULL AND (i.ok IS NULL OR i.ok = 'yes')) OR i.ap_at >= ? OR i.ok_at >= ? OR i.arr_at >= ? OR i.nf_at >= ?)
     ORDER BY i.ap_at DESC LIMIT 300`, since, since, since, since);
   return { on: true, ready: true, app: appOn(), adv: isAdv(user), list: L.map(view), today: ymd(), now: stamp() };

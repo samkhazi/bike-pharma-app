@@ -1119,13 +1119,40 @@ async function requests(me, missedDate) {
   // grouped DATE() in the same select: ONLY_FULL_GROUP_BY, ERROR 1055, 29 Nov)
   const md2 = await rows(`SELECT JSON_OBJECT('d', CAST(md.missed_date AS CHAR), 'n', md.cnt) FROM (SELECT DATE(missed_at) as missed_date, COUNT(*) as cnt FROM service_parts_request WHERE status='missed' AND missed_at IS NOT NULL AND ${OLDQ.replace(/spr\./g, '')} GROUP BY DATE(missed_at)) AS md ORDER BY md.missed_date DESC LIMIT 30;`);
   const str = v => String(v ?? '');
+  // History (Sam 7 Dec): every request pushed on the day asked, in any state (also the old ones marked done), only when a day is asked
+  let hist = null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(missedDate ?? ''))) {
+    const H = await rows(`SELECT JSON_OBJECT('id', spr.id, 'jc', spr.job_card_id, 'bike', CAST(spr.bike_number AS CHAR), 'products', CAST(spr.products AS CHAR), 'st', CAST(spr.status AS CHAR),
+        'at', CAST(spr.pushed_at AS CHAR), 'type', CAST(spr.request_type AS CHAR), 'missed', spr.is_missed, 'by', CAST(spr.attended_by AS CHAR), 'atd', CAST(spr.attended_at AS CHAR),
+        'make', CAST(jc.make AS CHAR), 'model', CAST(jc.model AS CHAR), 'plate', CAST(jc.vehicle_number AS CHAR))
+        FROM \`service_parts_request\` spr LEFT JOIN \`job_card\` jc ON jc.id = spr.job_card_id
+        WHERE spr.pushed_at >= ${q(md + ' 00:00:00')} AND spr.pushed_at <= ${q(md + ' 23:59:59')} ORDER BY spr.pushed_at DESC LIMIT 500;`);
+    const cl = new Map(), fr = new Map(), hid = H.map(r => iv(r.id)).filter(n => n > 0);
+    if (hid.length) {
+      for (const c of db.all(`SELECT * FROM spr_closed WHERE id IN (${hid.join(',')})`)) cl.set(c.id, c);
+      for (const r of db.all(`SELECT id, done_at, cl_at, cl_by FROM prf_req WHERE id IN (${hid.join(',')})`)) fr.set(r.id, r);
+    }
+    hist = H.map(r => {
+      const id = iv(r.id), c = cl.get(id), f = fr.get(id);
+      return { id, jc: iv(r.jc), plate: str(r.plate) || str(r.bike), make: str(r.make), model: str(r.model), parts: prodList(r.products), type: str(r.type) || 'request', st: str(r.st), at: str(r.at),
+        missed: iv(r.missed) === 1, by: str(r.by), atd: str(r.atd), done: f && f.done_at && !f.cl_at ? String(f.done_at) : '',
+        closed: c ? { at: c.at, by: c.by, was: c.was } : f && f.cl_at && str(r.st) !== 'done' ? { at: String(f.cl_at), by: String(f.cl_by || ''), was: '' } : null };   // already Done in the old panel: stays Done
+    });
+  }
+  // the owner: how many requests of the days before are still open (Mark old requests done)
+  let old = null;
+  if (w.owner) {
+    const d0 = q(t.ymd + ' 00:00:00');
+    old = { billing: iv(cells(await mysql(`SELECT COUNT(*) FROM \`service_parts_request\` WHERE status IN ('pending','seen','missed') AND pushed_at < ${d0};`))[0]),
+      flow: Number((db.one('SELECT COUNT(*) AS n FROM prf_req WHERE done_at IS NULL AND gone = 0 AND pushed < ?', t.ymd + ' 00:00:00') || {}).n) || 0 };
+  }
   // each requested part's stock and what is on order (a problem there leaves the requests as they are)
   const asks = list.filter(r => str(r.type) !== 'return'), askIds = new Set(asks.map(r => iv(r.id)));
   let ps = {}, psErr = '';
   try { ps = await prStock([...asks.flatMap(r => prodList(r.products)), ...items.filter(x => askIds.has(iv(x.request_id))).map(x => str(x.product_name))]); }
   catch (e) { psErr = e.message; console.error('bill: stock of the requested parts', e.message); }
   const out = {
-    now: t.ymdHis, today: t.ymd, dow: t.dow, md, me: { name: st.n, role: st.r }, act: can(st, 'parts'), manager: can(st, 'assign'), owner: st.r === 'owner',
+    now: t.ymdHis, today: t.ymd, dow: t.dow, md, hist, old, me: { name: st.n, role: st.r }, act: can(st, 'parts'), manager: can(st, 'assign'), owner: st.r === 'owner',
     assigned: await assignedToday(st, t), ps, psErr, order: { on: (await cols('daily_order_sheet')).length > 0, brands: dosBrands(st) },
     list: list.map(r => {
       const its = items.filter(x => iv(x.request_id) === iv(r.id)), done = its.filter(x => ['in_stock', 'arranged'].includes(String(x.item_status ?? ''))).length;
@@ -1167,6 +1194,23 @@ async function attend(me, ids) {
   return {};
 }
 // Mark done: only when every part of the push is In stock or Arranged
+// Sam 7 Dec 23:27 IST: the old requests (pushed before today) still open are marked done, not deleted, so they stop showing and
+// reminding; the history stays (History, by day). Each billing row's earlier status is kept in spr_closed (to put back by hand).
+async function oldDone(me) {
+  const st = await seeing(me);
+  if (!prfMe(me, st.id ? st : null).owner) throw fail(403, 'Only the owner can mark the old requests done.');
+  prfTables();
+  const t = now(), d0 = t.ymd + ' 00:00:00';
+  const L = await rows(`SELECT JSON_OBJECT('id', id, 'st', CAST(status AS CHAR)) FROM \`service_parts_request\` WHERE status IN ('pending','seen','missed') AND pushed_at < ${q(d0)} LIMIT 20000;`);
+  const ids = L.map(r => iv(r.id)).filter(n => n > 0);
+  db.tx(() => { for (const r of L) if (iv(r.id) > 0) db.run('INSERT OR IGNORE INTO spr_closed (id, was, at, by) VALUES (?,?,?,?)', iv(r.id), String(r.st ?? ''), t.ymdHis, st.n); });
+  for (let i = 0; i < ids.length; i += 500)
+    await mysql(`UPDATE \`service_parts_request\` SET status='done' WHERE id IN (${ids.slice(i, i + 500).join(',')}) AND status IN ('pending','seen','missed');`);
+  const f = db.run('UPDATE prf_req SET done_at = ?, cl_at = ?, cl_by = ? WHERE done_at IS NULL AND gone = 0 AND pushed < ?', t.ymdHis, t.ymdHis, st.n, d0).changes;
+  audit(me, 'old parts requests marked done', `${ids.length} in the old panel, ${f} in the parts flow (pushed before ${t.ymd}) as ${st.n}`);
+  const n = new Set([...ids]).size + f;
+  return { msg: n ? `Done: ${ids.length} old request${ids.length === 1 ? '' : 's'} in the old panel and ${f} in the parts flow. Nothing deleted: History shows them.` : 'No old request was open.' };
+}
 async function markDone(me, id) {
   await need(me, 'parts'); await prReady();
   const rid = iv(id);
@@ -1312,7 +1356,8 @@ function prfTables() {
   const hr = new Set(db.all('PRAGMA table_info(prf_req)').map(c => c.name));
   for (const [c, t] of PRF_REQ_COLS) if (!hr.has(c)) db.get().exec(`ALTER TABLE prf_req ADD COLUMN ${c} ${t}`);
   db.get().exec(`CREATE TABLE IF NOT EXISTS prf_tok (tok TEXT PRIMARY KEY, rid INTEGER NOT NULL, k TEXT NOT NULL, by TEXT, exp INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS prf_chk (spr INTEGER PRIMARY KEY, by TEXT, at TEXT)`);
+    CREATE TABLE IF NOT EXISTS prf_chk (spr INTEGER PRIMARY KEY, by TEXT, at TEXT);
+    CREATE TABLE IF NOT EXISTS spr_closed (id INTEGER PRIMARY KEY, was TEXT NOT NULL, at TEXT NOT NULL, by TEXT NOT NULL)`);
   PRF_T = true;
 }
 // Sam 2 Dec 18:14 IST, the customer's OK for a part Nagaraj has to get from outside: Nagaraj asks it with the day it comes
@@ -1336,7 +1381,8 @@ const PRF_WF_COLS = [['ok_note', 'TEXT'], ['cf_at', 'TEXT'], ['cf_by', 'TEXT'], 
   ['stk_q', 'INTEGER'], ['stk_prod', 'INTEGER'], ['stk_man', 'INTEGER'], ['san_at', 'TEXT'], ['san_by', 'TEXT']];
 //   pick_at, pick_by           every part on the bill: the parts login (Prasad) collected them at the counter (06-floor-manager)
 //   chk                        1 = pushed For checking (Sam 4 Dec, inventory points, 4): the part goes out and must come back
-const PRF_REQ_COLS = [['pick_at', 'TEXT'], ['pick_by', 'TEXT'], ['chk', 'INTEGER NOT NULL DEFAULT 0']];
+// cl_at, cl_by: an old request the owner marked done (Sam 7 Dec: not deleted, kept as history; History shows it)
+const PRF_REQ_COLS = [['pick_at', 'TEXT'], ['pick_by', 'TEXT'], ['chk', 'INTEGER NOT NULL DEFAULT 0'], ['cl_at', 'TEXT'], ['cl_by', 'TEXT']];
 // A push For checking (Sam 4 Dec): the mechanic only tries the part; nothing goes on the invoice unless it fits ("Use on this job
 // card"). The Service floor writes its billing row's id in prf_chk (06-floor-manager/server/mech.js). After Send to Saniya:
 //   rd_at, rd_by               Saniya: Part ready (she gives it to Prasad: it is out for checking, a return is due)
@@ -1538,7 +1584,7 @@ function prfView(r, its, T) {
 // the flow's requests for a page: every open one, and the ones pushed or done today
 function prfLoad(ymd) {
   const d0 = ymd + ' 00:00:00';
-  const reqs = db.all('SELECT * FROM prf_req WHERE gone = 0 AND (done_at IS NULL OR done_at >= ? OR pushed >= ?) ORDER BY id DESC LIMIT 400', d0, d0);
+  const reqs = db.all('SELECT * FROM prf_req WHERE gone = 0 AND (done_at IS NULL OR pushed >= ? OR (done_at >= ? AND cl_at IS NULL)) ORDER BY id DESC LIMIT 400', d0, d0);
   const items = new Map(reqs.map(r => [r.id, []]));
   if (reqs.length) for (const it of db.all(`SELECT * FROM prf_item WHERE rid IN (${reqs.map(r => r.id).join(',')})`)) items.get(it.rid).push(it);
   return { reqs: new Map(reqs.map(r => [r.id, r])), items };
@@ -2173,7 +2219,7 @@ async function saveSettings(me, b) {
 const state = () => ({ on: isOn(), ready: ready() });
 
 module.exports = { isOn, ready, state, settings, saveSettings, create, view, addItem, scan, search, setQty, removeItem, nameOf, customer, billTo, pay, lock, today,
-  createJc, jcSearch, finalize, ongoing, pending, pendingParts, svcSearch, partsCount, requests, orderPart, toBill, attend, markDone, approveReturn, delRequest, prHistory, assign, unassign, weekly, itemAct, trayPush, trayHistory,
+  createJc, jcSearch, finalize, ongoing, pending, pendingParts, svcSearch, partsCount, requests, orderPart, toBill, attend, markDone, oldDone, approveReturn, delRequest, prHistory, assign, unassign, weekly, itemAct, trayPush, trayHistory,
   prfAttend, prfAdd, prfSend, prfArranged, prfAsk, prfNotFound, prfMark, prfOverview, prfConfirm, prfSan, prfStkTok, prfStkInfo, prfStkDone, prfStkMan,
   prfReady, prfBack, prfGiveBack, prfCtrBack,
   brandDiscAll, brandDisc,

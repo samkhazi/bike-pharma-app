@@ -109,7 +109,8 @@ function view(user, id) {
   if (!(jc > 0)) throw fail(400, 'Job card number is not right.');
   const R = rowsOf(jc), c = cardOf(jc), w = windows(jc, R, c), ap = applies(jc);
   const off = !on() ? 'The bike check is switched off.' : !ap ? 'This job card was made before the 3 bike checks: they are not needed on it.' : '';
-  return { jc, on: on(), applies: ap, today: C.ymd(C.now()), done: w.done, wd: w.wd, sc: w.sc,
+  // scCan: Service complete is the advisors' (Sam 8 Dec 6:45 PM IST), not the mechanic manager's
+  return { jc, on: on(), applies: ap, today: C.ymd(C.now()), done: w.done, wd: w.wd, sc: w.sc, scCan: isAdv(user),
     card: c ? { p: c.p || '', mk: c.mk || '', mo: c.mo || '', mech: c.mech || '', adv: c.by || '', ms: c.ms || '', tab: c.tab || '' } : null,
     rounds: [1, 2, 3].map(r => ({ r, pts: R[r].pts, n: R[r].n, done: R[r].done, ride: R[r].ride, ph: R[r].ph, open: !off && w.open[r], why: off || w.why[r], can: canRound(user, r) })) };
 }

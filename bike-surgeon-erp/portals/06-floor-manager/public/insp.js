@@ -145,8 +145,8 @@ function gate(v, r, R) {
   if (r === 1) return '';
   if (r === 2) {
     if (v.sc) return '<div class="ik-gate done"><b>✓ Service complete is saved</b></div>';
-    const can = R.can;
-    return `<button class="ik-gate${can ? ' go' : ''}" data-ik="sc" ${can && !U.busy ? '' : 'disabled'}><b>Service complete</b><small>${can ? 'tap to mark it now' : 'the mechanic manager marks it'}</small></button>`;
+    const can = !!v.scCan;   // the advisors' (Sam 8 Dec 6:45 PM IST), not the mechanic manager's
+    return `<button class="ik-gate${can ? ' go' : ''}" data-ik="sc" ${can && !U.busy ? '' : 'disabled'}><b>Service complete</b><small>${can ? 'tap to mark it now' : 'the advisor marks it'}</small></button>`;
   }
   if (v.done) return `<div class="ik-gate done"><b>✓ Job card completed</b><small>${esc(v.done.by)} · ${esc(hm(v.done.at))}</small></div>`;
   return `<button class="ik-gate go" data-ik="cj"><b>Complete job card ›</b><small>on the job card page, with the note for the service report</small></button>`;
@@ -162,7 +162,7 @@ function body(v, r, o) {
   let h = `<div class="ik-prog"><span><b>${R.n} of ${N} checked</b><small>Optional</small></span><span class="ik-bar${R.n === N ? ' full' : ''}"><i style="width:${Math.round(R.n / N * 100)}%"></i></span></div>`;
   if (!ed && why) h += `<div class="ik-shut">${esc(why)}</div>`;
   h += `<div class="ik-zoom" role="tablist">${ZONES.map(([k, l]) => `<button class="${k === z.z ? 'on' : ''}" data-ik="zoom" data-z="${k}" role="tab" aria-selected="${k === z.z}">${l}</button>`).join('')}</div>`;
-  if (R.n === N) h += `<div class="ik-okline">✓ Check ${r} complete${o.nj || r === 1 ? '' : r === 2 ? (v.sc ? '' : ': now Service complete') : v.done ? '' : ': now Complete job card'}</div>`;
+  if (R.n === N) h += `<div class="ik-okline">✓ Check ${r} complete${o.nj || r === 1 ? '' : r === 2 ? (v.sc ? '' : v.scCan ? ': now Service complete' : ': the advisor marks Service complete next') : v.done ? '' : ': now Complete job card'}</div>`;
   h += `<div class="ik-stage">${svgOf(R, { cur, vb: z.vb, id: `ik${v.jc}r${r}${o.nj ? 'n' : ''}`, tap: ed, cls: z.z === 'all' ? 'all' : 'zoomed' })}${ed && R.n < N ? '<span class="ik-hint">Tap any part to jump to it</span>' : ''}</div>`;
   if (r === 3) h += ride(v, R, ed);
   if (cur >= 0) h += sheet(v, r, R);

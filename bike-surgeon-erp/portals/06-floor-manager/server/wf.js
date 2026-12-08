@@ -170,8 +170,13 @@ function reviews() {
     if (c.tab === 'n' || !c.at || c.at < from.slice(0, 16) || dn.has(c.id)) continue;
     const sc = scOf(c);
     if (sc) list.push({ jc: c.id, plate: c.p, make: c.mk, model: c.mo, adv: c.by, mech: c.mech, sc: sc.at, scBy: sc.by, bill: c.bill ? c.bill.no : '' });
+    else {
+      // Sameer's Work done: the advisor's Service complete is next (Sam 8 Dec 6:45 PM IST: Service complete is the advisors')
+      const f = flow.stateOf(c.id, c.ms, c.done);
+      if (f && f.wd) list.push({ jc: c.id, plate: c.p, make: c.mk, model: c.mo, adv: c.by, mech: c.mech, sc: '', wd: f.wd, wdBy: f.wdBy, bill: c.bill ? c.bill.no : '' });
+    }
   }
-  list.sort((a, b) => String(a.sc).localeCompare(String(b.sc)) || a.jc - b.jc);
+  list.sort((a, b) => String(a.sc || a.wd).localeCompare(String(b.sc || b.wd)) || a.jc - b.jc);
   let done = [];
   try {
     done = d.prepare('SELECT jc, done_at, done_by, rep_st, rep_why FROM wf_jc WHERE done_at >= ? ORDER BY done_at DESC LIMIT 100').all(stamp(new Date(Date.now() - 7 * 864e5)))
@@ -204,7 +209,7 @@ async function complete(user, id, b) {
   if (!c) throw fail(404, `Job card #${n} is not in the list.`);
   if (c.at < from.slice(0, 16)) throw fail(409, 'This job card was made before the new flow: it is billed as before.');
   const sc = scOf(c);
-  if (!sc) throw fail(409, 'Service complete first: Sameer marks it after the work and the checks.');
+  if (!sc) throw fail(409, 'Service complete first: an advisor marks it after Sameer\'s Work done.');
   if (DONE_BUSY.has(n)) throw fail(409, 'It is being saved just now.');
   DONE_BUSY.add(n);
   try {
@@ -270,6 +275,18 @@ async function jcInfo(user, id) {
     try { const r = d.prepare('SELECT done_at, done_by, note, rep_st, rep_why FROM wf_jc WHERE jc = ? AND done_at IS NOT NULL').get(n); if (r) out.done = { at: S(r.done_at).slice(0, 16), by: S(r.done_by), note: S(r.note), rep: S(r.rep_st), why: S(r.rep_why) }; } catch { /* older admin panel */ }
   }
   out.need = !!(d && from && c && c.at >= from.slice(0, 16) && c.tab !== 'n' && !out.done);
+  // Service complete is the advisors' (Sam 8 Dec 6:45 PM IST): after Sameer's Work done, with every customer issue marked
+  if (out.adv && c && !out.sc && !out.done) {
+    const f = flow.stateOf(c.id, c.ms, c.done);
+    if (f && f.wd) {
+      out.wd = { at: S(f.wd).slice(0, 16), by: S(f.wdBy) };
+      out.iss = null;
+      try {
+        const r = await NJ.db.rows(`SELECT ${NJ.db.J({ st: NJ.db.sub('status', 16) })} FROM \`job_card_checklist\` WHERE job_card_id = ${n};`);
+        out.iss = { n: r.length, marked: r.filter(x => ['done', 'not_done'].includes(String(x.st ?? '').trim().toLowerCase())).length };
+      } catch (e) { console.error('Workflow, issues:', e.message); }
+    }
+  }
   if (out.need && out.sc && out.adv) { try { out.l3 = await level3(n); } catch (e) { out.l3 = { req: false, known: false }; console.error('Workflow, level 3:', e.message); } }
   // the 3 bike checks (server/insp.js): how far each is, for Complete job card
   try { const I = require('./insp'); if (I.applies(n)) out.insp = I.need(n); } catch (e) { console.error('Workflow, bike check:', e.message); }

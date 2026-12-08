@@ -230,9 +230,11 @@ function doneBox(d) {
     return `<section class="wf-cj done"><div class="wf-cjh"><span class="wf-ck">✓</span><b>Job card completed</b><small>${esc(d.done.by)} · ${esc(W(d.done.at))}</small></div>
     <p class="note">Bill Pay and Finalize Memo are open. ${rep}${d.done.note ? `<br>Note: ${esc(d.done.note)}` : ''}</p></section>`;
   }
+  // Service complete: the advisors' since Sam's 8 Dec 6:45 PM ask, after Sameer's Work done (any job card, old or new flow)
+  if (!d.sc && d.adv && d.wd) return scBox(d);
   if (!d.need) return '';
   if (!d.sc) return d.adv ? `<section class="wf-cj wait"><div class="wf-cjh"><span class="wf-ck">${ic('clock')}</span><b>Complete job card</b>${pill('After Service complete', 'gray')}</div>
-    <p class="note">Sameer marks Service complete after the work and the checks; then the job card comes on Reviews. Bill Pay and Finalize Memo stay locked until an advisor completes it.</p></section>` : '';
+    <p class="note">After Sameer's Work done, an advisor marks Service complete here, then completes the job card. Bill Pay and Finalize Memo stay locked until an advisor completes it.</p></section>` : '';
   if (!d.adv) return `<section class="wf-cj wait"><div class="wf-cjh"><span class="wf-ck">${ic('clock')}</span><b>Waiting for the advisor</b>${pill('Service complete', 'green')}</div>
     <p class="note">The advisor checks the bike and completes the job card. Bill Pay and Finalize Memo open after that.</p></section>`;
   const l = d.l3, note = UIW.note[id] || '';
@@ -245,6 +247,16 @@ function doneBox(d) {
   <label class="field wff">Note on the service report (optional)<textarea class="inp" id="wf-note-${id}" data-wfi="note" data-id="${id}" rows="2" maxlength="500" placeholder="For example: chain cleaned and adjusted; front brake pads at 30%">${esc(note)}</textarea></label>
   <div class="row"><button class="btn pri" data-wf="complete" data-id="${id}" ${block || SAVING ? 'disabled' : ''}>${ic('check')}${SAVING === 'jc' + id ? 'Completing…' : 'Complete job card'}</button></div>
   <p class="note">Bill Pay and Finalize Memo open at once. The service report PDF with the bike pictures goes to the customer on WhatsApp only when an inspection was done (the bike check or a Level check).</p></section>`;
+}
+// Service complete (the advisors', Sam 8 Dec 6:45 PM IST): Sameer's Work done and every customer issue marked
+function scBox(d) {
+  const id = d.jc, i = d.iss, ok = !i || i.marked >= i.n;
+  const conds = [[true, `Work done ${W(d.wd.at)}${d.wd.by ? ' · ' + d.wd.by : ''}`],
+    [ok, !i ? 'Customer issues (checked when you save)' : i.n ? `Every customer issue marked (${i.marked} of ${i.n})` : 'Every customer issue marked (no issue written)']];
+  return `<section class="wf-cj ${ok ? 'ready' : 'wait'}"><div class="wf-cjh"><span class="wf-ck">${ic(ok ? 'check' : 'clock')}</span><b>Service complete</b>${pill(ok ? 'Ready' : 'Not yet', ok ? 'yel' : 'gray')}</div>
+  <div class="scc">${conds.map(([y, t]) => `<span class="${y ? 'ok' : ''}">${y ? '✓' : '○'} ${esc(t)}</span>`).join('')}</div>
+  <div class="row"><button class="btn pri" data-wf="sc" data-id="${id}" ${ok && !SAVING ? '' : 'disabled'}>${ic('check')}${SAVING === 'sc' + id ? 'Saving…' : 'Service complete'}</button></div>
+  <p class="note">${ok ? 'The customer\'s app then shows Service complete. Next: Complete job card, then the bill.' : 'Sameer marks each customer issue Done or Not done first.'} The bike checks and the 3-level check are optional.</p></section>`;
 }
 B.wfJc = id => {
   const d = JI[id], ins = B.inspJc ? B.inspJc(id) : '';   // the 3 bike checks (insp.js), above Complete job card
@@ -271,21 +283,21 @@ B.wfPic = JCd => {
 
 // ---------------- Reviews ---------------------------------------------------------------------------------------------------------
 B.routes.reviews = () => {
-  const head = B.top('Reviews', 'Service complete: the advisor looks at the bike and completes the job card. Oldest first.');
+  const head = B.top('Reviews', 'After Sameer\'s Work done: the advisor marks Service complete, looks at the bike and completes the job card. Oldest first.');
   if (!RV) { if (!RVERR) rvLoad(); return head + (RVERR ? `<div class="errbox">${esc(RVERR)}</div>` : '<section class="card"><div class="empty">Reading…</div></section>'); }
   if (!RV.ready) return head + '<div class="warnbox">The admin panel does not have this yet: the owner runs the update first.</div>';
   const q = UIW.rq.toUpperCase().replace(/[^A-Z0-9]/g, ''), L = RV.list.filter(x => !q || plate(x.plate).replace(/[^A-Z0-9]/g, '').includes(q) || String(x.jc).includes(q));
-  const today = RV.done.filter(x => String(x.at).slice(0, 10) === RV.today).length, old = RV.list[0];
+  const today = RV.done.filter(x => String(x.at).slice(0, 10) === RV.today).length, old = RV.list[0], since = x => x.sc || x.wd;
   const kpi = (l, v, n, cls = '') => `<div class="kpi ${cls}"><span class="l">${l}</span><span class="v">${v}</span><span class="n">${n}</span></div>`;
   const rows = L.map(x => `<button class="wf-row wf-rv" data-go="jc" data-param="${x.jc}"><span class="wf-m"><b><span class="mono">${esc(plate(x.plate) || '—')}</span> · #${x.jc}</b><small>${esc([x.make, x.model].filter(Boolean).join(' ') || '—')}${x.bill ? ' · bill ' + esc(x.bill) : ''}</small></span>
    <span class="wf-m"><small>Advisor</small><b>${esc(x.adv || '—')}</b></span><span class="wf-m"><small>Mechanic</small><b>${esc(x.mech || '—')}</b></span>
-   <span class="wf-m"><small>Service complete</small><b>${esc(W(x.sc))}</b><small class="tone-${B.since(x.sc) > 120 ? 'red' : 'orange'}">waiting ${esc(B.dur(B.since(x.sc)) || '0m')}</small></span><span class="wf-go">Open ›</span></button>`).join('');
+   <span class="wf-m"><small>${x.sc ? 'Service complete' : 'Work done · Service complete next'}</small><b>${esc(W(since(x)))}</b><small class="tone-${B.since(since(x)) > 120 ? 'red' : 'orange'}">waiting ${esc(B.dur(B.since(since(x))) || '0m')}</small></span><span class="wf-go">Open ›</span></button>`).join('');
   const done = RV.done.slice(0, 40).map(x => `<button class="wf-row" data-go="jc" data-param="${x.jc}"><span class="wf-m"><b><span class="mono">${esc(plate(x.plate) || '—')}</span> · #${x.jc}</b><small>${esc(x.model || '')}</small></span>
    <span class="wf-m"><small>Completed</small><b>${esc(W(x.at))}</b><small>${esc(x.by)}</small></span><span class="wf-m">${x.rep ? pill(x.rep === 'sent' ? 'Report sent' : 'Report not sent', x.rep === 'sent' ? 'green' : 'gray') : pill('Report being sent', 'yel')}${x.why ? `<small class="muted">${esc(x.why)}</small>` : ''}</span></button>`).join('');
-  return head + `<div class="kpis">${kpi('Waiting to complete', RV.list.length, 'Service complete, job card not completed', RV.list.length ? 'hot' : '')}${kpi('Completed today', today, 'Bill Pay and Finalize Memo open')}${kpi('Waiting longest', old ? esc(B.dur(B.since(old.sc)) || '0m') : '—', old ? `<span class="mono">${esc(plate(old.plate))}</span> · #${old.jc}` : 'Nothing waits', 'sm')}</div>
+  return head + `<div class="kpis">${kpi('Waiting to complete', RV.list.length, 'Work done or Service complete, job card not completed', RV.list.length ? 'hot' : '')}${kpi('Completed today', today, 'Bill Pay and Finalize Memo open')}${kpi('Waiting longest', old ? esc(B.dur(B.since(since(old))) || '0m') : '—', old ? `<span class="mono">${esc(plate(old.plate))}</span> · #${old.jc}` : 'Nothing waits', 'sm')}</div>
   <section class="card"><div class="between wf-bar"><h2>Service complete</h2><label class="sbox wf-q">${ic('search')}<input id="wf-rq" data-wfi="rq" value="${esc(UIW.rq)}" placeholder="Vehicle no. or job card" autocomplete="off"></label></div>
   ${rows ? `<div class="wf-list">${rows}</div>` : `<div class="empty">${RV.list.length ? 'Nothing like that.' : 'Nothing waits for review.'}</div>`}
-  <p class="note">Open a job card and tap Complete job card (bike check 3 and the Level 3 check are optional). Bill Pay and Finalize Memo stay locked until then. Only the advisors, Sultan and the owners complete it.</p></section>
+  <p class="note">Open a job card: Service complete (after Sameer's Work done), then Complete job card (bike check 3 and the Level 3 check are optional). Bill Pay and Finalize Memo stay locked until then. Only the advisors, Sultan and the owners do these.</p></section>
   ${done ? card('Completed · last 7 days', `<div class="wf-list">${done}</div>`, String(RV.done.length)) : ''}`;
 };
 
@@ -497,6 +509,11 @@ document.addEventListener('click', e => {
     case 'nc': openBox('nc', id); break;
     case 'push': { const b = bkFind(id); if (!b || !confirm(`Push ${b.n || 'this booking'} to reception? Misba follows it up today.`)) break; post('push', `/wf/bk/${id}/push`).then(r => { if (r) refresh(); }); break; }
     case 'fuok': { const b = bkFind(id); if (!b || !confirm(`Did ${b.n || 'the customer'} confirm the booking${b.sched ? ' for ' + dayTxt(b.sched) : ''}?`)) break; post('fuok', `/wf/fu/${id}/confirmed`).then(r => { if (r) refresh(); }); break; }
+    case 'sc': {
+      if (!confirm(`Service complete for job card #${id}? The customer's app will show Service complete.`)) break;
+      post('sc' + id, `/mm/jc/${id}/complete`, {}).then(r => { if (r) { jiLoad(id); meLoad(); if (RV) rvLoad(); B.loadJc(); } });
+      break;
+    }
     case 'complete': {
       if (!confirm(`Complete job card #${id}? Bill Pay and Finalize Memo open, and the service report goes to the customer on WhatsApp.`)) break;
       post('jc' + id, `/wf/jc/${id}/complete`, { note: UIW.note[id] || '' }).then(r => { if (r) { delete UIW.note[id]; jiLoad(id); meLoad(); if (RV) rvLoad(); } });

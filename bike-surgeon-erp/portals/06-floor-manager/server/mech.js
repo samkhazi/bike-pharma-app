@@ -12,8 +12,11 @@
 //   again      Start work again, only when the bike needs more work: ONGOING, the stream ACTIVE, the mechanic BUSY; the marks stay
 //   complete   Service complete: Work done and every customer issue marked (Done, or Not done with the reason). Sam 8 Dec
 //              6:02 PM IST: the checks are optional, so it never waits for the Level 2 check or check 2 of the bike check
-//              (server/insp.js), which it waited for since 1 and 5 Dec. Noted here, and the customer's app message
-//              "Service Complete" (a_notification, with the job card number; the customer app's bridge reads it)
+//              (server/insp.js), which it waited for since 1 and 5 Dec. Sam 8 Dec 6:45 PM IST ("service complete will done
+//              by advisors only dont give that to sameer"): the service advisors mark it (and Sultan and the owners, who
+//              also complete job cards), on their job card page (public/wf.js), not the mechanic manager. Noted here, and
+//              the customer's app message "Service Complete" (a_notification, with the job card number; the customer
+//              app's bridge reads it)
 //   estimate   update_estimate (parts_estimate)
 //   parts      push_products (a parts request of the parts typed) and push_return (one part of the job card's latest bill)
 //   checklist  checklist_mark: a customer issue Done or Not done (Not done needs the reason)
@@ -62,6 +65,9 @@ const isMM = u => !!u && (u.role === 'owner' || u.mech === true);
 const canPush = u => isMM(u) || (!!u && u.pp === true);
 const isAdv = u => !!u && !u.mech && !u.pp && ['owner', 'service_manager', 'service_advisor'].includes(u.role);
 const levelsOf = u => (!u ? [] : u.role === 'owner' ? [1, 2, 3] : u.mech ? [1, 2] : isAdv(u) ? [3] : []);
+// Service complete: the service advisors, Sultan and the owners (Sam 8 Dec 6:45 PM IST), not the mechanic manager, the parts,
+// pickup or follow-up logins
+const canSc = u => isAdv(u) && !u.pick && !u.fu;
 function mmOnly(u) { if (!isMM(u)) throw fail(403, 'Only the mechanic manager or the owner can do this.'); }
 
 // ---------------- a job card, read again before each change ----------------------------------------------------------------
@@ -170,7 +176,7 @@ async function again(user, id) {
   });
 }
 async function complete(user, id) {
-  mmOnly(user);
+  if (!canSc(user)) throw fail(403, 'Service complete is marked by the service advisors.');
   return one(id, async () => {
     const j = await jcOf(id), st = flowOf(j);
     if (j.ms !== 's' || !st) throw fail(409, 'Mark Work done first.');
@@ -420,7 +426,7 @@ async function detail(user, id) {
       by: next === 1 ? (m ? m.n : '') : String(user.name || '') };
   }
   const I = require('./insp'), ik = I.applies(n) ? I.need(n) : null;
-  const out = { on: on(), mm, levels, flow: fl, insp: ik ? { n1: ik.n1, n2: ik.n2, N: ik.N } : null,
+  const out = { on: on(), mm, levels, flow: fl, canSc: canSc(user), insp: ik ? { n1: ik.n1, n2: ik.n2, N: ik.N } : null,
     qc: { req: adv.length > 0, adv, recs, next, form, meta: Object.fromEntries([1, 2, 3].map(L => [L, { title: QC[L].title, who: QC[L].who, when: QC[L].when }])) } };
   // the parts login: only its part push
   if (!mm && user && user.pp) return { ...out, pp: true, j: { id: n, ms: j.ms, st: String(j.st ?? ''), ap: String(j.ap ?? '') } };

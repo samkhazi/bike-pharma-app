@@ -9,7 +9,8 @@
 //                    the 3 bike checks of insp.js instead, check 2 after the work); and the 3-level check, whose Level 3
 //                    (the test ride) the service advisors do on the same page
 //                    Sam 1 Dec (Figma "Sameer job card flow"): Work done (the live view stops, the mechanic is free) -> the
-//                    customer's issues open for Done / Not done -> Service complete (the customer's app shows it); Level 2 and
+//                    customer's issues open for Done / Not done -> Service complete (the advisor's since Sam's 8 Dec 6:45 PM
+//                    ask; the customer's app shows it); Level 2 and
 //                    the bike checks are optional since Sam's 8 Dec ask; Start work again only when the bike needs more work
 'use strict';
 (() => {
@@ -71,7 +72,7 @@ function mrow(c, kind) {
     mid = `<b class="${c.mech ? '' : 'tone-orange'}">${esc(c.mech || 'No mechanic')}</b><small>${esc(c.bay || 'No bay')}</small>`;
     if (kind === 'o') { const [t, tone] = B.left({ ...c, tab: 'o' }); right = `<small>Started ${esc(B.when(c.go) || '—')}</small><small class="tone-${tone}">${esc(t)}</small>`; }
     if (kind === 's') { right = `<small class="tone-orange">Paused ${esc(B.when(c.done) || '')}</small>`; go = 'Reassign ›'; }
-    if (kind === 'w') { right = `<small class="tone-blue">Work done ${esc(B.when(c.wd) || '')}</small><small>Mark the issues, then Service complete</small>`; go = 'Check ›'; }
+    if (kind === 'w') { right = `<small class="tone-blue">Work done ${esc(B.when(c.wd) || '')}</small><small>Mark the issues; the advisor marks Service complete</small>`; go = 'Check ›'; }
     if (kind === 'c' && c.sc && c.ms === 's') { right = `<small class="tone-green">Service complete ${esc(B.when(c.sc) || '')}</small><small>Test ride and bill next</small>`; go = 'View ›'; }
     else if (kind === 'c') { const t = c.go && c.done ? (B.ms(c.done) - B.ms(c.go)) / 60000 : null; right = `<small class="tone-green">Out ${esc(B.when(c.done) || '—')}</small>${t > 0 ? `<small>Service time ${esc(B.dur(t))}</small>` : ''}`; go = 'View ›'; }
   }
@@ -312,19 +313,19 @@ function qcHtml(d, f, id) {
   const notes = [1, 2, 3].filter(L => q.recs[L] && q.recs[L].notes).map(L => `<p class="note">Level ${L}: ${esc(q.recs[L].notes)}</p>`).join('');
   return card('3-level check', steps + table + body + notes, 'General Service Checklist', q.next === 0 ? pill('✓ All 3 levels passed', 'green') : pill(`Pending: Level ${q.next}`, 'yel'));
 }
-// Service complete (Sam 1 Dec): Work done and every customer issue marked; the button turns yellow when every line is ✓. Sam
+// Service complete (Sam 1 Dec): Work done and every customer issue marked (the advisor's button since 8 Dec, wf.js). Sam
 // 8 Dec: the bike check (check 2) and the Level 2 check are optional, so they are not lines here (their cards show them)
 function scHtml(d) {
   const j = d.j, fl = d.flow, n = d.need;
   if (fl && fl.sc) return card('Service complete', `<div class="mm-ok">✓ Service complete · ${esc(B.when(fl.sc) || '')}${fl.scBy ? ' · ' + esc(fl.scBy) : ''}</div>
     <p class="note">The customer's app now shows Service complete. Next: the advisor completes the job card, then the bill.</p>`, '', pill('Done', 'green'));
   if (!n || (j.ms !== 'o' && j.ms !== 's')) return '';
+  // Sam 8 Dec 6:45 PM IST: the advisor marks Service complete (their job card page, wf.js), not the mechanic manager
   const conds = [[n.wd, 'Work done'], [n.marked === n.issues, n.issues ? `Every issue marked (${n.marked} of ${n.issues})` : 'Every issue marked (no issue written)']];
   const ready = conds.every(c => c[0]);
-  return card('Service complete', `<div class="scbar"><div class="scc">${conds.map(([ok, t]) => `<span class="${ok ? 'ok' : ''}">${ok ? '✓' : '○'} ${esc(t)}</span>`).join('')}</div>
-    <button class="btn ${ready ? 'pri' : ''}" data-mm="sc" data-id="${j.id}" ${ready ? busy('sc') : 'disabled'}>✓ Service complete</button></div>
-    <p class="note">Work done and every issue marked are enough: the bike checks and the 3-level check are optional. The customer's app then shows Service complete.</p>`,
-    '', ready ? pill('Ready', 'yel') : pill('Not yet', 'gray'));
+  return card('Service complete', `<div class="scbar"><div class="scc">${conds.map(([ok, t]) => `<span class="${ok ? 'ok' : ''}">${ok ? '✓' : '○'} ${esc(t)}</span>`).join('')}</div></div>
+    <p class="note">${ready ? 'Ready for the advisor: the advisor marks Service complete, then completes the job card.' : 'Give Work done and mark every issue; then the advisor marks Service complete.'}</p>`,
+    '', ready ? pill('With the advisor', 'yel') : pill('Not yet', 'gray'));
 }
 B.jcTop = () => {
   if (!B.mmOn()) return null;
@@ -375,7 +376,6 @@ document.addEventListener('click', e => {
       break;
     case 'wd': if (confirm(`Work done for job card #${id}? The live view stops and the mechanic is free. Then mark the customer's issues.`)) send('wd', `/mm/jc/${id}/done`, {}, id); break;
     case 'again': if (confirm(`Start work again on job card #${id}? It goes back to the mechanic. The marks stay.`)) send('again', `/mm/jc/${id}/again`, {}, id); break;
-    case 'sc': if (confirm(`Service complete for job card #${id}? The customer's app will show Service complete.`)) send('sc', `/mm/jc/${id}/complete`, {}, id); break;
     case 'pause': if (confirm(`Pause job card #${id}? The live stream stops and the mechanic is free when he has no other job card.`)) send('pause', `/mm/jc/${id}/pause`, {}, id); break;
     case 'est':
       if (!/^\d{1,7}(\.\d{1,2})?$/.test(f.est.trim())) { toast('Enter valid amount'); break; }

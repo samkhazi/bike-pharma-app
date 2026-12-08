@@ -108,13 +108,24 @@ function scoreAlts(T, alts) {
 }
 
 // ---------------- Bike Pharma's catalogue (with Bike Surgeon's key) --------------------------------------------------------
+const upFail = r => fail(r.statusCode === 401 || r.statusCode === 403 ? 503 : 502, r.statusCode === 401 || r.statusCode === 403 ? "Bike Pharma's catalogue did not take Bike Surgeon's key. Owner: run bash /root/bs-erp-update.sh catalogue" : `Bike Pharma's catalogue answered ${r.statusCode}. Try again in a minute.`);
 async function bp(method, path, body) {
   const b = body ? Buffer.from(JSON.stringify(body)) : null;
   const r = await C.up(method, path, { accept: 'application/json', 'accept-encoding': 'gzip', ...(b ? { 'content-type': 'application/json' } : {}) }, b);
-  if (r.statusCode !== 200) { r.resume(); throw fail(r.statusCode === 401 || r.statusCode === 403 ? 503 : 502, r.statusCode === 401 || r.statusCode === 403 ? "Bike Pharma's catalogue did not take Bike Surgeon's key. Owner: run bash /root/bs-erp-update.sh catalogue" : `Bike Pharma's catalogue answered ${r.statusCode}. Try again in a minute.`); }
+  if (r.statusCode !== 200) { r.resume(); throw upFail(r); }
   let buf = await C.read(r, 150e6);
   if (/gzip/i.test(String(r.headers['content-encoding'] || ''))) buf = zlib.gunzipSync(buf);
   return JSON.parse(buf.toString('utf8'));
+}
+// a catalogue file (cat/...) asked again with its ETag: when it did not change Bike Pharma answers 304, so nothing big comes over
+// the network or is read again here (Sam 8 Dec 2026: Find Part was slow on Prasad's Android phone)
+async function bpFile(path, tag) {
+  const r = await C.up('GET', path, { accept: 'application/json', 'accept-encoding': 'gzip', ...(tag ? { 'if-none-match': tag } : {}) });
+  if (r.statusCode === 304 && tag) { r.resume(); return { same: true, tag }; }
+  if (r.statusCode !== 200) { r.resume(); throw upFail(r); }
+  let buf = await C.read(r, 150e6);
+  if (/gzip/i.test(String(r.headers['content-encoding'] || ''))) buf = zlib.gunzipSync(buf);
+  return { d: JSON.parse(buf.toString('utf8')), tag: String(r.headers.etag || '').slice(0, 200) };
 }
 // one answer at a time per key, kept for ttl; when asking again fails, the old answer keeps working for another 30 s
 function cached(map, key, ttl, fn, max = 0) {
@@ -126,6 +137,18 @@ function cached(map, key, ttl, fn, max = 0) {
   e.busy = Promise.resolve().then(() => fn(e.v)).then(v => { e.v = v; e.at = Date.now(); e.busy = null; return v; },
     x => { e.busy = null; if (e.v !== undefined) { e.at = Date.now() - ttl + 30000; return e.v; } map.delete(key); throw x; });
   return e.busy;
+}
+// the catalogue's data (it changes only when Bike Pharma's catalogue is updated): once there is an answer it is given at once, and
+// after ttl a new one is asked for behind it (the next person gets the new one); only the first answer after a start is waited for
+function stale(map, key, ttl, fn, max = 0) {
+  const e = map.get(key);
+  if (!e || e.v === undefined) return cached(map, key, ttl, fn, max);
+  map.delete(key); map.set(key, e);
+  if (Date.now() - e.at >= ttl && !e.busy) {
+    e.busy = Promise.resolve().then(() => fn(e.v)).then(v => { e.v = v; e.at = Date.now(); e.busy = null; return v; },
+      x => { e.busy = null; e.at = Date.now() - ttl + 60000; console.log('catalogue: kept the old answer of', key, '-', String((x && x.message) || x).slice(0, 160)); return e.v; });
+  }
+  return Promise.resolve(e.v);
 }
 // a variant's years: "2023-2024" and "(2022-2024)", "(2025+)", one year ("2021", "(Apr, 2025)", "2023 (MY23)") = from that year
 // until the next later variant of the same model; none ("UG3", "Disc") = any year
@@ -140,8 +163,10 @@ function yearsOf(label) {
 const OLD_NEW = { 'royal-enfield': { 'classic 350': 2021, 'bullet 350': 2023 } };
 const HEAD = new Map();
 function head(vb) {
-  return cached(HEAD, vb, 10 * 60000, async () => {
-    const d = await bp('GET', `/cat/${vb}.json`);
+  return stale(HEAD, vb, 10 * 60000, async old => {
+    const got = await bpFile(`/cat/${vb}.json`, old && old.tag);
+    if (got.same) return old;
+    const d = got.d;
     if (!d || !Array.isArray(d.models) || !Array.isArray(d.vars) || !d.vmod) throw fail(502, `Bike Pharma's ${vb} catalogue looks different: the part push needs an update.`);
     const mv = new Map();   // model -> its variants (index in vars)
     d.vars.forEach((v, i) => { const m = d.vmod[v]; if (!m) return; if (!mv.has(m)) mv.set(m, []); mv.get(m).push(i); });
@@ -162,7 +187,7 @@ function head(vb) {
       const old = /\(old\)/i.test(m);
       return { vm: m, alts, from: cut ? (old ? 0 : cut) : from, to: cut ? (old ? cut : 9999) : to };
     });
-    return { vb, brand: String(d.brand || vb), d: d.split ? null : d, vars: d.vars, vmod: d.vmod, desc: d.desc || [], asm: d.asm || [], mv, span, models,
+    return { vb, tag: got.tag, brand: String(d.brand || vb), d: d.split ? null : d, vars: d.vars, vmod: d.vmod, desc: d.desc || [], asm: d.asm || [], mv, span, models,
       bk: Array.isArray(d.bk) ? d.bk : [], fw: String(d.fw || ''), cc: d.cc && typeof d.cc === 'object' ? d.cc : {} };   // bk, fw, cc: Find Part (findpart.js)
   });
 }
@@ -404,4 +429,4 @@ async function api(req, res, u, s, h) {
 }
 
 module.exports = { init, api, _: { toks, score, scoreAlts, same, sure, decide, candidates, bikeOf, yearsOf, brandOf, fits, head, partsFor, answer, HEAD, MODEL, OURS, NAMES,
-  bp, cached, ours, jcOf, pickKey, twinOf, BRAND_LIST, SLUGS, ORDER, OTHER_MAKERS, BRAND_WORDS } };   // the second line: Find Part (findpart.js)
+  bp, bpFile, cached, stale, ours, jcOf, pickKey, twinOf, BRAND_LIST, SLUGS, ORDER, OTHER_MAKERS, BRAND_WORDS } };   // the second line: Find Part (findpart.js)

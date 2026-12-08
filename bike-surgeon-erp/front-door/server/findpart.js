@@ -12,8 +12,11 @@
 // The diagrams are inside Bike Pharma's catalogue files (pictures in zips, pages of PDF books; cat/<brand>-dg.json says which
 // picture each section has). Each is read once and kept on this server's disk (data/fp-cache, the least used dropped over
 // FP_CACHE_MB): a picture as it is (its full quality), a PDF page drawn as Bike Pharma's own page draws it (pdftoppm: up to 14
-// megapixels, white behind), and a small copy for the grid. A phone gets the small one first and the full one when the section
-// opens, so it opens fast on a weak network.
+// megapixels, white behind), a small copy for the grid and a screen copy for the section (up to 1400 pixels: sharp on a phone or a
+// desk at its size there). A phone gets the small one first, the screen copy when the section opens and the full one only when the
+// diagram is opened big, so it opens fast on a weak network (Sam 8 Dec 2026: Find Part was slow on Prasad's Android phone). When a
+// book opens, its small copies, then its screen copies and its PDF pages' numbers are made ahead, one at a time, after what the
+// phones ask now.
 //   GET  /__gate/fp[?jc=<job card>]                 the page (index.js)
 //   GET  /__gate/api/fp/jc?jc=<id>                  the job card's bike and its book (or the models to pick from)
 //   GET  /__gate/api/fp/ours?jc=<id>&q=             Our stock: the job card's parts with no diagram (oil, consumables, Suzuki)
@@ -23,7 +26,7 @@
 //   GET  /__gate/api/fp/pn?q=<part number>          a part number in every catalogue, with our stock
 //   POST /__gate/api/fp/pick {jc, vb, vm}           the model of the job card's vehicle (as the part push's pick)
 //   POST /__gate/api/fp/ed {jc|reg, vb, vm, v}      the book of that vehicle (kept for its next job cards)
-//   GET  /__gate/fp/img/<brand>/<diagram>?v=[&t=1]  a diagram (t=1: the small copy)
+//   GET  /__gate/fp/img/<brand>/<diagram>?v=[&t=1|2]  a diagram (t=1: the small copy, t=2: the screen copy)
 //   GET  /__gate/api/fp/nums?vb=&fi=&v=             where each number sits on a diagram (its parts' Ref): tap a number, its part
 'use strict';
 const fs = require('node:fs');
@@ -47,7 +50,7 @@ function init(d) {
   db = d;
   db.exec('CREATE TABLE IF NOT EXISTS fp_ed (k TEXT PRIMARY KEY, vb TEXT NOT NULL, vm TEXT NOT NULL, vv TEXT NOT NULL, who TEXT, at TEXT NOT NULL)');
   DIR = path.resolve(env('FP_CACHE') || path.join(__dirname, '..', 'data', 'fp-cache'));
-  CAP = Math.max(100, Number(env('FP_CACHE_MB')) || 800) * 1048576;
+  CAP = Math.max(100, Number(env('FP_CACHE_MB')) || 2000) * 1048576;
   try { fs.mkdirSync(path.join(DIR, 'pdf'), { recursive: true }); } catch (e) { console.log('findpart: the picture folder:', e.message); }
   scan();
 }
@@ -77,7 +80,7 @@ function editions(h, vm) {
 }
 const MD = new Map();
 function modelData(vb, vm) {
-  return V.cached(MD, vb + '|' + vm, 6 * 3600e3, async () => {
+  return V.stale(MD, vb + '|' + vm, 6 * 3600e3, async () => {
     const h = await V.head(vb);
     const vs = h.mv.get(vm);
     if (!vs || !vs.length) throw fail(404, `${vm} is not in the ${h.brand} catalogue.`);
@@ -131,10 +134,12 @@ function edPick(md, kept, year) {
 // ---------------- the diagrams of a brand (cat/<brand>-dg.json) --------------------------------------------------------------
 const DG = new Map();
 function dgOf(vb) {
-  return V.cached(DG, vb, 30 * 60000, async () => {
-    const d = await V.bp('GET', `/cat/${vb}-dg.json`);
+  return V.stale(DG, vb, 30 * 60000, async old => {
+    const got = await V.bpFile(`/cat/${vb}-dg.json`, old && old.tag);
+    if (got.same) return old;
+    const d = got.d;
     if (!d || !Array.isArray(d.f) || !d.p || typeof d.p !== 'object') throw fail(502, `Bike Pharma's ${vb} diagram list looks different.`);
-    return { f: d.f, p: d.p, ver: crypto.createHash('sha1').update(JSON.stringify(d.f)).digest('hex').slice(0, 10) };
+    return { f: d.f, p: d.p, tag: got.tag, ver: crypto.createHash('sha1').update(JSON.stringify(d.f)).digest('hex').slice(0, 10) };
   }, 12);
 }
 // the section's picture (Bike Pharma's dgFig): this book's own, else another book of this model with the same plate, else any
@@ -318,43 +323,67 @@ async function pageSize(f, pg) {
   return { w, h };
 }
 const SMALL = 520;   // the grid's picture: its longer side, in pixels
-async function pdfPic(m, small, out) {
+async function pdfPic(m, size, out, low) {
   const t = tools(); if (!t.pdftoppm || !t.pdfinfo) throw fail(503, 'This server cannot draw PDF diagrams yet. Owner: run bash /root/bs-erp-update.sh');
   const f = await pdfFile(m[1], +m[2], +m[3]), pg = +m[4], { w, h } = await pageSize(f, pg);
   const x0 = Math.min(1, Math.max(0, +m[5])), y0 = Math.min(1, Math.max(0, +m[6])), x1 = Math.min(1, Math.max(x0, +m[7])), y1 = Math.min(1, Math.max(y0, +m[8]));
   const cw = Math.max(1, (x1 - x0) * w), ch = Math.max(1, (y1 - y0) * h);
-  const sc = small ? Math.min(5, SMALL / Math.max(cw, ch)) : Math.min(5, Math.sqrt(14e6 / (cw * ch)));
+  const sc = size === 'small' ? Math.min(5, SMALL / Math.max(cw, ch)) : size === 'screen' ? Math.min(5, SCREEN / Math.max(cw, ch)) : Math.min(5, Math.sqrt(14e6 / (cw * ch)));
+  const jpg = size === 'small';   // the screen copy and the full one as PNG (a drawing's lines stay clean); see picture()
   const pre = `${out}.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
   await slot(() => exec(t.pdftoppm, ['-f', String(pg), '-l', String(pg), '-cropbox', '-r', (72 * sc).toFixed(3), '-x', String(Math.round(x0 * w * sc)), '-y', String(Math.round(y0 * h * sc)),
-    '-W', String(Math.max(1, Math.round(cw * sc))), '-H', String(Math.max(1, Math.round(ch * sc))), ...(small ? ['-jpeg', '-jpegopt', 'quality=78'] : ['-png']), '-singlefile', f, pre], 120000), small === 'warm');
-  const made = pre + (small ? '.jpg' : '.png'), st = await fsp.stat(made).catch(() => null);
+    '-W', String(Math.max(1, Math.round(cw * sc))), '-H', String(Math.max(1, Math.round(ch * sc))), ...(jpg ? ['-jpeg', '-jpegopt', 'quality=78'] : ['-png']), '-singlefile', f, pre], 120000), low);
+  const made = pre + (jpg ? '.jpg' : '.png'), st = await fsp.stat(made).catch(() => null);
   if (!st || !st.size) throw fail(502, 'This diagram could not be drawn.');
   await fsp.rename(made, out); added(st.size);
 }
-// a picture's small copy (white behind a see-through picture); when it cannot be made, the picture itself
-async function smallOf(full, out, low) {
+// a picture's smaller copy, px on its longer side (white behind a see-through picture): a JPEG (quality q), or a PNG of 64 colours
+// (fmt 'png8': a drawing's lines stay clean and it is small); false when it cannot be made (the picture itself is sent then)
+async function shrinkOf(full, out, px, low, fmt = 'jpg', q = 78) {
   const t = tools();
   if (!t.im) return false;
-  const tmp = `${out}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.jpg`;
+  const tmp = `${out}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.${fmt === 'png8' ? 'png' : 'jpg'}`;
   try {
-    await slot(() => exec(t.im, ['-define', `jpeg:size=${SMALL * 2}x${SMALL * 2}`, full + '[0]', '-thumbnail', `${SMALL}x${SMALL}>`, '-background', 'white', '-alpha', 'remove', '-alpha', 'off',
-      '-strip', '-quality', '78', 'jpg:' + tmp], 60000), low);
+    await slot(() => exec(t.im, ['-define', `jpeg:size=${px * 2}x${px * 2}`, full + '[0]', '-thumbnail', `${px}x${px}>`, '-background', 'white', '-alpha', 'remove', '-alpha', 'off',
+      '-strip', ...(fmt === 'png8' ? ['+dither', '-colors', '64', 'PNG8:' + tmp] : ['-quality', String(q), 'jpg:' + tmp])], 60000), low);
     const st = await fsp.stat(tmp); if (!st.size) throw new Error('empty');
     await fsp.rename(tmp, out); added(st.size); return true;
-  } catch (e) { await fsp.unlink(tmp).catch(() => {}); console.log('findpart: small picture not made:', e.message.slice(0, 160)); return false; }
+  } catch (e) { await fsp.unlink(tmp).catch(() => {}); console.log('findpart: smaller picture not made:', e.message.slice(0, 160)); return false; }
 }
-// the file of a diagram (small or full), made when it is not on the disk yet
-async function picture(ref, small, low) {
-  const id = sha(ref), file = path.join(DIR, id.slice(0, 2), id + (small ? '-s' : '') + '.img');
+// a heavy picture's screen copy: the smaller of a JPEG (a photo) and a 64-colour PNG (a drawing); 'same' when neither is smaller
+// than the picture itself (max bytes)
+async function screenOf(src, out, low, max) {
+  const a = out + '.a', b = out + '.b';
+  const sz = async (made, f) => (made ? (await fsp.stat(f).catch(() => ({ size: Infinity }))).size : Infinity);
+  const sa = await sz(await shrinkOf(src, a, SCREEN, low, 'jpg', 82), a), sb = await sz(await shrinkOf(src, b, SCREEN, low, 'png8'), b);
+  const best = sa <= sb ? a : b, n = Math.min(sa, sb);
+  await fsp.unlink(best === a ? b : a).catch(() => {});
+  if (!(n < max)) { await fsp.unlink(best).catch(() => {}); return 'same'; }
+  await fsp.rename(best, out); return true;
+}
+const SCREEN = 1400, KEEP = 250 * 1024;   // the screen copy: its longer side; a picture up to KEEP bytes is its own screen copy
+const kindOf = f => fsp.open(f, 'r').then(async fh => { try { const b = Buffer.alloc(600), { bytesRead } = await fh.read(b, 0, 600, 0); return kind(b.subarray(0, bytesRead)); } finally { await fh.close(); } }, () => '');
+// the file of a diagram, made when it is not on the disk yet: size 'full' (the picture as it is, a PDF page up to 14 megapixels),
+// 'small' (the grid's) or 'screen' (the section's)
+async function picture(ref, size, low) {
+  const id = sha(ref), dir = path.join(DIR, id.slice(0, 2)), file = path.join(dir, id + (size === 'small' ? '-s' : size === 'screen' ? '-m' : '') + '.img');
+  const full = path.join(dir, id + '.img'), same = path.join(dir, id + '-m.same');
   if (await exists(file)) { touch(file); return file; }
+  if (size === 'screen' && await exists(same) && await exists(full)) { touch(same); touch(full); return full; }
   return once(file, async () => {
     if (await exists(file)) return file;
-    await fsp.mkdir(path.dirname(file), { recursive: true });
+    await fsp.mkdir(dir, { recursive: true });
     let m = /^pdf:(.+):(\d+):(\d+):(\d+):([\d.]+),([\d.]+),([\d.]+),([\d.]+)$/.exec(ref);
-    if (m) { if (!relOk(m[1])) throw fail(404, 'Not a catalogue file.'); await pdfPic(m, small ? (low ? 'warm' : true) : false, file); return file; }
+    if (m) {
+      if (!relOk(m[1])) throw fail(404, 'Not a catalogue file.');
+      await pdfPic(m, size, file, low);
+      // a page's screen copy: PNG; a heavy one as the smaller of a JPEG and a 64-colour PNG (screenOf)
+      const st = size === 'screen' ? await fsp.stat(file) : null;
+      if (st && st.size > KEEP && (await screenOf(file, file + '.n', low, st.size)) === true) await fsp.rename(file + '.n', file);
+      return file;
+    }
     m = /^p([fa]):(.+):(\d+):(\d+)$/.exec(ref);
     if (!m) throw fail(404, 'This diagram is of a kind Find Part cannot show yet.');
-    const full = path.join(DIR, id.slice(0, 2), id + '.img');
     if (!(await exists(full))) {
       await once(full + '|get', async () => {
         if (await exists(full)) return;
@@ -365,11 +394,16 @@ async function picture(ref, small, low) {
         await put(full, b);
       });
     }
-    if (!small) return full;
-    return (await smallOf(full, file, low)) ? file : full;
+    if (size === 'full') return full;
+    if (size === 'small') return (await shrinkOf(full, file, SMALL, low)) ? file : full;
+    const st = await fsp.stat(full);
+    const made = st.size <= KEEP || (await kindOf(full)) === 'image/svg+xml' ? 'same' : await screenOf(full, file, low, st.size);
+    if (made === 'same') await put(same, Buffer.from('1'));
+    return made === true ? file : full;
   });
 }
-// the small pictures of a book made ahead, one at a time, after what the phones ask for now
+// a book's pictures made ahead, one at a time, after what the phones ask for now: the small ones (the grid), then the screen
+// copies and a PDF page's numbers (a section then opens at once)
 const WARM = new Set();
 function warm(b) {
   if (!b || !b.dgv || WARM.has(b.vb + '|' + b.vm + '|' + b.v) || !catalogue.on()) return;
@@ -377,7 +411,14 @@ function warm(b) {
   const fis = [...new Set(b.secs.map(s => s.fi).filter(x => x >= 0))].slice(0, 120);
   (async () => {
     const dg = await dgOf(b.vb).catch(() => null); if (!dg) return;
-    for (const fi of fis) { const ref = dg.f[fi]; if (typeof ref === 'string') await picture(ref, true, true).catch(() => null); }
+    for (const fi of fis) { const ref = dg.f[fi]; if (typeof ref === 'string') await picture(ref, 'small', true).catch(() => null); }
+    for (const fi of fis) {
+      const ref = dg.f[fi]; if (typeof ref !== 'string') continue;
+      await picture(ref, 'screen', true).catch(() => null);
+      // a PDF page's numbers from its own text, here; not Bike Pharma's places of a picture: asking for those can start its number
+      // reader (only for a section someone opens, as before)
+      if (ref.startsWith('pdf:')) await pdfNums(ref).catch(() => null);
+    }
   })();
 }
 
@@ -628,17 +669,17 @@ async function api(req, res, u, s, h) {
   }
   throw fail(404, 'Not found.');
 }
-// a diagram: the small one for the grid, the full one for the section
+// a diagram: the small one for the grid, the screen copy for the section, the full one for the diagram opened big
 async function img(req, res, u, s, h) {
   const mt = /^\/__gate\/fp\/img\/([a-z-]{2,20})\/(\d{1,6})$/.exec(u.pathname);
   if (!mt || req.method !== 'GET' || !V.SLUGS.includes(mt[1])) throw fail(404, 'Not found.');
   await need(s, h, 'any');
   if (!catalogue.on()) throw fail(503, OFF_MSG);
-  const dg = await dgOf(mt[1]), fi = +mt[2], small = u.searchParams.get('t') === '1';
+  const dg = await dgOf(mt[1]), fi = +mt[2], t = u.searchParams.get('t'), size = t === '1' ? 'small' : t === '2' ? 'screen' : 'full';
   if (u.searchParams.get('v') !== dg.ver) { res.writeHead(410, { 'content-type': 'text/plain', 'cache-control': 'no-store' }); return res.end('The diagrams were updated: open the page again.'); }
   const ref = dg.f[fi];
   if (typeof ref !== 'string') throw fail(404, 'No such diagram.');
-  const file = await picture(ref, small, false);
+  const file = await picture(ref, size, false);
   const tag = `"${path.basename(file, '.img')}"`;
   const head = { 'cache-control': 'private, max-age=2592000, immutable', etag: tag, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
     'content-security-policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:" };

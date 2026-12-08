@@ -63,7 +63,8 @@ const errHtml = (e, a) => (e && e.out ? `<p class="err">${esc(e.message)} <a cla
 const wait = t => `<div class="wait"><span class="spin"></span>${esc(t)}</div>`;
 const bkOf = b => ({ vb: b.vb, vm: b.vm, v: b.v });
 const same = (x, y) => !!x && !!y && x.vb === y.vb && x.vm === y.vm && x.v === y.v;
-const imgUrl = (b, fi, small) => `/__gate/fp/img/${encodeURIComponent(b.vb)}/${fi}?v=${encodeURIComponent(b.dgv)}${small ? '&t=1' : ''}`;
+// t: 1 the small copy (the grid), 2 the screen copy (the section), none the full picture (the diagram opened big)
+const imgUrl = (b, fi, t) => `/__gate/fp/img/${encodeURIComponent(b.vb)}/${fi}?v=${encodeURIComponent(b.dgv)}${t ? '&t=' + t : ''}`;
 
 // ---------------- moving between views (the phone's Back goes back) ----------------------------------------------------------
 function go(st, replace) { if (replace || !S.st) history.replaceState(st, ''); else history.pushState(st, ''); show(st); }
@@ -136,7 +137,7 @@ function bikeHtml(b) {
   </section>`;
 }
 function tileHtml(b, s) {
-  const pic = s.fi >= 0 && b.dgv ? `<img data-pic loading="lazy" decoding="async" alt="" src="${imgUrl(b, s.fi, true)}">` : '';
+  const pic = s.fi >= 0 && b.dgv ? `<img data-pic loading="lazy" decoding="async" alt="" src="${imgUrl(b, s.fi, 1)}">` : '';
   return `<button class="tile" data-a="sec" data-id="${esc(s.id)}"><span class="th"><span class="ph">${ic('img')}</span>${pic}<span class="tag">${esc(s.tag)}</span></span>
     <span class="tn"><b>${esc(s.n)}</b><small>${plural(s.np, 'part')}</small></span></button>`;
 }
@@ -205,8 +206,8 @@ function secHtml(b, s) {
   const i = b.secs.indexOf(s), prev = b.secs[i - 1], next = b.secs[i + 1], hl = (S.st && S.st.hl) || '';
   const dg = s.fi >= 0 && b.dgv
     ? `<div class="dg pic" id="dg"><div class="dgbox" data-a="zoom" role="button" tabindex="0" aria-label="Open the diagram bigger">
-        <span class="dgi" id="dgi"><img id="dgimg" alt="Diagram: ${esc(s.n)}" src="${imgUrl(b, s.fi, true)}"><span class="hsl" id="hsl"></span></span>
-        <span class="ld" id="dgld"><span class="spin"></span>Full quality…</span><span class="zb" title="Open the diagram bigger">${ic('zoom')}</span></div>
+        <span class="dgi" id="dgi"><img id="dgimg" alt="Diagram: ${esc(s.n)}" src="${imgUrl(b, s.fi, 1)}"><span class="hsl" id="hsl"></span></span>
+        <span class="ld" id="dgld"><span class="spin"></span>Clear picture…</span><span class="zb" title="Open the diagram bigger">${ic('zoom')}</span></div>
       <div class="hsbar" id="hsbar"></div><div class="pcard" id="pcard"${S.sel != null ? '' : ' hidden'}>${cardHtml(b, s)}</div></div>`
     : `<div class="dg"><div class="dgbox"><div class="ph">${ic('img')}<br>${esc(s.note || 'No diagram in the catalogue for this section.')}</div></div></div>`;
   return `<section class="sec">
@@ -218,12 +219,13 @@ function secHtml(b, s) {
       ${next ? `<button class="btn" data-a="sec" data-id="${esc(next.id)}" data-swap="1">${esc(next.n)}${ic('next')}</button>` : ''}</div>
   </section>`;
 }
-// the small picture is there at once (the grid had it); the full one comes after it
+// the small picture is there at once (the grid had it); the screen copy (sharp at the section's size) comes after it, and the full
+// picture only when the diagram is opened big (Sam 8 Dec 2026: Find Part was slow on Prasad's Android phone)
 function fullPic(b, s) {
   const el = $('#dgimg'); if (!el) return;
-  const u = imgUrl(b, s.fi, false), im = new Image();
-  im.onload = () => { if ($('#dgimg') !== el) return; el.src = u; el.dataset.full = '1'; const ld = $('#dgld'); if (ld) ld.remove(); };
-  im.onerror = () => { const ld = $('#dgld'); if (ld && $('#dgimg') === el) ld.innerHTML = 'The full picture did not load: tap to try again'; el.dataset.retry = '1'; };
+  const u = imgUrl(b, s.fi, 2), im = new Image();
+  im.onload = () => { if ($('#dgimg') !== el) return; el.src = u; el.dataset.sharp = '1'; const ld = $('#dgld'); if (ld) ld.remove(); };
+  im.onerror = () => { const ld = $('#dgld'); if (ld && $('#dgimg') === el) ld.innerHTML = 'The picture did not load: tap to try again'; el.dataset.retry = '1'; };
   im.src = u;
 }
 // the diagram's box takes the picture's shape, so the numbers' boxes sit on the numbers
@@ -533,18 +535,21 @@ function zCard() {
 function zOpen() {
   const el = $('#dgimg'), b = S.book, s = curSec();
   if (!el || !s) return;
-  if (el.dataset.retry) { delete el.dataset.retry; const ld = $('#dgld'); if (ld) ld.innerHTML = '<span class="spin"></span>Full quality…'; fullPic(b, s); return; }
+  if (el.dataset.retry) { delete el.dataset.retry; const ld = $('#dgld'); if (ld) ld.innerHTML = '<span class="spin"></span>Clear picture…'; fullPic(b, s); return; }
   const im = zimg(), pic = zpic(); Z.open = true; Z.first = true; Z.w = 0; Z.h = 0;
-  $('#zoom-t').textContent = `${s.tag} · ${s.n}`; $('#zoom').hidden = false;
+  const zt = `${s.tag} · ${s.n}`; $('#zoom-t').textContent = zt + ' · full quality…'; $('#zoom').hidden = false;
   im.onload = () => {
     const w = im.naturalWidth, h = im.naturalHeight; if (!Z.open || !w || !h) return;
-    if (Z.w && w !== Z.w) Z.s *= Z.w / w;          // the full picture took the small one's place: the same size on the screen
+    if (Z.w && w !== Z.w) Z.s *= Z.w / w;          // the full picture took the smaller one's place: the same size on the screen
     Z.w = w; Z.h = h; pic.style.width = w + 'px'; pic.style.height = h + 'px';
     if (Z.first) { Z.first = false; zFit(); } else zApply();
   };
-  im.src = el.dataset.full ? imgUrl(b, s.fi, false) : el.src;
+  im.src = el.src;
   if (im.complete && im.naturalWidth) im.onload();
-  if (!el.dataset.full) { const u = imgUrl(b, s.fi, false), f = new Image(); f.onload = () => { if (Z.open) im.src = u; }; f.src = u; }
+  const u = imgUrl(b, s.fi), f = new Image();
+  f.onload = () => { if (!Z.open || $('#zoom-t').textContent.indexOf(zt) !== 0) return; im.src = u; $('#zoom-t').textContent = zt; };
+  f.onerror = () => { if (Z.open && $('#zoom-t').textContent.indexOf(zt) === 0) $('#zoom-t').textContent = zt; };
+  f.src = u;
   hsPaint(); zCard();
   history.pushState({ ...S.st, zoom: 1 }, '');
 }

@@ -1621,11 +1621,13 @@ const bwDs0=v=>v.customer.special>0?String(v.customer.specialRaw):'';
 const bwCust=v=>document.getElementById('bwPh')?{ph:val('bwPh'),nm:val('bwNm'),ds:val('bwDs')}:UI.bwc&&UI.bwc.id===v.id?UI.bwc:{ph:v.customer.phone,nm:v.customer.name,ds:bwDs0(v)};
 const bwCustOk=c=>{if(!/^[0-9]{10}$/.test(c.ph)){toast('Enter a valid 10-digit phone number');return false;}if(!c.nm){toast('Enter the customer name');return false;}return true;};
 
-function pInvoiceNewLive(){const head=topbar('New invoice','A counter bill: pick the customer type and create it. A service bill: find the vehicle number and create the bill of its job card.',['invoices','Invoices']);
+// Sam 8 Dec 10:12 IST: the counter staff make the counter bills (Bike Pharma) and never a service bill; Saniya makes those
+function pInvoiceNewLive(){const H=x=>topbar('New invoice',x,['invoices','Invoices']),head=H('A counter bill: pick the customer type and create it. A service bill: find the vehicle number and create the bill of its job card.');
  if(ME.business==='ml')return head+card('New invoice','<div class="empty">Your login is for The Moto Lab. Its bills are made in The Moto Lab panel.</div>');
  const s=jget('/api/bill/state');if(!s.data)return head+bWait(s,'the bill switch');
  if(!s.data.on)return head+bwOffCard();
- const t=jget('/api/bill/today'),L=(t.data&&t.data.list)||[],me=t.data&&t.data.me,busy=UI.bwBusy?'disabled':'';
+ const t=jget('/api/bill/today');if(!t.data&&!t.err)return head+bWait(t,'today’s bills');
+ const L=(t.data&&t.data.list)||[],C=!!(t.data&&t.data.ctr),busy=UI.bwBusy?'disabled':'';
  const rows=L.map(v=>{const st=BWST[v.st]||[v.st||'—','gray'];return `<tr class="click" data-go="bill" data-param="${v.id}"><td><b class="mono">${esc(v.no)}</b><small class="muted" style="display:block">${esc(v.time)}</small></td>
   <td><div class="cell2"><b>${v.cust?esc(v.cust):'<span class="muted">Not set</span>'}</b><small class="mono">${v.ph?fmtPh(v.ph):'—'} · ${esc(v.type)}</small></div></td>
   <td>${pill(st[0],st[1])}${v.jc?`<small class="muted" style="display:block">Job card #${v.jc}</small>`:''}</td>${R(v.n?R2(v.amt):'—')}<td><small class="muted">${esc(v.by)}</small></td></tr>`;});
@@ -1634,17 +1636,17 @@ function pInvoiceNewLive(){const head=topbar('New invoice','A counter bill: pick
   <td><div class="cell2"><b>${esc([j.make,j.model].filter(Boolean).join(' ')||'—')}</b><small class="muted">${esc(j.service||'')}</small></div></td>
   <td><div class="cell2"><b>${esc(j.name||'—')}</b><small class="mono">${j.phone?fmtPh(j.phone):'—'}</small></div></td><td>${jcPill(j.status)}</td>
   <td>${b?`<div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn" data-go="bill" data-param="${b.id}">${ic('receipt')} Open ${esc(b.no)}</button>${pill(bs[0],bs[1])}</div>`:`<button class="btn pri" data-act="bw-jcnew" data-jc="${j.id}" ${busy}>${ic('plus')} Create invoice</button>`}</td></tr>`;}):[];
- const svc=`<section class="card"><div class="card-h"><h2>Service bill<span class="sub">Find the vehicle number: the bill takes the job card’s customer and labour, the parts are added inside it</span></h2></div>
+ const svc=C?'':`<section class="card"><div class="card-h"><h2>Service bill<span class="sub">Find the vehicle number: the bill takes the job card’s customer and labour, the parts are added inside it</span></h2></div>
   <form class="row" data-form="bw-jcs" style="flex-wrap:wrap"><input class="inp mono" id="bwJq" placeholder="Vehicle number, like KA17EM1234" value="${esc(UI.q.bwJq||'')}" autocomplete="off" style="flex:1;min-width:200px;text-transform:uppercase"><button class="btn pri" type="submit">${ic('search')} Search</button></form>
   ${J?(J.list.length?table(['Vehicle','Bike','Customer','Job card','Bill'],jrows,720,''):`<small class="muted">No job card found for “${esc(J.q)}”.</small>`):''}</section>`;
- // inventory staff do not create counter bills in the billing (add-invoice-process.php)
- const counter=me&&me.role==='inventory_staff'?'':`<form class="card" data-form="bw-new" style="gap:16px"><h2 style="font-size:17px">Create invoice</h2>
+ // every login makes counter bills, as in the billing (its create-invoice.php never hides the form: it reads a role it never set)
+ const counter=`<form class="card" data-form="bw-new" style="gap:16px"><h2 style="font-size:17px">Create invoice</h2>
   <label class="field">Customer type<select class="sel" id="bwType" required><option value="">Select type</option>${[['U','Customer'],['C','Customer with Mechanic'],['W','Wholeseller'],['M','Mechanic']].map(([k,l])=>`<option value="${k}" ${UI.bwType===k?'selected':''}>${l}</option>`).join('')}</select></label>${UI.bwType==='C'?bwMechPick()+'<small class="muted">The customer pays MRP (no discount). The mechanic’s discount goes to the mechanic’s wallet when the bill is paid.</small>':''}
   <label class="field">Date<input class="inp" value="${TODAY}" disabled></label>
   <button class="btn pri" type="submit" ${busy}>${ic('receipt')} Create invoice</button>
   <small class="muted">Saved at once, with the next Bike Surgeon number. The items, the customer and the payment are added inside the bill.</small></form>`;
  const today=card("Today's bills",(t.err?`<small style="color:var(--orangeT)">${esc(t.err)}</small>`:'')+table(['Bill','Customer','Status','Amount','Made by'],rows,560,t.data?'No bills today yet.':'Reading today’s bills…'),'',`${L.length} today · open a pending one to go on`);
- return head+svc+(counter?`<div class="grid g2e">${counter}${today}</div>`:today);}
+ return (C?H('A counter bill: pick the customer type and create it, then scan the parts, take the payment and print the bill.'):head)+svc+`<div class="grid g2e">${counter}${today}</div>`;}
 
 function pBill(){const id=+UI.param||0,head=(a,b)=>topbar(a,b,['invoice-new','New invoice']);
  if(!LIVE||ME.business==='ml')return head('Bill','')+card('Bill','<div class="empty">Bike Surgeon bills are made here when the database is linked.</div>');

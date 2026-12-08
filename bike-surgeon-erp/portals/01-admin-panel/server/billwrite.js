@@ -161,7 +161,9 @@ async function need(me, what) {
   await sqlMode();
   const st = await staffOf(me);
   if (!st) throw fail(403, 'Your login is not linked to a billing staff name yet. The owner links it in Settings > Bills in the ERP.');
-  if (what === 'create' && st.r === 'inventory_staff') throw fail(403, `${st.n} is inventory staff in the billing: inventory staff do not create invoices there.`);
+  // 'create' (a counter bill) has no role rule: create-invoice.php hides its form from inventory staff by $_SESSION['role'],
+  // which login.php never sets (it sets user_role), so every login of the billing makes counter bills there, the counter staff
+  // too (Sam 8 Dec 10:12 IST: they make the Bike Pharma counter bills)
   if (what === 'lock' && !['owner', 'manager'].includes(st.r)) throw fail(403, 'Only the billing\'s owner or manager can lock or unlock a bill.');
   if (what === 'finalize' && !['reception', 'owner'].includes(st.r)) throw fail(403, `Finalize Memo is for reception or the owner (${st.n} is ${st.r || 'staff'}).`);
   if (what === 'parts' && !['manager', 'owner', 'inventory_staff'].includes(st.r)) throw fail(403, 'Parts requests are handled by inventory staff, the manager or the owner.');
@@ -359,6 +361,17 @@ async function createJc(me, jcId) {
   const jc = await one(`SELECT ${J(['name', 'phone'])} FROM job_card WHERE id=${jid};`);
   if (!jc) throw fail(404, 'Job card not found.');
   return newBill(me, st, 'U', jid, String(jc.name ?? ''), String(jc.phone ?? ''));
+}
+// New invoice and Ongoing invoices (Create invoice of a job card): the counter staff open a job card's bill that is there but
+// never make one (Sam 8 Dec 10:12 IST: the counters make counter bills, Saniya makes the service bills)
+async function openJc(me, jcId) {
+  const st = await need(me, 'edit');
+  if (ctrStaff(me, st)) {
+    const jid = iv(jcId);
+    const ex = jid > 0 ? iv(cells(await mysql(`SELECT id FROM invoice WHERE job_card_id=${jid} ORDER BY id DESC LIMIT 1;`))[0]) : 0;
+    if (!(ex > 0)) throw fail(403, 'Counter staff make counter bills: New invoice > Create invoice. The service bill of a job card is made by Saniya.');
+  }
+  return createJc(me, jcId);
 }
 // create-invoice.php fetch_by_bike: the number without spaces, - and _; the 20 newest job cards, each with its latest bill
 async function jcSearch(me, text) {
@@ -1325,6 +1338,15 @@ const PRF_CTR = [
 const PRF_SUP = ['nagaraj', 'nagaraja'];
 // Sam 4 Dec (workflow plan, Flow 4): only Saniya puts the parts on the bill (5 minutes from the counter's Send to Saniya)
 const PRF_SAN = ['saniya', 'sania', 'saniyabanu'];
+// the counter staff (the front door's COUNTER_STAFF and their billing names, and the shared Counter logins): their New invoice
+// is only the counter bill (Sam 8 Dec 10:12 IST); Saniya, the owners and the managers are never counter staff
+const CTR_STAFF = ['shoukat', 'shoukatali', 'showkhath', 'radhika', 'manjula', 'majula', 'taslim', 'thaslim', 'yaseenkhatib', 'khatib', 'nazneen', 'nazeen', 'raghu', 'anand'];
+function ctrStaff(me, st) {
+  if (!me || ['owner', 'accountant', 'manager', 'service'].includes(me.role) || (!!st && ['owner', 'manager'].includes(st.r))) return false;
+  const ks = [...prfKeys(me.name), ...prfKeys(st && st.n)];
+  if (ks.some(k => PRF_SAN.includes(k))) return false;
+  return ks.some(k => CTR_STAFF.includes(k)) || /^counter\s*\d/i.test(String(me.name || '').trim());
+}
 const PRF_NF = ['Supplier does not have it', 'Wrong part number', 'Discontinued', 'Other'];
 const PRF_M = 60000;
 const prfCtrOf = brand => (PRF_CTR.find(c => c.brands.includes(brand)) || { n: 0 }).n;
@@ -2136,7 +2158,7 @@ async function today(me) {
       'items', CAST(COALESCE((SELECT SUM(CAST(ii.selling_price AS DECIMAL(12,2))) FROM invoice_items ii WHERE ii.invoice_id = i.id), 0) AS CHAR),
       'n', (SELECT COUNT(*) FROM invoice_items ii WHERE ii.invoice_id = i.id))
     FROM invoice i WHERE i.date = ${q(t.dmy)} ORDER BY i.id DESC;`);
-  return { on: true, date: t.dmy, me: st ? { name: st.n, role: st.r } : null, list: list.map(r => ({ id: iv(r.id), no: String(r.no ?? '') || '#' + r.id, time: String(r.time ?? ''), cust: String(r.cust ?? ''), ph: String(r.ph ?? ''),
+  return { on: true, date: t.dmy, me: st ? { name: st.n, role: st.r } : null, ctr: ctrStaff(me, st), list: list.map(r => ({ id: iv(r.id), no: String(r.no ?? '') || '#' + r.id, time: String(r.time ?? ''), cust: String(r.cust ?? ''), ph: String(r.ph ?? ''),
     type: TYPE[r.type] || String(r.type ?? ''), st: String(r.st ?? ''), amt: fl(r.items) > 0 ? fl(r.items) : fl(r.total), jc: iv(r.jc), by: String(r.by ?? ''), n: iv(r.n) })) };
 }
 
@@ -2219,7 +2241,7 @@ async function saveSettings(me, b) {
 const state = () => ({ on: isOn(), ready: ready() });
 
 module.exports = { isOn, ready, state, settings, saveSettings, create, view, addItem, scan, search, setQty, removeItem, nameOf, customer, billTo, pay, lock, today,
-  createJc, jcSearch, finalize, ongoing, pending, pendingParts, svcSearch, partsCount, requests, orderPart, toBill, attend, markDone, oldDone, approveReturn, delRequest, prHistory, assign, unassign, weekly, itemAct, trayPush, trayHistory,
+  createJc, openJc, ctrStaff, jcSearch, finalize, ongoing, pending, pendingParts, svcSearch, partsCount, requests, orderPart, toBill, attend, markDone, oldDone, approveReturn, delRequest, prHistory, assign, unassign, weekly, itemAct, trayPush, trayHistory,
   prfAttend, prfAdd, prfSend, prfArranged, prfAsk, prfNotFound, prfMark, prfOverview, prfConfirm, prfSan, prfStkTok, prfStkInfo, prfStkDone, prfStkMan,
   prfReady, prfBack, prfGiveBack, prfCtrBack,
   brandDiscAll, brandDisc,

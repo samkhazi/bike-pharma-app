@@ -854,7 +854,7 @@ router.get('/bill/name', bwRun(req => bw.nameOf(req.me, String(req.query.phone |
 router.post('/bill/new', bwRun((req, b) => (String(b.type || '') === 'C' ? ctr.cmCreate(req.me, b) : bw.create(req.me, String(b.type || '')))));
 // update 17: the service bill (vehicle number -> job card -> bill), the parts requests and the tray, the same way as the billing
 router.get('/bill/jc-search', bwRun(req => bw.jcSearch(req.me, String(req.query.q || '').slice(0, 30))));
-router.post('/bill/jc', bwRun((req, b) => bw.createJc(req.me, b.jc)));
+router.post('/bill/jc', bwRun((req, b) => bw.openJc(req.me, b.jc)));   // the counter staff only open a bill that is there (Sam 8 Dec)
 router.get('/bill/ongoing', bwRun(req => bw.ongoing(req.me)));
 // Ongoing invoices (pending-invoices.php): every bill not paid yet, the parts of one, the bike number / phone search
 router.get('/bill/pending', bwRun(req => bw.pending(req.me)));

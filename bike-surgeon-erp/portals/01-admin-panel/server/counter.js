@@ -190,7 +190,9 @@ function billAdv(id) {
   tables();
   const L = db.all("SELECT at, kind, ref, amount, mode, by_name, note, void_at FROM cust_adv WHERE bill_id = ? ORDER BY id", id).map(r => ({ at: r.at, kind: r.kind, ref: r.ref, amount: r.amount,
     mode: r.mode, by: r.by_name, note: r.note, void: !!r.void_at }));
-  const pos = db.all("SELECT no, advance, mode, at FROM preorders WHERE bill_id = ? AND status = 'billed'", id).map(p => ({ no: p.no, amount: p.advance, mode: p.mode, at: p.at }));
+  // pids: the parts each pre-order put on the bill (the bill page marks them "from PO-0012", Sam 8 Dec)
+  const pos = db.all("SELECT no, advance, mode, at, items FROM preorders WHERE bill_id = ? AND status = 'billed'", id).map(p => ({ no: p.no, amount: p.advance, mode: p.mode, at: p.at,
+    pids: (() => { try { return JSON.parse(p.items).map(x => iv(x && x.pid)).filter(n => n > 0); } catch { return []; } })() }));
   return { list: L, po: pos };
 }
 // after pay(): an advance above the bill was given back (recorded), a Customer with Mechanic bill credits the wallet
@@ -356,6 +358,39 @@ function poFor(phone, text) {
   else if (ph) L = L.filter(p => p.phone === ph);
   else L = [];
   return { list: L.slice(0, 20).map(p => poOut(p)) };
+}
+// Sam 8 Dec 10:40 IST (Figma 640:2, his OK 11:07 IST): New invoice takes the customer's pre-orders. The mobile (optional) finds
+// the open ones, the arrived ones come ticked; Create invoice makes the bill and puts each ticked one on it (its parts, its advance
+// off), the same as Pre-order on the bill page. A mobile with none ticked is saved on the bill with the name the billing knows.
+async function billNew(me, b) {
+  tables();
+  const type = String(b.type || ''), raw = String(b.cphone ?? '').trim(), ph = PH(raw);
+  if (raw && !/^[6-9]\d{9}$/.test(ph)) throw fail(400, 'Customer mobile: the 10-digit number, or leave it empty.');
+  const ids = [...new Set((Array.isArray(b.pos) ? b.pos : []).map(iv).filter(n => n > 0))];
+  if (ids.length > 10) throw fail(400, 'At most 10 pre-orders on one bill.');
+  const P = ids.map(poGet);
+  for (const p of P) {
+    if (!['open', 'ordered', 'arrived'].includes(p.status)) throw fail(409, `${p.no} is ${p.status === 'billed' ? 'already on bill ' + (p.bill_no || '') : p.status}.`);
+    if (ph && p.phone !== ph) throw fail(409, `${p.no} is for another mobile.`);
+  }
+  if (new Set(P.map(p => p.phone)).size > 1) throw fail(409, 'The ticked pre-orders are of different mobiles: one customer on a bill.');
+  if (new Set(P.map(p => p.mode)).size > 1) throw fail(409, `A bill keeps one advance mode (${P.map(p => `${p.no} ${MODES[p.mode] || p.mode}`).join(', ')}): tick the ones of one mode, bill the other on its own bill.`);
+  const r = type === 'C' ? await cmCreate(me, b) : await BW.create(me, type);
+  const msg = [r.msg || `${r.no} created.`];
+  let on = 0, cust = null;
+  for (const p of P) {
+    try { msg.push((await poLink(me, r.id, { po: p.id })).msg); on++; }
+    catch (e) { msg.push(`${p.no} is not on it: ${e.message}`); }
+  }
+  if (!P.length && ph) {
+    cust = { ph, nm: '', saved: false };
+    try {
+      const po = db.one("SELECT cust FROM preorders WHERE phone = ? ORDER BY id DESC LIMIT 1", ph);
+      const nm = String((await BW.nameOf(me, ph)).name || '').trim() || (po ? po.cust : '');
+      if (nm) { const inv = await X.invRow(r.id); await X.mysql(`START TRANSACTION;\n${(await X.customerSql(r.id, inv, ph, nm, null)).join('\n')}\nCOMMIT;`); cust = { ph, nm, saved: true }; }
+    } catch (e) { console.error('new bill: the customer of', r.no, e.message); }
+  }
+  return { id: r.id, no: r.no, msg: msg.join(' '), pmsg: msg.slice(1).join(' '), po: on, cust };
 }
 
 /* ============================== receipts (print, and the WhatsApp picture) ============================== */
@@ -1119,7 +1154,7 @@ function counts(me) {
 }
 const bump = () => { try { db.setSetting('revision', Number(db.setting('revision', '0')) + 1); } catch { /* the pages ask again later */ } };
 
-module.exports = { pubMl, tables, takeAdvance, removeAdvance, billAdv, afterPay, poList, poCreate, poAct, poLink, poFor, poGet: id => poOut(poGet(id), true), poPrint, pubPo, pubMw, mwPrint,
+module.exports = { pubMl, tables, takeAdvance, removeAdvance, billAdv, afterPay, poList, poCreate, poAct, poLink, poFor, billNew, poGet: id => poOut(poGet(id), true), poPrint, pubPo, pubMw, mwPrint,
   advances, moneyIn, mlOrders, mechAdd, mechSet, mechFind, mechList, mechOne, mechOnb, mechPh, mechFromApp, cmCreate, isCm, cmOf, billMech, walletUse, walletRelease, reconcile, pushAll, counts, tplMap, saveTpl,
   // for the tests
   cmLines, poOut, ymdOf, hm };

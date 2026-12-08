@@ -1622,12 +1622,28 @@ const bwCust=v=>document.getElementById('bwPh')?{ph:val('bwPh'),nm:val('bwNm'),d
 const bwCustOk=c=>{if(!/^[0-9]{10}$/.test(c.ph)){toast('Enter a valid 10-digit phone number');return false;}if(!c.nm){toast('Enter the customer name');return false;}return true;};
 
 // Sam 8 Dec 10:12 IST: the counter staff make the counter bills (Bike Pharma) and never a service bill; Saniya makes those
+// Sam 8 Dec 10:40 IST (Figma 640:2, his OK 11:07 IST): the open pre-orders of the customer's mobile on New invoice (P1), on the
+// bill page (P2: Add to this bill / Not now) and before the payment (P4): the arrived ones come ticked, one advance mode per bill
+const bwDM=s=>{const x=String(s||'');return /^\d{4}-\d\d-\d\d/.test(x)?`${x.slice(8,10)}-${x.slice(5,7)}`:x;};
+const bwPoDef=L=>{const A=L.filter(p=>p.status==='arrived'),m=A.length?A[0].mode:'';return A.filter(p=>p.mode===m).map(p=>p.id);};
+const bwPoPick=(p,on,dis,k)=>`<label style="display:flex;flex-wrap:wrap;gap:10px 12px;align-items:center;padding:12px 14px;border:1px solid ${on?'var(--yel)':'var(--line)'};border-radius:12px;background:var(--card);cursor:pointer;font-weight:400;font-size:14px"><input type="checkbox" data-bpo="${k}" data-po="${p.id}" ${on?'checked':''} ${dis} aria-label="${esc(p.no)}" style="width:18px;height:18px;margin:0;flex:none;accent-color:var(--fg)"><span class="cell2" style="flex:1;min-width:160px"><b><span class="mono">${esc(p.no)}</span> · ${esc(p.cust)}</b><small class="muted">${esc(p.items.map(x=>x.name+(x.qty>1?' × '+x.qty:'')).join(', '))}</small><span class="row" style="gap:6px;flex-wrap:wrap">${pill((PO_ST[p.status]||[p.status])[0],(PO_ST[p.status]||[0,'gray'])[1])}<small class="muted">${p.status==='arrived'&&p.arr?'came '+bwDM(p.arr.at):'promised '+bwDM(p.due)}</small></span></span><span class="cell2" style="text-align:right;flex:none;margin-left:auto"><b class="mono">Advance ${inr(p.advance,Number.isInteger(p.advance)?0:2)}</b><small class="muted">${esc(MODE_L[p.mode]||p.mode)} · ${bwDM(p.day)}</small></span></label>`;
+function bwPoToggle(T,L,id,on){if(!T||!L)return;const p=L.find(x=>x.id===id);if(!p)return;
+ if(on){const m=L.filter(x=>T.ids.includes(x.id)).map(x=>x.mode)[0];if(m&&m!==p.mode){toast(`A bill keeps one advance mode: ${p.no} was paid by ${MODE_L[p.mode]||p.mode}. Bill it on its own bill.`);render();return;}if(!T.ids.includes(id))T.ids.push(id);}
+ else T.ids=T.ids.filter(x=>x!==id);render();}
+const bwPoOpen=async ph=>{if(!/^[6-9]\d{9}$/.test(ph||''))return [];try{const r=await fetch('/api/po/find?phone='+ph);if(!r.ok)return [];const d=await r.json();return d.list||[];}catch(e){return [];}};
+async function bwPoAdd(id,ids){if(UI.bwBusy)return false;UI.bwBusy=true;render();const msgs=[];let ok=true;
+ for(const po of ids){try{const r=await api(`/api/bill/${id}/preorder`,{po,force:true});JG['/api/bill/'+id]={rev:REV,data:r.bill,err:''};msgs.push(r.msg||'The pre-order is on the bill.');}catch(e){ok=false;msgs.push(e.message);break;}}
+ delete JG['/api/bill/today'];ctDrop(/^\/api\/(po|advances)/);UI.bwBusy=false;UI.bwPoB=null;if(ok&&msgs.length)UI.bwNote={id,text:msgs.join(' '),at:Date.now()};render();toast(msgs.join(' '));ctCount();return ok;}
 function pInvoiceNewLive(){const H=x=>topbar('New invoice',x,['invoices','Invoices']),head=H('A counter bill: pick the customer type and create it. A service bill: find the vehicle number and create the bill of its job card.');
  if(ME.business==='ml')return head+card('New invoice','<div class="empty">Your login is for The Moto Lab. Its bills are made in The Moto Lab panel.</div>');
  const s=jget('/api/bill/state');if(!s.data)return head+bWait(s,'the bill switch');
  if(!s.data.on)return head+bwOffCard();
  const t=jget('/api/bill/today');if(!t.data&&!t.err)return head+bWait(t,'today’s bills');
  const L=(t.data&&t.data.list)||[],C=!!(t.data&&t.data.ctr),busy=UI.bwBusy?'disabled':'';
+ const cph=(UI.q.bwCph||'').replace(/\D/g,''),pq=/^[6-9]\d{9}$/.test(cph)?jget('/api/po/find?phone='+cph):null,PL=pq&&pq.data?pq.data.list:null;
+ if(PL&&(!UI.bwPoT||UI.bwPoT.ph!==cph))UI.bwPoT={ph:cph,ids:bwPoDef(PL)};
+ const tk=PL?PL.filter(p=>UI.bwPoT.ids.includes(p.id)):[],tAdv=tk.reduce((x,p)=>x+p.advance,0);
+ const poBox=!pq?'':!PL?`<small class="muted">${pq.err?esc(pq.err):'Looking for the pre-orders of this mobile…'}</small>`:PL.length?`<div class="field" style="gap:8px"><span class="row" style="gap:8px">Pre-orders of this mobile ${pill(PL.length+' open','yel')}</span>${PL.map(p=>bwPoPick(p,UI.bwPoT.ids.includes(p.id),busy,'new')).join('')}${PL.some(p=>p.status!=='arrived')?'<small class="muted" style="font-weight:400">Not arrived yet: leave it unticked, it stays open for its day.</small>':''}</div>`:'<small class="muted">No open pre-order for this mobile.</small>';
  const rows=L.map(v=>{const st=BWST[v.st]||[v.st||'—','gray'];return `<tr class="click" data-go="bill" data-param="${v.id}"><td><b class="mono">${esc(v.no)}</b><small class="muted" style="display:block">${esc(v.time)}</small></td>
   <td><div class="cell2"><b>${v.cust?esc(v.cust):'<span class="muted">Not set</span>'}</b><small class="mono">${v.ph?fmtPh(v.ph):'—'} · ${esc(v.type)}</small></div></td>
   <td>${pill(st[0],st[1])}${v.jc?`<small class="muted" style="display:block">Job card #${v.jc}</small>`:''}</td>${R(v.n?R2(v.amt):'—')}<td><small class="muted">${esc(v.by)}</small></td></tr>`;});
@@ -1642,11 +1658,13 @@ function pInvoiceNewLive(){const H=x=>topbar('New invoice',x,['invoices','Invoic
  // every login makes counter bills, as in the billing (its create-invoice.php never hides the form: it reads a role it never set)
  const counter=`<form class="card" data-form="bw-new" style="gap:16px"><h2 style="font-size:17px">Create invoice</h2>
   <label class="field">Customer type<select class="sel" id="bwType" required><option value="">Select type</option>${[['U','Customer'],['C','Customer with Mechanic'],['W','Wholeseller'],['M','Mechanic']].map(([k,l])=>`<option value="${k}" ${UI.bwType===k?'selected':''}>${l}</option>`).join('')}</select></label>${UI.bwType==='C'?bwMechPick()+'<small class="muted">The customer pays MRP (no discount). The mechanic’s discount goes to the mechanic’s wallet when the bill is paid.</small>':''}
+  <label class="field">Customer mobile (optional)<input class="inp mono" id="bwCph" inputmode="numeric" maxlength="10" placeholder="10-digit mobile: finds the customer’s pre-orders" value="${esc(cph)}" autocomplete="off"></label>${poBox}
   <label class="field">Date<input class="inp" value="${TODAY}" disabled></label>
-  <button class="btn pri" type="submit" ${busy}>${ic('receipt')} Create invoice</button>
-  <small class="muted">Saved at once, with the next Bike Surgeon number. The items, the customer and the payment are added inside the bill.</small></form>`;
+  <button class="btn pri" type="submit" ${busy}>${ic('receipt')} ${tk.length?'Create invoice with '+esc(tk.map(p=>p.no).join(', ')):'Create invoice'}</button>
+  <small class="muted">${tk.length?`Saved at once, with the next Bike Surgeon number. The bill opens with ${esc(tk[0].cust)}, ${esc(tk.map(p=>p.items.map(x=>x.name).join(', ')).join(', '))} and ${inr(tAdv,Number.isInteger(tAdv)?0:2)} off: scan the other parts, take only the balance, print.`:'Saved at once, with the next Bike Surgeon number. The items, the customer and the payment are added inside the bill.'}</small></form>`;
  const today=card("Today's bills",(t.err?`<small style="color:var(--orangeT)">${esc(t.err)}</small>`:'')+table(['Bill','Customer','Status','Amount','Made by'],rows,560,t.data?'No bills today yet.':'Reading today’s bills…'),'',`${L.length} today · open a pending one to go on`);
- return (C?H('A counter bill: pick the customer type and create it, then scan the parts, take the payment and print the bill.'):head)+svc+`<div class="grid g2e">${counter}${today}</div>`;}
+ const note=`<div class="row" style="gap:10px;padding:10px 14px;border-radius:12px;background:var(--soft);flex-wrap:wrap">${pill('New','yel')}<small>Type the customer’s mobile: the open pre-orders of that mobile show here. Arrived ones are ticked. Create invoice puts them on the bill.</small></div>`;
+ return (C?H('A counter bill: pick the customer type and create it, then scan the parts, take the payment and print the bill.'):head)+note+svc+`<div class="grid g2e">${counter}${today}</div>`;}
 
 function pBill(){const id=+UI.param||0,head=(a,b)=>topbar(a,b,['invoice-new','New invoice']);
  if(!LIVE||ME.business==='ml')return head('Bill','')+card('Bill','<div class="empty">Bike Surgeon bills are made here when the database is linked.</div>');
@@ -1659,7 +1677,8 @@ function pBill(){const id=+UI.param||0,head=(a,b)=>topbar(a,b,['invoice-new','Ne
  const found=res&&res.list.length?`<div class="list" style="gap:4px;max-height:360px;overflow:auto">${res.list.map(p=>`<button type="button" data-act="bw-add" data-pid="${p.id}" ${p.stock>0&&!UI.bwBusy?'':'disabled'} style="display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;text-align:left;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card)"><span class="cell2"><b>${esc(p.name)}</b><small class="muted mono">${esc([p.brand,p.part,p.model].filter(Boolean).join(' · '))}</small>${blkLine(p)}</span><span class="cell2" style="text-align:right;flex:none"><b class="mono">${R2(p.price)}</b><small style="color:${p.stock>0?'var(--greenT)':'var(--redT)'}">${p.stock>0?'Stock '+p.stock:'Out of stock'}</small></span></button>`).join('')}${res.more?'<small class="muted">The first 50. Type more to find the others.</small>':''}</div>`:res&&res.q?`<small class="muted">No part found for “${esc(res.q)}”.</small>`:'';
  const search=v.can.edit?`<form class="row" data-form="bw-scan" style="flex-wrap:wrap"><input class="inp" id="bwq" placeholder="Scan a barcode, or type a part number or name" value="${esc(UI.q.bwq||'')}" autocomplete="off" style="flex:1;min-width:220px"><button class="btn pri" type="submit" ${busy}>${ic('plus')} Add</button></form>${found}`:'';
  const num=(x,sub)=>`<td class="mono" style="text-align:right">${x}${sub?`<small class="muted" style="display:block">${sub}</small>`:''}</td>`;
- const rows=v.items.map(i=>`<tr><td><div class="cell2"><b>${esc(i.name)}</b><small class="muted mono">${esc([i.brand,i.part].filter(Boolean).join(' · '))}${i.by?' · added by '+esc(i.by):''}</small></div></td>
+ const poOf=new Map();for(const p of (v.adv&&v.adv.po)||[])for(const pid of p.pids||[])if(!poOf.has(pid))poOf.set(pid,p.no);
+ const rows=v.items.map(i=>`<tr><td><div class="cell2"><b>${esc(i.name)}</b><small class="muted mono">${esc([i.brand,i.part].filter(Boolean).join(' · '))}${i.by?' · added by '+esc(i.by):''}${poOf.has(i.pid)?' '+pill('from '+poOf.get(i.pid),'yel'):''}</small></div></td>
   <td>${v.can.edit?`<input class="inp mono" type="number" min="1" step="1" value="${i.qty}" data-act="bw-qty" data-item="${i.id}" style="width:74px" ${busy}>`:i.qty}</td>
   ${num(R2(i.mrp))}${num(i.disc?'− '+R2(i.disc):'—',i.disc?i.pct+'%':'')}${num(R2(i.gst),i.rate+'%')}${R(R2(i.total))}
   <td>${v.can.edit?`<button class="iconbtn" style="width:30px;height:30px" data-act="bw-del" data-item="${i.id}" aria-label="Remove" ${busy}>${ic('x')}</button>`:''}</td></tr>`);
@@ -1692,7 +1711,13 @@ function pBill(){const id=+UI.param||0,head=(a,b)=>topbar(a,b,['invoice-new','Ne
   <label class="field">Customer GSTIN<input class="inp mono" id="bwBg" maxlength="15" placeholder="29ABCDE1234F1Z5" value="${esc(b.g)}" autocomplete="off" style="text-transform:uppercase"></label>
   <button class="btn" type="submit" ${busy}>${ic('check')} Save Bill To</button></form>`);
  const items=card('Items',search+table(['Part','Qty','Price (MRP)','Discount','GST','Amount',''],rows,680,v.can.edit?'No items yet. Scan or search a part above.':'No items.'),'',`${v.items.length} line${v.items.length===1?'':'s'}`);
- return head(title,subT)+warn+`<div class="grid g21"><div class="grid">${J?bwJcCard(J)+items+bwLabour(J,L2)+bwParts(J,busy)+bwTray(J,v.id,busy):items}</div><div class="grid">${bill}${bwMechCard(v,busy)}${cust}${billTo}</div></div>`;}
+ // Sam 8 Dec (Figma 640:2 P2): an arrived pre-order of the bill's mobile, not on a bill yet: Add to this bill, or Not now
+ const pph=(()=>{const x=UI.bwc&&UI.bwc.id===v.id?UI.bwc.ph:v.customer.phone;return /^[6-9]\d{9}$/.test(x||'')?x:'';})();
+ const pf=v.counter&&v.can.adv&&!ME.rep&&!ME.svc&&pph&&!(UI.bwPoNo||{})[v.id]?jget('/api/po/find?phone='+pph):null,PB=pf&&pf.data?pf.data.list.filter(p=>p.status==='arrived'):[];
+ if(PB.length&&(!UI.bwPoB||UI.bwPoB.id!==v.id||UI.bwPoB.ph!==pph))UI.bwPoB={id:v.id,ph:pph,ids:bwPoDef(PB)};
+ const poTop=PB.length?`<section class="card" style="background:color-mix(in srgb,var(--yel) 14%,var(--card));border:1px solid var(--yel);gap:12px"><div class="row" style="gap:12px;align-items:center"><span style="flex:none;width:34px;height:34px;border-radius:10px;background:var(--yel);color:var(--onYel);display:grid;place-items:center;font-weight:800;font-size:12px">PO</span><div class="cell2"><b style="font-size:16px">${esc(PB[0].cust)} has ${PB.length===1?'a pre-order':PB.length+' pre-orders'}</b><small>Found by the mobile on this bill. Its parts go on the bill and its advance comes off: only the balance is collected.</small></div></div>${PB.map(p=>bwPoPick(p,UI.bwPoB.ids.includes(p.id),busy,'bill')).join('')}<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn pri" data-act="bpo-add" ${busy}>${ic('plus')} Add to this bill</button><button class="btn" data-act="bpo-no" ${busy}>Not now</button></div></section>`:'';
+ const poDone=UI.bwNote&&UI.bwNote.id===v.id&&Date.now()-UI.bwNote.at<120000?`<section class="card" style="background:color-mix(in srgb,var(--green) 12%,var(--card));padding:12px 18px"><b style="color:var(--greenT)">✓ ${esc(UI.bwNote.text)}</b></section>`:'';
+ return head(title,subT)+warn+poDone+poTop+`<div class="grid g21"><div class="grid">${J?bwJcCard(J)+items+bwLabour(J,L2)+bwParts(J,busy)+bwTray(J,v.id,busy):items}</div><div class="grid">${bill}${bwMechCard(v,busy)}${cust}${billTo}</div></div>`;}
 
 // ---- the job card parts of a service bill (update 17, bill-details.php): the bike, the labour, the parts asked for, the tray
 const ORD={1:'1st',2:'2nd',3:'3rd'};
@@ -1841,17 +1866,37 @@ let BWQT=0;
 async function bwAct(id,act,body,ok){if(UI.bwBusy)return null;UI.bwBusy=true;render();
  try{const r=await api(`/api/bill/${id}/${act}`,body);JG['/api/bill/'+id]={rev:REV,data:r.bill,err:''};delete JG['/api/bill/today'];for(const k of Object.keys(JG))if(/^\/api\/bill\/(ongoing|parts)/.test(k))delete JG[k];UI.bwBusy=false;render();if(ok)toast(typeof ok==='function'?ok(r):ok);return r;}
  catch(e){UI.bwBusy=false;render();toast(e.message);return null;}}
+// the payment buttons; first (Sam 8 Dec, Figma 640:2 P4) an arrived pre-order of this mobile not on the bill: add it, or pay without it
+async function bwPayGo(id,a,type,skip){const v=bwBill(id);if(!v||UI.bwBusy)return;const c=bwCust(v);if(!bwCustOk(c))return;
+ if((parseFloat(c.ds)||0)!==(v.customer.special||0)){toast('Press Save customer first: the special discount is not saved yet.');return;}
+ if(!skip&&v.counter&&v.can.adv&&!ME.rep&&!ME.svc){const A=(await bwPoOpen(c.ph)).filter(p=>p.status==='arrived');if(A.length&&!UI.bwBusy){OV={t:'bwpochk',id,a,type,list:A,ids:bwPoDef(A)};render();return;}}
+ const mo=v.money,adv=(mo.advance||0)>0,cov=adv&&(mo.toCollect||0)<=0.004;
+ if(cov)type=mo.advMethod==='upi'?'upi':'cash';   // the advance (a pre-order's too) covers the bill: paid in its mode
+ if(a==='bw-split'&&!cov){OV={t:'bwsplit',id,no:v.no,due:mo.toCollect,c};render();const f=document.getElementById('bwsCash');if(f)f.focus();return;}
+ const lab={cash:'Cash',upi:'UPI',card:'Card'}[type];if(!lab)return;
+ if(!confirm(cov?`The advance of ${R2(mo.advance)} covers ${v.no}.${mo.giveBack>0?` Give ${R2(mo.giveBack)} back to the customer (by ${MODE_L[mo.advMethod]||'cash'}).`:''} Mark the bill paid?`:`${lab} payment of ${R2(mo.toCollect)} for ${v.no}${adv?` (advance ${R2(mo.advance)} already paid)`:''}. Mark the bill paid?`))return;
+ if(await bwAct(id,'pay',{type,phone:c.ph,name:c.nm},`${v.no} paid by ${lab}`))UI.bwc=null;}
+XOV.bwpochk=()=>{const L=OV.list||[],n=L.length,sum=L.reduce((x,p)=>x+p.advance,0),dis=UI.bwBusy?'disabled':'';
+ return ctModal('Pay without the pre-order?',`<p style="margin:0">${esc((L[0]||{}).cust||'The customer')}’s pre-order${n>1?'s':''} ${esc(L.map(p=>p.no).join(', '))} ${n>1?'have':'has'} arrived (advance ${inr(sum,Number.isInteger(sum)?0:2)}), but ${n>1?'they are':'it is'} not on this bill. Add ${n>1?'them':'it'} first, so the advance comes off.</p>
+ ${L.map(p=>bwPoPick(p,OV.ids.includes(p.id),dis,'chk')).join('')}
+ <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn pri" data-act="bpo-chkadd" ${dis}>${ic('plus')} Add it, then pay</button><button type="button" class="btn" data-act="bpo-chkskip" ${dis}>Pay without it</button></div>
+ <small class="muted">Pay without it: the pre-order stays open with its advance, for another bill.</small>`,560);};
+document.addEventListener('change',e=>{const t=e.target;if(!t.dataset||!t.dataset.bpo)return;const k=t.dataset.bpo,id=+t.dataset.po;
+ const of=T=>{const d=T&&(JG['/api/po/find?phone='+T.ph]||{}).data;return d?d.list:null;};
+ if(k==='new')bwPoToggle(UI.bwPoT,of(UI.bwPoT),id,t.checked);
+ if(k==='bill')bwPoToggle(UI.bwPoB,of(UI.bwPoB),id,t.checked);
+ if(k==='chk'&&OV&&OV.t==='bwpochk')bwPoToggle(OV,OV.list,id,t.checked);});
+document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]');if(!t)return;const a=t.dataset.act;if(!/^bpo-/.test(a))return;const bid=+UI.param||0;
+ if(a==='bpo-no'){UI.bwPoNo=UI.bwPoNo||{};UI.bwPoNo[bid]=1;UI.bwPoB=null;render();}
+ if(a==='bpo-add'){const T=UI.bwPoB;if(!T||T.id!==bid)return;if(!T.ids.length){toast('Tick the pre-order to add');return;}bwPoAdd(bid,T.ids.slice());}
+ if(a==='bpo-chkadd'&&OV&&OV.t==='bwpochk'){const o=OV;if(!o.ids.length){toast('Tick the pre-order to add, or press Pay without it');return;}OV=null;if(await bwPoAdd(o.id,o.ids.slice()))bwPayGo(o.id,o.a,o.type,true);}
+ if(a==='bpo-chkskip'&&OV&&OV.t==='bwpochk'){const o=OV;OV=null;render();bwPayGo(o.id,o.a,o.type,true);}});
 async function bwSet(body,msg){try{const r=await api('/api/bill/settings',body);for(const k of Object.keys(JG))if(k.startsWith('/api/bill/'))delete JG[k];JG['/api/bill/settings']={rev:REV,data:r,err:''};render();if(msg)toast(msg);}catch(e){toast(e.message);render();}}
 document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]');if(!t||t.tagName==='INPUT'||t.tagName==='SELECT')return;const a=t.dataset.act;if(!/^bw-/.test(a))return;const id=+UI.param||0;
  if(a==='bw-add'){const r=await bwAct(id,'add',{product_id:+t.dataset.pid},r=>`${r.added} added`);if(r){UI.bwRes=null;UI.q.bwq='';render();const q=document.getElementById('bwq');if(q)q.focus();}}
  if(a==='bw-del'){if(confirm('Remove this item?'))bwAct(id,'remove',{item_id:+t.dataset.item},'Item removed');}
  if(a==='bw-lock')bwAct(id,'lock',{lock:t.dataset.on==='1'},t.dataset.on==='1'?'Bill locked':'Bill unlocked');
- if(a==='bw-pay'||a==='bw-split'){const v=bwBill(id);if(!v||UI.bwBusy)return;const c=bwCust(v);if(!bwCustOk(c))return;
-  if((parseFloat(c.ds)||0)!==(v.customer.special||0)){toast('Press Save customer first: the special discount is not saved yet.');return;}
-  if(a==='bw-split'){OV={t:'bwsplit',id,no:v.no,due:v.money.toCollect,c};render();const f=document.getElementById('bwsCash');if(f)f.focus();return;}
-  const lab={cash:'Cash',upi:'UPI',card:'Card'}[t.dataset.type],mo=v.money,adv=(mo.advance||0)>0;
-  if(!confirm(adv&&(mo.toCollect||0)<=0.004?`The advance of ${R2(mo.advance)} covers ${v.no}.${mo.giveBack>0?` Give ${R2(mo.giveBack)} back to the customer (by ${MODE_L[mo.advMethod]||'cash'}).`:''} Mark the bill paid?`:`${lab} payment of ${R2(mo.toCollect)} for ${v.no}${adv?` (advance ${R2(mo.advance)} already paid)`:''}. Mark the bill paid?`))return;
-  if(await bwAct(id,'pay',{type:t.dataset.type,phone:c.ph,name:c.nm},`${v.no} paid by ${lab}`))UI.bwc=null;}
+ if(a==='bw-pay'||a==='bw-split')bwPayGo(id,a,t.dataset.type||'',false);
  if(a==='bw-split-ok'){if(!OV||OV.t!=='bwsplit')return;const s=bwSplitVals(),x=bwSplitState(s,OV.due);if(!x.ok){toast(x.text);return;}const o=OV;OV=null;
   if(await bwAct(o.id,'pay',{type:'split',cash:s.cash||'0',upi:s.upi||'0',card:s.card||'0',phone:o.c.ph,name:o.c.nm},`${o.no} paid (split)`))UI.bwc=null;}
  if(a==='bw-switch'){const on=t.dataset.on==='on';if(!confirm(on?'Switch ON: bills made in the ERP are saved in the same database (numbers, stock, payments). Switch on?':'Switch OFF: no bill can be made in the ERP until it is switched on again. Switch off?'))return;bwSet({on:t.dataset.on},on?'Bills in the ERP: ON':'Bills in the ERP: OFF');}
@@ -1860,6 +1905,7 @@ document.addEventListener('change',e=>{const t=e.target,a=t.dataset.act;
  if(a==='bw-qty'){const n=Number(t.value);if(!Number.isInteger(n)||n<1){toast('Quantity: a whole number, 1 or more');render();return;}bwAct(+UI.param,'qty',{item_id:+t.dataset.item,qty:n},'Quantity saved');}
  if(a==='bw-staff')bwSet({map:{[t.dataset.id]:t.value}},'Saved');});
 document.addEventListener('input',e=>{const t=e.target;
+ if(t.id==='bwCph'){const x=t.value.replace(/\D/g,'').slice(0,10);if(t.value!==x)t.value=x;const was=/^[6-9]\d{9}$/.test(UI.q.bwCph||'');UI.q.bwCph=x;if(was||/^[6-9]\d{9}$/.test(x))render();}
  if(t.id==='bwq'){UI.q.bwq=t.value;clearTimeout(BWQT);const s=t.value.trim(),id=+UI.param;if(s.length<2){if(UI.bwRes){UI.bwRes=null;render();}return;}
   BWQT=setTimeout(()=>{fetch('/api/bill/search?q='+encodeURIComponent(s)).then(r=>r.json()).then(d=>{if((UI.q.bwq||'').trim()!==s||UI.route!=='bill')return;UI.bwRes={id,q:s,list:d.list||[],more:!!d.more};render();}).catch(()=>{});},250);}
  if(['bwPh','bwNm','bwDs'].includes(t.id)){const v=bwBill(UI.param);if(!v)return;
@@ -1873,7 +1919,12 @@ document.addEventListener('submit',async e=>{const f=e.target.dataset.form||'';i
   let body={type:ty};
   if(ty==='C'){const s2=UI.bwMsel,g=k=>(UI.q[k]||'').trim();if(s2&&s2.id>0)body.mech=s2.id;else{body={type:'C',phone:s2?s2.phone:g('bwMph'),name:s2?s2.name:g('bwMnm'),shop:s2?s2.shop||'':g('bwMsh'),gstin:s2?'':g('bwMgs').replace(/\s/g,'').toUpperCase(),city:s2?'':g('bwMct')};
    if(!/^[6-9]\d{9}$/.test(body.phone)){UI.bwBusy=false;render();toast('Pick the mechanic, or press New mechanic and type the 10-digit mobile');return;}if(!body.name){UI.bwBusy=false;render();toast("Type the mechanic's name");return;}}}
-  try{const r=await api('/api/bill/new',body);UI.bwBusy=false;delete JG['/api/bill/today'];UI.bwc=null;UI.bwt=null;UI.bwRes=null;UI.q.bwq='';if(ty==='C'){UI.bwMsel=null;UI.bwMadd=false;UI.bwMk=null;for(const k of ['bwMq','bwMph','bwMnm','bwMsh','bwMgs','bwMct'])delete UI.q[k];}UI.bwType='';go('bill',String(r.id));toast(r.msg||`${r.no} created`);const q=document.getElementById('bwq');if(q)q.focus();}
+  const cph=(UI.q.bwCph||'').replace(/\D/g,'');
+  if(cph){if(!/^[6-9]\d{9}$/.test(cph)){UI.bwBusy=false;render();toast('Customer mobile: the 10-digit number, or leave it empty');return;}
+   body.cphone=cph;const T=UI.bwPoT,d=(JG['/api/po/find?phone='+cph]||{}).data;if(T&&T.ph===cph&&d)body.pos=d.list.filter(p=>T.ids.includes(p.id)).map(p=>p.id);}
+  try{const r=await api('/api/bill/new',body);UI.bwBusy=false;delete JG['/api/bill/today'];UI.bwc=null;UI.bwt=null;UI.bwRes=null;UI.q.bwq='';if(ty==='C'){UI.bwMsel=null;UI.bwMadd=false;UI.bwMk=null;for(const k of ['bwMq','bwMph','bwMnm','bwMsh','bwMgs','bwMct'])delete UI.q[k];}
+   delete UI.q.bwCph;UI.bwPoT=null;if(cph){ctDrop(/^\/api\/(po|advances)/);ctCount();}if(r.cust&&!r.cust.saved)UI.bwc={id:r.id,ph:r.cust.ph,nm:'',ds:''};if(r.po>0)UI.bwNote={id:r.id,text:r.pmsg||r.msg,at:Date.now()};
+   UI.bwType='';go('bill',String(r.id));toast(r.msg||`${r.no} created`);const q=document.getElementById('bwq');if(q)q.focus();}
   catch(err){UI.bwBusy=false;render();toast(err.message);}}
  if(f==='bw-scan'){const code=val('bwq');if(!code){toast('Scan a barcode or type a part number');return;}
   const r=await bwAct(id,'scan',{code});if(!r)return;

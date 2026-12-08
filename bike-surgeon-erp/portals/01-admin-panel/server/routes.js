@@ -851,7 +851,8 @@ router.post('/bill/settings', bwRun((req, b) => { ownerOnly(req); return bw.save
 router.get('/bill/today', bwRun(req => bw.today(req.me)));
 router.get('/bill/search', bwRun(req => bw.search(req.me, String(req.query.q || '').slice(0, 80))));
 router.get('/bill/name', bwRun(req => bw.nameOf(req.me, String(req.query.phone || ''))));
-router.post('/bill/new', bwRun((req, b) => (String(b.type || '') === 'C' ? ctr.cmCreate(req.me, b) : bw.create(req.me, String(b.type || '')))));
+// Sam 8 Dec: Create invoice also takes the customer's mobile and the ticked pre-orders of it (counter.js billNew)
+router.post('/bill/new', bwRun((req, b) => ctr.billNew(req.me, b)));
 // update 17: the service bill (vehicle number -> job card -> bill), the parts requests and the tray, the same way as the billing
 router.get('/bill/jc-search', bwRun(req => bw.jcSearch(req.me, String(req.query.q || '').slice(0, 30))));
 router.post('/bill/jc', bwRun((req, b) => bw.openJc(req.me, b.jc)));   // the counter staff only open a bill that is there (Sam 8 Dec)

@@ -117,7 +117,7 @@ async function api(method,path,body){if(BUSY)return null;BUSY=true;
  finally{BUSY=false;}}
 async function run(path,body,after){const d=await api('POST',path,body);if(!d)return null;OV=null;if(after)after(d);else render();if(d.msg)toast(d.msg);return d;}
 // ---------- shell
-const NAV=[['today','Today','home'],['newbill','New bill','plus'],['bills','Bills & returns','receipt'],['orders','Customer orders','bag'],['warranty','Warranty','shield'],['customers','Customer sizes','ruler'],['stock','Stock','box'],['purchases','Purchase budget','budget'],['closing','Day closing','lock'],['reports','Reports','chart']];
+const NAV=[['today','Today','home'],['newbill','New bill','plus'],['bills','All invoices','receipt'],['ongoing','Ongoing invoices','clock'],['orders','Customer orders','bag'],['warranty','Warranty','shield'],['customers','Customer sizes','ruler'],['stock','Stock','box'],['purchases','Purchase budget','budget'],['closing','Day closing','lock'],['reports','Reports','chart']];
 function badge(k){if(!S.orders)return 0;if(k==='orders')return S.orders.filter(o=>o.st==='arrived'||(o.st==='ordered'&&daysAgo(o.eta)>0)).length;if(k==='warranty')return S.claims.filter(c=>cReady(c)||cLate(c)).length;if(k==='stock')return S.items.filter(it=>it.stock===0&&it.s30>0).length;return 0;}
 // New bill is also a menu item: inside the one screen only the menu (nav) shows, the panel's own side bar is hidden (Sam 29 Nov:
 // "bill create karne ka option nahi dikh raha")
@@ -190,11 +190,22 @@ function pNewbill(){const c=UI.cart||(UI.cart=newCart());const f=UI.f;const O=bi
   <button class="btn pri" data-act="savebill" style="padding:13px;font-size:15px" ${c.lines.length||c.advNo?'':'disabled'}>${ic('check')} Save bill and send on WhatsApp</button>`)+`</div>`;
  return topbar('New bill','Find the item by bike or scan it, then take the payment')+`<div class="grid g2">${findCard}${billCard}</div>`+(c.lines.length||c.advNo?`<button class="cartbar" data-act="tobill"><span>${sum(c.lines,l=>l[1])} item${sum(c.lines,l=>l[1])===1?'':'s'} in the bill</span><span><b>${inr(cs.due)}</b> · Go to bill</span></button>`:'');}
 
-function pBills(){const f=tabOf('bd','today');const q=(UI.bq||'').toLowerCase();const F={today:b=>b.date===TODAY,week:b=>daysAgo(b.date)<7,month:b=>b.date.slice(3)===MON.key}[f]||(()=>true);
+// All invoices (Sam 8 Dec 6:13 PM IST: Mehek must see every Moto Lab bill, not only this month's): All first, 200 rows at a time
+const BSTEP=200;
+function pBills(){const f=tabOf('bd','all');const q=(UI.bq||'').toLowerCase();const F={today:b=>b.date===TODAY,week:b=>daysAgo(b.date)<7,month:b=>b.date.slice(3)===MON.key}[f]||(()=>true);
  const L=S.bills.filter(F).filter(b=>!q||(b.no+b.cust+b.ph+b.lines.map(lineName).join(' ')).toLowerCase().includes(q));
- return topbar('Bills & returns',LIVE?'Every Moto Lab bill. Returns and exchanges are not made in the ERP yet':'Every Moto Lab bill. Open one to send it again, return or exchange a size')+`<div class="between">${tabs('bd',[['today','Today',S.bills.filter(b=>b.date===TODAY).length],['week','Last 7 days'],['month',CLK.monthName]],'today')}<input class="inp" id="bq" value="${esc(UI.bq||'')}" placeholder="Bill no, name, phone or item" style="width:300px;max-width:100%"></div>`+
- card('Bills',table(['Bill','Customer','Items','Time','Amount','Paid'],L.map(billRow),760,'No bills match.'),'',`${L.length} · ${inr(sum(L,amtOf))}`)+
+ const n=Math.max(BSTEP,UI.bmore||0),more=L.length>n?`<div style="text-align:center;margin-top:12px"><button class="btn" data-act="bmore">Show ${Math.min(BSTEP,L.length-n)} more · ${L.length-n} left</button></div>`:'';
+ return topbar('All invoices',LIVE?'Every Moto Lab bill. Returns and exchanges are not made in the ERP yet':'Every Moto Lab bill. Open one to send it again, return or exchange a size')+`<div class="between">${tabs('bd',[['all','All',S.bills.length],['today','Today',S.bills.filter(b=>b.date===TODAY).length],['week','Last 7 days'],['month',CLK.monthName]],'all')}<input class="inp" id="bq" value="${esc(UI.bq||'')}" placeholder="Bill no, name, phone or item" style="width:300px;max-width:100%"></div>`+
+ card('Bills',table(['Bill','Customer','Items','Time','Amount','Paid'],L.slice(0,n).map(billRow),760,'No bills match.')+more,'',`${L.length} · ${inr(sum(L,amtOf))}`)+
  card('Returns and size exchanges',table(['No','Bill','Items','When','Amount','How','Why'],S.rets.map(r=>`<tr><td class="mono">${r.no}</td><td class="mono">${r.bill}</td><td>${esc(r.lines.map(lineName).join(', '))}</td><td>${dshort(r.date)} ${r.at}</td>${R(inr(r.amt))}<td>${r.kind==='exchange'?pill('Exchange'+(r.usedIn?' → '+r.usedIn:r.st==='open'?', credit open':''),'violet'):pill(`Money back · ${r.mode}`,'orange')}</td><td>${esc(r.why)}</td></tr>`),760,'No returns.'),'',`within ${RETURN_DAYS} days of the bill, item goes back to stock`);}
+// Ongoing invoices (Sam 8 Dec 6:13 PM IST): every Moto Lab bill not paid yet, the newest first. With Moto Lab bills made here, one
+// opens to go on with it (as New bill's Pending bills); else its details.
+function pOngoing(){const q=(UI.oq||'').toLowerCase();const P=S.bills.filter(b=>b.mode==='Pending');
+ const L=P.filter(b=>!q||(b.no+b.cust+b.ph+(b.by||'')+b.lines.map(lineName).join(' ')).toLowerCase().includes(q));
+ const open=LIVE&&STAFF&&BILL.on;
+ const row=b=>`<tr class="click" ${open&&b.id?`data-go="mlbill-${b.id}"`:`data-act="bill" data-no="${b.no}"`}><td class="mono">${b.no}</td><td><span class="cell2"><b>${esc(b.cust)}</b><small>${fmtPh(b.ph)}</small></span></td><td><span class="cell2"><span>${b.lines.length?esc(b.lines.map(l=>lineName(l)+(l[1]>1?' × '+l[1]:'')).join(', ')):'<span class="muted">No item yet</span>'}</span>${b.fit?`<small>Fitting ${inr(b.fit)}</small>`:''}</span></td><td>${dshort(b.date)} ${b.at}</td>${R(inr(amtOf(b)))}<td><small class="muted">${esc(b.by||'')}</small></td></tr>`;
+ return topbar('Ongoing invoices',`Moto Lab bills not paid yet, the newest first. ${open?'Open one to go on with it.':'Open one to see it.'}`)+`<div class="between"><span class="muted">${P.length} not paid yet</span><input class="inp" id="oq" value="${esc(UI.oq||'')}" placeholder="Bill no, name, phone or item" style="width:300px;max-width:100%"></div>`+
+ card('Not paid yet',table(['Bill','Customer','Items','Made','Amount','Made by'],L.map(row),760,P.length?'No bills match.':'No bill is waiting: every Moto Lab bill is paid.'),'',`${L.length} · ${inr(sum(L,amtOf))}`);}
 
 function pOrders(){const f=tabOf('od','open');const F={open:o=>o.st==='ordered'||o.st==='arrived',given:o=>o.st==='given',cancelled:o=>o.st==='cancelled',all:()=>true}[f];const L=S.orders.filter(F);const open=S.orders.filter(o=>o.st==='ordered'||o.st==='arrived');
  return topbar('Customer orders','Items not in stock: take an advance, order from the vendor, call when it arrives',STAFF?`<button class="btn pri" data-act="neworder">${ic('plus')} New order</button>`:'')+
@@ -351,7 +362,7 @@ function pMlNew(){const head=topbar('New bill','Pick the customer type and creat
   :card('Create bill',`<p class="muted" style="margin:0">${s.error?esc(s.error):`Your login is not linked to a Moto Lab staff name yet.${OWNER?' Link it below in Bill settings.':' The owner links it on this page.'}`}</p>`);
  const p=mget('/mlbill/pending'),L=p.data?p.data.list:[];
  const rows=L.map(v=>`<tr class="click" data-go="mlbill-${v.id}"><td><b class="mono">${esc(v.no)}</b><small class="muted" style="display:block">${esc(v.date)} ${esc(v.time)}</small></td><td><div class="cell2"><b>${v.cust?esc(v.cust):'<span class="muted">Not set</span>'}</b><small class="mono">${v.ph?fmtPh(v.ph):'—'} · ${esc(v.type)}</small></div></td><td>${v.n} item${v.n===1?'':'s'}</td>${R(inr2(v.net))}<td><small class="muted">${esc(v.by)}</small></td></tr>`);
- const pend=card('Pending bills',p.data?table(['Bill','Customer','Items','Amount','Made by'],rows,560,'No pending bills.'):mbWait(p,'the pending bills'),'','The latest 15 not paid yet · open one to go on');
+ const pend=card('Pending bills',p.data?table(['Bill','Customer','Items','Amount','Made by'],rows,560,'No pending bills.'):mbWait(p,'the pending bills'),`<button class="link" data-go="ongoing">All not paid ${ic('chev')}</button>`,'The latest 15 not paid yet · open one to go on');
  return head+`<div class="grid g2e">${create}${pend}</div>`+(set?`<div style="margin-top:16px">${set}</div>`:'');}
 function mbMapNow(s){const m={};for(const a of s.accounts){const k=String(a.id),v=UI.mbMap&&k in UI.mbMap?UI.mbMap[k]:Object.prototype.hasOwnProperty.call(s.map,k)?String(s.map[k]):'';if(v!=='')m[k]=v;}return m;}
 function mbSettings(){const c=mget('/mlbill/settings');if(!c.data)return card('Bill settings',mbWait(c,'the settings'));const s=c.data,busy=UI.mbBusy?'disabled':'';
@@ -428,7 +439,7 @@ async function mbName(ph){try{const r=await fetch('/api/mlbill/name?phone='+ph,{
 // ---------- render + events
 const root=document.getElementById('root');let toastT;
 function toast(m){let t=document.querySelector('.toast');if(!t){t=document.createElement('div');t.className='toast';document.body.appendChild(t);}t.textContent=m;clearTimeout(toastT);toastT=setTimeout(()=>t.remove(),3200);}
-function render(){const P={today:pToday,newbill:pNewbill,mlbill:pMlBill,bills:pBills,orders:pOrders,warranty:pWarranty,customers:pCustomers,stock:pStock,purchases:pPurchases,closing:pClosing,reports:pReports}[UI.page]||pToday;
+function render(){const P={today:pToday,newbill:pNewbill,mlbill:pMlBill,bills:pBills,ongoing:pOngoing,orders:pOrders,warranty:pWarranty,customers:pCustomers,stock:pStock,purchases:pPurchases,closing:pClosing,reports:pReports}[UI.page]||pToday;
  const fid=document.activeElement&&document.activeElement.id;
  root.innerHTML=`<div class="mobilebar">${logo('#FFFFFF','logo')}<div class="row"><button data-act="search" aria-label="Search">${ic('search')}</button><button data-act="menu" aria-label="Menu">${ic('menu')}</button></div></div><div class="app">${sidebar()}<main class="main">${DEMO?`<div class="demo between"><span>Sample day: the clock is frozen at ${CLK.long}, ${CLK.now}.</span>${OWNER||ME_.role==='manager'?'<button class="link" data-act="reset">Reset sample data</button>':''}</div>`:''}${P()}</main></div>${overlay()}`;
  if(fid){const el=document.getElementById(fid);if(el){el.focus();const v=el.value||'';try{el.setSelectionRange(v.length,v.length);}catch(e){}}}}
@@ -448,7 +459,8 @@ document.addEventListener('click',e=>{const el=e.target.closest('[data-go],[data
  if(a==='logout'){fetch('/api/logout',{method:'POST'}).finally(()=>{location.hash='';location.reload();});return;}
  if(a==='reset'){run('/reset',{},()=>{UI.cart=null;render();});return;}
  if(a==='search'){OV={t:'search'};UI.q='';render();document.getElementById('sq')?.focus();return;}
- if(a==='tab'){UI.tab[el.dataset.k]=el.dataset.f;render();return;}
+ if(a==='tab'){UI.tab[el.dataset.k]=el.dataset.f;if(el.dataset.k==='bd')UI.bmore=0;render();return;}
+ if(a==='bmore'){UI.bmore=Math.max(BSTEP,UI.bmore||0)+BSTEP;render();return;}
  if(a==='noop'){toast(el.dataset.msg);return;}
  if(a==='wa'){waOpen(el.dataset.ph,el.dataset.text);return;}
  if(a==='bill'){OV={t:'bill',no:el.dataset.no};render();return;}
@@ -526,7 +538,8 @@ document.addEventListener('input',e=>{const t=e.target;
  if(t.dataset.note){if(t.dataset.note==='coins')UI.cnt.coins=t.value.replace(/\D/g,'');else UI.cnt.n[t.dataset.note]=t.value.replace(/\D/g,'');render();return;}
  if(t.dataset.cw){UI.cnt.why=t.value;return;}
  if(t.dataset.sq!=null){OV.lines[+t.dataset.sq][1]=t.value.replace(/\D/g,'');return;}
- if(t.id==='bq'){UI.bq=t.value;render();return;}
+ if(t.id==='bq'){UI.bq=t.value;UI.bmore=0;render();return;}
+ if(t.id==='oq'){UI.oq=t.value;render();return;}
  if(t.id==='sq2'){UI.sq2=t.value;render();return;}
  if(t.id==='sq'){UI.q=t.value;render();return;}
  if(t.id==='wq'){UI.wq=t.value;render();return;}

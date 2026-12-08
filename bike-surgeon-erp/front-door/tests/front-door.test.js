@@ -637,6 +637,7 @@ test('8 Dec 9:33 IST (Sam, login by login): the menu items each staff login does
     sultan: { floor: ['Today'], cashier: ['Today'] }, ganesh: { inventory: ['Upload vendor bill', 'Dues & payments', 'Payment calendar'] },
     sajiya: { admin: ['Settings'] }, saniya: { admin: ['Finalize job card'] }, nazneen: { admin: ['Finalize job card'] },
     sharath: { cashier: ['Today'] }, samiulla: { floor: ['Online bookings', 'Mechanics'] }, rihan: {}, '': { admin: ['Finalize job card'] },
+    misba: { inventory: ['Transfers DVG ⇄ RNR'], admin: ['Transfer'] },   // Sam 8 Dec 6:13 PM IST
   };
   let n = 0;
   for (const [person, hide] of Object.entries(H)) {

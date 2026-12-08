@@ -158,6 +158,7 @@ const MENU_HIDE = {
   counter: { admin: ['Finalize job card'] },   // Orders stays: Pre-orders + Customer approvals are the counters' work (Sam 8 Dec 10:40 IST)
   advisor: { cashier: ['Today'] },                                                     // the Cashier: only Ready vehicles
   samiulla: { floor: ['Online bookings', 'Mechanics'] },                               // Mechanic floor, Trays, Bays, Job cards
+  misba: { inventory: ['Transfers DVG ⇄ RNR'], admin: ['Transfer'] },                  // Sam 8 Dec 6:13 PM IST: no DVG ⇄ RNR stock transfer at the reception
 };
 const hideOf = s => {
   if (s.owner) return {};

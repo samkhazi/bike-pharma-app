@@ -1,9 +1,9 @@
-// The bike check, 3 times (Sam, 5 Dec 2026 10:15 IST: "3 type ke inspection ... mandatory"; Figma "Inspection (5 Dec)", his OK
-// 11:13 IST), drawn in live.js's frame and saved by server/insp.js. The same 23 parts on the new bike picture (bikeart.js: each
+// The bike check, 3 times (Sam, 5 Dec 2026 10:15 IST; Figma "Inspection (5 Dec)", his OK 11:13 IST; optional since his 8 Dec
+// 6:02 PM ask: nothing waits for it), drawn in live.js's frame and saved by server/insp.js. The same 23 parts on the new bike picture (bikeart.js: each
 // part is its own shape, so a tap on the tyre is the tyre and a tap on the disc is the brake):
 //   #check-<job card>-<1|2|3>   one check on the phone: Front, Middle, Rear, Whole bike; the next part opens by itself; a tap on
 //                               a part jumps to it; a tap where two parts meet asks "Which one?"
-//   New job card, step 2        check 1 inside the page (newjc.js): the job card saves only after 23 of 23
+//   New job card, step 2        check 1 inside the page (newjc.js): the job card saves with the parts checked so far
 //   the job card page           the 3 checks side by side and what changed between them (wf.js puts it above Complete job card);
 //                               the mechanic manager's card of the job card (mech.js)
 'use strict';
@@ -140,30 +140,29 @@ function sheet(v, r, R) {
   <input class="inp ik-reason${U.bad ? ' need' : ''}" id="ik-why" data-iki="why" maxlength="300" placeholder="Reason (needed for Not OK)" value="${esc(U.why)}" enterkeyhint="done">
   ${photo}${tools}</div>`;
 }
-// Service complete (check 2) and Complete job card (check 3) open only after 23 of 23
+// Service complete (check 2) and Complete job card (check 3): open at any count (Sam 8 Dec: the checks are optional)
 function gate(v, r, R) {
   if (r === 1) return '';
   if (r === 2) {
     if (v.sc) return '<div class="ik-gate done"><b>✓ Service complete is saved</b></div>';
-    const ok = R.n === N, can = R.can;
-    return `<button class="ik-gate${ok && can ? ' go' : ''}" data-ik="sc" ${ok && can && !U.busy ? '' : 'disabled'}><b>${ok ? '' : '🔒 '}Service complete</b><small>${ok ? (can ? 'tap to mark it now' : 'the mechanic manager marks it') : 'opens after check 2 is 23 of 23'}</small></button>`;
+    const can = R.can;
+    return `<button class="ik-gate${can ? ' go' : ''}" data-ik="sc" ${can && !U.busy ? '' : 'disabled'}><b>Service complete</b><small>${can ? 'tap to mark it now' : 'the mechanic manager marks it'}</small></button>`;
   }
   if (v.done) return `<div class="ik-gate done"><b>✓ Job card completed</b><small>${esc(v.done.by)} · ${esc(hm(v.done.at))}</small></div>`;
-  const ok = R.n === N && !!R.ride;
-  return `<button class="ik-gate${ok ? ' go' : ''}" data-ik="cj" ${ok ? '' : 'disabled'}><b>${ok ? '' : '🔒 '}Complete job card${ok ? ' ›' : ''}</b><small>${ok ? 'on the job card page, with the note for the service report' : 'opens after 23 of 23 and the test ride'}</small></button>`;
+  return `<button class="ik-gate go" data-ik="cj"><b>Complete job card ›</b><small>on the job card page, with the note for the service report</small></button>`;
 }
 function ride(v, R, ed) {
   const on = !!R.ride;
-  return `<div class="ik-ride"><span class="grow"><b>Test ride taken</b><small>${on ? `${esc(R.ride.by)} · ${esc(hm(R.ride.at))}` : 'Needed before Complete job card'}</small></span><button class="ik-sw${on ? ' on' : ''}" data-ik="ride" role="switch" aria-checked="${on}" aria-label="Test ride taken" ${ed && !U.busy ? '' : 'disabled'}><i></i></button></div>`;
+  return `<div class="ik-ride"><span class="grow"><b>Test ride taken</b><small>${on ? `${esc(R.ride.by)} · ${esc(hm(R.ride.at))}` : 'Tick it after the test ride (optional)'}</small></span><button class="ik-sw${on ? ' on' : ''}" data-ik="ride" role="switch" aria-checked="${on}" aria-label="Test ride taken" ${ed && !U.busy ? '' : 'disabled'}><i></i></button></div>`;
 }
 // the check: progress, zoom, the picture, then the part being checked (or what the check found)
 function body(v, r, o) {
   const R = round(v, r), ed = editable(R), cur = ed ? U.cur : -1, z = curView();
   const why = !R.can && R.open ? (r === 2 ? 'Check 2 is done by the mechanic manager.' : `Check ${r} is done by the service advisors.`) : R.why;
-  let h = `<div class="ik-prog"><span><b>${R.n} of ${N} checked</b><small>All ${N} needed</small></span><span class="ik-bar${R.n === N ? ' full' : ''}"><i style="width:${Math.round(R.n / N * 100)}%"></i></span></div>`;
+  let h = `<div class="ik-prog"><span><b>${R.n} of ${N} checked</b><small>Optional</small></span><span class="ik-bar${R.n === N ? ' full' : ''}"><i style="width:${Math.round(R.n / N * 100)}%"></i></span></div>`;
   if (!ed && why) h += `<div class="ik-shut">${esc(why)}</div>`;
   h += `<div class="ik-zoom" role="tablist">${ZONES.map(([k, l]) => `<button class="${k === z.z ? 'on' : ''}" data-ik="zoom" data-z="${k}" role="tab" aria-selected="${k === z.z}">${l}</button>`).join('')}</div>`;
-  if (R.n === N) h += `<div class="ik-okline">✓ Check ${r} complete${o.nj ? ': save is open now' : r === 1 ? '' : r === 2 ? (v.sc ? '' : ': now Service complete') : R.ride ? ': now Complete job card' : ': tick the test ride'}</div>`;
+  if (R.n === N) h += `<div class="ik-okline">✓ Check ${r} complete${o.nj || r === 1 ? '' : r === 2 ? (v.sc ? '' : ': now Service complete') : v.done ? '' : ': now Complete job card'}</div>`;
   h += `<div class="ik-stage">${svgOf(R, { cur, vb: z.vb, id: `ik${v.jc}r${r}${o.nj ? 'n' : ''}`, tap: ed, cls: z.z === 'all' ? 'all' : 'zoomed' })}${ed && R.n < N ? '<span class="ik-hint">Tap any part to jump to it</span>' : ''}</div>`;
   if (r === 3) h += ride(v, R, ed);
   if (cur >= 0) h += sheet(v, r, R);
@@ -227,7 +226,7 @@ B.inspJc = id => {
   const v = IV[id];
   if (!v || v.jc !== id || !v.applies || B.isPick() || B.isFu() || B.isPP()) return '';
   const k = [1, 2, 3].filter(r => round(v, r).n === N).length;
-  return `<section class="card ik-jc"><div class="card-h"><div><h2>Bike checks</h2><p class="note">Same 23 parts, checked 3 times. Tap a picture to open that check.</p></div>${pill(`${k === 3 ? '✓ ' : ''}${k} of 3 done`, k === 3 ? 'green' : 'gray')}</div>
+  return `<section class="card ik-jc"><div class="card-h"><div><h2>Bike checks</h2><p class="note">Same 23 parts, up to 3 checks (optional). Tap a picture to open that check.</p></div>${pill(`${k === 3 ? '✓ ' : ''}${k} of 3 done`, k === 3 ? 'green' : 'gray')}</div>
   <div class="ik-3">${[1, 2, 3].map(r => mini(v, r)).join('')}</div>${changed(v)}</section>`;
 };
 // the mechanic manager's card of the job card (mech.js): check 2 first

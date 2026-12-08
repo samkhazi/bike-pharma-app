@@ -362,14 +362,11 @@ async function services(user, id, b) {
     gsc[l] = { checked: ck, answer: an }; if (ck) gsel.push([l, an]);
   }
   // the bike check: every point with its state (and the date of a "later"). Sam 5 Dec: check 1 of the 3 bike checks
-  // (server/insp.js), all 23 parts before the job card saves
+  // (server/insp.js); Sam 8 Dec: optional, the job card saves with the parts checked so far (or none)
   const I = require('./insp');
   let points = {};
-  if (I.applies(n)) {
-    const k = I.need(n).n1;
-    if (k < I.N) throw fail(409, `Do the bike check first: ${k} of ${I.N} parts checked. All ${I.N} are needed before the job card saves.`);
-    points = I.points1(n);
-  } else {
+  if (I.applies(n)) points = I.points1(n);
+  else {
     const p0 = b.points && typeof b.points === 'object' ? b.points : {};
     for (const l of POINTS) {
       const v = p0[l] || {}, s = POINT_ST.includes(v.status) ? v.status : 'not_checked';

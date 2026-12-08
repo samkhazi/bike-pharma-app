@@ -9,8 +9,8 @@
 //                    the 3 bike checks of insp.js instead, check 2 after the work); and the 3-level check, whose Level 3
 //                    (the test ride) the service advisors do on the same page
 //                    Sam 1 Dec (Figma "Sameer job card flow"): Work done (the live view stops, the mechanic is free) -> the
-//                    customer's issues open for Done / Not done -> Level 2 -> Service complete (the customer's app shows it);
-//                    Start work again only when the bike needs more work
+//                    customer's issues open for Done / Not done -> Service complete (the customer's app shows it); Level 2 and
+//                    the bike checks are optional since Sam's 8 Dec ask; Start work again only when the bike needs more work
 'use strict';
 (() => {
 const B = window.BSF;
@@ -300,7 +300,7 @@ function qcHtml(d, f, id) {
     if (!f.qc || f.qc.level !== fm.level) f.qc = { level: fm.level, by: fm.by || '', typed: false, notes: '', ans: {} };
     const s = f.qc;
     if (!s.typed && fm.by) s.by = fm.by;   // the mechanic given after the form was first drawn
-    body = `<div class="qcform mmf"><b class="t">${esc(fm.title)}</b><span class="note">${esc(fm.when)} — mark every point. Any issue needs a short note.${fm.level === 3 ? ' <b>Test ride is mandatory.</b>' : ''}</span>
+    body = `<div class="qcform mmf"><b class="t">${esc(fm.title)}</b><span class="note">${esc(fm.when)} — mark every point. Any issue needs a short note.${fm.level === 3 ? ' <b>Level 3 passes only with the test ride OK.</b>' : ''}</span>
     ${fm.level === 2 ? '<div class="note">Level 2: tick every point OK or Issue by hand.</div>' : `<div><button class="btn" data-mm="qall" data-id="${id}">✓ Mark all OK</button>${fm.level === 3 ? ' <span class="note">(the test ride is ticked on its own)</span>' : ''}</div>`}
     ${fm.points.map(p => { const a = s.ans[p.key] || {}; return `<div class="qcpt ${a.s || ''} ${p.must ? 'must' : ''}"><span class="grow"><b>${esc(p.label)}</b>${p.last !== null && p.last !== undefined ? `<small class="tone-red">Last check: issue — ${esc(p.last)}</small>` : ''}</span>
       <span class="qseg"><button class="${a.s === 'ok' ? 'sel o' : ''}" data-mm="qset" data-id="${id}" data-k="${esc(p.key)}" data-v="ok">✓ OK</button><button class="${a.s === 'issue' ? 'sel i' : ''}" data-mm="qset" data-id="${id}" data-k="${esc(p.key)}" data-v="issue">✕ Issue</button></span>
@@ -312,22 +312,18 @@ function qcHtml(d, f, id) {
   const notes = [1, 2, 3].filter(L => q.recs[L] && q.recs[L].notes).map(L => `<p class="note">Level ${L}: ${esc(q.recs[L].notes)}</p>`).join('');
   return card('3-level check', steps + table + body + notes, 'General Service Checklist', q.next === 0 ? pill('✓ All 3 levels passed', 'green') : pill(`Pending: Level ${q.next}`, 'yel'));
 }
-// Service complete (Sam 1 Dec): Work done, every customer issue marked and, when the 3-level check is required, Level 2 passed;
-// the button turns yellow when every line is ✓
+// Service complete (Sam 1 Dec): Work done and every customer issue marked; the button turns yellow when every line is ✓. Sam
+// 8 Dec: the bike check (check 2) and the Level 2 check are optional, so they are not lines here (their cards show them)
 function scHtml(d) {
   const j = d.j, fl = d.flow, n = d.need;
   if (fl && fl.sc) return card('Service complete', `<div class="mm-ok">✓ Service complete · ${esc(B.when(fl.sc) || '')}${fl.scBy ? ' · ' + esc(fl.scBy) : ''}</div>
-    <p class="note">The customer's app now shows Service complete. Next: the advisor's Level 3 check (test ride) and the bill.</p>`, '', pill('Done', 'green'));
+    <p class="note">The customer's app now shows Service complete. Next: the advisor completes the job card, then the bill.</p>`, '', pill('Done', 'green'));
   if (!n || (j.ms !== 'o' && j.ms !== 's')) return '';
-  // Sam 5 Dec: the bike check after the work (check 2 of 3, insp.js) on the job cards made after that update
-  const ik = d.insp, bike = !ik ? [] : ik.n1 < ik.N ? [[false, `Bike check 1 (arrival, the advisor): ${ik.n1} of ${ik.N}`], [false, `Bike check 2 (after work): ${ik.n2} of ${ik.N}`]]
-    : [[ik.n2 >= ik.N, `Bike check 2 (after work): ${ik.n2} of ${ik.N}`]];
-  const conds = [[n.wd, 'Work done'], [n.marked === n.issues, n.issues ? `Every issue marked (${n.marked} of ${n.issues})` : 'Every issue marked (no issue written)'],
-    ...bike, ...(n.l2 === null ? [] : [[n.l2, 'Level 2 check passed']])];
+  const conds = [[n.wd, 'Work done'], [n.marked === n.issues, n.issues ? `Every issue marked (${n.marked} of ${n.issues})` : 'Every issue marked (no issue written)']];
   const ready = conds.every(c => c[0]);
   return card('Service complete', `<div class="scbar"><div class="scc">${conds.map(([ok, t]) => `<span class="${ok ? 'ok' : ''}">${ok ? '✓' : '○'} ${esc(t)}</span>`).join('')}</div>
     <button class="btn ${ready ? 'pri' : ''}" data-mm="sc" data-id="${j.id}" ${ready ? busy('sc') : 'disabled'}>✓ Service complete</button></div>
-    <p class="note">${n.l2 === null ? 'No General Service points on this job card, so no 3-level check: Work done and every issue marked are enough.' : 'It works when every line is ✓.'} The customer's app then shows Service complete.</p>`,
+    <p class="note">Work done and every issue marked are enough: the bike checks and the 3-level check are optional. The customer's app then shows Service complete.</p>`,
     '', ready ? pill('Ready', 'yel') : pill('Not yet', 'gray'));
 }
 B.jcTop = () => {

@@ -1,9 +1,10 @@
 // The workflow of 4 Dec 2026 on the Service floor (Sam, 4 Dec 10:19 IST: "work flow sahi hai ... one shot"; Figma "Workflow
 // (4 Dec)" A to E):
 //   reviews    Flow 8: a job card with Service complete (Sameer's, or completed in the mechanic portal) waits for its advisor:
-//              the Level 3 check (test ride), check 3 of the bike check with the test ride (server/insp.js, the job cards
-//              made after 5 Dec), a note, then Complete job card. Bill Pay and Finalize Memo stay
-//              locked until then (01-admin-panel billwrite.js wfLock reads wf_jc). Only the advisors, Sultan and the owners.
+//              a note, then Complete job card; the Level 3 check (test ride) and check 3 of the bike check with the test ride
+//              (server/insp.js, the job cards made after 5 Dec) are optional since Sam's 8 Dec ask. Bill Pay and Finalize
+//              Memo stay locked until then (01-admin-panel billwrite.js wfLock reads wf_jc). Only the advisors, Sultan and the
+//              owners.
 //   returns    Flow 9: a part given back on a job card (Sameer's Return with its reason, or a return asked in the mechanic
 //              portal) goes on Saniya's Return orders in the admin panel (wf_ret)
 //   calls      Flow 2: Rihan calls each new online booking (pickup and visit): Confirmed, RNR, Busy / call cut, Switched off,
@@ -209,14 +210,12 @@ async function complete(user, id, b) {
   try {
     const ex = d.prepare('SELECT done_at, done_by FROM wf_jc WHERE jc = ?').get(n);
     if (ex && ex.done_at) throw fail(409, `${S(ex.done_by) || 'Someone'} completed this job card already.`);
-    // Sam 5 Dec: check 3 of the 3 bike checks (server/insp.js), all 23 parts and the test ride (or the Level 3 check passed);
-    // the 3 checks go to the admin panel with the job card (wf_jc.insp: the service report PDF shows them)
+    // Sam 8 Dec 6:02 PM IST: check 3 of the bike check, the test ride and the Level 3 check are optional, nothing waits for
+    // them. The 3 bike checks (server/insp.js) still go to the admin panel with the job card (wf_jc.insp), as far as they got;
+    // the service report PDF shows only the 3 bike pictures
     const I = require('./insp'), k = I.applies(n) ? I.need(n) : null;
-    if (k && k.n3 < I.N) throw fail(409, `Do check 3 (final) first: ${k.n3} of ${I.N} parts checked.`);
     let l3 = { req: false, known: false };
     try { l3 = await level3(n); } catch (e) { console.error('Workflow, level 3:', e.message); }
-    if (l3.req && !l3.passed) throw fail(409, l3.st ? 'The Level 3 check (test ride) is saved as rework: check the bike again first.' : 'Do the Level 3 check (test ride) first, on this job card.');
-    if (k && !k.ride && !(l3.req && l3.passed)) throw fail(409, 'Tick "Test ride taken" first, in check 3.');
     const insp = k ? I.snapshot(n) : null, ic = insp !== null && inspCol(d);
     const note = cut(b.note, 500), t = stamp();
     const ch = d.prepare(`INSERT INTO wf_jc (jc, sc_at, sc_by, done_at, done_by, l3, note, adv${ic ? ', insp' : ''}) VALUES (?, ?, ?, ?, ?, ?, ?, ?${ic ? ', ?' : ''})
@@ -224,7 +223,7 @@ async function complete(user, id, b) {
       note = excluded.note, adv = excluded.adv${ic ? ', insp = excluded.insp' : ''} WHERE wf_jc.done_at IS NULL`)
       .run(n, sc.at || null, sc.by || null, t, who(user), JSON.stringify(l3), note || null, c.by || null, ...(ic ? [insp] : [])).changes;
     if (!ch) throw fail(409, 'Someone completed it just now. Look again.');
-    return { msg: `Job card #${n} completed. Bill Pay and Finalize Memo are open now; the service report goes to the customer on WhatsApp.` };
+    return { msg: `Job card #${n} completed. Bill Pay and Finalize Memo are open now. The service report goes to the customer on WhatsApp when an inspection was done (the bike check or a Level check).` };
   } finally { DONE_BUSY.delete(n); }
 }
 

@@ -112,7 +112,9 @@ const cells = out => { const l = out.split('\n').filter(x => x !== '').pop() || 
 let COLS = { at: 0, map: null };
 const TABLES = ['invoice', 'invoice_items', 'cms_products', 'user', 'mechanic_profiles', 'system_users', 'customers', 'job_card', 'service_invoice',
   'job_labour_items', 'labour_charges', 'service_parts_request', 'service_parts_request_items', 'service_payments', 'bay', 'mechanic', 'tray_requests',
-  'notification_assignments', 'notification_weekly', 'daily_order_sheet', 'advance_payments'];
+  'notification_assignments', 'notification_weekly', 'daily_order_sheet', 'advance_payments',
+  // the service report (wf.js reportData) reads these two: without them it never showed the customer's issues or the Level checks
+  'job_card_checklist', 'job_card_qc'];
 async function cols(t) {
   if (!COLS.map || Date.now() - COLS.at > 600000) {
     const out = await mysql(`SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${TABLES.map(x => `'${x}'`).join(',')}) ORDER BY TABLE_NAME, ORDINAL_POSITION;`);

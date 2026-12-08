@@ -1,16 +1,18 @@
-// The bike check, 3 times (Sam, 5 Dec 2026 10:15 IST: "3 type ke inspection ... mandatory, uske bina job card complete hoga hi
-// nahi"; Figma "Inspection (5 Dec)", his OK 11:13 IST). The same 23 parts (newjc.js POINTS, front tyre first) are checked:
+// The bike check, 3 times (Sam, 5 Dec 2026 10:15 IST; Figma "Inspection (5 Dec)", his OK 11:13 IST). The same 23 parts
+// (newjc.js POINTS, front tyre first) are checked:
 //   1 Arrival     the service advisor, in New job card (step 2): Done, Work now, Later (a date), Next service; a note and a
-//                 photo of a part. The job card saves only after 23 of 23 (newjc.js services)
-//   2 After work  the mechanic manager, after Work done: OK, or Not OK with the reason. Service complete opens only after
-//                 23 of 23 (mech.js complete)
-//   3 Final       the service advisor, after Service complete: OK, or Not OK with the reason, and the test ride. Complete job
-//                 card opens only after 23 of 23 and the test ride (wf.js complete); the 3 checks then go to the admin panel
-//                 with the job card (wf_jc.insp) and the service report PDF shows them
-// Only the job cards made after this update need them (the job card numbers after the setting insp_from, written once at the
-// first start); New job card asks check 1 on them, the older ones keep the old list (and cannot get the checks). A check stays open until the next one starts (check 3 until the
-// job card is completed). The old apps keep working: the latest result goes into the job card's checkpoint_status as before
-// (Done / Work now / Later / Next service): OK after the work = Done, Not OK = Next service, a Later keeps its date.
+//                 photo of a part
+//   2 After work  the mechanic manager, after Work done: OK, or Not OK with the reason
+//   3 Final       the service advisor, after Service complete: OK, or Not OK with the reason, and the test ride
+// Sam, 8 Dec 2026 6:02 PM IST ("not to remove, but without that also the job card can be complete ... not need to make the
+// mandatory"): the 3 checks are OPTIONAL. Saving the job card (newjc.js), Service complete (mech.js) and Complete job card
+// (wf.js) never wait for them, and a check opens without the one before it being 23 of 23. Complete job card still keeps them
+// with the job card in the admin panel (wf_jc.insp); the service report PDF shows only the 3 bike pictures, not the checks.
+// Only the job cards made after 5 Dec's update have them (the job card numbers after the setting insp_from, written once at the
+// first start); New job card shows check 1 on them, the older ones keep the old list (and cannot get the checks). A check stays
+// open until the next one starts (check 3 until the job card is completed). The old apps keep working: after every mark each
+// checked part's latest result goes into the job card's checkpoint_status as before (Done / Work now / Later / Next service):
+// OK after the work = Done, Not OK = Next service, a Later keeps its date; the parts no check has marked keep what is there.
 // This panel's own tables: insp_pt (one part of one check), insp_r (a check: when it got 23 of 23, the test ride), insp_ph
 // (a photo of a part). INSP=0 in the .env switches it off.
 'use strict';
@@ -86,7 +88,7 @@ function doneOf(jc) {
   } catch { return null; }
 }
 // when each check is open (and why not): 1 until check 2 starts, 2 from Work done until check 3 starts, 3 from Service complete
-// until the job card is completed
+// until the job card is completed (Sam 8 Dec: none waits for the check before it)
 function windows(jc, R, c) {
   const fl = c ? flow.stateOf(c.id, c.ms, c.done) : null;
   const wd = !!(fl && fl.wd) || !!(c && c.ms === 'c'), sc = !!(fl && fl.sc) || !!(c && c.ms === 'c');
@@ -96,11 +98,9 @@ function windows(jc, R, c) {
   else if (no) why[1] = why[2] = why[3] = 'The customer did not approve this job card.';
   else {
     if (R[2].n) why[1] = 'Check 2 has started: check 1 is kept as it was.';
-    if (R[1].n < N) why[2] = `Opens after check 1 (arrival) is 23 of 23 (${R[1].n} of 23 now).`;
-    else if (!wd) why[2] = 'Opens after Work done.';
+    if (!wd) why[2] = 'Opens after Work done.';
     else if (R[3].n) why[2] = 'Check 3 has started: check 2 is kept as it was.';
-    if (R[2].n < N) why[3] = `Opens after check 2 (after work) is 23 of 23 (${R[2].n} of 23 now).`;
-    else if (!sc) why[3] = 'Opens after Service complete.';
+    if (!sc) why[3] = 'Opens after Service complete.';
   }
   return { open: { 1: !why[1], 2: !why[2], 3: !why[3] }, why, wd, sc, done };
 }
@@ -113,7 +113,7 @@ function view(user, id) {
     card: c ? { p: c.p || '', mk: c.mk || '', mo: c.mo || '', mech: c.mech || '', adv: c.by || '', ms: c.ms || '', tab: c.tab || '' } : null,
     rounds: [1, 2, 3].map(r => ({ r, pts: R[r].pts, n: R[r].n, done: R[r].done, ride: R[r].ride, ph: R[r].ph, open: !off && w.open[r], why: off || w.why[r], can: canRound(user, r) })) };
 }
-// what the locks need (mech.js Service complete, wf.js Complete job card, newjc.js step 2)
+// how far each check is (shown beside Service complete and Complete job card; nothing waits for it since 8 Dec)
 function need(jc) { const R = rowsOf(int(jc)); return { applies: applies(jc), n1: R[1].n, n2: R[2].n, n3: R[3].n, ride: R[3].ride, N }; }
 // check 1 as the billing keeps it: { 'Front Tyre': { status, date } } (newjc.js services)
 function points1(jc) {
@@ -129,22 +129,41 @@ function snapshot(jc) {
 }
 
 // ---------------- the old apps: the latest result in checkpoint_status -------------------------------------------------------
+// each part's latest result (check 3, else 2, else 1); a part no check has marked keeps what the job card has (Sam 8 Dec: the
+// checks are optional, so a check can stop at any part)
+function latest(R, i) {
+  const a = R[1].pts[i], l = R[3].pts[i] || R[2].pts[i];
+  if (!a && !l) return null;
+  let st = a ? a.st : 'not_checked';
+  if (l) st = l.st === 'ok' ? (a && ['scheduled', 'not_approved'].includes(a.st) ? a.st : 'done') : (a && a.st === 'scheduled' ? 'scheduled' : 'not_approved');
+  return { status: st, date: st === 'scheduled' && a && a.date ? a.date : null };
+}
 async function mirror(jc) {
   if (!jcLogin()) return;
   const R = rowsOf(jc);
-  if (R[1].n < N) return;
-  const last = R[3].n === N ? R[3] : R[2].n === N ? R[2] : null, map = {};
-  NJ().POINTS.forEach((label, i) => {
-    const a = R[1].pts[i], l = last && last.pts[i];
-    let st = a.st;
-    if (l) st = l.st === 'ok' ? (['scheduled', 'not_approved'].includes(a.st) ? a.st : 'done') : (a.st === 'scheduled' ? 'scheduled' : 'not_approved');
-    map[label] = { status: st, date: st === 'scheduled' && a.date ? a.date : null };
-  });
+  if (!R[1].n && !R[2].n && !R[3].n) return;
   const { db: J } = NJ();
   await J.ready();
+  const [x] = await J.rows(`SELECT ${J.J({ cp: 'checkpoint_status' })} FROM \`job_card\` WHERE id = ${jc};`);
+  if (!x) return;
+  let map = {};
+  try { const d = JSON.parse(x.cp || 'null'); if (d && typeof d === 'object') map = Array.isArray(d) ? {} : d; } catch { map = {}; }
+  const R2 = rowsOf(jc);   // read again: a mark saved while the job card was read
+  NJ().POINTS.forEach((label, i) => { const v = latest(R2, i); if (v) map[label] = v; });
   await J.mysql(`UPDATE \`job_card\` SET checkpoint_status = ${J.q(require('./mech')._.phpJson(map))} WHERE id = ${jc};`);
 }
-const mirrorLater = jc => { mirror(jc).catch(e => console.error('Bike check, checkpoint_status of #' + jc + ':', e.message)); };
+// one at a time per job card; marks made meanwhile are written by one more run, with the checks as they are then
+const MIRROR = new Map();
+function mirrorLater(jc) {
+  const m = MIRROR.get(jc);
+  if (m) { m.again = true; return; }
+  const st = { again: false };
+  MIRROR.set(jc, st);
+  (async () => {
+    try { do { st.again = false; await mirror(jc).catch(e => console.error('Bike check, checkpoint_status of #' + jc + ':', e.message)); } while (st.again); }
+    finally { MIRROR.delete(jc); }
+  })();
+}
 
 // ---------------- saving -------------------------------------------------------------------------------------------------------
 function open(user, id, r0) {
@@ -181,7 +200,8 @@ function put(user, id, r0, b) {
   const by = who(user), c = cardOf(jc);
   db.run(`INSERT INTO insp_pt (jc, r, pt, st, note, date, by, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(jc, r, pt) DO UPDATE SET st = excluded.st,
     note = excluded.note, date = excluded.date, by = excluded.by, at = excluded.at`, jc, r, pt, st, note || null, date, by, C.stamp(C.now()));
-  if (roundDone(jc, r, by, r === 2 ? clean(c && c.mech, 60) || by : by)) mirrorLater(jc);
+  roundDone(jc, r, by, r === 2 ? clean(c && c.mech, 60) || by : by);
+  mirrorLater(jc);
   return view(user, jc);
 }
 // a photo of a part (the page makes it a small JPEG first)

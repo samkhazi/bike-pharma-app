@@ -10,9 +10,9 @@
 //              database like pause (the live view stops, the mechanic is free); this panel notes it apart (server/flow.js),
 //              so the job card is "Work done" and not "Paused". Only then the customer's issues are marked.
 //   again      Start work again, only when the bike needs more work: ONGOING, the stream ACTIVE, the mechanic BUSY; the marks stay
-//   complete   Service complete: Work done, every customer issue marked (Done, or Not done with the reason), when the
-//              advisor ticked General Service points the Level 2 check passed, and (Sam 5 Dec, a job card made after that
-//              update) check 2 of the bike check, 23 of 23 (server/insp.js). Noted here, and the customer's app message
+//   complete   Service complete: Work done and every customer issue marked (Done, or Not done with the reason). Sam 8 Dec
+//              6:02 PM IST: the checks are optional, so it never waits for the Level 2 check or check 2 of the bike check
+//              (server/insp.js), which it waited for since 1 and 5 Dec. Noted here, and the customer's app message
 //              "Service Complete" (a_notification, with the job card number; the customer app's bridge reads it)
 //   estimate   update_estimate (parts_estimate)
 //   parts      push_products (a parts request of the parts typed) and push_return (one part of the job card's latest bill)
@@ -20,7 +20,7 @@
 //   point      update_checkpoint: one of the 23 bike check points, merged into the saved ones
 //   qc         job-details.php's 3-level check: Level 1 (the mechanic, before the work) and 2 (the mechanic manager, after it)
 //              here; Level 3 (the advisor's test ride) on the advisors' job card page; a level opens when the one before it
-//              passed, and any Issue saves the level as rework
+//              passed, and any Issue saves the level as rework. Optional since Sam's 8 Dec ask: nothing waits for it
 //   trays      ajax/tray-action.php: PENDING -> ACCEPTED -> DONE
 //   mechanic   add_mechanic: a new mechanic (name + phone; a phone only once)
 // Who: the mechanic manager's login (its number on this panel's setting mech_mgr, which tools/name-logins.js writes) and the
@@ -177,14 +177,7 @@ async function complete(user, id) {
     if (st.sc) throw fail(409, 'Service complete is already saved for this job card.');
     const iss = await issuesOf(j.id), marked = iss.filter(x => isMarked(x.st)).length;
     if (marked < iss.length) throw fail(409, `Mark every customer issue first: ${marked} of ${iss.length} marked.`);
-    // Sam 5 Dec: check 2 of the 3 bike checks (server/insp.js), all 23 parts after the work
-    const I = require('./insp');
-    if (I.applies(j.id)) {
-      const k = I.need(j.id);
-      if (k.n1 < I.N) throw fail(409, `Check 1 (arrival) is ${k.n1} of ${I.N}: the advisor finishes it first, then check 2 (after work).`);
-      if (k.n2 < I.N) throw fail(409, `Do check 2 (after work) first: ${k.n2} of ${I.N} parts checked.`);
-    }
-    if (advisorPoints(j).length && !passed((await qcGet(j.id))[2])) throw fail(409, 'The Level 2 check must be passed first.');
+    // Sam 8 Dec 6:02 PM IST: the bike check (check 2, server/insp.js) and the Level 2 check are optional, nothing waits for them
     const now = C.now();
     flow.complete(j.id, mb(String(user.name || ''), 80), C.stamp(now));
     // the customer's app (as the Service Started message): the job card's phone, its customer (else 0); the job card number in
@@ -327,7 +320,7 @@ async function point(user, id, b) {
 const QC = {
   1: { title: 'Level 1 — Mechanic Check', when: 'Before starting the work', who: 'Mechanic', fixed: [] },
   2: { title: 'Level 2 — Mechanic Manager Check', when: 'After the work is completed', who: 'Mechanic Manager', fixed: [] },
-  3: { title: 'Level 3 — Service Advisor Check', when: 'Once completed — test ride mandatory', who: 'Service Advisor', fixed: ['TEST RIDE TAKEN'] },
+  3: { title: 'Level 3 — Service Advisor Check', when: 'Once completed — with the test ride', who: 'Service Advisor', fixed: ['TEST RIDE TAKEN'] },
 };
 // qc_advisor_points: each General Service Checklist point ticked, with the advisor's answer (yes / maybe / not)
 function advisorPoints(j) {
@@ -439,7 +432,7 @@ async function detail(user, id) {
     j: { id: n, ms: j.ms, st: String(j.st ?? ''), ap: String(j.ap ?? ''), mid: Math.floor(num(j.mech)), bid: Math.floor(num(j.bay)), due: String(j.due ?? ''), pe: num(j.pe),
       stopped: String(j.ss ?? '').trim().toUpperCase() === 'STOPPED' },
     issues: chk.map(x => ({ id: num(x.id), t: String(x.t ?? ''), st: String(x.st ?? '').trim().toLowerCase(), why: String(x.why ?? ''), at: String(x.at ?? '') })),
-    // Service complete needs: Work done, every issue marked, and the Level 2 check when the 3-level check is required (null: not)
+    // Service complete needs: Work done and every issue marked; l2 = the Level 2 check (optional since 8 Dec), null: no 3-level check
     need: { wd: !!fl, marked: chk.filter(x => isMarked(x.st)).length, issues: chk.length, l2: adv.length ? passed(g[2]) : null },
     points: NJ.POINTS.map(label => { const v = cur[label]; return { label, st: v && typeof v === 'object' && NJ.POINT_ST.includes(v.status) ? v.status : 'not_checked', date: v && typeof v === 'object' && v.date ? String(v.date) : '' }; }),
     parts: bill.map(p => ({ ...p, back: waiting.has(p.n.trim().toLowerCase()) })),

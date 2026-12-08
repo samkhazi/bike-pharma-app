@@ -10,7 +10,8 @@
 //                mechanic (Attendance shows the fine) or says no issue; Saniya closes it (back to stock / written off). No
 //                manager action in 24 hours: the directors get an email, again every day
 //   report       the service report PDF of a completed job card (3 bike pictures, the issues and what was done, the parts
-//                the customer did not approve, the notes), sent on WhatsApp when its SmartPing template name is set
+//                the customer did not approve, the notes), sent on WhatsApp when its SmartPing template name is set and (Sam
+//                8 Dec 6:11 PM IST) only when an inspection was done on the job card: the bike check or a Level 1/2/3 check
 //   sultan       the team notes on a customer and the day's close of Sultan's portal
 // The Service floor (06-floor-manager, the same Linux user) writes its own rows of wf_jc (Complete job card) and wf_ret (a
 // return asked) in this database (ADMIN_DB_FILE); this file makes the tables.
@@ -457,16 +458,29 @@ function pdfArt(pdf, x0, y0, s, vb, status, badges) {
     pdf.text(X(b[0]), y0 + (b[1] - vb[1]) * s + fz * 0.36, String(i + 1), { size: fz, bold: true, color: ink, align: 'c' });
   });
 }
-// the 3 bike checks (the Service floor, 5 Dec) as Complete job card saved them: [check 1, 2, 3] or null (an older job card)
+// the 3 bike checks (the Service floor, 5 Dec) as Complete job card saved them: [check 1, 2, 3], or null (an older job card, or
+// no part checked: the checks are optional since Sam's 8 Dec ask)
 function inspOf(raw) {
   let d = null; try { d = JSON.parse(S(raw) || 'null'); } catch { d = null; }
   if (!d || d.v !== 1 || !Array.isArray(d.r) || d.r.length !== 3) return null;
   const r = d.r.map(x => ({ at: S(x && x.at), who: S(x && (x.who || x.by)), ride: S(x && x.ride),
     p: POINTS.map((_, i) => { const v = x && Array.isArray(x.p) ? x.p[i] : null; return Array.isArray(v) ? { st: S(v[0]), note: S(v[1]), date: S(v[2]) } : null; }) }));
-  return r[0].p.some(Boolean) ? r : null;
+  return r.some(x => x.p.some(Boolean)) ? r : null;
+}
+// the 3 pictures of a job card with the bike checks: each part's latest result (check 3, else 2, else 1), as the Service floor
+// writes the job card's checkpoint_status; a part no check marked keeps the job card's own
+function inspPts(k, pts) {
+  return pts.map((p, i) => {
+    const a = k[0].p[i], l = k[2].p[i] || k[1].p[i];
+    if (!a && !l) return p;
+    let st = a ? a.st : 'not_checked';
+    if (l) st = l.st === 'ok' ? (a && ['scheduled', 'not_approved'].includes(a.st) ? a.st : 'done') : (a && a.st === 'scheduled' ? 'scheduled' : 'not_approved');
+    return { ...p, st: PST[st] ? st : 'not_checked', date: st === 'scheduled' && a && a.date ? a.date : '' };
+  });
 }
 // the report's bike check part (Figma "Inspection (5 Dec)" C2): the bike after service with the numbers in the colours of the
-// last check, then every part's 3 checks (A = arrival, W = after work, F = final) in two columns, then what waits for the next visit
+// last check, then every part's 3 checks (A = arrival, W = after work, F = final) in two columns, then what waits for the next visit.
+// NOT USED since Sam's 8 Dec ask (the report shows only the 3 bike pictures, never the checks); kept for a quick way back
 const DOT = { done: PST.done[1], in_service: PST.in_service[1], scheduled: PST.scheduled[1], not_approved: PST.not_approved[1], ok: PST.done[1], not_ok: PST.not_approved[1] };
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const dMon = d => { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(S(d)); return m ? `${+m[3]} ${MON[+m[2] - 1]} ${m[1]}` : S(d); };
@@ -541,7 +555,9 @@ async function reportData(jc) {
 }
 async function reportPdf(jc) {
   const { Pdf, wrap, fit } = require('./reports')._;
-  const { j, pts, iss, qc, no, w } = await reportData(jc), k = inspOf(w.insp);
+  const { j, pts: cp, iss, qc, no, w } = await reportData(jc), k = inspOf(w.insp), pts = k ? inspPts(k, cp) : cp;
+  // Sam 8 Dec 6:11 PM IST: an inspection was done = a part of a bike check, a Level 1/2/3 check, or a point of the older list
+  const did = !!k || qc.length > 0 || cp.some(p => p.st !== 'not_checked');
   const pdf = new Pdf(`Service report JC ${j.id}`), W = pdf.W, M = 36, YEL = [0.945, 0.761, 0.196], GREY = [0.4, 0.4, 0.42];
   pdf.add();
   pdf.rect(0, 0, W, 64, [0.1, 0.1, 0.1]);
@@ -557,40 +573,35 @@ async function reportPdf(jc) {
   y += 40;
   const head = t => { y += 8; if (y > pdf.H - 80) { pdf.add(); y = 50; } pdf.rect(M, y - 11, W - 2 * M, 16, [1, 0.949, 0.8]); pdf.text(M + 6, y + 1, t, { size: 9.5, bold: true }); y += 18; };
   const line = (a, b, col) => { for (const l of wrap(a, W - 2 * M - 140, 9, false, 3)) { if (y > pdf.H - 50) { pdf.add(); y = 50; } pdf.text(M + 6, y, l, { size: 9 }); if (b) { pdf.text(W - M - 6, y, b, { size: 9, bold: true, align: 'r', color: col || [0, 0, 0] }); b = ''; } y += 13; } };
-  if (k) y = inspPage(pdf, y, k, wrap);
-  else {
-    // the three pictures: done, still to do (in service / scheduled), next service
-    const groups = [['What was done', ['done']], ['In service / scheduled', ['in_service', 'scheduled']], ['Next service', ['not_approved']]];
-    const pw = (W - 2 * M - 20) / 3, s = pw / 400;
-    groups.forEach(([t, show], i) => {
-      const x = M + i * (pw + 10);
-      pdf.rect(x, y, pw, 220 * s + 30, [0.97, 0.97, 0.97]);
-      pdf.text(x + 8, y + 15, t, { size: 9, bold: true });
-      pdf.text(x + pw - 8, y + 15, String(pts.filter(p => show.includes(p.st)).length), { size: 9, bold: true, align: 'r', color: PST[show[0]][1] });
-      pdfBike(pdf, x, y + 24, s, pts, show);
-    });
-    y += 220 * s + 44;
-    // the legend
-    let lx = M;
-    for (const [lab, col] of Object.values(PST)) { pdf.rect(lx, y - 7, 8, 8, col); pdf.text(lx + 12, y, lab, { size: 8 }); lx += 18 + lab.length * 4.6 + 14; }
-    y += 18;
-    head('The 23 check points');
-    for (const p of pts) line(`${p.n}. ${p.label}`, `${PST[p.st][0]}${p.st === 'scheduled' && p.date ? ' · ' + p.date.split('-').reverse().join('-') : ''}`, PST[p.st][1]);
-  }
+  // the three pictures: done, still to do (in service / scheduled), next service. Sam 8 Dec 6:02 PM IST: only these for the
+  // inspection, on every job card (never the check-by-check page or the Level checks)
+  const groups = [['What was done', ['done']], ['In service / scheduled', ['in_service', 'scheduled']], ['Next service', ['not_approved']]];
+  const pw = (W - 2 * M - 20) / 3, s = pw / 400;
+  groups.forEach(([t, show], i) => {
+    const x = M + i * (pw + 10);
+    pdf.rect(x, y, pw, 220 * s + 30, [0.97, 0.97, 0.97]);
+    pdf.text(x + 8, y + 15, t, { size: 9, bold: true });
+    pdf.text(x + pw - 8, y + 15, String(pts.filter(p => show.includes(p.st)).length), { size: 9, bold: true, align: 'r', color: PST[show[0]][1] });
+    pdfBike(pdf, x, y + 24, s, pts, show);
+  });
+  y += 220 * s + 44;
+  // the legend
+  let lx = M;
+  for (const [lab, col] of Object.values(PST)) { pdf.rect(lx, y - 7, 8, 8, col); pdf.text(lx + 12, y, lab, { size: 8 }); lx += 18 + lab.length * 4.6 + 14; }
+  y += 18;
+  head('The 23 check points');
+  for (const p of pts) line(`${p.n}. ${p.label}`, `${PST[p.st][0]}${p.st === 'scheduled' && p.date ? ' · ' + p.date.split('-').reverse().join('-') : ''}`, PST[p.st][1]);
   head('Your issues and what was done');
   if (!iss.length) line('No issues were written on the job card.');
   for (const x of iss) { const st = S(x.status).toLowerCase(); line(S(x.item), st === 'done' ? 'Done' : st === 'not_done' ? 'Not done' : 'Open', st === 'done' ? PST.done[1] : PST.not_approved[1]); if (st === 'not_done' && x.reason) line('   Why: ' + S(x.reason)); }
   head('Parts you did not approve (for the next service)');
   if (!no.length) line('Nothing.');
   for (const x of no) line(`${S(x.name)}${x.q > 1 ? ' × ' + x.q : ''}${x.ok_note ? ' · ' + S(x.ok_note) : ''}`, x.ap_amt ? 'Rs. ' + x.ap_amt : '');
-  head('Checks and notes');
-  if (k) [['Bike check 1 (arrival)', k[0]], ['Bike check 2 (after work)', k[1]], ['Bike check 3 (final)', k[2]]].forEach(([t, x]) => {
-    if (x.at) line(`${t} · ${x.who}${x.who ? ' · ' : ''}${x.at.slice(0, 16)}${x === k[2] && x.ride ? ' · test ride taken' : ''}`, '23 of 23', PST.done[1]); });
-  for (const x of qc) line(`Level ${x.level} check · ${S(x.checked_by)} · ${S(x.checked_at).slice(0, 16)}${x.notes ? ' · ' + S(x.notes) : ''}`, S(x.status) === 'passed' ? 'Passed' : 'Rework', S(x.status) === 'passed' ? PST.done[1] : PST.scheduled[1]);
-  if (w.note) line('Advisor: ' + S(w.note));
-  if (!qc.length && !w.note && !k) line('No notes.');
-  y += 8; line(k ? 'Thank you for choosing Bike Surgeon. Checked 3 times: on arrival, after the work, and before delivery.' : 'Thank you for choosing Bike Surgeon. Show this report at your next service.');
-  return { pdf: pdf.build(), j };
+  // Sam 8 Dec: no bike check or Level 1/2/3 lines, only the advisor's note
+  head('Notes');
+  line(w.note ? 'Advisor: ' + S(w.note) : 'No notes.');
+  y += 8; line('Thank you for choosing Bike Surgeon. Show this report at your next service.');
+  return { pdf: pdf.build(), j, did };
 }
 // the report on WhatsApp: once per completed job card, with the SmartPing template (campaign) service_report (document + 3
 // words: the customer's name, the vehicle number, the job card number). 4 Dec 4:04 PM (Sam: "I made the template on SmartPing
@@ -609,7 +620,9 @@ async function reportTick() {
       if (!tpl || !X.waOn()) { db.run('UPDATE wf_jc SET rep_at = ?, rep_st = ?, rep_why = ? WHERE jc = ?', t, 'not sent', !tpl ? 'The service report on WhatsApp is switched off (Settings > Workflow).' : 'WhatsApp is switched off.', jc); continue; }
       let st = 'sent', why = '';
       try {
-        const { pdf, j } = await reportPdf(jc), c = X.WAC(), phone = S(j.phone).replace(/\D/g, '').slice(-10);
+        const { pdf, j, did } = await reportPdf(jc), c = X.WAC(), phone = S(j.phone).replace(/\D/g, '').slice(-10);
+        // Sam 8 Dec 6:11 PM IST: no inspection on the job card (no bike check, no Level 1/2/3 check), no report on WhatsApp
+        if (!did) throw new Error('no inspection was done on this job card');
         if (!/^[6-9]\d{9}$/.test(phone)) throw new Error('the job card has no mobile number');
         const file = `report_${jc}_${crypto.randomBytes(6).toString('hex')}.pdf`;
         fs.writeFileSync(path.join(c.dir, file), pdf, { mode: 0o644 });

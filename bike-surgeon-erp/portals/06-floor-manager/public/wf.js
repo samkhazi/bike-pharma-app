@@ -1,12 +1,13 @@
 // The workflow of 4 Dec 2026 on the Service floor (Sam, 4 Dec 10:19 IST: "work flow sahi hai ... one shot"; Figma "Workflow
 // (4 Dec)"), drawn in live.js's frame and saved by server/wf.js:
-//   Reviews            a job card with Service complete waits for its advisor: the Level 3 check (test ride), the bike picture,
-//                      a note, Complete job card. Bill Pay and Finalize Memo stay locked until then (the admin panel)
+//   Reviews            a job card with Service complete waits for its advisor: the bike picture, a note, Complete job card (the
+//                      Level 3 check and the bike checks are optional since Sam's 8 Dec ask). Bill Pay and Finalize Memo stay
+//                      locked until then (the admin panel)
 //   Booking calls      Rihan (and Sultan, the owners): every new online booking, pickup and visit, newest first; each call's
 //                      result is kept with its time; Change slot; Push to reception after 3 tries without an answer
 //   Booking follow-ups Misba (and Sultan, the owners): Due today / Later / Closed; Confirmed, Change slot, Follow up again,
 //                      Not coming
-//   the job card       Complete job card (Sam 5 Dec: after check 3 of the bike check and the test ride, insp.js), the bike
+//   the job card       Complete job card (the bike checks of insp.js beside it, optional since 8 Dec), the bike
 //                      picture (23 points in their colours; the 3 bike checks of insp.js instead on the job cards made after 5 Dec),
 //                      From the last visit (what the customer did not approve), the returns, Ready for pickup (the parts login)
 //   Parts push         the parts login: "KA 17 AB 1234: the 4 parts you pushed are on the bill. Collect them from the counter."
@@ -215,12 +216,12 @@ function ckCard(x) {
   ${back ? '' : '<small>Take it from Saniya for the mechanic. If it fits, tell Saniya: she puts it on the job card. If not, bring it back to her.</small>'}</div>
   <span class="wf-chka"><button class="btn${back ? ' pri' : ''}" data-wf="given" data-rid="${x.rid}" data-k="${esc(x.k)}" data-n="${esc(x.name)}" ${back && !SAVING ? '' : 'disabled'}>${ic('check')}Given to the counter</button>${back ? '' : '<small>After Saniya taps Received back</small>'}</span></section>`;
 }
+// Sam 8 Dec: the Level 3 check is optional: a line to know, never a lock (nothing when the job card has no 3-level check)
 function l3Line(l) {
-  if (!l || !l.known) return '<span class="wf-l3 gray">Level 3 check (test ride): cannot be read just now.</span>';
-  if (!l.req) return '<span class="wf-l3 gray">No Level 3 check needed: no General Service points on this job card.</span>';
+  if (!l || !l.known || !l.req) return '';
   if (l.passed) return `<span class="wf-l3 ok">✓ Level 3 check (test ride) passed${l.by ? ' · ' + esc(l.by) : ''}${l.at ? ' · ' + esc(W(l.at)) : ''}</span>`;
-  if (l.st) return '<span class="wf-l3 bad">✕ Level 3 saved as rework: check the bike again (the 3-level check on this page).</span>';
-  return '<span class="wf-l3 bad">Level 3 check (test ride) not done yet: do it in the 3-level check on this page.</span>';
+  if (l.st) return '<span class="wf-l3 gray">Level 3 check saved as rework (optional).</span>';
+  return '<span class="wf-l3 gray">Level 3 check (test ride): not done (optional).</span>';
 }
 function doneBox(d) {
   const id = d.jc;
@@ -235,16 +236,15 @@ function doneBox(d) {
   if (!d.adv) return `<section class="wf-cj wait"><div class="wf-cjh"><span class="wf-ck">${ic('clock')}</span><b>Waiting for the advisor</b>${pill('Service complete', 'green')}</div>
     <p class="note">The advisor checks the bike and completes the job card. Bill Pay and Finalize Memo open after that.</p></section>`;
   const l = d.l3, note = UIW.note[id] || '';
-  // Sam 5 Dec: check 3 of the bike check (insp.js), 23 of 23, and the test ride (or the Level 3 check passed)
-  const k = d.insp, l3ok = !!(l && l.req && l.passed), k3 = !k ? '' : k.n3 < k.N ? 'n' : !(k.ride || l3ok) ? 'r' : 'ok';
-  const block = !!(l && l.req && !l.passed) || (!!k3 && k3 !== 'ok');
-  const k3Line = !k3 ? '' : k3 === 'ok' ? `<span class="wf-l3 ok">✓ Bike check 3 (final): 23 of 23${k.ride ? ', test ride taken' : ''}</span>`
-    : `<span class="wf-l3 bad">${k3 === 'n' ? `Bike check 3 (final) is ${k.n3} of ${k.N}: finish it first.` : 'Bike check 3 (final): tick Test ride taken.'} <button class="link" data-go="check" data-param="${id}-3">Open check 3 ›</button></span>`;
+  // check 3 of the bike check (insp.js) and the test ride: optional since Sam's 8 Dec ask, shown, never a lock
+  const k = d.insp, block = false;
+  const k3Line = !k ? '' : k.n3 >= k.N && k.ride ? `<span class="wf-l3 ok">✓ Bike check 3 (final): 23 of 23, test ride taken</span>`
+    : `<span class="wf-l3 gray">Bike check 3 (final): ${k.n3} of ${k.N}${k.ride ? ', test ride taken' : ''} (optional) <button class="link" data-go="check" data-param="${id}-3">Open check 3 ›</button></span>`;
   return `<section class="wf-cj ready"><div class="wf-cjh"><span class="wf-ck">${ic('check')}</span><b>Complete job card</b>${pill('Service complete ' + W(d.sc.at), 'green')}</div>
   ${k3Line}${l3Line(l)}
   <label class="field wff">Note on the service report (optional)<textarea class="inp" id="wf-note-${id}" data-wfi="note" data-id="${id}" rows="2" maxlength="500" placeholder="For example: chain cleaned and adjusted; front brake pads at 30%">${esc(note)}</textarea></label>
   <div class="row"><button class="btn pri" data-wf="complete" data-id="${id}" ${block || SAVING ? 'disabled' : ''}>${ic('check')}${SAVING === 'jc' + id ? 'Completing…' : 'Complete job card'}</button></div>
-  <p class="note">${k3 && !block ? 'Open now: all 3 bike checks are 23 of 23 and the test ride is done. ' : ''}Bill Pay and Finalize Memo open at once. The service report PDF with the bike picture goes to the customer on WhatsApp.</p></section>`;
+  <p class="note">Bill Pay and Finalize Memo open at once. The service report PDF with the bike pictures goes to the customer on WhatsApp only when an inspection was done (the bike check or a Level check).</p></section>`;
 }
 B.wfJc = id => {
   const d = JI[id], ins = B.inspJc ? B.inspJc(id) : '';   // the 3 bike checks (insp.js), above Complete job card
@@ -271,7 +271,7 @@ B.wfPic = JCd => {
 
 // ---------------- Reviews ---------------------------------------------------------------------------------------------------------
 B.routes.reviews = () => {
-  const head = B.top('Reviews', 'Service complete: bike check 3 (final) with the test ride, the Level 3 check when asked, then complete the job card. Oldest first.');
+  const head = B.top('Reviews', 'Service complete: the advisor looks at the bike and completes the job card. Oldest first.');
   if (!RV) { if (!RVERR) rvLoad(); return head + (RVERR ? `<div class="errbox">${esc(RVERR)}</div>` : '<section class="card"><div class="empty">Reading…</div></section>'); }
   if (!RV.ready) return head + '<div class="warnbox">The admin panel does not have this yet: the owner runs the update first.</div>';
   const q = UIW.rq.toUpperCase().replace(/[^A-Z0-9]/g, ''), L = RV.list.filter(x => !q || plate(x.plate).replace(/[^A-Z0-9]/g, '').includes(q) || String(x.jc).includes(q));
@@ -285,7 +285,7 @@ B.routes.reviews = () => {
   return head + `<div class="kpis">${kpi('Waiting to complete', RV.list.length, 'Service complete, job card not completed', RV.list.length ? 'hot' : '')}${kpi('Completed today', today, 'Bill Pay and Finalize Memo open')}${kpi('Waiting longest', old ? esc(B.dur(B.since(old.sc)) || '0m') : '—', old ? `<span class="mono">${esc(plate(old.plate))}</span> · #${old.jc}` : 'Nothing waits', 'sm')}</div>
   <section class="card"><div class="between wf-bar"><h2>Service complete</h2><label class="sbox wf-q">${ic('search')}<input id="wf-rq" data-wfi="rq" value="${esc(UIW.rq)}" placeholder="Vehicle no. or job card" autocomplete="off"></label></div>
   ${rows ? `<div class="wf-list">${rows}</div>` : `<div class="empty">${RV.list.length ? 'Nothing like that.' : 'Nothing waits for review.'}</div>`}
-  <p class="note">Open a job card, do bike check 3 (final) with the test ride and the Level 3 check when it asks for one, then Complete job card. Bill Pay and Finalize Memo stay locked until then. Only the advisors, Sultan and the owners complete it.</p></section>
+  <p class="note">Open a job card and tap Complete job card (bike check 3 and the Level 3 check are optional). Bill Pay and Finalize Memo stay locked until then. Only the advisors, Sultan and the owners complete it.</p></section>
   ${done ? card('Completed · last 7 days', `<div class="wf-list">${done}</div>`, String(RV.done.length)) : ''}`;
 };
 

@@ -155,7 +155,7 @@ const MENU_HIDE = {
   sultan: { floor: ['Today'], cashier: ['Today'] },                                    // the Cashier: only Ready vehicles
   sajiya: { admin: ['Settings'] },                                                     // no Admin settings for any staff
   saniya: { admin: ['Finalize job card'] },
-  counter: { admin: ['Orders', 'Finalize job card'] },
+  counter: { admin: ['Finalize job card'] },   // Orders stays: Pre-orders + Customer approvals are the counters' work (Sam 8 Dec 10:40 IST)
   advisor: { cashier: ['Today'] },                                                     // the Cashier: only Ready vehicles
   samiulla: { floor: ['Online bookings', 'Mechanics'] },                               // Mechanic floor, Trays, Bays, Job cards
 };

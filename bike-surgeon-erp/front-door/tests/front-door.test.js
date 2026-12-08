@@ -635,8 +635,8 @@ test('8 Dec 9:33 IST (Sam, login by login): the menu items each staff login does
   const o = client(); assert.equal((await o.post('/__gate/login', { email: 'owner2@shop.in', password: 'owner2-pass-1' })).status, 200);
   const H = {
     sultan: { floor: ['Today'], cashier: ['Today'] }, ganesh: { inventory: ['Upload vendor bill', 'Dues & payments', 'Payment calendar'] },
-    sajiya: { admin: ['Settings'] }, saniya: { admin: ['Finalize job card'] }, nazneen: { admin: ['Orders', 'Finalize job card'] },
-    sharath: { cashier: ['Today'] }, samiulla: { floor: ['Online bookings', 'Mechanics'] }, rihan: {}, '': { admin: ['Orders', 'Finalize job card'] },
+    sajiya: { admin: ['Settings'] }, saniya: { admin: ['Finalize job card'] }, nazneen: { admin: ['Finalize job card'] },
+    sharath: { cashier: ['Today'] }, samiulla: { floor: ['Online bookings', 'Mechanics'] }, rihan: {}, '': { admin: ['Finalize job card'] },
   };
   let n = 0;
   for (const [person, hide] of Object.entries(H)) {

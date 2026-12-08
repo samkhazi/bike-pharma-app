@@ -1,0 +1,11 @@
+ea6ea961843a45caabf708331840d549d2e2b3cc3ca482bc4ad5fd1bd94474e4  01-admin-panel/public/app.js
+d5b700f436c5c70bb788c2ae27db4f39579a0fec31378e3273e1d592fc324ab2  01-admin-panel/server/reports.js
+56c4b60a25daa3cc794f24af7d017679b3787e15d9a7a0d6545aad64b4262a2d  01-admin-panel/server/routes.js
+05620c046334755cdd12156d5fc24e54630425403ec0bb3b6cb7cb3da0ba2611  06-floor-manager/public/live.html
+b5c189373776adbf43f2f72f770a1ac5a0f64b7321ff0eeef068970740443473  06-floor-manager/public/live.js
+8f530ec07a6d237fa2cfc24fa55e873eb699ac59284cb63efe01d7699a55bcae  06-floor-manager/server/index.js
+0facb9aa592bae34208b6a62acccef5ea31eeac6cfbc24ab894dffed245a6d9b  11-moto-lab/public/app.js
+2a048fdf05d0ba1b7ea1d2b2378b2fe41b1cd84218443ec0f6bc54748f1b5697  11-moto-lab/server/routes.js
+a98af79d78386c6878957450918a0eac97f92ba0331f8c1eac92cbd4815ff09e  06-floor-manager/public/mrep.css
+7721358b1978a9e4683a2edbefe723ad05fc9426a42e0721d7d3b1811b54d7ad  06-floor-manager/public/mrep.js
+febddc5d14242eceb74aaa4fa29181e1ad82e12b57a59df18c6f3ad75cb573b8  06-floor-manager/server/mrep.js

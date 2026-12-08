@@ -472,6 +472,22 @@ router.post('/feed/motolab-orders', (req, res) => {
   if (!spareKey(req, res)) return;
   try { res.json(ctr.mlOrders((req.body || {}).orders)); } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
+// Sam 8 Dec 10:35-10:41 PM IST: the Service floor (Sameer's Mechanics report today / Mechanics reports) and The Moto Lab panel (its
+// Sales report PDF) ask here for the same reports as the owner's, from this machine only; they check their own login first.
+// ?by= the name for "Made by" on the PDF.
+const pubRep = async (req, res, fn) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!localOnly(req)) return res.status(404).json({ error: 'Not found.' });
+  try {
+    if (!billing.on()) throw Object.assign(new Error('The old panel link is off, so there is nothing to count.'), { status: 409 });
+    await fn(require('./reports'), req.query || {});
+  } catch (e) { if (!e.status) console.error('reports (pub):', e.message); res.status(e.status || 502).json({ error: e.status ? e.message : 'The bills could not be read just now. Try again in a minute.' }); }
+};
+const pubPdf = (res, f) => { res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', `attachment; filename="${f.name}"`); res.end(f.body); };
+const pubBy = q => ({ name: String(q.by || '').replace(/[^\p{L}\p{N} .'-]/gu, '').trim().slice(0, 60) });
+router.get('/pub/mech-report.json', (req, res) => pubRep(req, res, async (rep, q) => res.json(await rep.mechJson(q))));
+router.get('/pub/mech-report.pdf', (req, res) => pubRep(req, res, async (rep, q) => pubPdf(res, await rep.report('mechanics', q, pubBy(q)))));
+router.get('/pub/ml-sales.pdf', (req, res) => pubRep(req, res, async (rep, q) => pubPdf(res, await rep.report('motolab', q, pubBy(q)))));
 
 router.use(requireUser);
 
@@ -977,6 +993,10 @@ router.get('/reports/:name.pdf', async (req, res) => {
     res.setHeader('Content-Disposition', `attachment; filename="${f.name}"`);
     res.setHeader('Cache-Control', 'no-store'); res.end(f.body);
   } catch (e) { repFail(res, e, false); }
+});
+// Mechanics report today / Mechanics reports (Sam 8 Dec 10:41 PM IST): each mechanic's job cards of the dates, for the page
+router.get('/reports/mechanics.json', async (req, res) => {
+  try { repGate(req); res.setHeader('Cache-Control', 'no-store'); res.json(await rep.mechJson(req.query)); } catch (e) { repFail(res, e, true); }
 });
 router.get('/export/invoices', async (req, res) => {
   try { repGate(req); res.setHeader('Cache-Control', 'no-store'); res.json(await rep.zipCheck(req.query)); } catch (e) { repFail(res, e, true); }

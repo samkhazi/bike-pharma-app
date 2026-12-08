@@ -199,6 +199,28 @@ router.get('/export/:kind.csv', wrap((req, res) => {
   res.setHeader('Content-Disposition', `attachment; filename="moto-lab-${req.params.kind}${m ? '-' + m : ''}.csv"`);
   res.send(csv(rows));
 }));
+// Sam 8 Dec 10:35 PM IST: the Sales report as a PDF (bills, cash / UPI / card, split bills, customer order advances, fitting charges,
+// every bill). The admin panel makes it from the same bills (its server/reports.js, the same numbers as its The Moto Lab page), asked
+// on this machine only (ADMIN_LOCAL, else http://127.0.0.1:3040); ?range=today|yesterday|this_week|last_week|this_month|last_month
+// or range=custom&from=yyyy-mm-dd&to=yyyy-mm-dd
+const ML_RANGES = new Set(['today', 'yesterday', 'this_week', 'last_week', 'this_month', 'last_month', 'custom']);
+router.get('/reports/sales.pdf', wrap(async (req, res) => {
+  const me = actor(req);
+  if (!['owner', 'accountant', 'manager'].includes(me.role)) throw httpError(403, 'Not allowed.');
+  const q = req.query || {}, p = new URLSearchParams(), day = v => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : '');
+  p.set('range', ML_RANGES.has(String(q.range)) ? String(q.range) : 'today');
+  if (p.get('range') === 'custom') { const f = day(q.from), t = day(q.to); if (!f && !t) p.set('range', 'today'); else { p.set('from', f || t); p.set('to', t || f); } }
+  if (me.name) p.set('by', String(me.name).slice(0, 60));
+  let r;
+  try { r = await fetch(`${(process.env.ADMIN_LOCAL || 'http://127.0.0.1:3040').replace(/\/+$/, '')}/api/pub/ml-sales.pdf?${p}`, { signal: AbortSignal.timeout(60000) }); }
+  catch { throw httpError(502, 'The admin panel did not answer. Try again in a minute.'); }
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw httpError(r.status === 404 ? 409 : r.status >= 500 ? 502 : r.status, r.status === 404 ? 'The admin panel has no Moto Lab sales report yet: the owner runs the update.' : j.error || 'The report could not be made.'); }
+  const cd = String(r.headers.get('content-disposition') || '');
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Disposition', /^attachment; filename="[A-Za-z0-9._-]+"$/.test(cd) ? cd : 'attachment; filename="The-Moto-Lab-sales-report.pdf"');
+  res.end(Buffer.from(await r.arrayBuffer()));
+}));
 router.get('/outbox', wrap(req => { const me = actor(req); if (me.role !== 'owner') throw httpError(403, 'Owner only.'); return { outbox: store.read('outbox'), links: links.status() }; }));
 router.get('/audit', wrap(req => { const me = actor(req); if (me.role !== 'owner') throw httpError(403, 'Owner only.'); return { log: db.all('SELECT * FROM audit_log ORDER BY id DESC LIMIT ?', Math.min(500, Number(req.query.limit) || 100)) }; }));
 

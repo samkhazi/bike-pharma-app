@@ -54,9 +54,64 @@ const prodMap = S => memo(S, 'rp:prod', () => new Map((S.T.bs.cms_products || []
 const typeRows = T => ['regular', 'mechanic', 'wholesale', 'credit'].map(k => [{ v: T[k].label, s: T[k].note }, T[k].bills, rs(T[k].cash), rs(T[k].upi), rs(T[k].card), rs(T[k].total)]);
 
 /* ---- 1 Sales report ---- */
+// Sam 8 Dec 10:41 PM IST: the PDF shows everything the screen does: which advance (bill or order, mode, who took it), the split bills
+// with each mode's amount, parts and labour of every business (The Moto Lab's fitting is its labour) and the labour done.
+// The payment methods of a list of paid bills: the bills by the bill's way of paying; Cash / UPI / Card = the money in each mode
+// (a split bill in its parts, an advance in its own mode)
+function payTbl(L, note) {
+  const M = new Map();
+  for (const x of L) {
+    const k = String(x.payment_method || 'cash');
+    if (!M.has(k)) M.set(k, { n: 0, amt: 0, cash: 0, upi: 0, card: 0 });
+    const o = M.get(k); o.n++; o.amt += x.amount; o.cash += x.split_cash || 0; o.upi += x.split_upi || 0; o.card += x.split_card || 0;
+  }
+  const keys = [...['cash', 'upi', 'card', 'split'].filter(k => M.has(k)), ...[...M.keys()].filter(k => !['cash', 'upi', 'card', 'split'].includes(k))], tot = sum(L, x => x.amount);
+  return sec(note[0], tbl([['Paid by'], ['Bills', 1], ['Amount', 1], ['Cash', 1], ['UPI', 1], ['Card', 1], ['Share', 1]],
+    keys.map(k => { const o = M.get(k); return [PAY[k] || k, o.n, rs(o.amt), rs(o.cash), rs(o.upi), rs(o.card), pctOf(o.amt, tot)]; }),
+    ['Total', L.length, rs(tot), rs(sum(L, x => x.split_cash)), rs(sum(L, x => x.split_upi)), rs(sum(L, x => x.split_card)), ''], 'No paid bill in these dates.'), note[1]);
+}
+// the split bills, each with its amount in every mode
+function splitTbl(L, biz) {
+  const sp = L.filter(x => x.payment_method === 'split');
+  return sec(`Split payments (${sp.length} bill${sp.length === 1 ? '' : 's'})`, tbl([['Invoice'], ['Date'], ['Customer'], ...(biz ? [['Business']] : []), ['Cash', 1], ['UPI', 1], ['Card', 1], ['Bill', 1]],
+    sp.map(x => [x.invoice_no, x.date, x.customer_name, ...(biz ? [bizOf(x)] : []), rs(x.split_cash), rs(x.split_upi), rs(x.split_card),
+      { v: rs(x.amount), s: x.advance_amount > 0 ? `incl. advance ${ind(x.advance_amount)} ${PAY[String(x.advance_method).toLowerCase()] || x.advance_method || ''}` : '' }]),
+    ['Total', '', '', ...(biz ? [''] : []), rs(sum(sp, x => x.split_cash)), rs(sum(sp, x => x.split_upi)), rs(sum(sp, x => x.split_card)), rs(sum(sp, x => x.amount))], 'No split bill in these dates.'),
+  'Cash + UPI + Card of each bill = the bill. An advance counts in the mode it was paid in.');
+}
+// every advance receipt of these dates (the Advance register's rows): which bill or order, the mode, who took it
+function advTbl(L, biz) {
+  const net = R2(L.filter(r => !r.void).reduce((a, r) => a + (r.kind === 'ret' ? -1 : 1) * (Number(r.amount) || 0), 0));
+  return tbl([['Date'], ...(biz ? [['Business']] : []), ['Kind'], ['Bill / order'], ['Customer'], ['Item / note'], ['Mode'], ['Amount', 1], ['Taken by']],
+    L.map(r => [{ v: dmy(r.day), s: String(r.at || '').slice(11, 16) }, ...(biz ? [ADV_BIZ[r.biz] || r.biz] : []), ADV_KIND[r.kind] || r.kind, r.ref, r.cust,
+      r.void ? `Removed by ${r.void.by}: ${r.void.why}` : r.item || r.note || '', PAY[r.mode] || r.mode, (r.kind === 'ret' ? '−' : '') + rs(r.amount), r.by]),
+    ['Net', ...(biz ? [''] : []), '', '', '', '', '', rs(net), ''], 'No advance in these dates.', L.map(r => !!r.void));
+}
+// the labour lines of these paid bills by the work: how many times, how many free, the amount (the line prices on the bill)
+function labTbl(S, L, calcOf, title, none) {
+  const by = new Map();
+  for (const x of L) {
+    const c = calcOf(x.invoice_id); if (!c) continue;
+    for (const l of c.labour || []) {
+      const name = String(l.name ?? '').trim() || '(no name)', k = low(name);
+      if (!by.has(k)) by.set(k, { name, n: 0, free: 0, amt: 0, bills: new Set() });
+      const o = by.get(k); o.n++; o.amt += Number(l.price) || 0; if (l.free) o.free++; o.bills.add(x.invoice_id);
+    }
+  }
+  const W = [...by.values()].sort((a, b) => b.amt - a.amt || b.n - a.n);
+  return tbl([['#', 1], ['Work'], ['Bills', 1], ['Times', 1], ['Free', 1], ['Amount', 1]], W.map((o, i) => [i + 1, o.name, o.bills.size, o.n, o.free || '', rs(o.amt)]),
+    ['Total', '', '', sum(W, o => o.n), sum(W, o => o.free) || '', rs(sum(W, o => o.amt))], none);
+}
+const plRow = (name, L, disc) => [name, L.length, rs(sum(L, x => x.parts_amount)), rs(sum(L, x => x.labour_amount)), rs(sum(L, disc)), rs(sum(L, x => x.round_off || 0)), rs(sum(L, x => x.amount))];
+const PL_COLS = [['Business'], ['Bills', 1], ['Parts', 1], ['Labour', 1], ['Discount', 1], ['Round-off', 1], ['Total', 1]];
+const PL_NOTE = 'Parts and Labour are after the bill’s discount (special discount, coupon, old credits); Total = the bill amount after round-off. The Moto Lab’s fitting charges are its labour.';
+const billCell = x => ({ v: x.invoice_no, s: x.job_card_id ? `JC #${x.job_card_id}${x.vehicle_number ? ' · ' + x.vehicle_number : ''}` : '' });
 async function rSales(S, q, me, R) {
   const D = B.sales(S, R.from, R.to, R.staff), Cm = D.combined, ml = D.motolab && D.motolab.success ? D.motolab : null, A = await advSafe(me, R), MI = await moneySafe(D, R), out = [];
+  const bsB = D.daily_breakdown, mlB = ml ? ml.invoices : [], all = [...bsB, ...mlB].sort(billSort);
+  const svcB = bsB.filter(x => x.invoice_type === 'service'), bpB = bsB.filter(x => x.invoice_type !== 'service');
   out.push(kp([['Total sales', rs(Cm.total), `${Cm.bills} bills paid`], ['Cash', rs(Cm.cash)], ['UPI', rs(Cm.upi)], ['Card', rs(Cm.card)],
+    ['Parts', rs(sum(all, x => x.parts_amount)), 'after discounts, all businesses'], ['Labour', rs(sum(all, x => x.labour_amount)), 'service labour + Moto Lab fitting'],
     MI ? ['Money received', rs(MI.money.total.total), `Bills, advances taken, dealers · cash ${ind(MI.money.total.cash)}`] : ['Money in', rs(Cm.money_in), 'Paid bills + advances on open bills + dealer credit received'],
     ['Not paid yet', rs(Cm.pending_value), `${Cm.pending_count} bills`]]));
   if (MI) out.push(...sec('Money received (on the day it came)', tbl([['From'], ['Cash', 1], ['UPI', 1], ['Card', 1], ['Bank', 1], ['Total', 1]], moneyRows(MI),
@@ -64,29 +119,39 @@ async function rSales(S, q, me, R) {
   out.push(...sec('By business', tbl([['Business'], ['Bills', 1], ['Cash', 1], ['UPI', 1], ['Card', 1], ['Total', 1]],
     Cm.businesses.map(b => [{ v: b.name, s: b.note + (b.ok ? '' : ' (not read)') }, b.bills, rs(b.cash), rs(b.upi), rs(b.card), rs(b.total)]),
     ['Total', Cm.bills, rs(Cm.cash), rs(Cm.upi), rs(Cm.card), rs(Cm.total)])));
+  const plL = [svcB, bpB, ...(ml ? [mlB] : [])], dOf = x => (x.source === 'motolab' ? x.special_discount : x.discount_amount);
+  out.push(...sec('Parts and labour (paid bills)', tbl(PL_COLS, [plRow('Bike Surgeon (service)', svcB, dOf), plRow('Bike Pharma (counter)', bpB, dOf), ...(ml ? [plRow('The Moto Lab', mlB, dOf)] : [])],
+    ['Total', sum(plL, L => L.length), rs(sum(all, x => x.parts_amount)), rs(sum(all, x => x.labour_amount)), rs(sum(all, dOf)), rs(sum(all, x => x.round_off || 0)), rs(sum(all, x => x.amount))]),
+  PL_NOTE + (D.summary && D.summary.free_service_count ? ` Free services: ${D.summary.free_service_count} (labour saved ${rs(D.summary.free_service_saved)}).` : '')));
   out.push(...sec('Bike Pharma by customer type', tbl([['Customer type'], ['Bills', 1], ['Cash', 1], ['UPI', 1], ['Card', 1], ['Total', 1]], typeRows(D.pharma.types),
     ['Total', D.pharma.total_bills, '', '', '', rs(D.pharma.total_sales)]), 'Dealer credit bills are sales on the bill day; their money comes later (dealer credit received).'));
-  const PM = D.payment_methods;
-  out.push(...sec('Payment methods (Bike Surgeon + Bike Pharma)', tbl([['Method'], ['Bills', 1], ['Amount', 1], ['Share', 1]],
-    [['Cash', PM.cash], ['UPI', PM.upi], ['Card', PM.card], ['Split', PM.split]].map(([l, x]) => [l === 'Split' ? { v: 'Split', s: `Cash ${ind(x.split_cash)} · UPI ${ind(x.split_upi)} · Card ${ind(x.split_card)}` } : l,
-      x.count, rs(x.total), `${x.percentage}%`]))));
+  out.push(...payTbl(all, ['Payment methods (all businesses)', 'Bills: by the way the bill was paid. Cash / UPI / Card: the money in each mode (a split bill in its parts, an advance in the mode it was paid in).']));
+  out.push(...splitTbl(all, true));
   const SW = D.staff_wise_combined || D.staff_wise;
   out.push(...sec('Staff-wise collection', tbl([['Staff'], ['Where'], ['Bills', 1], ['Cash', 1], ['UPI', 1], ['Card', 1], ['Total', 1]],
     SW.map(w => [w.name, w.where || 'Bike Surgeon', w.bills, rs(w.cash), rs(w.upi), rs(w.card), rs(w.total)]))));
   out.push(...sec('Top brands (Bike Surgeon + Bike Pharma parts)', tbl([['Brand'], ['Bills', 1], ['Sales', 1], ['Share', 1]],
     D.brands.details.map(b => [b.brand, b.invoices, rs(b.sales), `${b.percentage}%`]))));
-  if (A && A.totals) out.push(...sec('Customer advances (on the day the money came)', kp([['Advance received', rs(A.totals.in.total), `Cash ${ind(A.totals.in.cash)} · UPI ${ind(A.totals.in.upi)}`],
-    ['Given back', rs(A.totals.out.total), `Cash ${ind(A.totals.out.cash)} · UPI ${ind(A.totals.out.upi)}`],
-    ['Net advance', rs(A.totals.net), `Bike Pharma ${ind(A.totals.biz.bp || 0)} · Bike Surgeon ${ind(A.totals.biz.bs || 0)} · Moto Lab ${ind(A.totals.biz.ml || 0)}`],
-    ['Held for open orders', rs(A.held.amount), `${A.held.count} waiting`]]),
-  'Bill advances, Bike Pharma pre-orders and The Moto Lab customer orders. A paid bill shows in sales with its advance, as before. Every receipt is in the Advance register.'));
-  const adv = D.daily_breakdown.filter(x => x.advance_amount > 0).sort(billSort);
+  const pa = Cm.pending_advance_by_mode || {}, paTxt = (Cm.pending_advance || 0) > 0 ? ` Advance on bills of these dates not paid yet: ${rs(Cm.pending_advance)} (Cash ${ind(pa.cash)} · UPI ${ind(pa.upi)} · Card ${ind(pa.card)}); it counts in sales when the bill is paid.` : '';
+  if (A && A.totals) {
+    out.push(...sec('Customer advances (on the day the money came)', kp([['Advance received', rs(A.totals.in.total), `Cash ${ind(A.totals.in.cash)} · UPI ${ind(A.totals.in.upi)}`],
+      ['Given back', rs(A.totals.out.total), `Cash ${ind(A.totals.out.cash)} · UPI ${ind(A.totals.out.upi)}`],
+      ['Net advance', rs(A.totals.net), `Bike Pharma ${ind(A.totals.biz.bp || 0)} · Bike Surgeon ${ind(A.totals.biz.bs || 0)} · Moto Lab ${ind(A.totals.biz.ml || 0)}`],
+      ['Held for open orders', rs(A.held.amount), `${A.held.count} waiting`]]),
+    'Bill advances, Bike Pharma pre-orders and The Moto Lab customer orders. A paid bill shows in sales with its advance, as before.' + paTxt));
+    out.push(...sec(`Every advance in these dates (${A.rows.length})`, advTbl(A.rows, true), 'On the day the money came, by its mode. A removed advance is grey and not counted.' + (A.note ? ' ' + A.note : '')));
+  } else if (paTxt) out.push({ t: 'note', text: paTxt.trim() });
+  const adv = bsB.filter(x => x.advance_amount > 0).sort(billSort);
   out.push(...sec('Advances on the paid bills', tbl([['Invoice'], ['Date'], ['Customer'], ['Advance', 1], ['Mode'], ['Bill', 1], ['Paid at the bill', 1]],
     adv.map(x => [x.invoice_no, x.date, x.customer_name, rs(x.advance_amount), PAY[String(x.advance_method).toLowerCase()] || x.advance_method, rs(x.amount), rs(Math.max(0, x.amount - x.advance_amount))]),
     ['Total', '', '', rs(sum(adv, x => x.advance_amount)), '', rs(sum(adv, x => x.amount)), ''], 'No paid bill in these dates had an advance.')));
-  const all = [...D.daily_breakdown, ...(ml ? ml.invoices : [])].sort(billSort);
-  out.push(...sec(`Invoice-wise (${all.length} bills)`, tbl([['#', 1], ['Invoice'], ['Date'], ['Customer'], ['Business'], ['Payment'], ['Collected by'], ['Amount', 1]],
-    all.map((x, i) => [i + 1, x.invoice_no, x.date, x.customer_name, bizOf(x), payOf(x), x.collected_by_name, rs(x.amount)]), ['', 'Total', '', '', '', '', '', rs(sum(all, x => x.amount))])));
+  const cpl = R2(sum(svcB, x => Math.max(0, (x.labour_gross || 0) - x.labour_amount)));
+  out.push(...sec('Labour done (Bike Surgeon service bills)', labTbl(S, svcB, id => S.bs.get(id), '', 'No paid service bill in these dates.'),
+    'The labour lines of the paid service bills, at their price on the bill (free service = 0).' + (cpl > 0 ? ` A coupon took ${rs(cpl)} off the labour of these bills (Labour above is after it).` : '')));
+  if (ml) out.push(...sec('Fitting charges (The Moto Lab)', labTbl(S, mlB, id => S.ml.get(id), '', 'No fitting charge in these dates.')));
+  out.push(...sec(`Invoice-wise (${all.length} bills)`, tbl([['#', 1], ['Invoice'], ['Date'], ['Customer'], ['Business'], ['Payment'], ['Collected by'], ['Parts', 1], ['Labour', 1], ['Amount', 1]],
+    all.map((x, i) => [i + 1, billCell(x), x.date, x.customer_name, bizOf(x), payOf(x), x.collected_by_name, rs(x.parts_amount), rs(x.labour_amount), rs(x.amount)]),
+    ['', 'Total', '', '', '', '', '', rs(sum(all, x => x.parts_amount)), rs(sum(all, x => x.labour_amount)), rs(sum(all, x => x.amount))])));
   return { blocks: out };
 }
 
@@ -279,28 +344,108 @@ function rStaff(S, q, me, R) {
 }
 
 /* ---- 9 Mechanic report ---- */
-function rMechanics(S, q, me, R) {
-  const MN = mechNames(S), J = (S.T.bs.job_card || []).filter(j => { const d = jcDay(j); return d >= R.from && d <= R.to && !jcGone(j); });
-  const t0 = B.strtotime(R.to + ' 23:59:59'), wk = t0 == null ? null : t0 - 7 * 86400, by = new Map();
-  for (const j of J) {
+// Sam 8 Dec 10:41 PM IST: the old Mechanics page's report (each mechanic's job cards: who did what) for the owner, the accountant and
+// Sameer's portal, as "Mechanics report today" and "Mechanics reports" (any dates). A job counts on the day the mechanic was put on it
+// (the job card's day when that time was not saved); cancelled job cards are left out.
+const jST = j => { const u = String(j.status ?? '').trim().toUpperCase().replace(/\s+/g, '_');
+  return /^(COMPLETED|DELIVERED|CLOSED)/.test(u) ? 'Completed' : u === 'ONGOING' || u === 'WORK_IN_PROGRESS' ? 'Ongoing' : u === 'STREAM_STOPPED' ? 'Paused' : u === 'NOT_APPROVED' ? 'Not approved' : 'Pending'; };
+const istOf = s => { const t = String(s ?? '').trim() ? B.strtotime(s) : null; return t == null ? null : new Date((t + 19800) * 1000); };
+function when(s, day) {
+  const d = istOf(s); if (!d) return '';
+  const H = d.getUTCHours(), hm = `${pad2(((H + 11) % 12) + 1)}:${pad2(d.getUTCMinutes())} ${H < 12 ? 'AM' : 'PM'}`;
+  return day ? `${pad2(d.getUTCDate())}-${pad2(d.getUTCMonth() + 1)} ${hm}` : hm;
+}
+const asgDay = j => { const d = istOf(j.mechanic_assigned_at); return d ? `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}` : jcDay(j); };
+// a job card's bill (its paid one first, else the newest)
+const jcBill = S => memo(S, 'rp:jcbill', () => {
+  const M = new Map();
+  for (const c of S.bs.values()) { const k = B.iv(c.job_card_id); if (!(k > 0)) continue; const o = M.get(k); if (!o || (c.paid && !o.paid) || (c.paid === o.paid && c.id > o.id)) M.set(k, c); }
+  return M;
+});
+const bayNames = S => memo(S, 'rp:bay', () => new Map((S.T.bs.bay || []).map(b => [B.iv(b.id), String(b.name ?? '').trim()])));
+// the bill's labour lines under the service type: each work once, not the service type again
+function workOf(c, svc) {
+  if (!c) return '';
+  const seen = new Set([svc.toLowerCase()]), out = [];
+  for (const l of c.labour || []) { const n = String(l.name ?? '').trim(), k = n.toLowerCase(); if (n && !seen.has(k)) { seen.add(k); out.push(n); } }
+  return out.join(', ');
+}
+function mechData(S, R) {
+  const MN = mechNames(S), BN = bayNames(S), JB = jcBill(S), many = R.from !== R.to, by = new Map();
+  const t0 = B.strtotime(R.to + ' 23:59:59'), wk = t0 == null ? null : t0 - 7 * 86400;
+  let na = 0;
+  for (const j of S.T.bs.job_card || []) {
+    if (jcGone(j)) continue;
     const mid = B.iv(j.mechanic_id);
-    if (!by.has(mid)) by.set(mid, { name: mid > 0 ? MN.get(mid) || `Mechanic #${mid}` : 'Not assigned', jobs: 0, done: 0, open: 0, hrs: [], wk: 0 });
-    const o = by.get(mid); o.jobs++;
-    if (jcDone(j)) { o.done++; const t = jcHours(j); if (t != null) { o.hrs.push(t); const en = B.strtotime(j.completed_at); if (wk != null && en != null && en > wk && en <= t0) o.wk += t; } }
-    else o.open++;
+    if (!(mid > 0)) { const d = jcDay(j); if (d >= R.from && d <= R.to && !jcDone(j)) na++; continue; }
+    const d = asgDay(j); if (!(d >= R.from && d <= R.to)) continue;
+    if (!by.has(mid)) by.set(mid, { id: mid, name: MN.get(mid) || `Mechanic #${mid}`, jobs: [], done: 0, ongoing: 0, paused: 0, pending: 0, h: [], wk: 0 });
+    const o = by.get(mid), st = jST(j), c = JB.get(B.iv(j.id)), h = st === 'Completed' ? jcHours(j) : null, svc = String(j.service_type ?? '').trim();
+    o.jobs.push({ jc: B.iv(j.id), veh: String(j.vehicle_number ?? '').trim().toUpperCase(), model: [j.make, j.model].map(x => String(x ?? '').trim()).filter(Boolean).join(' '),
+      cust: String(j.name ?? '').trim(), svc, work: workOf(c, svc),
+      bill: c ? c.invoice_no : '', bay: BN.get(B.iv(j.bay_id)) || '', asg: when(j.mechanic_assigned_at || j.initiated_at, many), st,
+      done: st === 'Completed' ? when(j.completed_at, many) : '', time: h == null ? '' : hrs(h), at: B.strtotime(j.mechanic_assigned_at) || B.strtotime(j.created_at) || 0 });
+    if (st === 'Completed') { o.done++; if (h != null) { o.h.push(h); const en = B.strtotime(j.completed_at); if (wk != null && en != null && en > wk && en <= t0) o.wk += h; } }
+    else if (st === 'Ongoing') o.ongoing++; else if (st === 'Paused') o.paused++; else o.pending++;
   }
-  const L = [...by.entries()].filter(([k]) => k > 0).map(([, o]) => o).sort((a, b) => b.done - a.done || b.jobs - a.jobs), na = by.get(0), jobs = J.length, done = J.filter(jcDone).length;
-  return { blocks: [kp([['Mechanics with jobs', String(L.length)], ['Job cards', String(jobs), na ? `${na.jobs} not assigned` : ''], ['Completed', String(done)], ['Pending', String(jobs - done)],
-    ['Completion rate', pctOf(done, jobs)]]),
-  ...sec('Ranking', tbl([['#', 1], ['Mechanic'], ['Assigned', 1], ['Completed', 1], ['Pending', 1], ['Done', 1], ['Last 7 days', 1], ['Average time', 1]],
-    L.map((o, i) => [i + 1, o.name, o.jobs, o.done, o.open, o.jobs ? `${B.nf(o.done / o.jobs * 100, 0)}%` : '-', hrs(o.wk || null), hrs(avgOf(o.hrs))])),
-  'Job cards opened in these dates (cancelled ones left out). Last 7 days: the hours of the jobs completed in the 7 days up to the end date. Average time: from the mechanic’s start to completed.')] };
+  const L = [...by.values()].sort((a, b) => b.done - a.done || b.jobs.length - a.jobs.length || a.name.localeCompare(b.name));
+  for (const o of L) o.jobs.sort((a, b) => a.at - b.at || a.jc - b.jc);
+  const tot = k => L.reduce((a, o) => a + o[k], 0);
+  return { from: R.from, to: R.to, text: R.text, mechs: L.map(({ h, wk, ...o }) => ({ ...o, avg: hrs(avgOf(h)), wkh: wk ? hrs(wk) : '-' })),
+    jobs: L.reduce((a, o) => a + o.jobs.length, 0), done: tot('done'), ongoing: tot('ongoing'), paused: tot('paused'), pending: tot('pending'), na, built: S.builtAt || '' };
+}
+const MECH_NOTE = 'A job counts on the day the mechanic was put on it. Last 7 days: the hours of the jobs completed in the 7 days up to the end date. Average time: from the mechanic’s start to completed.';
+function rMechanics(S, q, me, R) {
+  const M = mechData(S, R), out = [];
+  out.push(kp([['Mechanics with jobs', String(M.mechs.length)], ['Jobs', String(M.jobs), M.na ? `${M.na} job card${M.na === 1 ? '' : 's'} not assigned yet` : ''],
+    ['Completed', String(M.done), M.jobs ? pctOf(M.done, M.jobs) + ' of the jobs' : ''], ['Ongoing', String(M.ongoing)], ['Paused / pending', String(M.paused + M.pending)]]));
+  out.push(...sec('Ranking', tbl([['#', 1], ['Mechanic'], ['Jobs', 1], ['Completed', 1], ['Ongoing', 1], ['Paused / pending', 1], ['Done', 1], ['Last 7 days', 1], ['Average time', 1]],
+    M.mechs.map((o, i) => [i + 1, o.name, o.jobs.length, o.done, o.ongoing, o.paused + o.pending, pctOf(o.done, o.jobs.length), o.wkh, o.avg]), null, 'No job was given to a mechanic in these dates.'), MECH_NOTE));
+  for (const o of M.mechs) {
+    const rest = o.paused + o.pending;
+    out.push(...sec(`${o.name} · ${o.jobs.length} job${o.jobs.length === 1 ? '' : 's'} · ${o.done} completed · ${o.ongoing} ongoing${rest ? ` · ${rest} paused / pending` : ''}`,
+      tbl([['#', 1], ['Job card'], ['Vehicle'], ['Customer'], ['Service / work done'], ['Bay'], ['Assigned'], ['Status'], ['Time', 1]],
+        o.jobs.map((x, i) => [i + 1, { v: '#' + x.jc, s: x.bill }, { v: x.veh || '-', s: x.model }, x.cust || '-', { v: x.svc || '-', s: x.work }, x.bay || '-', x.asg || '-',
+          { v: x.st, s: x.done ? 'at ' + x.done : '' }, x.time || '-']))));
+  }
+  return { blocks: out };
+}
+// the same for the pages (the owner's and the accountant's Reports, Sameer's portal through the Service floor)
+async function mechJson(q) {
+  q = q || {};
+  const S = await B.snapshot(), r = B.dateRange(q, S.today);
+  return { range: { key: r.key, label: r.label, from: r.from, to: r.to, text: r.text }, ...mechData(S, { from: r.from, to: r.to, text: r.text }) };
+}
+
+/* ---- 10 The Moto Lab sales (Sam 8 Dec 10:35 PM IST: the Moto Lab panel's Reports and the owner's The Moto Lab page as a PDF) ---- */
+async function rMotolab(S, q, me, R) {
+  const D = B.sales(S, R.from, R.to, R.staff), ml = D.motolab && D.motolab.success ? D.motolab : null;
+  if (!ml) throw fail(409, 'The Moto Lab bills could not be read just now. Try again in a minute.');
+  const L = [...ml.invoices].sort(billSort), Sm = ml.summary, Cm = ml.collected, RC = ml.reconcile, A = await advSafe(me, R), out = [];
+  out.push(kp([['Total sales', rs(Sm.total_sales), `${RC.paid_count} bills paid`], ['Cash', rs(Cm.cash)], ['UPI', rs(Cm.upi)], ['Card', rs(Cm.card)],
+    ['Parts', rs(Sm.parts_total), Sm.special_discount ? `after discount ${ind(Sm.special_discount)}` : 'after discounts'], ['Fitting charges', rs(Sm.labour_total), 'labour on the bills'],
+    ['GST in these bills', rs(Sm.gst_total)], ['Not paid yet', rs(RC.pending_value), `${RC.pending_count} bills`]]));
+  out.push(...payTbl(L, ['Payment methods', 'Bills: by the way the bill was paid. Cash / UPI / Card: the money in each mode.']));
+  out.push(...splitTbl(L, false));
+  out.push(...sec('Staff-wise collection', tbl([['Staff'], ['Bills', 1], ['Cash', 1], ['UPI', 1], ['Card', 1], ['Total', 1]],
+    (ml.staff_wise || []).map(w => [w.name, w.bills, rs(w.cash), rs(w.upi), rs(w.card), rs(w.total)]), null, 'No paid bill in these dates.')));
+  if (A && A.rows) {
+    const AL = A.rows.filter(r => r.biz === 'ml');
+    out.push(...sec(`Customer orders: advances (${AL.length})`, advTbl(AL, false), 'On the day the money came, by its mode. A removed advance is grey and not counted.'));
+  }
+  out.push(...sec('Fitting charges', labTbl(S, L, id => S.ml.get(id), '', 'No fitting charge in these dates.')));
+  out.push(...sec(`Invoice-wise (${L.length} bills)`, tbl([['#', 1], ['Invoice'], ['Date'], ['Customer'], ['Payment'], ['Collected by'], ['Parts', 1], ['Fitting', 1], ['Discount', 1], ['Amount', 1]],
+    L.map((x, i) => [i + 1, x.invoice_no, x.date, x.customer_name, payOf(x), x.collected_by_name, rs(x.parts_amount), rs(x.labour_amount), rs(x.special_discount), rs(x.amount)]),
+    ['', 'Total', '', '', '', '', rs(sum(L, x => x.parts_amount)), rs(sum(L, x => x.labour_amount)), rs(sum(L, x => x.special_discount)), rs(sum(L, x => x.amount))], 'No paid bill in these dates.'),
+  'Parts are after the bill’s discount; Amount = the bill.'));
+  return { blocks: out };
 }
 
 const REPORTS = {
   sales: ['Sales report', rSales], outgoing: ['Bike Pharma outgoing parts', rOutgoing], 'spares-cost': ['Manager spares (parts cost)', rSpares],
   'service-spares': ['Service spares', rServiceSpares], reconciliation: ['Reconciliation statement', rRecon], monthly: ['Monthly business report', rMonthly],
   advances: ['Advance register', rAdvances], staff: ['Staff report', rStaff], mechanics: ['Mechanic report', rMechanics],
+  motolab: ['The Moto Lab sales report', rMotolab],
 };
 // the report as a PDF file: { name, body }
 async function report(name, q, me) {
@@ -626,6 +771,6 @@ async function zipBuild(q) {
   return { name: `Invoices-${label}-${dmy(z.from)}-to-${dmy(z.to)}.zip`, body: B.zipFiles(files, C.now()), bills: n };
 }
 
-module.exports = { report, zipCheck, zipBuild, REPORTS: Object.keys(REPORTS),
+module.exports = { report, zipCheck, zipBuild, mechJson, REPORTS: Object.keys(REPORTS),
   // for the tests
   _: { Pdf, invoicePdf, reportPdf, colWidths, enc, tw, wrap, fit, ind, zipPick, HV, HB } };

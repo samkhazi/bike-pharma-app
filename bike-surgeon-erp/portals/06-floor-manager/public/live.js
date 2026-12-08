@@ -220,7 +220,7 @@ function fromHash() {
   // the bike check of a job card (insp.js, Sam 5 Dec): #check-<job card>-<1|2|3>
   m = h.match(/^check-(\d{1,9}-[123])$/); if (m) { UI.route = 'check'; UI.param = m[1]; return true; }
   m = h.match(/^jobs(?:-([poncx]|all))?$/); if (m) { UI.route = 'jobs'; UI.param = ''; if (m[1]) UI.tab = m[1]; return true; }
-  if (['today', 'bookings', 'mechanics', 'mm', 'trays', 'bays', 'pickups', 'parts', 'pa', 'reviews', 'calls', 'fu', 'cover', 'idle'].includes(h)) { UI.route = h; UI.param = ''; return true; }
+  if (['today', 'bookings', 'mechanics', 'mm', 'trays', 'bays', 'pickups', 'parts', 'pa', 'reviews', 'calls', 'fu', 'cover', 'idle', 'mrep-today', 'mrep'].includes(h)) { UI.route = h; UI.param = ''; return true; }
   return false;
 }
 function toast(t) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = t; document.body.appendChild(el); setTimeout(() => el.remove(), 2600); }
@@ -284,8 +284,10 @@ function nav() {
   // Cover access (cover.js, Sam 6 Dec): Sultan and the owners give a person's pages to a stand-in for the day
   const cvN = window.BSF.coverN ? BSF.coverN() : 0;
   const staff = window.BSF.coverMgr && BSF.coverMgr() ? grp('STAFF', [['cover', 'Cover access', 'user', cvN ? String(cvN) : '']]) : '';
+  // Mechanics report today / Mechanics reports (mrep.js, Sam 8 Dec 10:41 PM IST): the mechanic manager and the owners
+  const mrG = (mech || (ME && ME.role === 'owner')) && window.BSF.mrepNav ? grp('REPORTS' + (mech ? forOf('mech') : ''), BSF.mrepNav()) : '';
   return `<aside class="side ${UI.menu ? 'open' : ''}" id="side"><button class="brand" data-go="${mech ? 'mm' : 'today'}">${logo('#FFFFFF')}<small>Service floor · ${esc(cvOn ? ME.roleLabel : mech ? 'Mechanic manager' : 'Job cards')}</small></button>
- ${cvSide}${mech ? grp('MECHANIC MANAGER' + forOf('mech'), mmItems) + grp('JOB CARDS', items) : grp('JOB CARDS', items) + (mmItems.length ? grp('MECHANIC MANAGER', mmItems) : '')}${staff}
+ ${cvSide}${mech ? grp('MECHANIC MANAGER' + forOf('mech'), mmItems) + grp('JOB CARDS', items) : grp('JOB CARDS', items) + (mmItems.length ? grp('MECHANIC MANAGER', mmItems) : '')}${mrG}${staff}
  ${meBtn}</aside>`;
 }
 function chipTxt() {
@@ -548,7 +550,7 @@ function isFu() { return !!(ME && ME.fu); }
 // New job cards are made only by the service advisors and the owners (Sam, 1 Dec: "Sultan will not make job card"): not the
 // service manager, the mechanic manager or the pickup login (server/newjc.js says the same)
 function canMake() { return NJON && !!ME && !ME.mech && !ME.pick && !ME.pp && !ME.fu && ['service_advisor', 'owner'].includes(ME.role); }
-const MECH_ROUTES = ['mm', 'trays', 'bays', 'jobs', 'jc', 'bookings', 'mechanics', 'check'];
+const MECH_ROUTES = ['mm', 'trays', 'bays', 'jobs', 'jc', 'bookings', 'mechanics', 'check', 'mrep-today', 'mrep'];
 // the parts login (the server marks it): the Parts push page and the job cards, nothing else (parts.js)
 function isPP() { return !!(ME && ME.pp); }
 const PP_ROUTES = ['parts', 'jobs', 'jc'];

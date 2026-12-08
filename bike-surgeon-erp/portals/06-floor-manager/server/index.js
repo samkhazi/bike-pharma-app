@@ -30,6 +30,9 @@ const insp = require('./insp');
 // 6 Dec 2026 (Sam's "HAA OKAY" 9:30 IST, Saddam's ask; Figma "Cover access (6 Dec)"): Sultan gives Prasad's parts push to Rihan and
 // Sameer's mechanic floor to Ravi for one day, only while that person is away per the attendance (server/cover.js)
 const cover = require('./cover');
+// 8 Dec 2026 (Sam 10:41 PM IST: the old Mechanics page's export in Sameer's portal): Mechanics report today / Mechanics reports, made by
+// the admin panel on this machine (server/mrep.js)
+const mrep = require('./mrep');
 
 function createApp() {
   const app = express();
@@ -92,6 +95,7 @@ function createApp() {
     wf.routes(app, requireUser);
     insp.routes(app, requireUser);
     cover.routes(app, requireUser);
+    mrep.routes(app, requireUser);
     // read only until switch day: approvals, bookings and mechanics are changed in the service app (the billing); a new job
     // card is made above (/api/newjc). Sign in, sign out, a PIN change and the other panels' feeds still work.
     app.use('/api', (req, res, next) => {

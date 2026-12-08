@@ -158,6 +158,24 @@ function advisorsFindPart() {
   db.prepare('INSERT INTO audit (at, who, what) VALUES (?,?,?)').run(new Date().toISOString(), 'update', ADV_FIND_PART);
 }
 const TOOL_KEYS = ['gaadi', 'cat', 'enq'];
+// Sam 8 Dec 9:37 PM IST: the attendance inside the panel (the menu's Attendance, the attendance admin in this screen, no second
+// sign in): the owners see everyone; these managers only their own staff and give and approve their leaves. The departments
+// are their team the first time they open it (staff with no manager yet); the owner changes anyone's manager on Staff > Edit.
+const ATT_MANAGERS = {
+  sultan: { r: 'mechanic_manager', d: ['mechanic', 'service_advisor', 'washing'] },
+  ganesh: { r: 'bs_pharma_manager', d: ['bs_pharma_warriors'] },
+  mehek: { r: 'motor_lab_manager', d: ['motor_lab'] },
+};
+const attOk = s => !!s && (!!s.owner || Object.prototype.hasOwnProperty.call(ATT_MANAGERS, s.person || ''));
+// who is signed in, for the attendance (x-bs-gate-user, trusted there only with the key the two share)
+// (an owner also names the managers, so their logins and teams are there the first time the owner opens it)
+const attOne = (l, m) => ({ p: String(l.phone || '').replace(/\D/g, '').slice(-10), e: String(l.email || '').trim().toLowerCase(), n: String(l.name || '').trim(), ...(m ? { r: m.r, d: m.d } : {}) });
+const attWho = s => {
+  if (!attOk(s)) return null;
+  if (!s.owner) return { ...attOne(s, ATT_MANAGERS[s.person]), o: 0 };
+  const m = Object.entries(ATT_MANAGERS).map(([k, v]) => { const l = one('SELECT name, email, phone FROM logins WHERE person = ? AND owner = 0 AND active = 1', k); return l ? attOne(l, v) : null; }).filter(Boolean);
+  return { ...attOne(s, null), o: 1, m };
+};
 const toolsOf = l => (l.owner || l.tools == null ? [...TOOL_KEYS] : String(l.tools).split(',').filter(k => TOOL_KEYS.includes(k)));
 const toolOk = (l, k) => toolsOf(l).includes(k);
 // Sam 8 Dec 9:33 IST (his list, login by login, from the doc "ERP sidebar by login"): the menu items a staff login does not see,
@@ -510,7 +528,7 @@ function body(req, limit = 100000) {
 // ---------------- the front door's own pages and API ------------------------------------------------------------------
 const meOf = s => ({ name: s.name, email: idOf(s), owner: !!s.owner, portal: s.portal, portalName: PORTALS[s.portal] && PORTALS[s.portal].name,
   panels: panelsOf(s.login_id).map(p => ({ key: p.portal, name: PORTALS[p.portal].name, label: labelOf(p.portal, p.phone) })),
-  gaadi: toolOk(s, 'gaadi'), cat: catalogue.on() && toolOk(s, 'cat'), enq: partbot.canSee(s, { toolOk }) ? partbot.newCount() : null, hide: hideOf(s), ml: mlLogin(s) });
+  gaadi: toolOk(s, 'gaadi'), cat: catalogue.on() && toolOk(s, 'cat'), enq: partbot.canSee(s, { toolOk }) ? partbot.newCount() : null, hide: hideOf(s), ml: mlLogin(s), att: attOk(s) });
 // Sam 8 Dec 9:37 PM IST: a Moto Lab login (not an owner; The Moto Lab panel and otherwise only the panels it shares, kept to
 // The Moto Lab inside them: Inventory, Accounts) sees the one screen in The Moto Lab's white and red, with its logo (shell.js)
 const ML_SHARED = new Set(['motolab', 'inventory', 'accounts']);
@@ -710,7 +728,7 @@ async function handle(req, res) {
   const u = new URL(req.url, 'http://x');
   try {
     if (u.pathname === '/healthz') return json(res, 200, { ok: true });
-    if (u.pathname === '/attendance' || u.pathname.startsWith('/attendance/')) return attendance.handle(req, res, u, fail);
+    if (u.pathname === '/attendance' || u.pathname.startsWith('/attendance/')) return attendance.handle(req, res, u, fail, attendance.gated(u) ? attWho(session(req)) : null);
     if (u.pathname === '/.well-known/assetlinks.json') return attendance.assetlinks(req, res);   // the attendance's Android app
     if (u.pathname.startsWith('/__gate/cat/t/')) return await catalogue.handle(req, res, u);   // the Catalogue page: its ticket, no cookie (sealed off)
     if (u.pathname === '/__pub/mech-onboard') return await mechob.handle(req, res);   // Bike Pharma's server (its own signature check)

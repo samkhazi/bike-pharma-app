@@ -12,9 +12,68 @@ $isExport = in_array($a, ['export', 'slip', 'photo', 'incentive_pdf'], true);
 if (!$isExport) require_app_header();
 
 function admin(): array {
+    $g = gate_admin();
+    if ($g) return $g;
     $id = (int)($_SESSION['admin_id'] ?? 0);
     $ad = $id ? q1('SELECT * FROM admin_users WHERE id = ? AND is_active = 1', [$id]) : null;
     if (!$ad) { $_SESSION = []; fail('Please login again', 401, ['login' => true]); }
+    return $ad;
+}
+/** Sam 8 Dec 9:37 PM IST: the attendance inside panel.bikesurgeon.online (its menu Attendance, for the owners and the managers
+ *  he named). The front door there says who is signed in (x-bs-gate-user), trusted only with the key the two of them share
+ *  (via_front_door): that person is signed in here with no second password. Their attendance login with the same mobile
+ *  (else the same email) is used. Without one, a login is made once: an owner login for an owner, else a manager login with
+ *  the role the front door names (no password of its own; the owner changes it on Admins). Once per manager login, the staff
+ *  of the departments the front door names who have no manager yet get this manager (Sultan: mechanics, service advisors,
+ *  washing; Ganesh: Bike Pharma; Mehek: The Moto Lab); the owner changes anyone's manager on Staff > Edit. When an owner
+ *  opens it, the managers the front door names get their login and their team at once (the owner sees them there first). */
+function gate_login(array $g, bool $owner): ?array {
+    $p = phone10($g['p'] ?? ''); $mail = mb_substr(strtolower(trim((string)($g['e'] ?? ''))), 0, 100);
+    $name = mb_substr(trim((string)($g['n'] ?? '')), 0, 100);
+    $role = (string)($g['r'] ?? ''); $depts = array_values(array_filter((array)($g['d'] ?? []), fn($d) => is_string($d) && isset(DEPT_LABELS[$d])));
+    if (strlen($p) !== 10 && $mail === '') return null;
+    $ad = null;
+    $rows = qall('SELECT * FROM admin_users WHERE is_active = 1 ORDER BY id');
+    foreach ($rows as $r) if (strlen($p) === 10 && phone10($r['phone']) === $p) { $ad = $r; break; }
+    if (!$ad && $mail !== '') foreach ($rows as $r) if (strcasecmp((string)$r['email'], $mail) === 0) { $ad = $r; break; }
+    if (!$ad) {
+        if ($owner) $role = 'owner';
+        elseif (!isset(ROLE_LABELS[$role]) || in_array($role, FULL_ROLES, true)) $role = 'operations_manager';
+        if ($name === '') $name = $owner ? 'Owner' : 'Manager';
+        $email = ($mail !== '' && strpos($mail, '@') && !qv('SELECT id FROM admin_users WHERE email = ?', [$mail])) ? $mail : 'panel-' . ($p !== '' ? $p : substr(sha1($mail), 0, 10)) . '@panel.local';
+        $id = insert('admin_users', ['name' => $name, 'email' => $email, 'phone' => $p, 'password' => '!', 'role' => $role, 'is_active' => 1, 'created_at' => now_dt()]);
+        audit($name, 'admin login made by the panel', ROLE_LABELS[$role] ?? $role);
+        $ad = q1('SELECT * FROM admin_users WHERE id = ?', [$id]);
+        if (!$ad) return null;
+    }
+    if (!$owner && $depts && !in_array($ad['role'], FULL_ROLES, true) && setting('team_panel_' . (int)$ad['id']) !== 'done') {
+        $n = 0; $ap = phone10($ad['phone'] ?? '');
+        foreach (qall("SELECT id, mobile, department FROM users WHERE status = 'active' AND manager_admin_id IS NULL") as $u) {
+            if (!in_array((string)$u['department'], $depts, true) || (strlen($ap) === 10 && phone10($u['mobile']) === $ap)) continue;
+            update('users', ['manager_admin_id' => (int)$ad['id']], 'id = ?', [(int)$u['id']]); $n++;
+        }
+        setting_save('team_panel_' . (int)$ad['id'], 'done');
+        audit($ad['name'], 'team from the panel', "$n staff of " . implode(', ', array_map('dept_label', $depts)));
+    }
+    return $ad;
+}
+function gate_admin(): ?array {
+    static $done = false, $ad = null;
+    if ($done) return $ad;
+    $done = true;
+    if (!via_front_door()) return null;
+    $raw = (string)($_SERVER['HTTP_X_BS_GATE_USER'] ?? '');
+    $g = ($raw !== '' && strlen($raw) <= 8000) ? json_decode((string)base64_decode($raw, true), true) : null;
+    $ad = is_array($g) ? gate_login($g, !empty($g['o'])) : null;
+    // a sign-in made by the panel ends as soon as the panel no longer names an allowed person (signed out there, or another
+    // login on the same phone): never someone else's attendance on a shared phone
+    if (!$ad) { if (!empty($_SESSION['gate'])) $_SESSION = []; return null; }
+    if (!empty($g['o']) && is_array($g['m'] ?? null)) {
+        $mh = sha1(json_encode($g['m']));
+        if (($_SESSION['gate_m'] ?? '') !== $mh) { foreach (array_slice($g['m'], 0, 10) as $m) if (is_array($m)) gate_login($m, false); $_SESSION['gate_m'] = $mh; }
+    }
+    if ((int)($_SESSION['admin_id'] ?? 0) !== (int)$ad['id']) { if (PHP_SAPI !== 'cli') session_regenerate_id(true); $_SESSION['admin_id'] = (int)$ad['id']; }
+    $_SESSION['gate'] = 1;
     return $ad;
 }
 function full(array $ad): bool { return in_array($ad['role'], FULL_ROLES, true); }
@@ -108,6 +167,7 @@ case 'login': {
     pass_text('admin_users', (int)$ad['id'], $pass, $ad['password']);
     if (PHP_SAPI !== 'cli') session_regenerate_id(true);
     $_SESSION['admin_id'] = (int)$ad['id'];
+    unset($_SESSION['gate']);
     audit(who($ad), 'admin login', client_ip());
     ok(['name' => $ad['name']]);
 }
@@ -118,7 +178,8 @@ case 'logout':
 case 'me': {
     $ad = admin();
     ok(['admin' => ['id' => (int)$ad['id'], 'name' => $ad['name'], 'role' => $ad['role'], 'role_label' => ROLE_LABELS[$ad['role']] ?? $ad['role'],
-        'full' => full($ad), 'boss' => boss($ad), 'owner' => $ad['role'] === 'owner', 'money' => admin_sees_money($ad), 'mgr_dept' => bs_manager_dept($ad['role'])],
+        'full' => full($ad), 'boss' => boss($ad), 'owner' => $ad['role'] === 'owner', 'money' => admin_sees_money($ad), 'mgr_dept' => bs_manager_dept($ad['role']),
+        'gate' => gate_admin() !== null],
         'today' => today(), 'depts' => DEPT_LABELS, 'roles' => ROLE_LABELS]);
 }
 

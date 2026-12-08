@@ -50,7 +50,12 @@ function cleanPath(u) {
   return u.pathname + u.search;
 }
 
-function handle(req, res, u, fail) {
+// the attendance admin (its page and its API): the person signed in here goes with it (Sam 8 Dec 9:37 PM IST: the owners and
+// the managers open the attendance from the panel's menu, no second sign in); the app trusts it only with the shared key
+const GATED = /^\/attendance\/(?:admin(?:\/.*)?|api\/admin\.php)$/;
+const gated = u => GATED.test(u.pathname);
+
+function handle(req, res, u, fail, who = null) {
   if (u.pathname === '/attendance') { res.writeHead(301, { location: '/attendance/' + u.search, 'cache-control': 'no-store' }); return res.end(); }
   const e = (status, msg) => fail(req, res, Object.assign(new Error(msg), { status }));
   if (!on()) return e(404, 'The attendance is not on this link yet.');
@@ -65,6 +70,7 @@ function handle(req, res, u, fail) {
   headers.host = SITE();
   headers['x-bs-proxy'] = env('ATT_PROXY_KEY');
   headers['x-bs-client-ip'] = clientIp(req);
+  if (who && gated(u)) headers['x-bs-gate-user'] = Buffer.from(JSON.stringify(who), 'utf8').toString('base64');
   headers['x-forwarded-host'] = String(req.headers.host || '');
   headers['x-forwarded-proto'] = 'https';
   const opt = { host: up.hostname, port: up.port || (tls ? 443 : 80), method: req.method, path, headers, agent: agents[up.protocol], timeout: 120000 };
@@ -77,7 +83,7 @@ function handle(req, res, u, fail) {
     if (out.location) out.location = String(out.location).replace(/^https?:\/\/([^/]+)(?=\/)/i, (m, h) => (h.toLowerCase() === SITE() || /^127\.0\.0\.1(:\d+)?$/.test(h) ? '' : m));
     if (CODE_RE.test(u.pathname)) { out['cache-control'] = 'no-cache'; delete out.expires; }
     if (!out['x-content-type-options']) out['x-content-type-options'] = 'nosniff';
-    if (!out['x-frame-options']) out['x-frame-options'] = 'SAMEORIGIN';
+    if (!out['x-frame-options'] || gated(u)) out['x-frame-options'] = 'SAMEORIGIN';   // the admin opens inside the panel's screen
     if (!out['referrer-policy']) out['referrer-policy'] = 'same-origin';
     res.writeHead(ur.statusCode, out);
     ur.pipe(res);
@@ -89,4 +95,4 @@ function handle(req, res, u, fail) {
   req.pipe(r);
 }
 
-module.exports = { handle, on, clientIp, cleanPath, assetlinks, ASSETLINKS };
+module.exports = { handle, on, gated, clientIp, cleanPath, assetlinks, ASSETLINKS };

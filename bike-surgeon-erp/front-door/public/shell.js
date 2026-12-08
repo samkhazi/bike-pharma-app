@@ -36,6 +36,8 @@
   if (me.gaadi) TOOLS.push({ key: 'gaadi', name: 'Vehicle number', frame: null, svg: '<rect x="2.5" y="6.5" width="19" height="11" rx="2.5"/><path d="M6.5 12h2.5M11 12h2M15 12h2.5"/>' });
   if (me.cat) TOOLS.push({ key: 'cat', name: 'Find Part', frame: null, svg: '<path d="M3.5 5.5c2.6-1 5.4-1 8.5.8v13c-3.1-1.8-5.9-1.8-8.5-.8z"/><path d="M20.5 5.5c-2.6-1-5.4-1-8.5.8v13c3.1-1.8 5.9-1.8 8.5-.8z"/>' });
   // Website enquiries (Sam 2 Dec 22:22 IST): what the website's chatbot was asked for; the owners and the logins with its tick (8 Dec)
+  // Sam 8 Dec 9:37 PM IST: the attendance admin in this screen (owners: everyone; Sultan, Ganesh, Mehek: their own staff)
+  if (me.att) TOOLS.push({ key: 'att', name: 'Attendance', frame: null, svg: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/><path d="m9 15 2 2 4-4"/>' });
   if (me.enq != null) TOOLS.push({ key: 'enq', name: 'Website enquiries', frame: null, badge: Number(me.enq) || 0, svg: '<path d="M4 5.5h16v10.5H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/>' });
   const toolOf = k => TOOLS.find(t => t.key === k);
   // the panels read this (inshell.js): without the Vehicle number page their buttons to it hide (the details stay as text)
@@ -127,8 +129,8 @@
   // no: a vehicle number for Vehicle number; "reg=..." / "vin=..." for the Catalogue
   function toolFrame(t, no) {
     if (t.key === 'cat') return catFrame(t, no);
-    if (t.key === 'enq') {
-      if (!t.frame) { const f = document.createElement('iframe'); f.title = t.name; f.src = '/__gate/enq'; t.frame = f; $('frames').append(f); }
+    if (t.key === 'enq' || t.key === 'att') {
+      if (!t.frame) { const f = document.createElement('iframe'); f.title = t.name; f.src = t.key === 'att' ? '/attendance/admin/' : '/__gate/enq'; t.frame = f; $('frames').append(f); }
       return t.frame;
     }
     if (!t.frame) {

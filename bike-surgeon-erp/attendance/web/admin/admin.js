@@ -109,8 +109,9 @@ function draw() {
     '<button class="tb-u" id="um"><span class="pf">' + esc(String(me.name || '?').trim().charAt(0).toUpperCase()) + '</span><span><b>' + esc(me.name) + '</b><small>' + esc(me.role_label) + '</small></span></button></div></header>' +
     '<aside id="side"><small class="nav-h">ATTENDANCE</small><nav>' +
     items.map(([k, l]) => '<button class="m' + (A.page === k ? ' on' : '') + '" data-p="' + k + '">' + ic(k) + '<span>' + l + '</span>' + nbadge(k) + '</button>').join('') + '</nav>' +
-    '<div class="me"><span class="pf">' + esc(String(me.name || '?').trim().charAt(0).toUpperCase()) + '</span><button id="mypw"><b>' + esc(me.name) + '</b><small>My password</small></button>' +
-    '<button class="rb sm" id="out" title="Logout">' + ic('logout') + '</button></div></aside>' +
+    // opened from the panel's menu (Sam 8 Dec 9:37 PM IST): the panel's own sign-in, so no logout and no password of its own here
+    (me.gate ? '' : '<div class="me"><span class="pf">' + esc(String(me.name || '?').trim().charAt(0).toUpperCase()) + '</span><button id="mypw"><b>' + esc(me.name) + '</b><small>My password</small></button>' +
+    '<button class="rb sm" id="out" title="Logout">' + ic('logout') + '</button></div>') + '</aside>' +
     '<main><div id="page"></div></main>' +
     '<nav class="dock">' + dock.map(([k, l]) => '<button class="' + (A.page === k ? 'on' : '') + '" data-p="' + k + '"><span class="di">' + ic(k) + '</span><span>' + l + '</span>' + nbadge(k) + '</button>').join('') +
     '<button id="more" class="' + (dock.some(([k]) => k === A.page) ? '' : 'on') + '"><span class="di">' + ic('more') + '</span><span>More</span></button></nav></div>';
@@ -119,8 +120,7 @@ function draw() {
   $('#thm').onclick = () => setTheme(!A.dark);
   $('#bell').onclick = () => go('requests');
   $('#um').onclick = e => { e.stopPropagation(); userMenu(e.currentTarget); };
-  $('#out').onclick = logout;
-  $('#mypw').onclick = myPassword;
+  if (!me.gate) { $('#out').onclick = logout; $('#mypw').onclick = myPassword; }
   gqBind($('#gq'), $('#gqr'));
   clearInterval(A.tdT);   // Today starts its refresh again
   const pg = $('#page');
@@ -150,7 +150,8 @@ function userMenu(el) {
   if ($('#pop')) return popClose();
   const r = el.getBoundingClientRect(), m = document.createElement('div');
   m.className = 'pop'; m.id = 'pop';
-  m.innerHTML = '<button data-u="pw">' + ic('key') + 'My password</button><button data-u="th">' + ic(A.dark ? 'sun' : 'moon') + (A.dark ? 'Light look' : 'Dark look') + '</button><button data-u="out">' + ic('logout') + 'Logout</button>';
+  const gate = !!(A.me && A.me.admin && A.me.admin.gate);
+  m.innerHTML = (gate ? '' : '<button data-u="pw">' + ic('key') + 'My password</button>') + '<button data-u="th">' + ic(A.dark ? 'sun' : 'moon') + (A.dark ? 'Light look' : 'Dark look') + '</button>' + (gate ? '' : '<button data-u="out">' + ic('logout') + 'Logout</button>');
   m.style.top = Math.round(r.bottom + 8) + 'px'; m.style.right = Math.max(8, Math.round(innerWidth - r.right)) + 'px';
   document.body.appendChild(m);
   m.onclick = e => { const b = e.target.closest('[data-u]'); if (!b) return; popClose(); ({ pw: myPassword, th: () => setTheme(!A.dark), out: logout })[b.dataset.u](); };
@@ -164,7 +165,7 @@ function moreSheet() {
   s.className = 'msheet'; s.id = 'msheet';
   s.innerHTML = '<div class="msh"><div class="msh-g"></div><div class="tb-s"><i class="orb"></i><input id="gq2" placeholder="Search staff, a date or a page…" autocomplete="off" aria-label="Search">' + ic('search') + '<div class="gq-r" id="gqr2" hidden></div></div>' +
     '<div class="msh-l">' + menu().map(([k, l]) => '<button data-p="' + k + '" class="' + (A.page === k ? 'on' : '') + '">' + ic(k) + '<span>' + l + '</span>' + nbadge(k) + '</button>').join('') + '</div>' +
-    '<div class="msh-f"><button class="btn" data-u="pw">' + ic('key') + 'My password</button><button class="btn" data-u="th">' + ic(A.dark ? 'sun' : 'moon') + (A.dark ? 'Light look' : 'Dark look') + '</button><button class="btn" data-u="out">' + ic('logout') + 'Logout</button></div></div>';
+    '<div class="msh-f">' + (A.me.admin.gate ? '' : '<button class="btn" data-u="pw">' + ic('key') + 'My password</button>') + '<button class="btn" data-u="th">' + ic(A.dark ? 'sun' : 'moon') + (A.dark ? 'Light look' : 'Dark look') + '</button>' + (A.me.admin.gate ? '' : '<button class="btn" data-u="out">' + ic('logout') + 'Logout</button>') + '</div></div>';
   document.body.appendChild(s);
   s.onclick = e => {
     if (e.target === s) return sheetClose();

@@ -1211,20 +1211,39 @@ async function attend(me, ids) {
 // Mark done: only when every part of the push is In stock or Arranged
 // Sam 7 Dec 23:27 IST: the old requests (pushed before today) still open are marked done, not deleted, so they stop showing and
 // reminding; the history stays (History, by day). Each billing row's earlier status is kept in spr_closed (to put back by hand).
+async function closeOld(d0, by, me) {
+  prfTables();
+  const t = now();
+  const L = await rows(`SELECT JSON_OBJECT('id', id, 'st', CAST(status AS CHAR)) FROM \`service_parts_request\` WHERE status IN ('pending','seen','missed') AND pushed_at < ${q(d0)} LIMIT 20000;`);
+  const ids = L.map(r => iv(r.id)).filter(n => n > 0);
+  db.tx(() => { for (const r of L) if (iv(r.id) > 0) db.run('INSERT OR IGNORE INTO spr_closed (id, was, at, by) VALUES (?,?,?,?)', iv(r.id), String(r.st ?? ''), t.ymdHis, by); });
+  for (let i = 0; i < ids.length; i += 500)
+    await mysql(`UPDATE \`service_parts_request\` SET status='done' WHERE id IN (${ids.slice(i, i + 500).join(',')}) AND status IN ('pending','seen','missed');`);
+  const f = db.run('UPDATE prf_req SET done_at = ?, cl_at = ?, cl_by = ? WHERE done_at IS NULL AND gone = 0 AND pushed < ?', t.ymdHis, t.ymdHis, by, d0).changes;
+  if (me || ids.length || f) audit(me, 'old parts requests marked done', `${ids.length} in the old panel, ${f} in the parts flow (pushed before ${d0.slice(0, 16)}) as ${by}`);
+  return { n: ids.length, f };
+}
 async function oldDone(me) {
   const st = await seeing(me);
   if (!prfMe(me, st.id ? st : null).owner) throw fail(403, 'Only the owner can mark the old requests done.');
-  prfTables();
-  const t = now(), d0 = t.ymd + ' 00:00:00';
-  const L = await rows(`SELECT JSON_OBJECT('id', id, 'st', CAST(status AS CHAR)) FROM \`service_parts_request\` WHERE status IN ('pending','seen','missed') AND pushed_at < ${q(d0)} LIMIT 20000;`);
-  const ids = L.map(r => iv(r.id)).filter(n => n > 0);
-  db.tx(() => { for (const r of L) if (iv(r.id) > 0) db.run('INSERT OR IGNORE INTO spr_closed (id, was, at, by) VALUES (?,?,?,?)', iv(r.id), String(r.st ?? ''), t.ymdHis, st.n); });
-  for (let i = 0; i < ids.length; i += 500)
-    await mysql(`UPDATE \`service_parts_request\` SET status='done' WHERE id IN (${ids.slice(i, i + 500).join(',')}) AND status IN ('pending','seen','missed');`);
-  const f = db.run('UPDATE prf_req SET done_at = ?, cl_at = ?, cl_by = ? WHERE done_at IS NULL AND gone = 0 AND pushed < ?', t.ymdHis, t.ymdHis, st.n, d0).changes;
-  audit(me, 'old parts requests marked done', `${ids.length} in the old panel, ${f} in the parts flow (pushed before ${t.ymd}) as ${st.n}`);
-  const n = new Set([...ids]).size + f;
-  return { msg: n ? `Done: ${ids.length} old request${ids.length === 1 ? '' : 's'} in the old panel and ${f} in the parts flow. Nothing deleted: History shows them.` : 'No old request was open.' };
+  const { n: k, f } = await closeOld(now().ymd + ' 00:00:00', st.n, me), n = k + f;
+  return { msg: n ? `Done: ${k} old request${k === 1 ? '' : 's'} in the old panel and ${f} in the parts flow. Nothing deleted: History shows them.` : 'No old request was open.' };
+}
+// Sam 8 Dec 9:37 PM IST: the new system starts on 9 Dec, so every Service notification (parts request) that came before it is
+// marked done once, by itself (nothing deleted: History keeps them; each billing row's earlier status is kept in spr_closed).
+// Until midnight it runs every 10 minutes (a late push is closed too); the first run after midnight is the last.
+const NEW_FROM = '2026-12-09 00:00:00';
+let OLD_RUN = false;
+async function oldDoneAuto() {
+  if (OLD_RUN || !isOn() || db.setting('spr_old_9dec', '') === 'done') return;
+  OLD_RUN = true;
+  try {
+    if (!(await cols('service_parts_request')).length) return;
+    await sqlMode();
+    const t = now();
+    await closeOld(NEW_FROM, 'Before the new system (9 Dec)', null);
+    if (t.ymdHis >= NEW_FROM) db.setSetting('spr_old_9dec', 'done');
+  } catch (e) { console.error('bill: old parts requests close', e.message); } finally { OLD_RUN = false; }
 }
 async function markDone(me, id) {
   await need(me, 'parts'); await prReady();
@@ -2033,6 +2052,8 @@ async function prfOverview(me, p) {
 // billing's own pages are seen even when no page here is open)
 setTimeout(() => { try { if (isOn()) { prfTables(); prfStart(); } } catch (e) { console.error('bill: parts request flow start', e.message); } }, 8000).unref();
 setInterval(() => { try { if (isOn()) prfObserve(false); } catch { /* the next minute */ } }, 60000).unref();
+setTimeout(() => { oldDoneAuto(); }, 20000).unref();
+setInterval(() => { oldDoneAuto(); }, 600000).unref();
 
 /* ============================== Tray Dispatch (ajax/tray-push.php) ============================== */
 // the tray of the bike's bay (auto: tray number = bay) pushed to the floor, with a note

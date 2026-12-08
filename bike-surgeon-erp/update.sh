@@ -37,6 +37,9 @@
 #               bash /root/bs-erp-update.sh appdelete  (a test booking or job card out of the customer app for good: asks the
 #                                                       mobile number, shows that customer's bookings in the app, deletes the one
 #                                                       you choose after you type YES; never one with a bill; any time)
+#               bash /root/bs-erp-update.sh vehiclefree (a bike number out of every login of the customer app that has it, so its
+#                                                       real owner can add it: asks the bike number, shows the logins that have it,
+#                                                       frees it after you type YES; its bookings and job cards stay; any time)
 #               bash /root/bs-erp-update.sh orderdelete (test pre-orders out for good: lists every Bike Pharma pre-order PO-…
 #                                                       and Moto Lab customer order MA-…, deletes the ones you type after you
 #                                                       type YES, with their advance lines; never one on a bill; a copy of both
@@ -307,7 +310,7 @@ if [ "${BS_ERP_FRESH:-}" != 1 ]; then
   fi
 fi
 # the word is checked after the download: a word this copy does not know yet may be one the newest copy (which took over above) knows
-case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|order|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|orderdelete|billdelete|attpull|stock|aikey|mailbox|report|review) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, order, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete, orderdelete, billdelete, attpull, stock, aikey, mailbox, report or review). Nothing changed."; exit 1;; esac
+case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|order|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|vehiclefree|orderdelete|billdelete|attpull|stock|aikey|mailbox|report|review) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, order, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete, vehiclefree, orderdelete, billdelete, attpull, stock, aikey, mailbox, report or review). Nothing changed."; exit 1;; esac
 CODE=$SRC/bike-surgeon-erp
 case "$MODE" in ""|names) echo "Code from GitHub: $(TZ=Asia/Kolkata git -C "$SRC" log -1 --format='%h, %cd' --date=format-local:'%d %b %H:%M IST' 2>/dev/null)";; esac
 
@@ -1037,6 +1040,44 @@ if [ "$MODE" = appdelete ]; then
   read -r -p "Type YES to delete it from the app (it cannot be brought back): " YES </dev/tty
   [ "$YES" = YES ] || { echo "Nothing deleted."; exit 0; }
   bdel "$CPH" delete "$BNO" "$KEY" || { echo "Send me a screenshot of this."; exit 1; }
+  echo "All done."; exit 0
+fi
+if [ "$MODE" = vehiclefree ]; then
+  # Sam 8 Dec 9:37 PM IST: a bike number already added in another login of the customer app cannot be added by its real owner
+  # ("That vehicle is registered to another account"). Asks the bike number, shows every login that has it (mobile as ******1234),
+  # and after YES takes it out of those garages like the app's own Remove (app-backend/scripts/vehicle-free.ts): the row is
+  # archived, its bookings, job cards and bills stay. Nothing in the billing changes.
+  AU=bikesurgeon-api; AENV=/home/$AU/shared/.env
+  [ -f "$AENV" ] || { echo "The customer app is not on this server ($AENV not found). Nothing changed."; exit 1; }
+  ANB=$(ls -d /home/$AU/.nvm/versions/node/v22*/bin 2>/dev/null | sort -V | tail -1)
+  [ -n "$ANB" ] && [ -x "$ANB/node" ] || { echo "The customer app's node was not found. Nothing changed. Send me a screenshot of this."; exit 1; }
+  VFJ=/home/$AU/current/app-backend/dist/scripts/vehicle-free.js
+  if [ ! -f "$VFJ" ]; then
+    echo "== The app's newest code from GitHub (a few minutes)"
+    su - "$AU" -s /bin/bash -c 'bash "$HOME/update.sh" >> "$HOME/logs/update.log" 2>&1' || true
+    for i in $(seq 1 40); do [ -f "$VFJ" ] && break; sleep 10; done
+    if [ ! -f "$VFJ" ]; then
+      echo "FAILED  the app's new code is not there yet. Nothing changed. Wait 5 minutes and run this line again. The app's update log:"
+      tail -n 6 "/home/$AU/logs/update.log" 2>/dev/null | sed 's/^/        /'; exit 1
+    fi
+    echo "OK      the app has the newest code"
+  fi
+  VNO=""; YES=""
+  read -r -p "The bike number, like KA04AB1234: " VNO </dev/tty
+  VNO=$(printf '%s' "$VNO" | tr 'a-z' 'A-Z' | tr -cd 'A-Z0-9')
+  [[ "$VNO" =~ ^[A-Z0-9]{4,12}$ ]] || { echo "That is not a bike number. Nothing changed."; exit 1; }
+  vfree() { su - "$AU" -s /bin/bash -c "export PATH=$ANB:\$PATH; cd ~/current/app-backend && node --env-file=\$HOME/shared/.env dist/scripts/vehicle-free.js $*"; }
+  echo ""
+  OUT=$(vfree "$VNO"); R=$?
+  printf '%s\n' "$OUT" | grep -v '^KEY='
+  [ $R = 3 ] && exit 0
+  [ $R = 0 ] || { echo "Nothing changed. Send me a screenshot of this."; exit 1; }
+  KEY=$(printf '%s\n' "$OUT" | sed -n 's/^KEY=\([0-9a-f]\{8\}\)$/\1/p' | head -1)
+  [ -n "$KEY" ] || { echo "Nothing changed. Send me a screenshot of this."; exit 1; }
+  echo ""
+  read -r -p "Type YES to take $VNO out of the login(s) above: " YES </dev/tty
+  [ "$YES" = YES ] || { echo "Nothing changed."; exit 0; }
+  vfree "$VNO" free "$KEY" || { echo "Send me a screenshot of this."; exit 1; }
   echo "All done."; exit 0
 fi
 if [ "$MODE" = orderdelete ]; then

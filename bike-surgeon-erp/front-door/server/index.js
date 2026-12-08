@@ -45,7 +45,7 @@ function open(file = env('DB_FILE') || path.join(__dirname, '..', 'data', 'front
       expires TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS people (portal TEXT NOT NULL, phone TEXT NOT NULL, name TEXT NOT NULL, sample TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (portal, phone));`);
-  migrate(); addCols(); sultanToolsOff(); findPartOn(); fpJobCardOnly(); menus8Dec(); prasadNoInventory();
+  migrate(); addCols(); sultanToolsOff(); findPartOn(); fpJobCardOnly(); menus8Dec(); prasadNoInventory(); advisorsFindPart();
   vehicles.init(db); vparts.init(db); findpart.init(db); partbot.init(db);
   return db;
 }
@@ -143,6 +143,20 @@ function prasadNoInventory() {
   db.prepare("DELETE FROM panels WHERE portal = 'inventory' AND login_id IN (SELECT id FROM logins WHERE person = 'prasad' AND owner = 0)").run();
   db.prepare('INSERT INTO audit (at, who, what) VALUES (?,?,?)').run(new Date().toISOString(), 'update', PRASAD_NO_INV);
 }
+// Sam 8 Dec 9:37 PM IST: "फाइंड पार्ट वाला ऑप्शन मेरे को सर्विस एडवाइज़र के अंदर भी चाहिए": Find Part at the top for the service
+// advisors (Sharath, Syed, Yaseen Raza). Once: a tick the owner takes off later in Logins stays off.
+const ADV_FIND_PART = 'Sam 8 Dec 9:37 PM: Find Part for the service advisors';
+const ADVISORS = ['sharath', 'syed', 'yaseenraza'];
+function advisorsFindPart() {
+  if (db.prepare('SELECT 1 FROM audit WHERE what = ?').get(ADV_FIND_PART)) return;
+  for (const l of db.prepare(`SELECT id, tools FROM logins WHERE owner = 0 AND person IN (${ADVISORS.map(() => '?').join(',')})`).all(...ADVISORS)) {
+    if (l.tools == null) continue;   // NULL = every page already
+    const has = new Set(String(l.tools).split(',').filter(k => TOOL_KEYS.includes(k)));
+    has.add('cat');
+    db.prepare('UPDATE logins SET tools = ? WHERE id = ?').run(TOOL_KEYS.filter(k => has.has(k)).join(','), l.id);
+  }
+  db.prepare('INSERT INTO audit (at, who, what) VALUES (?,?,?)').run(new Date().toISOString(), 'update', ADV_FIND_PART);
+}
 const TOOL_KEYS = ['gaadi', 'cat', 'enq'];
 const toolsOf = l => (l.owner || l.tools == null ? [...TOOL_KEYS] : String(l.tools).split(',').filter(k => TOOL_KEYS.includes(k)));
 const toolOk = (l, k) => toolsOf(l).includes(k);
@@ -164,7 +178,7 @@ const hideOf = s => {
   if (s.owner) return {};
   const k = s.person;
   if (COUNTER_STAFF.includes(k) || (!k && /^counter\s*\d/i.test(String(s.name || '').trim()))) return MENU_HIDE.counter;
-  if (['sharath', 'syed', 'yaseenraza'].includes(k)) return MENU_HIDE.advisor;
+  if (ADVISORS.includes(k)) return MENU_HIDE.advisor;
   return (k && Object.prototype.hasOwnProperty.call(MENU_HIDE, k) && MENU_HIDE[k]) || {};
 };
 const one = (sql, ...a) => db.prepare(sql).get(...a);

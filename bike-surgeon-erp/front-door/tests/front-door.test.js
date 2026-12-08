@@ -610,7 +610,9 @@ test('1 Dec 21:26 IST: Find Part on for the counters (their own and the shared C
     INSERT INTO logins VALUES (6, 'Sultan Yattina Halli', NULL, '7000000019', 'x', 0, 1, '2026-11-26', 'sultan', '');
     INSERT INTO logins VALUES (7, 'Desk', 'desk@gmail.com', NULL, 'x', 0, 1, '2026-11-20', NULL, '');
     INSERT INTO logins VALUES (8, 'Saddam', 'saddam@gmail.com', NULL, 'x', 1, 1, '2026-11-20', 'saddam', '');
-    INSERT INTO logins VALUES (9, 'Raghu', NULL, '7000000081', 'x', 0, 1, '2026-12-01', 'raghu', 'gaadi');`);
+    INSERT INTO logins VALUES (9, 'Raghu', NULL, '7000000081', 'x', 0, 1, '2026-12-01', 'raghu', 'gaadi');
+    INSERT INTO logins VALUES (10, 'Sharath', NULL, '7000000034', 'x', 0, 1, '2026-11-26', 'sharath', '');
+    INSERT INTO logins VALUES (11, 'Syed Shahid', NULL, '7000000061', 'x', 0, 1, '2026-11-26', 'syed', 'gaadi');`);
   D.close();
   const openIt = () => {
     const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '-e', `require(${JSON.stringify(path.join(__dirname, '..', 'server', 'index.js'))}).open(${JSON.stringify(f)})`], { encoding: 'utf8' });
@@ -621,11 +623,13 @@ test('1 Dec 21:26 IST: Find Part on for the counters (their own and the shared C
   const tools = () => Object.fromEntries(R.prepare('SELECT id, tools FROM logins ORDER BY id').all().map(r => [r.id, r.tools]));
   // then Sam 1 Dec 23:18 IST: Prasad and Samiulla have Find Part only inside a job card's part push, not in the menu;
   // and Sam 8 Dec: no Vehicle number for any staff login (owners keep it), Website enquiries its own tick for the Find Part logins
-  assert.deepEqual(tools(), { 1: 'cat,enq', 2: '', 3: '', 4: 'cat,enq', 5: 'cat,enq', 6: '', 7: '', 8: '', 9: 'cat,enq' });
+  // and Sam 8 Dec 9:37 PM IST: Find Part for the service advisors (Sharath, Syed, Yaseen Raza)
+  assert.deepEqual(tools(), { 1: 'cat,enq', 2: '', 3: '', 4: 'cat,enq', 5: 'cat,enq', 6: '', 7: '', 8: '', 9: 'cat,enq', 10: 'cat', 11: 'cat' });
   R.prepare("UPDATE logins SET tools = '' WHERE id = 1").run();   // the owner unticks Find Part for her later
+  R.prepare("UPDATE logins SET tools = '' WHERE id = 10").run();   // and for an advisor
   R.prepare("UPDATE logins SET tools = 'gaadi,cat' WHERE id = 2").run();   // and gives it back to Prasad in Logins
   openIt();
-  assert.deepEqual(tools(), { 1: '', 2: 'gaadi,cat', 3: '', 4: 'cat,enq', 5: 'cat,enq', 6: '', 7: '', 8: '', 9: 'cat,enq' });
+  assert.deepEqual(tools(), { 1: '', 2: 'gaadi,cat', 3: '', 4: 'cat,enq', 5: 'cat,enq', 6: '', 7: '', 8: '', 9: 'cat,enq', 10: '', 11: 'cat' });
   R.close();
   for (const x of [f, f + '-wal', f + '-shm']) if (fs.existsSync(x)) fs.unlinkSync(x);
 });

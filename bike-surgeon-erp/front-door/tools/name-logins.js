@@ -73,11 +73,11 @@ const PEOPLE = [
     // the Service floor's Booking follow-ups too (Sam 4 Dec, Flow 2): the bookings Rihan could not reach (fu below)
     panels: [['cashier', 'cashier'], ['inventory', 'cashier'], ['admin', 'reception', { business: 'bs', desk: true }], ['accounts', 'cashier', { business: 'bs' }],
       ['floor', 'service_advisor', { fu: true }]] },
-  { key: 'sharath', name: 'Sharath', from: ['staff', 34, 'sharath'], sample: '9819033871', alias: [],
+  { key: 'sharath', name: 'Sharath', from: ['staff', 34, 'sharath'], tools: 'cat', sample: '9819033871', alias: [],
     panels: [['floor', 'service_advisor'], ['cashier', 'advisor'], ['maintainer', 'advisor']] },
-  { key: 'syed', name: 'Syed Shahid', from: ['staff', 61, 'shahid'], sample: '9819033872', alias: [],
+  { key: 'syed', name: 'Syed Shahid', from: ['staff', 61, 'shahid'], tools: 'cat', sample: '9819033872', alias: [],
     panels: [['floor', 'service_advisor'], ['cashier', 'advisor'], ['maintainer', 'advisor']] },
-  { key: 'yaseenraza', name: 'Yaseen Raza', from: ['staff', 63, 'raza'], sample: '9819033873', alias: [],
+  { key: 'yaseenraza', name: 'Yaseen Raza', from: ['staff', 63, 'raza'], tools: 'cat', sample: '9819033873', alias: [],
     panels: [['floor', 'service_advisor'], ['cashier', 'advisor'], ['maintainer', 'advisor']] },
   { key: 'prasad', name: 'Prasad', from: ['staff', 51, 'prasad'], tools: '', sample: '9845012233', alias: [],   // Find Part only in the part push (Sam 1 Dec 23:18 IST)
     panels: [['maintainer', 'maintainer'], ['floor', 'service_advisor', { parts: true }]] },   // no Inventory (Sam 8 Dec)

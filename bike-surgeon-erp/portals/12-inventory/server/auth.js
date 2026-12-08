@@ -55,7 +55,7 @@ function login(phone, pin) {
   return { me: publicAccount(a), cookie: raw };
 }
 
-const publicAccount = a => ({ id: a.id, name: a.name, phone: a.phone, role: a.role, roleLabel: ROLES[a.role] + (a.ctr ? ' ' + a.ctr : ''), ctr: a.ctr || '' });
+const publicAccount = a => ({ id: a.id, name: a.name, phone: a.phone, role: a.role, roleLabel: ROLES[a.role] + (a.ctr ? ' ' + a.ctr : ''), ctr: a.ctr || '', only: a.one_store || '' });
 
 function readCookie(req) {
   const h = req.headers.cookie || '';

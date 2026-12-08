@@ -176,8 +176,8 @@ const CTR_P=new Set(['preorders','mech-wallet','cust-adv','mech-onb']);   // not
 const SVC=!!ME.svc;
 const SVC_NAV=[
  ['Workshop',[['svc-home','Overview','home'],['service','Vehicles','wrench',()=>S.jobs.filter(j=>j.st==='delayed').length],['pending','Pending vehicles','clock'],['mechanics','Mechanics','users'],['live-floor','Live floor','cam'],['delivery','Delivery','check',()=>S.jobs.filter(j=>j.st==='done'&&!jx(j.jc).del).length],['spares-wait','Spares','box',()=>(S.spareWait||[]).filter(s=>s.overdue).length],['parts-requests','Parts timers','bell'],['reviews','Reviews','check'],['ret-orders','Return orders','undo'],['part-approvals','Customer approvals','user']],'wrench'],
- ['Business',[['customers','Customers','users'],['svc-reports','Reports','chart'],['sales','Sales report','chart'],['invoices','All invoices','receipt'],['ongoing','Ongoing invoices','clock'],['cust-adv','Customer advances','wallet'],['targets','Manager targets','target'],['svc-closing','Daily closing','wallet']],'chart'],
- ['Account',[['svc-settings','Settings','gear']],'gear']];
+ // Sam 8 Dec 9:33 IST (his list, login by login): no Sales report, no Daily closing and no Settings (Account) for Sultan
+ ['Business',[['customers','Customers','users'],['svc-reports','Reports','chart'],['invoices','All invoices','receipt'],['ongoing','Ongoing invoices','clock'],['cust-adv','Customer advances','wallet'],['targets','Manager targets','target']],'chart']];
 const SVC_R=new Set([...SVC_NAV.flatMap(g=>g[1].map(i=>i[0])),'customer','jc']);
 const navOk=r=>!(ME.business==='ml'&&CTR_P.has(r))&&(SVC?SVC_R.has(r):ME.desk?DESK.has(r):ME.rep?REP.has(r):(!NAV_ROLES[r]||NAV_ROLES[r].includes(ME.role))&&!(ME.role==='service'&&NO_SVC.has(r)));
 // cost prices are not shown to reception (round 4; the server leaves them out of its data too). Reception may still type a cost on a new item.

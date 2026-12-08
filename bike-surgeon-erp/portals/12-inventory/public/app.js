@@ -65,15 +65,16 @@ I.list='<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>';
 const BOOTED=BOOT;let S=BOOT;const ME_U=S.me;
 const ROLE=ME_U.role,BOSS=ROLE==='owner'||ROLE==='manager',STAFF=BOSS||ROLE==='store',COST=BOSS||ROLE==='accountant',OWNER=ROLE==='owner',PAYS=BOSS||ROLE==='accountant';
 const CASH=ROLE==='cashier',SUP=ROLE==='supervisor',CTR=ROLE==='counter',NEWROLE=CASH||SUP||CTR,UPL=PAYS||CASH;   // Inventory 2.0 roles see only their own pages
-const LOOK=CTR;   // counter staff also look parts up (Sam 3 Dec): the parts list and a part's page, search, stock, rack, MRP; read only, no cost
-const UI={route:'dash',param:null,store:'BS',menu:false,nt:false,q:'',f:'',brand:'',sort:'name',page:1,sel:new Set(),tab:''};
+const LOOK=CTR||SUP;   // counter staff (Sam 3 Dec) and the supervisor (Sam 8 Dec) look parts up: the parts list and a part's page, search, stock, rack, MRP; read only, no cost
+const ONLY=ME_U.only||'';   // Sam 8 Dec: a login kept to one store (Mehek: only The Moto Lab); the server keeps it too
+const UI={route:'dash',param:null,store:ONLY||'BS',menu:false,nt:false,q:'',f:'',brand:'',sort:'name',page:1,sel:new Set(),tab:''};
 let OV=null,DATA=null,BUSY=false,ALERTS=null,LASTERR=null;
 const root=document.getElementById('root');
 const num=v=>Number(String(v??'').replace(/[₹,\s]/g,''))||0;
 const qs=o=>Object.entries(o).filter(([,v])=>v!==''&&v!=null&&v!==false).map(([k,v])=>`${k}=${encodeURIComponent(v)}`).join('&');
 const dmy=s=>{if(!s)return '—';const m=String(s).match(/^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}:\d{2}))?/);if(!m)return esc(s);const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];return `${+m[3]} ${MON[+m[2]-1]} ${m[1]}${m[4]?' · '+m[4]:''}`;};
 const val=id=>{const el=document.getElementById(id);return el?(el.type==='checkbox'?el.checked:el.value.trim()):'';};
-const STORES=()=>S.lists.stores;
+const STORES=()=>ONLY&&S.lists.stores[ONLY]?{[ONLY]:S.lists.stores[ONLY]}:S.lists.stores;
 // ---- the billing link (server/billing.js): a live store is read straight from its billing every few seconds, so its parts,
 // stock and prices change there only (until switch day); the Bike Pharma restock pieces go into the Bike Surgeon billing too
 const LV=()=>S.live||{on:false};
@@ -164,7 +165,7 @@ function sidebar(){
  return `<aside class="side ${UI.menu?'open':''}" id="side"><button class="brand" data-go="dash">${logo('#FFFFFF')}<small>Inventory · ${esc(STORES()[UI.store])}</small></button>
  ${NAV.map(([g,all])=>{const items=all.filter(x=>routeOk(x[0]));return items.length?`<nav class="navg" aria-label="${g}"><h4>${g}</h4>${items.map(([r,l,i,b,c])=>{const n=b?b():0;return `<button class="nav ${UI.route===r?'on':''}" data-go="${r}">${ic(i)}<span>${l}</span>${n?`<span class="badge ${c||''}">${n}</span>`:''}</button>`;}).join('')}</nav>`:'';}).join('')}
  <button class="me" data-act="logout" title="Sign out"><span class="avatar">${esc(initials(ME_U.name))}</span><span><b>${esc(ME_U.name)}</b><span>${esc(ME_U.roleLabel)} · Sign out</span></span></button></aside>`;}
-function storeSeg(){return `<div class="seg" role="group" aria-label="Store">${Object.entries(STORES()).filter(([k])=>!(k==='BP'&&LV().on)).map(([k,l])=>`<button class="${UI.store===k?'on':''}" data-act="store" data-s="${k}">${esc(l)}</button>`).join('')}</div>`;}
+function storeSeg(){if(ONLY)return '';return `<div class="seg" role="group" aria-label="Store">${Object.entries(STORES()).filter(([k])=>!(k==='BP'&&LV().on)).map(([k,l])=>`<button class="${UI.store===k?'on':''}" data-act="store" data-s="${k}">${esc(l)}</button>`).join('')}</div>`;}
 function topbar(title,sub,right='',pre=''){
  return `<div class="top"><div><h1>${title}</h1><p>${sub}</p></div><div class="tools" style="position:relative">${pre}
  ${NEWROLE&&!LOOK?'':`<form class="search" data-form="scan" style="cursor:text" role="search">${ic('scan')}<input id="scanq" class="" style="border:0;background:none;outline:none;flex:1;min-width:0" placeholder="Scan barcode or type part no. / name" autocomplete="off"><span class="kbd">Enter</span></form>`}
@@ -177,6 +178,7 @@ function go(route,param){{const nb=document.getElementById('invnag');if(nb)nb.re
  load();window.scrollTo(0,0);}
 async function load(){
  if(!ROUTES[UI.route]||!routeOk(UI.route)){UI.route=HOME;UI.param=null;}
+ if(ONLY)UI.store=ONLY;
  if(UI.store==='BP'&&LV().on)UI.store='BS';
  const r=ROUTES[UI.route];
  try{DATA=r.data?await r.data():null;}catch(e){DATA=null;}
@@ -281,7 +283,7 @@ ROUTES.add={view:()=>`${topbar('Add part','A new part number in the list. Stock 
  ${UI.csvOut?`<div class="demo"><b>${esc(UI.csvOut.msg)}</b>${UI.csvOut.errors.length?`<br>${UI.csvOut.errors.slice(0,20).map(esc).join('<br>')}`:''}${UI.csvOut.stockSkipped.length?`<br><b>Stock not changed from the sheet (use Stock in or a rack check):</b> ${UI.csvOut.stockSkipped.slice(0,10).map(x=>`${esc(x.pno)} now ${x.now}, sheet ${x.sheet}`).join('; ')}`:''}</div>`:''}`):''}`};
 
 // stock in from a vendor bill
-const SI={vendor:'',invNo:'',invDate:'',store:'BS',lines:[],amount:'',notes:'',dup:false};
+const SI={vendor:'',invNo:'',invDate:'',store:ONLY||'BS',lines:[],amount:'',notes:'',dup:false};
 ROUTES.stockin={view:()=>{if(lockedS(SI.store))SI.store=freeStores()[0]||SI.store;const vs=S.lists.vendors.filter(v=>v.active);const tot=SI.lines.reduce((s,l)=>s+num(l.qty)*num(l.rate)*(1+num(l.gst)/100),0);
  return `${topbar('Stock in','Type the vendor bill line by line. Stock goes up, the bill goes into vendor dues.')}
  <section class="card"><div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr))">
@@ -411,7 +413,7 @@ const ctrOfB=b=>{const k=String(b||'').toUpperCase().replace(/[^A-Z]/g,'').repla
 const ctrLabel=c=>`${c} · ${(FB().counters[c]||[]).join(' + ')}`;
 const addDays=(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+(Number(n)||0));return d.toISOString().slice(0,10);};
 const FLOW_OK={upload:UPL,myup:UPL,dues:PAYS,paycal:PAYS,newstock:BOSS||SUP,fbill:true,pricing:BOSS,counter:BOSS||SUP||CTR,tracker:BOSS,stockadd:BOSS||SUP||CTR,ctradd:BOSS||CTR};
-const routeOk=r=>(r==='add'||r==='stockin')&&LV().on&&!freeStores().length?false:r in FLOW_OK?!!FLOW_OK[r]:(!NEWROLE||r==='settings'||(LOOK&&(r==='parts'||r==='part'))||(CASH&&['vendors','vendor','bill'].includes(r)));
+const routeOk=r=>(r==='add'||r==='stockin')&&LV().on&&!freeStores().length?false:r in FLOW_OK?!!FLOW_OK[r]:(!NEWROLE||r==='settings'||(LOOK&&(r==='parts'||r==='part'))||(SUP&&r==='add')||(CASH&&['vendors','vendor','bill'].includes(r)));
 const HOME=CASH?'upload':SUP?'newstock':CTR?'counter':'dash';
 const subnav=(items,on,act)=>`<div class="subnav" role="tablist">${items.map(([k,l,n,cls])=>`<button class="${on===k?'on':''}" data-act="${act}" data-t="${esc(k)}" role="tab">${esc(l)}${n!=null?`<span class="sb ${cls||''}">${n}</span>`:''}</button>`).join('')}</div>`;
 
@@ -900,7 +902,7 @@ root.addEventListener('click',async e=>{
   case 'logout':await fetch('/api/logout',{method:'POST'}).catch(()=>{});location.reload();break;
   case 'nt':UI.nt=!UI.nt;if(UI.nt){ALERTS=null;render();const d=await api('GET','/alerts');ALERTS=d?d.alerts:[];if(S.unseen){api('POST','/alerts/seen',{});S.unseen=0;}}render();break;
   case 'alert':{const k=t.dataset.k,r=t.dataset.ref;UI.nt=false;if(['newstock','price','tat','disc'].includes(k)){go(k==='price'?'pricing':k==='disc'?'dues':k==='tat'?(SUP?'newstock':BOSS?'tracker':HOME):'newstock');break;}if(['low','out','neg'].includes(k)){UI.q=r;UI.f='';go('parts');}else if(k==='count')go('count',r);else if(['due','late','bill'].includes(k)){UI.bq=r;go('bills');}else if(k==='link')go('settings');else render();break;}
-  case 'store':UI.store=t.dataset.s;UI.brand='';UI.page=1;UI.sel=new Set();await load();break;
+  case 'store':UI.store=ONLY||t.dataset.s;UI.brand='';UI.page=1;UI.sel=new Set();await load();break;
   case 'part':e.preventDefault();go('part',id);break;
   case 'vendor':go('vendor',id);break;
   case 'bill':go('bill',id);break;

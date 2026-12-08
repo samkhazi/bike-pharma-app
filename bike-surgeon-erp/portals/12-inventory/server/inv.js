@@ -114,7 +114,7 @@ function getPart(me, id) {
     orders: db.all("SELECT * FROM order_sheet WHERE part = ? AND status IN ('pending','partial') ORDER BY id", p.id),
     buys: seesCost(me) ? db.all(`SELECT l.qty, l.rate, l.mrp, b.no, b.inv_no, b.inv_date, v.name vendor FROM vendor_bill_lines l JOIN vendor_bills b ON b.id = l.bill
       JOIN vendors v ON v.id = b.vendor WHERE l.part = ? AND b.status != 'CANCELLED' ORDER BY b.inv_date DESC LIMIT 10`, p.id) : [],
-    same: db.all('SELECT id, name, model, stock, store FROM parts WHERE pkey = ? AND id != ? AND active = 1 LIMIT 10', p.pkey, p.id),
+    same: db.all(`SELECT id, name, model, stock, store FROM parts WHERE pkey = ? AND id != ? AND active = 1${me.only ? ' AND store = ?' : ''} LIMIT 10`, p.pkey, p.id, ...(me.only ? [me.only] : [])),
     blocks: blocks.forPart(me, p),
   };
 }
@@ -326,11 +326,12 @@ const files = () => require('./billfiles');
 function vendorPage(me, id) {
   const v = vendorRow(id);
   if (v.internal) fail(404, 'Vendor not found.');
-  const bills = db.all(`SELECT b.*, (SELECT count(*) FROM vendor_bill_lines WHERE bill = b.id) items FROM vendor_bills b WHERE b.vendor = ? AND b.kind != 'counter' ORDER BY b.inv_date DESC, b.id DESC LIMIT 300`, v.id);
+  const one = me.only ? ' AND b.store = ?' : '', oa = me.only ? [me.only] : [];   // Sam 8 Dec: a one-store login sees only its store's bills
+  const bills = db.all(`SELECT b.*, (SELECT count(*) FROM vendor_bill_lines WHERE bill = b.id) items FROM vendor_bills b WHERE b.vendor = ? AND b.kind != 'counter'${one} ORDER BY b.inv_date DESC, b.id DESC LIMIT 300`, v.id, ...oa);
   const fc = files().counts(bills.map(b => b.id)), money = PAYERS.includes(me.role);
   return { vendor: vendorsList(me).find(x => x.id === v.id), bills: bills.map(b => ({ ...billOut(b), files: fc.get(b.id) || 0 })), seesFiles: files().VIEW.includes(me.role),
     payments: money ? db.all('SELECT p.*, b.no, b.inv_no FROM vendor_payments p JOIN vendor_bills b ON b.id = p.bill WHERE b.vendor = ? ORDER BY p.day DESC, p.id DESC LIMIT 300', v.id) : null,
-    returns: me.role === 'cashier' ? null : db.all('SELECT r.*, p.name, p.pno FROM vendor_returns r JOIN parts p ON p.id = r.part WHERE r.vendor = ? ORDER BY r.id DESC LIMIT 100', v.id) };
+    returns: me.role === 'cashier' ? null : db.all(`SELECT r.*, p.name, p.pno FROM vendor_returns r JOIN parts p ON p.id = r.part WHERE r.vendor = ?${me.only ? ' AND p.store = ?' : ''} ORDER BY r.id DESC LIMIT 100`, v.id, ...oa) };
 }
 const billOut = b => ({ ...b, balance: b.status === 'PENDING' ? r2(b.amount - b.paid) : 0, late: b.status === 'PENDING' && b.due && b.due < today() });
 function billPage(me, id) {
@@ -348,6 +349,7 @@ function listBills(me, o = {}) {
   if (o.to && isDay(o.to)) { where.push('b.inv_date <= ?'); args.push(o.to); }
   if (o.q) { where.push('(b.inv_no LIKE ? OR b.no LIKE ? OR v.name LIKE ?)'); const l = `%${String(o.q).trim()}%`; args.push(l, l, l); }
   where.push("b.kind != 'counter'");   // 4 Dec: a counter's Add inventory is not a vendor bill
+  if (me && me.only) { where.push('b.store = ?'); args.push(me.only); }   // Sam 8 Dec: a one-store login (Mehek: The Moto Lab)
   return db.all(`SELECT b.*, v.name vendor_name FROM vendor_bills b JOIN vendors v ON v.id = b.vendor ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY b.inv_date DESC, b.id DESC LIMIT 500`, ...args).map(billOut);
 }
 
@@ -506,8 +508,9 @@ function transfer(me, b) {
     return { no, msg: `${no}: ${qty} × ${p.name} ${b.dir === 'dvg-rnr' ? 'sent to Ranebennur' : 'received from Ranebennur'}. Stock now ${after}.` };
   });
 }
-function listTransfers(o = {}) {
+function listTransfers(o = {}, me = {}) {
   const where = [], args = [];
+  if (me.only) { where.push('part IN (SELECT id FROM parts WHERE store = ?)'); args.push(me.only); }   // Sam 8 Dec: one-store login
   if (o.dir) { where.push('dir = ?'); args.push(o.dir); }
   if (isDay(o.from)) { where.push('day >= ?'); args.push(o.from); }
   if (isDay(o.to)) { where.push('day <= ?'); args.push(o.to); }
@@ -570,10 +573,11 @@ function carryOrders() {
   });
   return old.length;
 }
-function orderSheet(o = {}) {
+function orderSheet(o = {}, me = {}) {
   const day = isDay(o.day) ? o.day : today();
-  return { day, rows: db.all('SELECT o.*, p.stock, p.rack FROM order_sheet o LEFT JOIN parts p ON p.id = o.part WHERE o.day = ? ORDER BY o.brand, o.name', day),
-    late: db.all("SELECT o.*, p.stock FROM order_sheet o LEFT JOIN parts p ON p.id = o.part WHERE o.status IN ('pending','partial') AND o.promise != '' AND o.promise < ? ORDER BY o.promise", today()) };
+  const one = me.only ? ' AND o.store = ?' : '', oa = me.only ? [me.only] : [];   // Sam 8 Dec: a one-store login sees only its store's rows
+  return { day, rows: db.all(`SELECT o.*, p.stock, p.rack FROM order_sheet o LEFT JOIN parts p ON p.id = o.part WHERE o.day = ?${one} ORDER BY o.brand, o.name`, day, ...oa),
+    late: db.all(`SELECT o.*, p.stock FROM order_sheet o LEFT JOIN parts p ON p.id = o.part WHERE o.status IN ('pending','partial') AND o.promise != '' AND o.promise < ?${one} ORDER BY o.promise`, today(), ...oa) };
 }
 // Reorder ideas: low or out parts with sales in the last 90 days, most sold first; quantity = 30 days of sale, at least the alert level
 // all parts at or below their alert level (the billing's Low Stock Alert page): the page shows the 500 most sold, the CSV all
@@ -607,9 +611,9 @@ function startCount(me, b) {
     return { no, msg: diff ? `${no} saved: ${diff} parts differ. A manager applies it.` : `${no}: every count matches the stock.` };
   });
 }
-function listCounts() {
+function listCounts(me = {}) {
   return db.all(`SELECT c.no, c.rack, c.by, c.at, CASE WHEN sum(c.status = 'waiting') > 0 THEN 'waiting' ELSE min(c.status) END status, count(*) n, sum(c.counted != c.system) diff, sum((c.counted - c.system) * p.mrp) value
-    FROM counts c JOIN parts p ON p.id = c.part GROUP BY c.no ORDER BY max(c.id) DESC LIMIT 200`);
+    FROM counts c JOIN parts p ON p.id = c.part${me.only ? ' WHERE p.store = ?' : ''} GROUP BY c.no ORDER BY max(c.id) DESC LIMIT 200`, ...(me.only ? [me.only] : []));
 }
 function countPage(no) {
   const rows = db.all('SELECT c.*, p.name, p.pno, p.stock now, p.mrp, p.store FROM counts c JOIN parts p ON p.id = c.part WHERE c.no = ? ORDER BY c.id', String(no));
@@ -777,8 +781,8 @@ function dailyAlerts(force = false) {
 
 // ---------------- reports --------------------------------------------------------------------------------------------
 function kpis(me) {
-  const k = {};
-  for (const s of Object.keys(STORES)) {
+  const k = {}, one = me.only, oS = one ? ' AND store = ?' : '', oA = one ? [one] : [];   // Sam 8 Dec: a one-store login counts only its store
+  for (const s of Object.keys(STORES).filter(x => !one || x === one)) {
     const r = db.one(`SELECT count(*) parts, coalesce(sum(CASE WHEN stock > 0 THEN stock END),0) pcs, coalesce(sum(CASE WHEN stock > 0 THEN stock * mrp END),0) mrpv,
       coalesce(sum(CASE WHEN stock > 0 THEN stock * cost END),0) costv, sum(alert > 0 AND stock <= alert AND stock > 0) low, sum(stock <= 0) out, sum(stock < 0) neg,
       sum(alert > 0 AND stock <= alert) alow
@@ -787,10 +791,10 @@ function kpis(me) {
       noPhoto: db.one('SELECT count(*) n FROM parts p WHERE active = 1 AND store = ? AND NOT EXISTS (SELECT 1 FROM photos x WHERE x.part = p.id)', s).n,
       dead: db.one(`SELECT count(*) n FROM parts p ${partFilter({ store: s, f: 'dead' }).sql}`, ...partFilter({ store: s, f: 'dead' }).args).n };
   }
-  const v = db.one("SELECT coalesce(sum(amount - paid),0) due, coalesce(sum(CASE WHEN due < ? THEN amount - paid END),0) late, sum(due < ?) nlate FROM vendor_bills WHERE status = 'PENDING'", today(), today());
-  k.vendors = { due: Math.round(v.due + (db.one('SELECT coalesce(sum(opening),0) o FROM vendors WHERE active = 1').o)), late: Math.round(v.late), lateBills: v.nlate || 0 };
-  k.orders = db.one("SELECT count(*) n FROM order_sheet WHERE status IN ('pending','partial')").n;
-  k.counts = db.one("SELECT count(DISTINCT no) n FROM counts WHERE status = 'waiting'").n;
+  const v = db.one(`SELECT coalesce(sum(amount - paid),0) due, coalesce(sum(CASE WHEN due < ? THEN amount - paid END),0) late, sum(due < ?) nlate FROM vendor_bills WHERE status = 'PENDING'${oS}`, today(), today(), ...oA);
+  k.vendors = { due: Math.round(v.due + (one ? 0 : db.one('SELECT coalesce(sum(opening),0) o FROM vendors WHERE active = 1').o)), late: Math.round(v.late), lateBills: v.nlate || 0 };
+  k.orders = db.one(`SELECT count(*) n FROM order_sheet WHERE status IN ('pending','partial')${oS}`, ...oA).n;
+  k.counts = db.one(`SELECT count(DISTINCT no) n FROM counts WHERE status = 'waiting'${one ? ' AND part IN (SELECT id FROM parts WHERE store = ?)' : ''}`, ...oA).n;
   return k;
 }
 function byBrand(me, store = 'BS') {

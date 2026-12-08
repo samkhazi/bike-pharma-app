@@ -57,8 +57,26 @@ const LABEL = { owner: 'the owner', manager: 'the manager', store: 'the store ke
 const can = (roles, fn) => wrap((req, res) => {
   const m = me(req);
   if (m.role === 'feed' || !roles.includes(m.role)) throw httpError(403, `Only ${roles.map(r => LABEL[r]).join(' or ')} can do this.`);
+  if (m.only) oneStore(m, req);
   return fn(m, req, res);
 });
+// Sam 8 Dec 9:33 IST: a login kept to one store (accounts.one_store; Mehek: The Moto Lab, not Bike Surgeon). Every read and change
+// of that login gets its store, and a part, vendor bill, order row or rack check of another store answers "not found".
+function oneStore(m, req) {
+  const st = m.only, at = String(req.path || '');   // the path inside /api: /parts/12, /bills/3/pay, /counts/RC-0004 ...
+  Object.defineProperty(req, 'query', { value: { ...req.query, store: st }, writable: true, configurable: true, enumerable: true });
+  const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : null;
+  if (b) b.store = st;
+  const mine = (row, what) => { if (row && row.store !== st) throw httpError(404, `${what} not found.`); };
+  const part = id => mine(db.one('SELECT store FROM parts WHERE id = ?', Number(id)), 'Part');
+  const x = re => { const v = (at.match(re) || [])[1]; try { return v && decodeURIComponent(v); } catch { return v; } };
+  let id;
+  if ((id = x(/^\/parts\/(\d+)(?:\/|$)/))) part(id);
+  if ((id = x(/^\/bills\/(\d+)(?:\/|$)/))) mine(db.one('SELECT store FROM vendor_bills WHERE id = ?', Number(id)), 'Vendor bill');
+  if ((id = x(/^\/orders\/(\d+)(?:\/|$)/))) mine(db.one('SELECT store FROM order_sheet WHERE id = ?', Number(id)), 'Order row');
+  if ((id = x(/^\/counts\/([^/]+)(?:\/|$)/))) mine(db.one('SELECT p.store FROM counts c JOIN parts p ON p.id = c.part WHERE c.no = ? LIMIT 1', id), 'Rack check');
+  if (b) for (const pid of [b.part, ...(Array.isArray(b.lines) ? b.lines.map(l => l && l.part) : [])]) if (pid) part(pid);
+}
 const change = (roles, fn) => can(roles, (m, req, res) => {
   const out = fn(m, req.body || {}, req, res);
   setImmediate(() => links.flush().catch(() => {}));
@@ -112,7 +130,8 @@ router.get('/parts/code/:code', can(EVERY, (m, req) => inv.findByCode(m, req.par
 router.get('/parts/:id', can(EVERY, (m, req) => inv.getPart(m, req.params.id)));
 // Sam 4 Dec (point 2): the manager's history of a part: every piece sold from each vendor block, with the customer's discount
 router.get('/parts/:id/history', can(BOSS, (m, req) => blocks.history(m, inv.partRow(req.params.id))));
-router.post('/parts', change(STAFF, (m, b) => inv.addPart(m, b)));
+// Sam 8 Dec 9:33 IST: the supervisor (Nagaraj) adds parts too
+router.post('/parts', change([...STAFF, 'supervisor'], (m, b) => inv.addPart(m, b)));
 router.patch('/parts/:id', change(STAFF, (m, b, req) => inv.editPart(m, req.params.id, b)));
 router.post('/parts/:id/active', change(BOSS, (m, b, req) => inv.setActive(m, req.params.id, !!b.active)));
 router.post('/parts/bulk', change(BOSS, (m, b) => inv.bulkEdit(m, b.ids, b.set || {})));
@@ -206,13 +225,13 @@ router.post('/flow/price-mail', change(['owner'], (m, b) => {
 }));
 
 // ---- transfers, order sheet, reorder, rack checks ------------------------------------------------------------------
-router.get('/transfers', can(ALL, (m, req) => ({ transfers: inv.listTransfers(req.query) })));
+router.get('/transfers', can(ALL, (m, req) => ({ transfers: inv.listTransfers(req.query, m) })));
 router.post('/transfers', change(BOSS, (m, b) => inv.transfer(m, b)));
-router.get('/orders', can(ALL, (m, req) => inv.orderSheet(req.query)));
+router.get('/orders', can(ALL, (m, req) => inv.orderSheet(req.query, m)));
 router.post('/orders', change(STAFF, (m, b) => inv.addOrder(m, b)));
 router.patch('/orders/:id', change(STAFF, (m, b, req) => inv.editOrder(m, req.params.id, b)));
 router.get('/reorder', can(ALL, (m, req) => ({ rows: inv.reorder(m, req.query), total: inv.reorderCount(req.query) })));
-router.get('/counts', can(ALL, () => ({ counts: inv.listCounts() })));
+router.get('/counts', can(ALL, m => ({ counts: inv.listCounts(m) })));
 router.get('/counts/:no', can(ALL, (m, req) => inv.countPage(req.params.no)));
 router.post('/counts', change(STAFF, (m, b) => inv.startCount(m, b)));
 router.post('/counts/:no/apply', change(BOSS, (m, b, req) => inv.applyCount(m, req.params.no, b)));
@@ -229,9 +248,9 @@ router.get('/reports/dues', can(['owner', 'manager', 'accountant'], () => ({ row
 const SHEETS = {
   parts: (m, q) => csv.exportParts(m, q),
   moves: (m, q) => csv.toCsv(['at', 'store', 'serial_no', 'name', 'qty', 'before', 'after', 'why', 'ref', 'from', 'who', 'note'], inv.movesLog({ ...q, limit: 5000 }).map(x => [x.at, x.store, x.pno, x.name, x.qty, x.before, x.after, x.why, x.ref, x.src, x.who, x.note])),
-  transfers: (m, q) => csv.toCsv(['no', 'day', 'direction', 'serial_no', 'name', 'hsn', 'mrp', 'margin_%', 'profit', 'qty', 'stock_before', 'stock_after', 'new_item', 'by', 'note'], inv.listTransfers(q).map(t => [t.no, t.day, t.dir, t.pno, t.name, t.hsn, t.mrp, t.margin, t.profit, t.qty, t.before, t.after, t.new_item ? 'yes' : 'no', t.by, t.note])),
+  transfers: (m, q) => csv.toCsv(['no', 'day', 'direction', 'serial_no', 'name', 'hsn', 'mrp', 'margin_%', 'profit', 'qty', 'stock_before', 'stock_after', 'new_item', 'by', 'note'], inv.listTransfers(q, m).map(t => [t.no, t.day, t.dir, t.pno, t.name, t.hsn, t.mrp, t.margin, t.profit, t.qty, t.before, t.after, t.new_item ? 'yes' : 'no', t.by, t.note])),
   bills: (m, q) => csv.toCsv(['no', 'vendor', 'vendor_bill_no', 'bill_date', 'due', 'amount', 'paid', 'balance', 'status', 'store', 'entered_by'], inv.listBills(m, q).map(b => [b.no, b.vendor_name, b.inv_no, b.inv_date, b.due, b.amount, b.paid, b.balance, b.status, b.store, b.by])),
-  orders: (m, q) => csv.toCsv(['day', 'brand', 'serial_no', 'name', 'qty', 'received', 'vendor', 'promise', 'status', 'by'], inv.orderSheet(q).rows.map(o => [o.day, o.brand, o.pno, o.name, o.qty, o.got, o.vendor, o.promise, o.status, o.by])),
+  orders: (m, q) => csv.toCsv(['day', 'brand', 'serial_no', 'name', 'qty', 'received', 'vendor', 'promise', 'status', 'by'], inv.orderSheet(q, m).rows.map(o => [o.day, o.brand, o.pno, o.name, o.qty, o.got, o.vendor, o.promise, o.status, o.by])),
   reorder: (m, q) => csv.toCsv(['store', 'serial_no', 'name', 'brand', 'model', 'rack', 'stock', 'alert', 'sold_90_days', 'on_order', 'suggest', 'level'], inv.reorder(m, { ...q, all: 1 }).map(p => [p.store, p.pno, p.name, p.brand, p.model, p.rack, p.stock, p.alert, p.sold90, p.onOrder, p.suggest, p.level])),
   gst: (m, q) => csv.toCsv(['hsn', 'gst_%', 'parts', 'pieces', 'taxable_value', 'gst_value'], inv.gstStock(q.store).map(r => [r.hsn, r.gst, r.parts, r.pcs, r.taxable, r.tax])),
   brands: (m, q) => csv.toCsv(['brand', 'parts', 'pieces', 'value_at_mrp', ...(inv.seesCost(m) ? ['value_at_cost'] : []), 'low'], inv.byBrand(m, q.store).map(r => [r.brand, r.parts, r.pcs, r.mrpv, ...(inv.seesCost(m) ? [r.costv] : []), r.low])),

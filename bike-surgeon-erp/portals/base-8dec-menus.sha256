@@ -1,0 +1,6 @@
+cf64b21ba3cf724699210ed1013d8fae408e6c12034c09ecaab4cc70efd08d3c  01-admin-panel/public/app.js
+7936a6f48765646175483cdc5a3f8bb3fc77e4cf94a028d93f75d7f43861941d  12-inventory/public/app.js
+287b93b3d2df19b3f4badf6fc70d4355188e0f2e7bb52f6abebcd64d404b90de  12-inventory/server/db.js
+ad7eae0d9cc08ae380b5dee4c96ff0ed2551b44f8e60c574be5baa743a6eccdf  12-inventory/server/auth.js
+8c75b022c74e28b4ab1e9a7ae5308ac6d8b07e72c933e0396ddf51829c1e2193  12-inventory/server/routes.js
+76dc14ed9f887cc6195574357d1131abe804bb392773ebbca6d0320f6f256a9d  12-inventory/server/inv.js

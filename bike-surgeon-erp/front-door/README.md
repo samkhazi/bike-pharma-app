@@ -73,7 +73,7 @@ Brake" -> "Brake Shoe Set"): no part numbers, prices, stock or pages leave the s
   300 questions per visitor in 10 minutes; new vehicle numbers from the website PB_VR_DAY (40) a day, PB_VR_VISITOR (6) a
   visitor a day (a number asked before costs nothing); enquiries 6 an hour a visitor, 6 a day a number, 400 a day; the same
   number again within 30 minutes joins its enquiry. Tables web_enq and web_find (searches kept 90 days) in data/front.db.
-- ERP: menu > Website enquiries (owners and the logins with Find Part; the count of New blinks), /__gate/enq (public/enq.*):
+- ERP: menu > Website enquiries (owners and the logins with the Website enquiries tick in Logins; the count of New blinks), /__gate/enq (public/enq.*):
   New / Called / Done, the number to call or WhatsApp, bike, vehicle number, parts, what was searched, the staff note, who
   marked it; "What customers searched" (most searched in 30 days, latest 300). API: GET /__gate/api/enq?st=&q=,
   GET /__gate/api/enq/finds, POST /__gate/api/enq/<id> {st, staffNote}.

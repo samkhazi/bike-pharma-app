@@ -487,7 +487,7 @@ test("2 Dec: App database (the customer app's own database) only for the owners:
   assert.equal((await r.post('/__gate/api/appdb/sql', { sql: 'SELECT 1' })).status, 403);
 });
 
-test("2 Dec 22:22 IST: the website's chatbot (Find Part): the script for any page, the questions only from bikesurgeon.in, the enquiries in the ERP for the owners and the Find Part logins", async () => {
+test("2 Dec 22:22 IST: the website's chatbot (Find Part): the script for any page, the questions only from bikesurgeon.in, the enquiries in the ERP for the owners and the logins with its tick (8 Dec)", async () => {
   const g = require('../server/index.js'), pb = require('../server/partbot.js');
   // the catalogue's names as a customer reads them (names only go out: no part numbers, prices or pages)
   const f = pb._.friendly;
@@ -545,13 +545,13 @@ test("2 Dec 22:22 IST: the website's chatbot (Find Part): the script for any pag
   assert.equal((await o.post(`/__gate/api/enq/${r.id}`, { st: 'done' }, { origin: 'https://other.example' })).status, 403);
   const fd = (await o('/__gate/api/enq/finds')).body;
   assert.equal(fd.last[0].q, 'Brake'); assert.deepEqual(fd.top.map(x => [x.q, x.n]), [['Brake', 1]]);
-  // a login with Find Part sees them; one without it does not; no sign-in: the sign-in page
-  for (const [email, tools] of [['enqcat@shop.in', ['cat']], ['enqgaadi@shop.in', ['gaadi']]]) {
-    assert.equal((await o.post('/__gate/api/logins', { name: email.slice(0, 7), email, password: 'enq-pass-123', tools, panels: [{ portal: 'cashier', phone: email === 'enqcat@shop.in' ? '9811120901' : '9811120902' }] })).status, 200);
+  // Sam 8 Dec: a login with the Website enquiries tick sees them; one with only Find Part (or nothing) does not; no sign-in: the sign-in page
+  for (const [email, tools] of [['enqyes@shop.in', ['enq']], ['enqcat@shop.in', ['cat', 'gaadi']]]) {
+    assert.equal((await o.post('/__gate/api/logins', { name: email.slice(0, 6), email, password: 'enq-pass-123', tools, panels: [{ portal: 'cashier', phone: email === 'enqyes@shop.in' ? '9811120901' : '9811120902' }] })).status, 200);
   }
-  const yes = client(); await yes.post('/__gate/login', { email: 'enqcat@shop.in', password: 'enq-pass-123' });
+  const yes = client(); await yes.post('/__gate/login', { email: 'enqyes@shop.in', password: 'enq-pass-123' });
   assert.equal((await yes('/__gate/me')).body.enq, 0); assert.equal((await yes('/__gate/api/enq?st=all')).body.rows.length, 1);
-  const no = client(); await no.post('/__gate/login', { email: 'enqgaadi@shop.in', password: 'enq-pass-123' });
+  const no = client(); await no.post('/__gate/login', { email: 'enqcat@shop.in', password: 'enq-pass-123' });
   assert.equal((await no('/__gate/me')).body.enq, null);
   assert.equal((await no('/__gate/enq')).status, 403); assert.equal((await no('/__gate/api/enq')).status, 403);
   assert.equal((await no.post(`/__gate/api/enq/${r.id}`, { st: 'done' })).status, 403);
@@ -583,10 +583,11 @@ test('1 Dec: Sultan has no Vehicle number and no Catalogue (his login and an old
   openIt();
   const R = new DatabaseSync(f);
   const tools = () => Object.fromEntries(R.prepare('SELECT id, tools FROM logins ORDER BY id').all().map(r => [r.id, r.tools]));
-  assert.deepEqual(tools(), { 1: '', 2: '', 3: 'gaadi,cat', 4: 'gaadi,cat' });   // a login that opens other people's panels too stays
+  // a login that opens other people's panels too stays; then Sam 8 Dec: no Vehicle number for staff, Website enquiries with Find Part
+  assert.deepEqual(tools(), { 1: '', 2: '', 3: 'cat,enq', 4: 'cat,enq' });
   R.prepare("UPDATE logins SET tools = 'cat' WHERE id = 1").run();   // the owner ticks Catalogue for him again later
   openIt();
-  assert.deepEqual(tools(), { 1: 'cat', 2: '', 3: 'gaadi,cat', 4: 'gaadi,cat' });
+  assert.deepEqual(tools(), { 1: 'cat', 2: '', 3: 'cat,enq', 4: 'cat,enq' });
   R.close();
   for (const x of [f, f + '-wal', f + '-shm']) if (fs.existsSync(x)) fs.unlinkSync(x);
 });
@@ -618,12 +619,71 @@ test('1 Dec 21:26 IST: Find Part on for the counters (their own and the shared C
   openIt();
   const R = new DatabaseSync(f);
   const tools = () => Object.fromEntries(R.prepare('SELECT id, tools FROM logins ORDER BY id').all().map(r => [r.id, r.tools]));
-  // then Sam 1 Dec 23:18 IST: Prasad and Samiulla have Find Part only inside a job card's part push, not in the menu
-  assert.deepEqual(tools(), { 1: 'cat', 2: 'gaadi', 3: '', 4: 'cat', 5: null, 6: '', 7: '', 8: '', 9: 'gaadi,cat' });
+  // then Sam 1 Dec 23:18 IST: Prasad and Samiulla have Find Part only inside a job card's part push, not in the menu;
+  // and Sam 8 Dec: no Vehicle number for any staff login (owners keep it), Website enquiries its own tick for the Find Part logins
+  assert.deepEqual(tools(), { 1: 'cat,enq', 2: '', 3: '', 4: 'cat,enq', 5: 'cat,enq', 6: '', 7: '', 8: '', 9: 'cat,enq' });
   R.prepare("UPDATE logins SET tools = '' WHERE id = 1").run();   // the owner unticks Find Part for her later
   R.prepare("UPDATE logins SET tools = 'gaadi,cat' WHERE id = 2").run();   // and gives it back to Prasad in Logins
   openIt();
-  assert.deepEqual(tools(), { 1: '', 2: 'gaadi,cat', 3: '', 4: 'cat', 5: null, 6: '', 7: '', 8: '', 9: 'gaadi,cat' });
+  assert.deepEqual(tools(), { 1: '', 2: 'gaadi,cat', 3: '', 4: 'cat,enq', 5: 'cat,enq', 6: '', 7: '', 8: '', 9: 'cat,enq' });
+  R.close();
+  for (const x of [f, f + '-wal', f + '-shm']) if (fs.existsSync(x)) fs.unlinkSync(x);
+});
+
+test('8 Dec 9:33 IST (Sam, login by login): the menu items each staff login does not see; Website enquiries its own tick', async () => {
+  const g = require('../server/index.js');
+  const o = client(); assert.equal((await o.post('/__gate/login', { email: 'owner2@shop.in', password: 'owner2-pass-1' })).status, 200);
+  const H = {
+    sultan: { floor: ['Today'], cashier: ['Today'] }, ganesh: { inventory: ['Upload vendor bill', 'Dues & payments', 'Payment calendar'] },
+    sajiya: { admin: ['Settings'] }, saniya: { admin: ['Finalize job card'] }, nazneen: { admin: ['Orders', 'Finalize job card'] },
+    sharath: { cashier: ['Today'] }, samiulla: { floor: ['Online bookings', 'Mechanics'] }, rihan: {}, '': { admin: ['Orders', 'Finalize job card'] },
+  };
+  let n = 0;
+  for (const [person, hide] of Object.entries(H)) {
+    const email = `menu${++n}@shop.in`;
+    const r = await o.post('/__gate/api/logins', { name: person ? person[0].toUpperCase() + person.slice(1) : 'Counter 3', email, password: 'menu-pass-123', tools: ['enq'], panels: [{ portal: 'cashier', phone: `98111209${10 + n}` }] });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    if (person) g._db().prepare('UPDATE logins SET person = ? WHERE email = ?').run(person, email);
+    const c = client(); const li = await c.post('/__gate/login', { email, password: 'menu-pass-123' }); assert.equal(li.status, 200, (person || 'Counter 3') + ' ' + JSON.stringify(li.body));
+    const me = (await c('/__gate/me')).body;
+    assert.deepEqual(me.hide, hide, person || 'Counter 3');
+    assert.equal(me.gaadi, false); assert.equal(typeof me.enq, 'number', 'Website enquiries on with its tick');
+  }
+  assert.deepEqual((await o('/__gate/me')).body.hide, {});   // the owners see everything
+});
+
+test('8 Dec: no Inventory for Prasad, once (a later tick in Logins stays); Sajiya and Misba only Website enquiries at the top', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { spawnSync } = require('node:child_process');
+  const { DatabaseSync } = require('node:sqlite');
+  const f = path.join(os.tmpdir(), `fd-menus8-${process.pid}.db`);
+  for (const x of [f, f + '-wal', f + '-shm']) if (fs.existsSync(x)) fs.unlinkSync(x);
+  const D = new DatabaseSync(f);
+  D.exec(`CREATE TABLE logins (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE, phone TEXT UNIQUE, pass TEXT NOT NULL,
+      owner INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, person TEXT UNIQUE, tools TEXT);
+    CREATE TABLE panels (login_id INTEGER NOT NULL, portal TEXT NOT NULL, phone TEXT NOT NULL, pin TEXT NOT NULL, pos INTEGER NOT NULL, PRIMARY KEY (login_id, portal));
+    CREATE TABLE people (portal TEXT NOT NULL, phone TEXT NOT NULL, name TEXT NOT NULL, sample TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT '', PRIMARY KEY (portal, phone));
+    INSERT INTO logins VALUES (1, 'Prasad', NULL, '7000000051', 'x', 0, 1, '2026-11-26', 'prasad', '');
+    INSERT INTO logins VALUES (2, 'Ganesh', NULL, '7000000018', 'x', 0, 1, '2026-11-26', 'ganesh', 'gaadi,cat');
+    INSERT INTO logins VALUES (3, 'Sajiya Banu', NULL, '7000000057', 'x', 0, 1, '2026-11-26', 'sajiya', 'gaadi,cat');
+    INSERT INTO logins VALUES (4, 'Misba', NULL, '7000000047', 'x', 0, 1, '2026-11-26', 'misba', '');
+    INSERT INTO logins VALUES (5, 'Saddam', 'saddam@gmail.com', NULL, 'x', 1, 1, '2026-11-20', 'saddam', 'gaadi,cat');
+    INSERT INTO panels VALUES (1, 'maintainer', '7000000051', 'p', 0), (1, 'floor', '7000000051', 'p', 1), (1, 'inventory', '7000000051', 'p', 2), (2, 'admin', '7000000018', 'p', 0), (2, 'inventory', '7000000018', 'p', 1);`);
+  D.close();
+  const openIt = () => {
+    const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '-e', `require(${JSON.stringify(path.join(__dirname, '..', 'server', 'index.js'))}).open(${JSON.stringify(f)})`], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  openIt();
+  const R = new DatabaseSync(f);
+  const panels = () => R.prepare('SELECT login_id, portal FROM panels ORDER BY login_id, pos').all().map(r => `${r.login_id}:${r.portal}`);
+  const tools = () => Object.fromEntries(R.prepare('SELECT id, tools FROM logins ORDER BY id').all().map(r => [r.id, r.tools]));
+  assert.deepEqual(panels(), ['1:maintainer', '1:floor', '2:admin', '2:inventory']);
+  assert.deepEqual(tools(), { 1: '', 2: 'cat,enq', 3: 'enq', 4: 'enq', 5: 'gaadi,cat' });
+  R.prepare("INSERT INTO panels VALUES (1, 'inventory', '7000000051', 'p', 2)").run();   // the owner gives it back in Logins
+  R.prepare("UPDATE logins SET tools = 'gaadi,enq' WHERE id = 2").run();
+  openIt();
+  assert.deepEqual(panels(), ['1:maintainer', '1:floor', '1:inventory', '2:admin', '2:inventory']);
+  assert.equal(tools()[2], 'gaadi,enq');
   R.close();
   for (const x of [f, f + '-wal', f + '-shm']) if (fs.existsSync(x)) fs.unlinkSync(x);
 });

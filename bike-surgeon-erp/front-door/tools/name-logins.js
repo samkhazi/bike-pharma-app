@@ -43,10 +43,11 @@ const gate = require('../server/index');
 // gets Sameer's mechanic floor, for a day Sultan gives it while that person is away (server/cover.js); its number goes on the
 // setting cover_to ({"pp": [..], "mech": [..]}). A stand-in with no other page there sees only a page that says so.
 const C1 = 'C1', C2 = 'C2', C3 = 'C3', C4 = 'C4';
-// the front door's own pages of a person: tools true = Vehicle number + Find Part, 'cat' = only Find Part, none = neither; the
-// owners have both. Prasad and Sameer have none in the menu (Sam 1 Dec 23:18 IST): their Find Part opens only inside a job card's
-// part push (front-door/server/findpart.js)
-const toolsFor = p => (p.owner || p.tools === true ? 'gaadi,cat' : typeof p.tools === 'string' ? p.tools : '');
+// the front door's own pages of a person: tools true = Find Part + Website enquiries, a string = those words ('enq' = only Website
+// enquiries), none = neither; the owners have all three. Sam 8 Dec 9:33 IST: no Vehicle number page for any staff (a vehicle
+// number is looked up inside Find Part), Sajiya and Misba only Website enquiries. Prasad and Sameer have none in the menu (Sam 1
+// Dec 23:18 IST): their Find Part opens only inside a job card's part push (front-door/server/findpart.js)
+const toolsFor = p => (p.owner ? 'gaadi,cat,enq' : p.tools === true ? 'cat,enq' : typeof p.tools === 'string' ? p.tools : '');
 const counterStaff = (key, name, id, word, sample, ctr, alias = []) => ({ key, name, from: ['staff', id, word], sample, alias,
   tools: true,
   panels: [['counter', 'staff', { counter: ctr }], ['inventory', 'counter', { ctr }], ['maintainer', 'counter', { ctr }],
@@ -57,7 +58,7 @@ const OWNER_PANELS = [['admin', 'owner', { business: 'both' }], ['cashier', 'own
 const PEOPLE = [
   { key: 'saddam', name: 'Saddam', from: ['admin', 5, 'saddam'], sample: '9820000111', owner: true, alias: ['owner', 'saddam (owner)'], panels: OWNER_PANELS },
   { key: 'ramzan', name: 'Ramzan', from: ['admin', 4, 'ramzan'], sample: '', owner: true, alias: [], panels: OWNER_PANELS },
-  { key: 'sajiya', name: 'Sajiya Banu', from: ['staff', 57, 'sajiya'], tools: true, sample: '9820000222', alias: ['accountant', 'sajya', 'sajiya'],
+  { key: 'sajiya', name: 'Sajiya Banu', from: ['staff', 57, 'sajiya'], tools: 'enq', sample: '9820000222', alias: ['accountant', 'sajya', 'sajiya'],
     panels: [['accounts', 'accountant', { business: 'both' }], ['inventory', 'accountant'], ['cashier', 'accountant'], ['admin', 'accountant', { business: 'both' }], ['motolab', 'accountant']] },
   { key: 'ganesh', name: 'Ganesh', from: ['staff', 18, 'ganesh'], tools: true, sample: '9876543210', alias: [],
     panels: [['spares', 'manager'], ['inventory', 'manager'], ['admin', 'manager', { business: 'bs', reports: true }], ['cashier', 'manager'], ['desk', 'manager'],
@@ -68,7 +69,7 @@ const PEOPLE = [
       ['admin', 'reception', { business: 'bs', desk: true }]] },
   { key: 'sultan', name: 'Sultan Yattina Halli', from: ['staff', 19, 'sultan'], sample: '9876543212', alias: ['sultan'],   // no Vehicle number / Catalogue (Sam 1 Dec)
     panels: [['floor', 'service_manager'], ['maintainer', 'manager'], ['desk', 'viewer'], ['cashier', 'smgr'], ['admin', 'service', { business: 'bs', reports: true }]] },
-  { key: 'misba', name: 'Misba', from: ['staff', 47, 'misba'], sample: '9811120456', alias: [],
+  { key: 'misba', name: 'Misba', from: ['staff', 47, 'misba'], tools: 'enq', sample: '9811120456', alias: [],
     // the Service floor's Booking follow-ups too (Sam 4 Dec, Flow 2): the bookings Rihan could not reach (fu below)
     panels: [['cashier', 'cashier'], ['inventory', 'cashier'], ['admin', 'reception', { business: 'bs', desk: true }], ['accounts', 'cashier', { business: 'bs' }],
       ['floor', 'service_advisor', { fu: true }]] },
@@ -79,7 +80,7 @@ const PEOPLE = [
   { key: 'yaseenraza', name: 'Yaseen Raza', from: ['staff', 63, 'raza'], sample: '9819033873', alias: [],
     panels: [['floor', 'service_advisor'], ['cashier', 'advisor'], ['maintainer', 'advisor']] },
   { key: 'prasad', name: 'Prasad', from: ['staff', 51, 'prasad'], tools: '', sample: '9845012233', alias: [],   // Find Part only in the part push (Sam 1 Dec 23:18 IST)
-    panels: [['maintainer', 'maintainer'], ['floor', 'service_advisor', { parts: true }], ['inventory', 'store']] },
+    panels: [['maintainer', 'maintainer'], ['floor', 'service_advisor', { parts: true }]] },   // no Inventory (Sam 8 Dec)
   { key: 'saniya', name: 'Saniya', from: ['staff', 48, 'saniya'], tools: true, sample: '9741100222', alias: [],
     panels: [['desk', 'desk'], ['maintainer', 'desk'], ['cashier', 'desk'], ['counter', 'staff', { counter: 'WS' }], ['supervisor', 'staff', { counter: 'WS' }],
       ['accounts', 'cashier', { business: 'bs' }], ['admin', 'reception', { business: 'bs', desk: true }]] },
@@ -103,7 +104,8 @@ const PEOPLE = [
   // Sultan gives it; no other page
   { key: 'ravi', name: 'Ravi', from: ['staff', 64, 'ravi'], sample: '', alias: [], panels: [['floor', 'service_advisor', { cover: 'mech' }]] },
   { key: 'mehek', name: 'Mehek Taj', from: ['staff', 24, 'meh'], sample: '9845000333', alias: ['mehek', 'mehak', 'mehak taj'],
-    panels: [['motolab', 'manager'], ['inventory', 'store'], ['accounts', 'manager', { business: 'ml' }]] },
+    // Inventory: only The Moto Lab's stock, not Bike Surgeon's (Sam 8 Dec 9:33 IST)
+    panels: [['motolab', 'manager'], ['inventory', 'store', { only: 'ML' }], ['accounts', 'manager', { business: 'ml' }]] },
 ];
 // the database file of each panel inside its folder (DB_FILE in that folder's .env wins)
 const DBFILE = { admin: 'admin.db', accounts: 'accounts.db', cashier: 'cashier.db', counter: 'counter.db', desk: 'desk.db', floor: 'portal.db',
@@ -414,6 +416,7 @@ for (const portal of Object.keys(ALL)) {
             if (has.has('business') && extra.business) set.business = extra.business;
             if (has.has('counter')) set.counter = extra.counter || null;
             if (has.has('ctr')) set.ctr = extra.ctr || (portal === 'inventory' ? '' : null);
+            if (has.has('one_store')) set.one_store = extra.only || '';   // Inventory: the one store a login sees (Mehek: The Moto Lab)
             // the demo person of this panel, when the real person already had an own account there: switched off
             const demo = how === 'own' && p.sample && !link ? D.prepare(`SELECT * FROM ${table} WHERE phone = ? AND id <> ? AND active = 1`).get(p.sample, a.id) : null;
             if (!DRY) {

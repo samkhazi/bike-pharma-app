@@ -45,7 +45,7 @@ function open(file = env('DB_FILE') || path.join(__dirname, '..', 'data', 'front
       expires TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS people (portal TEXT NOT NULL, phone TEXT NOT NULL, name TEXT NOT NULL, sample TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (portal, phone));`);
-  migrate(); addCols(); sultanToolsOff(); findPartOn(); fpJobCardOnly();
+  migrate(); addCols(); sultanToolsOff(); findPartOn(); fpJobCardOnly(); menus8Dec(); prasadNoInventory();
   vehicles.init(db); vparts.init(db); findpart.init(db); partbot.init(db);
   return db;
 }
@@ -115,14 +115,57 @@ const FP_JC_ONLY = 'Sam 1 Dec 23:18 IST: Find Part only in the part push for Pra
 function fpJobCardOnly() {
   if (db.prepare('SELECT 1 FROM audit WHERE what = ?').get(FP_JC_ONLY)) return;
   for (const l of db.prepare("SELECT id, tools FROM logins WHERE owner = 0 AND person IN ('prasad', 'samiulla')").all()) {
-    const has = l.tools == null ? [...TOOL_KEYS] : String(l.tools).split(',').filter(k => TOOL_KEYS.includes(k));
+    const has = l.tools == null ? ['gaadi', 'cat'] : String(l.tools).split(',').filter(k => TOOL_KEYS.includes(k));
     db.prepare('UPDATE logins SET tools = ? WHERE id = ?').run(has.filter(k => k !== 'cat').join(','), l.id);
   }
   db.prepare('INSERT INTO audit (at, who, what) VALUES (?,?,?)').run(new Date().toISOString(), 'update', FP_JC_ONLY);
 }
-const TOOL_KEYS = ['gaadi', 'cat'];
+// Sam 8 Dec 9:33 IST (the sidebar, login by login): no Vehicle number page in any staff login, only the owners keep it (a vehicle
+// number is still looked up inside Find Part); no Find Part for Sajiya and Misba; Website enquiries, which came with Find Part,
+// is now its own tick ('enq') and stays with every login that had Find Part. Once: ticks the owner changes later in Logins stay.
+const MENUS_8DEC = 'Sam 8 Dec: no Vehicle number for staff, no Find Part for Sajiya and Misba, Website enquiries its own tick';
+function menus8Dec() {
+  if (db.prepare('SELECT 1 FROM audit WHERE what = ?').get(MENUS_8DEC)) return;
+  for (const l of db.prepare('SELECT id, person, tools FROM logins WHERE owner = 0').all()) {
+    const was = l.tools == null ? ['gaadi', 'cat'] : String(l.tools).split(',').filter(k => TOOL_KEYS.includes(k));
+    const has = new Set(was.filter(k => k !== 'gaadi'));
+    if (was.includes('cat')) has.add('enq');
+    if (['sajiya', 'misba'].includes(l.person)) { has.delete('cat'); has.add('enq'); }   // only Website enquiries at the top
+    db.prepare('UPDATE logins SET tools = ? WHERE id = ?').run(TOOL_KEYS.filter(k => has.has(k)).join(','), l.id);
+  }
+  db.prepare('INSERT INTO audit (at, who, what) VALUES (?,?,?)').run(new Date().toISOString(), 'update', MENUS_8DEC);
+}
+// Sam 8 Dec 9:33 IST: "इन्वेंट्री नहीं दिखना है प्रसाद को": Prasad's login has no Inventory panel any more (his parts push and the
+// job cards stay in the Service floor). Once: the owner can give it back in Logins.
+const PRASAD_NO_INV = 'Sam 8 Dec: no Inventory for Prasad';
+function prasadNoInventory() {
+  if (db.prepare('SELECT 1 FROM audit WHERE what = ?').get(PRASAD_NO_INV)) return;
+  db.prepare("DELETE FROM panels WHERE portal = 'inventory' AND login_id IN (SELECT id FROM logins WHERE person = 'prasad' AND owner = 0)").run();
+  db.prepare('INSERT INTO audit (at, who, what) VALUES (?,?,?)').run(new Date().toISOString(), 'update', PRASAD_NO_INV);
+}
+const TOOL_KEYS = ['gaadi', 'cat', 'enq'];
 const toolsOf = l => (l.owner || l.tools == null ? [...TOOL_KEYS] : String(l.tools).split(',').filter(k => TOOL_KEYS.includes(k)));
 const toolOk = (l, k) => toolsOf(l).includes(k);
+// Sam 8 Dec 9:33 IST (his list, login by login, from the doc "ERP sidebar by login"): the menu items a staff login does not see,
+// by panel and by the item's name in the menu. The one screen leaves them out (shell.js); the pages stay as they are. The shared
+// Counter logins follow the counter staff. Tabs inside a page (Sultan's Reports) are left out by the panel itself.
+const COUNTER_STAFF = ['shoukat', 'radhika', 'manjula', 'taslim', 'yaseenkhatib', 'nazneen', 'raghu', 'anand'];
+const MENU_HIDE = {
+  ganesh: { inventory: ['Upload vendor bill', 'Dues & payments', 'Payment calendar'] },   // Misba uploads the vendor bills
+  sultan: { floor: ['Today'], cashier: ['Today'] },                                    // the Cashier: only Ready vehicles
+  sajiya: { admin: ['Settings'] },                                                     // no Admin settings for any staff
+  saniya: { admin: ['Finalize job card'] },
+  counter: { admin: ['Orders', 'Finalize job card'] },
+  advisor: { cashier: ['Today'] },                                                     // the Cashier: only Ready vehicles
+  samiulla: { floor: ['Online bookings', 'Mechanics'] },                               // Mechanic floor, Trays, Bays, Job cards
+};
+const hideOf = s => {
+  if (s.owner) return {};
+  const k = s.person;
+  if (COUNTER_STAFF.includes(k) || (!k && /^counter\s*\d/i.test(String(s.name || '').trim()))) return MENU_HIDE.counter;
+  if (['sharath', 'syed', 'yaseenraza'].includes(k)) return MENU_HIDE.advisor;
+  return (k && Object.prototype.hasOwnProperty.call(MENU_HIDE, k) && MENU_HIDE[k]) || {};
+};
 const one = (sql, ...a) => db.prepare(sql).get(...a);
 const all = (sql, ...a) => db.prepare(sql).all(...a);
 const run = (sql, ...a) => db.prepare(sql).run(...a);
@@ -251,7 +294,7 @@ function appIn(req, res, u) {
 const keyOut = s => { if (s && s.app_key) run('DELETE FROM app_keys WHERE key = ?', s.app_key); };
 function session(req) {
   const raw = cookieOf(req); if (!raw) return null;
-  const s = one(`SELECT s.*, l.name, l.email, l.phone, l.owner, l.tools FROM sessions s JOIN logins l ON l.id = s.login_id
+  const s = one(`SELECT s.*, l.name, l.email, l.phone, l.owner, l.tools, l.person FROM sessions s JOIN logins l ON l.id = s.login_id
                  WHERE s.token = ? AND s.expires > ? AND l.active = 1`, sha(raw), now());
   if (!s) return null;
   if (!PORTALS[s.portal]) { const f = panelsOf(s.login_id)[0]; if (f) s.portal = f.portal; }   // its panel was taken out of the menu
@@ -452,7 +495,7 @@ function body(req, limit = 100000) {
 // ---------------- the front door's own pages and API ------------------------------------------------------------------
 const meOf = s => ({ name: s.name, email: idOf(s), owner: !!s.owner, portal: s.portal, portalName: PORTALS[s.portal] && PORTALS[s.portal].name,
   panels: panelsOf(s.login_id).map(p => ({ key: p.portal, name: PORTALS[p.portal].name, label: labelOf(p.portal, p.phone) })),
-  gaadi: toolOk(s, 'gaadi'), cat: catalogue.on() && toolOk(s, 'cat'), enq: partbot.canSee(s, { toolOk }) ? partbot.newCount() : null });
+  gaadi: toolOk(s, 'gaadi'), cat: catalogue.on() && toolOk(s, 'cat'), enq: partbot.canSee(s, { toolOk }) ? partbot.newCount() : null, hide: hideOf(s) });
 // the heading of a panel in a person's menu when the person sees only a part of it (Admin: "Bills", "Reports")
 const labelOf = (portal, phone) => (one('SELECT label FROM people WHERE portal = ? AND phone = ?', portal, phone) || {}).label || '';
 // who a phone is inside a panel: a real staff member (people) or a person of the sample data
@@ -468,7 +511,7 @@ function peopleOf(portal) {
 }
 const viewLogin = l => ({ id: l.id, name: l.name, email: l.email || '', phone: l.phone || '', staff: !!l.person, owner: !!l.owner, active: !!l.active, locked: lockMin(l),
   tools: toolsOf(l), panels: panelsOf(l.id).map(p => ({ portal: p.portal, phone: p.phone, who: whoIn(p.portal, p.phone), label: labelOf(p.portal, p.phone) })) });
-// the Vehicle number / Catalogue ticks of the Logins form: ['gaadi', 'cat'] (any part) -> the stored word list
+// the Vehicle number / Find Part / Website enquiries ticks of the Logins form: ['gaadi', 'cat', 'enq'] (any part) -> the stored word list
 const toolsIn = v => (Array.isArray(v) ? TOOL_KEYS.filter(k => v.includes(k)).join(',') : null);
 
 function savePanels(id, panels, keepOld) {
@@ -553,7 +596,7 @@ async function gateRoute(req, res, u) {
     return json(res, 200, catalogue.on() ? { url: '/__gate/fp' } : { off: true });
   }
   // Website enquiries (partbot.js): what the website's chatbot was asked for (the customer's number, bike, parts) and what was
-  // searched; the owners and the logins with Find Part
+  // searched; the owners and the logins with its tick in Logins (Sam 8 Dec)
   if (p === '/__gate/enq' || p === '/__gate/api/enq' || p.startsWith('/__gate/api/enq/')) return await partbot.admin(req, res, u, s, { json, body, audit, idOf, toolOk, page });
   // owner only: the customer app's database (appdb.js: its tables, rows, SQL and CSV; every change in the audit list)
   if (p === '/__gate/appdb' || p.startsWith('/__gate/api/appdb/')) {

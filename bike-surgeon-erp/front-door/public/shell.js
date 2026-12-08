@@ -35,7 +35,7 @@
   const TOOLS = [];
   if (me.gaadi) TOOLS.push({ key: 'gaadi', name: 'Vehicle number', frame: null, svg: '<rect x="2.5" y="6.5" width="19" height="11" rx="2.5"/><path d="M6.5 12h2.5M11 12h2M15 12h2.5"/>' });
   if (me.cat) TOOLS.push({ key: 'cat', name: 'Find Part', frame: null, svg: '<path d="M3.5 5.5c2.6-1 5.4-1 8.5.8v13c-3.1-1.8-5.9-1.8-8.5-.8z"/><path d="M20.5 5.5c-2.6-1-5.4-1-8.5.8v13c3.1-1.8 5.9-1.8 8.5-.8z"/>' });
-  // Website enquiries (Sam 2 Dec 22:22 IST): what the website's chatbot was asked for; the owners and the logins with Find Part
+  // Website enquiries (Sam 2 Dec 22:22 IST): what the website's chatbot was asked for; the owners and the logins with its tick (8 Dec)
   if (me.enq != null) TOOLS.push({ key: 'enq', name: 'Website enquiries', frame: null, badge: Number(me.enq) || 0, svg: '<path d="M4 5.5h16v10.5H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/>' });
   const toolOf = k => TOOLS.find(t => t.key === k);
   // the panels read this (inshell.js): without the Vehicle number page their buttons to it hide (the details stay as text)
@@ -75,13 +75,17 @@
     setTimeout(() => { if (!g.items.length) { g.state = 'bad'; g.msg = ((docOf(g) || {}).body || {}).innerText || ''; draw(); } }, 12000);
   }
   // the panel's own menu: <aside class="side"> <nav class="navg"> <h4>group</h4> <button class="nav [on]"> icon <span>label</span> <span class="badge">
+  // Sam 8 Dec 9:33 IST (his list, login by login): the items this login does not see, by panel (front-door/server MENU_HIDE)
+  const HID = me.hide || {};
   function read(g) {
     const d = docOf(g); if (!d) return;
-    const items = [];
+    const items = [], hid = new Set(HID[g.key] || []);
+    let off = false;   // the panel shows a page that is not in this login's menu (it opens on its Today)
     d.querySelectorAll('aside.side nav.navg').forEach((nav, ni) => {
       const h = nav.querySelector('h4'); const sub = h ? h.textContent.trim() : '';
       nav.querySelectorAll('.nav').forEach((b, bi) => {
         const label = (b.querySelector('span:not(.badge)') || b).textContent.trim(); if (!label) return;
+        if (hid.has(label)) { if (b.classList.contains('on')) off = true; return; }
         const badge = b.querySelector('.badge');
         const svg = b.querySelector('svg');
         items.push({ ni, bi, sub, label, on: b.classList.contains('on'), badge: badge ? badge.textContent.trim() : '', blink: !!(badge && badge.classList.contains('blink')),
@@ -93,6 +97,13 @@
     const sig = JSON.stringify(items);
     if (items.length) g.state = 'ok';
     if (sig !== g.sig) { g.sig = sig; g.items = items; draw(); }
+    if (off && items.length && g.key === cur && Date.now() - (g.offAt || 0) > 2000) { g.offAt = Date.now(); firstPage(g, d); }
+  }
+  // the panel on screen opened a page this login does not have in its menu: its first page in the menu instead
+  function firstPage(g, d) {
+    const it = g.items[0], lab = x => (x.querySelector('span:not(.badge)') || x).textContent.trim();
+    const b = [...d.querySelectorAll('aside.side nav.navg .nav')].find(x => lab(x) === it.label);
+    if (b) b.click();
   }
   function open(g, it) {
     show(g.key);

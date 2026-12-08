@@ -16,7 +16,7 @@
 // Only the website's own pages may ask (PB_ORIGINS, default https://bikesurgeon.in and https://www.bikesurgeon.in). A VR Garage
 // search costs money: PB_VR_DAY new numbers a day from the website (40), PB_VR_VISITOR a visitor (6); numbers asked before cost
 // nothing. Enquiries: 6 an hour from one visitor, the same mobile number within 30 minutes adds to its enquiry.
-// The staff see the enquiries in the ERP: "Website enquiries" (/__gate/enq), the owners and the logins with Find Part.
+// The staff see the enquiries in the ERP: "Website enquiries" (/__gate/enq), the owners and the logins with the Website enquiries tick (Logins; Sam 8 Dec).
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
@@ -264,8 +264,9 @@ async function handle(req, res, u) {
   }
 }
 
-// ---------------- Website enquiries in the ERP (the owners and the logins with Find Part) ------------------------------------
-const canSee = (s, h) => !!s.owner || h.toolOk(s, 'cat');
+// ---------------- Website enquiries in the ERP (the owners and the logins with its tick in Logins) ----------------------------
+// Sam 8 Dec: its own tick in Logins ('enq'); it came with Find Part before (Sajiya and Misba keep it without Find Part)
+const canSee = (s, h) => !!s.owner || h.toolOk(s, 'enq');
 const newCount = () => one("SELECT count(*) n FROM web_enq WHERE st = 'new'").n;
 const js = s => { try { const v = JSON.parse(s || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
 const view = r => ({ id: r.id, at: r.at, phone: r.phone, name: r.name || '', reg: r.reg || '', bike: r.bike || '', parts: js(r.parts), finds: js(r.finds), note: r.note || '',
@@ -273,7 +274,7 @@ const view = r => ({ id: r.id, at: r.at, phone: r.phone, name: r.name || '', reg
 const ENQ_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; script-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'";
 async function admin(req, res, u, s, h) {
   const p = u.pathname, m = req.method;
-  if (!canSee(s, h)) throw fail(403, 'Website enquiries are for the owners and the logins with Find Part.');
+  if (!canSee(s, h)) throw fail(403, 'Website enquiries are not on for your login. The owner can switch it on in Logins.');
   if (m === 'GET' && p === '/__gate/enq') return h.page(res, 'enq.html', 200, {}, ENQ_CSP);
   if (m === 'GET' && p === '/__gate/api/enq') {
     const st = String(u.searchParams.get('st') || 'new'), q = clip(u.searchParams.get('q'), 60).toLowerCase();

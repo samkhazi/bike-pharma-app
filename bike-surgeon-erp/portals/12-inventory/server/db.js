@@ -36,6 +36,12 @@ function migrate() {
   }
   add('parts', [['sell', 'REAL NOT NULL DEFAULT 0'], ['sell_pct', 'REAL NOT NULL DEFAULT 0']]);
   add('accounts', [['ctr', "TEXT NOT NULL DEFAULT ''"]]);
+  // Sam 8 Dec 9:33 IST: a login kept to one store (Mehek: only The Moto Lab, not Bike Surgeon). Set once here for the Moto Lab's
+  // store keeper; the front door's `names` keeps it after that.
+  if (!cols('accounts').includes('one_store')) {
+    add('accounts', [['one_store', "TEXT NOT NULL DEFAULT ''"]]);
+    db.exec("UPDATE accounts SET one_store = 'ML' WHERE role = 'store' AND (lower(name) LIKE 'mehek%' OR lower(name) LIKE 'mehak%')");
+  }
   add('vendors', [['brands', "TEXT NOT NULL DEFAULT ''"], ['bank', "TEXT NOT NULL DEFAULT ''"],
     ['acc_name', "TEXT NOT NULL DEFAULT ''"], ['acc_no', "TEXT NOT NULL DEFAULT ''"], ['ifsc', "TEXT NOT NULL DEFAULT ''"], ['bank_name', "TEXT NOT NULL DEFAULT ''"], ['branch', "TEXT NOT NULL DEFAULT ''"]]);
   add('vendor_bills', [['flow', 'INTEGER NOT NULL DEFAULT 0'], ['stage', "TEXT NOT NULL DEFAULT ''"], ['sent_at', 'TEXT'], ['asg_at', 'TEXT'], ['priced_at', 'TEXT'], ['done_at', 'TEXT'], ['read_note', "TEXT NOT NULL DEFAULT ''"]]);

@@ -14,6 +14,7 @@ const reader = require('./reader');
 const billing = require('./billing');
 const SW = require('./stockwrite');
 const stk = require('./stkadd');
+const mladd = require('./mladd');
 const BF = require('./billfiles');
 const blocks = require('./blocks');
 
@@ -225,6 +226,12 @@ router.get('/flow/tracker', can(BOSS, m => flow.tracker(m)));
 router.get('/stk/log', can(['owner', 'manager', 'accountant', 'supervisor'], (m, req) => stk.log(req.query)));
 router.get('/stk/:tok', can(['owner', 'manager', 'supervisor', 'counter'], (m, req) => stk.info(m, req.params.tok)));
 router.post('/stk/:tok', flowAsync(['owner', 'manager', 'supervisor', 'counter'], (m, b, req) => stk.save(m, req.params.tok, b)));
+// Sam 8 Dec 10:39 PM IST: The Moto Lab's Add inventory the old Moto Lab app's way (part / serial number check, then the old form)
+router.get('/mladd/status', can(BOSS, m => { mladd.who(m); return mladd.status(); }));
+router.get('/mladd/find', can(BOSS, (m, req) => mladd.find(m, req.query.q)));
+router.get('/mladd/part/:id', can(BOSS, (m, req) => mladd.part(m, req.params.id)));
+router.post('/mladd/new', flowAsync(BOSS, (m, b) => mladd.addNew(m, b)));
+router.post('/mladd/stock/:id', flowAsync(BOSS, (m, b, req) => mladd.addStock(m, req.params.id, b)));
 router.post('/flow/counters', change(['owner'], (m, b) => flow.setCounters(m, b.counters)));
 router.post('/flow/price-mail', change(['owner'], (m, b) => {
   const list = String(b.to || '').split(',').map(x => x.trim()).filter(Boolean);

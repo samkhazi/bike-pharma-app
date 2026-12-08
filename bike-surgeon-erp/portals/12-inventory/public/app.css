@@ -401,3 +401,16 @@ tr.grp td{background:var(--soft);padding-top:9px;padding-bottom:9px}
 .blk.more{background:none;border-style:dashed}
 .blist{display:flex;flex-direction:column}.brow{display:flex;align-items:center;gap:10px;padding:11px 0;border-top:1px solid var(--line)}.brow:first-child{border-top:0}.brow>.cell2{flex:1;min-width:0}.brow .tags{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;flex:none}
 .hblk{display:flex;flex-direction:column;gap:8px;padding:12px 0;border-top:1px solid var(--line)}
+
+/* The Moto Lab's Add inventory, the old Moto Lab app's way (Sam 8 Dec 10:39 PM IST) */
+.mlgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px 28px;align-items:start}
+.mlcol{display:flex;flex-direction:column;gap:14px;min-width:0}
+.mlhint{margin-top:-8px}
+.mlmar{border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:10px;background:var(--soft)}
+.mlts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.mlt{display:flex;flex-direction:column;gap:2px}.mlt .l{color:var(--muted);font-size:12px;font-weight:600}.mlt b{font-size:17px;font-variant-numeric:tabular-nums}.mlt small{color:var(--muted);font-size:12px;font-weight:500}
+.mlgood{color:var(--greenT);font-weight:700}.mllow{color:var(--redT);font-weight:700}
+.mlhits{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.mlhit{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.mlimg{width:56px;height:56px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
+@media (max-width:760px){.mlgrid{grid-template-columns:1fr}}

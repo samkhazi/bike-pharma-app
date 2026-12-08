@@ -418,7 +418,7 @@ async function card(id) {
   try { const o = JSON.parse(jr.cp || 'null'); if (o && typeof o === 'object' && !Array.isArray(o)) { pmap = {}; for (const [k, v] of Object.entries(o).slice(0, 40)) { const st = s(v && typeof v === 'object' ? v.status : v, 20); if (st) pmap[s(k, 60)] = [st, s(v && typeof v === 'object' ? v.date : '', 10)]; } } } catch { /* not JSON */ }
   try { const o = JSON.parse(jr.gs || 'null'); if (o && typeof o === 'object' && !Array.isArray(o)) gsl = Object.entries(o).slice(0, 40).map(([k, v]) => [s(k, 60), !!(v && v.checked), s(v && v.answer, 20)]); } catch { /* not JSON */ }
   const its = group(list(pitems), 'rid');
-  const labour = list(lab).map(x => ({ n: s(x.n, 300), a: num(x.a), cc: s(x.cc, 12), cu: num(x.cu) === 1 }));
+  const labour = list(lab).map(x => ({ id: num(x.id), n: s(x.n, 300), a: num(x.a), cc: s(x.cc, 12), cu: num(x.cu) === 1 }));
   const partRows = list(parts).map(x => ({ n: s(x.n, 160), pn: s(x.pn, 60), br: s(x.br, 60), q: num(x.q), a: r2(num(x.a)) }));
   const v = {
     rev: revOf(),
@@ -449,4 +449,6 @@ async function card(id) {
 
 // a bay's camera link (server/cams.js), '' when it has none or the bays are not read yet
 const camUrl = id => (V && V.cams.get(Math.floor(num(id)))) || '';
-module.exports = { on, start, live, list, card, status, tick, when, view: () => V, camUrl, CARD_KEYS };
+// a job card changed here (newjc.js Additional labour): read again at once, not from the 3 s copy
+const forget = id => { cache.delete(Math.floor(Number(id))); };
+module.exports = { on, start, live, list, card, forget, status, tick, when, view: () => V, camUrl, CARD_KEYS };

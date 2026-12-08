@@ -564,6 +564,91 @@ async function send(n, adv) {
   finally { note(n, null, { sent: JSON.stringify(S) }); }
 }
 
+// ---------------- Additional labour on a job card (Sam, 8 Dec 2026 6:29 PM IST: "additional labours in all three advisors'
+// portals, in each and every vehicle") -----------------------------------------------------------------------------------------
+// The way the service app's job-card-labour.php adds it: "Additional Labour" (or "Additional Labour – <what>") at the amount
+// typed (is_custom 1, the job card's CC), or a rate card line at its price of the chosen CC (is_custom 0); then the job card's
+// estimated_cost = the sum of its labour lines. The bill reads the labour lines each time it is worked out, so a bill not paid
+// yet shows the new line; a paid or dealer-credit bill of the job card stops it. A job card still in the New job card steps
+// gets its labour in step 2 there. A line is taken out here only when it was added here (newjc_addlab keeps who added it and
+// who took it out).
+let madeLab = false;
+function labLocal() {
+  if (madeLab) return;
+  db.get().exec(`CREATE TABLE IF NOT EXISTS newjc_addlab (lab INTEGER PRIMARY KEY, jc INTEGER NOT NULL, name TEXT, price REAL, custom INTEGER,
+    by_name TEXT, at TEXT, out_by TEXT, out_at TEXT); CREATE INDEX IF NOT EXISTS newjc_addlab_jc ON newjc_addlab (jc);`);
+  madeLab = true;
+}
+const ccOf = v => { const k = String(v ?? '').toLowerCase().replace(/\s+/g, ''); return CC.some(([x]) => x === k) ? k : ''; };
+// the old page's name rule: the advisor's words after "Additional Labour"; only "labour" or "charges" = no words
+function addName(v) {
+  let t = line(v, 200).replace(/^additional\s+labou?r\s*[-–:]?\s*/i, '').trim();
+  if (/^(extra\s+)?(labou?r|charges?|extra|additional|custom)$/i.test(t)) t = '';
+  return t ? 'Additional Labour – ' + t : 'Additional Labour';
+}
+// the job card's estimate = its labour lines (a number like the old page's floatval: 1250, 1250.5)
+const LAB_SUM = n => `(SELECT IFNULL(SUM(labour_price), 0) * 1e0 FROM \`job_labour_items\` WHERE job_card_id = ${n})`;
+// may labour be added to (or taken out of) this job card now: '' = yes, else why not
+async function labWhy(c) {
+  const s = st(c), n = num(c.id);
+  if (['CANCELLED', 'CANCELED', 'DELETED', 'REJECTED'].includes(s)) return `Job card #${n} is cancelled.`;
+  if (s === 'NOT_APPROVED') return `The customer did not approve job card #${n} (zero bill).`;
+  if (ap(c) === 'PENDING' && ['', 'PENDING'].includes(s) && !String(c.km ?? '').trim()) return `Job card #${n} is still being made: its labour goes in step 2 (Continue job card).`;
+  const bills = await rows(`SELECT ${J({ no: sub('invoice_no', 30), ps: sub('payment_status', 16) })} FROM \`invoice\` WHERE job_card_id = ${n} ` +
+    `OR id IN (SELECT invoice_id FROM \`service_invoice\` WHERE job_card_id = ${q(String(n))});`);
+  const paid = bills.find(x => ['PAID', 'CREDIT'].includes(String(x.ps ?? '').trim().toUpperCase()));
+  if (paid) return `The bill of job card #${n}${line(paid.no, 30) ? ` (${line(paid.no, 30)})` : ''} is ${String(paid.ps).trim().toUpperCase() === 'PAID' ? 'paid' : 'on dealer credit'}: its labour is not changed now.`;
+  return '';
+}
+async function labInfo(id, rates) {
+  await ready(); labLocal();
+  const c = await card(id), n = num(c.id), why = await labWhy(c);
+  const added = db.all('SELECT lab, by_name, at FROM newjc_addlab WHERE jc = ? AND out_at IS NULL ORDER BY lab', n).map(r => ({ id: r.lab, by: r.by_name || '', at: r.at || '' }));
+  return { id: n, ok: !why, why, cc: ccOf(c.pkg), added, ...(rates ? { rates: await labour(), ccs: CC.map(([k, l]) => ({ k, l })) } : {}) };
+}
+const LBUSY = new Set();
+async function labChange(user, id, fn) {
+  await ready(); labLocal();
+  const c = await card(id), n = num(c.id);
+  if (LBUSY.has(n)) throw fail(409, 'The last labour change of this job card is being saved. Try again in a moment.');
+  LBUSY.add(n);
+  try {
+    const why = await labWhy(c);
+    if (why) throw fail(409, why);
+    const out = await fn(c, n);
+    live.forget(n); live.tick();
+    return out;
+  } finally { LBUSY.delete(n); }
+}
+const addLabour = (user, id, b) => labChange(user, id, async (c, n) => {
+  let name, price, cc, custom = 0;
+  if (b.custom) {
+    name = addName(b.n); price = r2(num(b.p)); custom = 1; cc = line(c.pkg, 50).toLowerCase() || '150cc';
+    if (!(price > 0) || price > 1e6) throw fail(422, 'Type the amount of the additional labour.');
+  } else {
+    cc = ccOf(b.cc) || ccOf(c.pkg) || '150cc';
+    const r = (await labour()).find(l => l.id === num(b.id));
+    if (!r) throw fail(409, 'This labour is not in the rate card any more. Open the page again.');
+    name = r.n; price = r2(r.p[cc]);
+    if (!(price > 0)) throw fail(422, `"${r.n}" has no price for ${cc.toUpperCase()} in the rate card.`);
+  }
+  const lab = await insertId(['START TRANSACTION;',
+    `INSERT INTO \`job_labour_items\` (job_card_id, labour_name, labour_price, cc_type, is_custom) VALUES (${n}, ${q(name)}, ${q(price)}, ${q(cc)}, ${custom});`,
+    `UPDATE \`job_card\` SET estimated_cost = ${LAB_SUM(n)} WHERE id = ${n};`,
+    'COMMIT;'].join('\n'));
+  db.run('INSERT INTO newjc_addlab (lab, jc, name, price, custom, by_name, at) VALUES (?, ?, ?, ?, ?, ?, ?)', lab, n, name, price, custom, line(user.name, 60), C.stamp(C.now()));
+  return { id: n, lab, name, price };
+});
+const removeLabour = (user, id, k) => labChange(user, id, async (c, n) => {
+  k = Math.floor(Number(k));
+  const r = k > 0 ? db.one('SELECT lab, name FROM newjc_addlab WHERE lab = ? AND jc = ? AND out_at IS NULL', k, n) : null;
+  if (!r) throw fail(404, 'Only a labour line added on this page is taken out here.');
+  await mysql(['START TRANSACTION;', `DELETE FROM \`job_labour_items\` WHERE id = ${k} AND job_card_id = ${n};`,
+    `UPDATE \`job_card\` SET estimated_cost = ${LAB_SUM(n)} WHERE id = ${n};`, 'COMMIT;'].join('\n'));
+  db.run('UPDATE newjc_addlab SET out_by = ?, out_at = ? WHERE lab = ?', line(user.name, 60), C.stamp(C.now()), k);
+  return { id: n, lab: k, name: r.name };
+});
+
 // ---------------- the routes (before the panel's "read only" rule) ------------------------------------------------------------
 function routes(app, requireUser) {
   const wrap = fn => (req, res) => Promise.resolve().then(() => fn(req)).then(v => res.json(v), e => {
@@ -583,6 +668,10 @@ function routes(app, requireUser) {
   app.post('/api/newjc/:id/photo/:slot', requireUser, maker, wrap(req => photo(req.params.id, req.params.slot, body(req))));
   app.post('/api/newjc/:id/inspect', requireUser, maker, wrap(req => inspect(req.user, req.params.id, body(req))));
   app.post('/api/newjc/:id/resend', requireUser, maker, wrap(req => resend(req.user, req.params.id)));
+  // Additional labour on a made job card (Sam, 8 Dec)
+  app.get('/api/newjc/:id/labour', requireUser, maker, wrap(req => labInfo(req.params.id, String((req.query || {}).rates || '') === '1')));
+  app.post('/api/newjc/:id/labour', requireUser, maker, wrap(req => addLabour(req.user, req.params.id, body(req))));
+  app.post('/api/newjc/:id/labour/:lab/remove', requireUser, maker, wrap(req => removeLabour(req.user, req.params.id, req.params.lab)));
 }
 // who makes job cards: a service advisor or an owner; not the service manager (Sultan), the mechanic manager or the pickup login
 const canMake = u => !!u && !u.mech && !u.pick && !u.pp && ['service_advisor', 'owner'].includes(u.role);

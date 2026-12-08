@@ -1403,6 +1403,7 @@ if [ "$MODE" = stock ]; then
   #   instead of a second one. No backup is ever deleted.
   # 2 the stock login (bs_stock, at the same hosts as the panels' read logins): it reads only the parts table and may add a
   #   part and change a part's stock, MRP, prices, discounts, GST, low-stock alert, rack and HSN: no other column or table,
+  #   (on the Moto Lab table also name, description, brand, model, batch, serial number and bar code: its Edit product),
   #   and it can never delete. Its password is made here and kept only in Inventory 2.0's .env (STOCK_DB_USER, STOCK_DB_PASS).
   #   Only a parts table that can undo a half-done approval (InnoDB) is used; a Moto Lab problem leaves only the Moto Lab off.
   # 3 Inventory 2.0 restarts with it; the owner's switch (Settings > Purchase bills into the parts list) is on.
@@ -1464,13 +1465,16 @@ if [ "$MODE" = stock ]; then
   case "$VER" in *MariaDB*) IDW="IDENTIFIED BY";; *) case "$PLUG" in mysql_native_password|caching_sha2_password) IDW="IDENTIFIED WITH $PLUG BY";; *) IDW="IDENTIFIED BY";; esac;; esac
   # the columns an approval changes, of those the table has
   UC="stock gross_selling_price net_cost_price purchase_price tax_rate gst_included discount_to_user discount_to_mechanic discount_to_wholeseller stock_alert_on rack hsn"
-  ulist() { local c l=""; for c in $UC; do if grep -qx "$c" <<<"$1"; then l="$l${l:+, }\`$c\`"; fi; done; echo "$l"; }
+  # The Moto Lab's Edit product (Sam 8 Dec 11:14 PM IST): on the Moto Lab parts table only, also a part's name, description,
+  # brand, model, batch, serial number and bar code (the Bike Surgeon table keeps refusing them)
+  UCM="$UC name description brand model batch_no serial_no bar_code"
+  ulist() { local c l=""; for c in ${2:-$UC}; do if grep -qx "$c" <<<"$1"; then l="$l${l:+, }\`$c\`"; fi; done; echo "$l"; }
   ( umask 077; : > "$T/sql"; : > "$T/rv"; : > "$T/gr" )
   while read -r h; do [[ "$h" =~ ^[A-Za-z0-9_.%:-]+$ ]] || continue; A="'$SU'@'$h'"
     { echo "CREATE USER IF NOT EXISTS $A $IDW '$SP';"; [ $NEWP = 1 ] && echo "ALTER USER $A $IDW '$SP';"; } >> "$T/sql"
     echo "REVOKE ALL PRIVILEGES, GRANT OPTION FROM $A;" >> "$T/rv"   # only the rights below, whatever it had before
     { echo "GRANT SELECT, INSERT ON \`$DBN\`.\`cms_products\` TO $A;"; echo "GRANT UPDATE ($(ulist "$PCB")) ON \`$DBN\`.\`cms_products\` TO $A;"
-      if [ $MLOK = 1 ]; then echo "GRANT SELECT, INSERT ON \`$MLN\`.\`cms_products\` TO $A;"; echo "GRANT UPDATE ($(ulist "$PCM")) ON \`$MLN\`.\`cms_products\` TO $A;"; fi; } >> "$T/gr"
+      if [ $MLOK = 1 ]; then echo "GRANT SELECT, INSERT ON \`$MLN\`.\`cms_products\` TO $A;"; echo "GRANT UPDATE ($(ulist "$PCM" "$UCM")) ON \`$MLN\`.\`cms_products\` TO $A;"; fi; } >> "$T/gr"
   done <<<"$HOSTS"
   if ! rsql < "$T/sql" >/dev/null 2>"$T/err"; then : > "$T/sql"
     echo "FAILED  the stock login could not be made: $(head -c 200 "$T/err" | sed "s/$SP/***/g")"; echo "        Nothing changed in Inventory 2.0. Send me a screenshot of this."; exit 1; fi
@@ -1479,11 +1483,11 @@ if [ "$MODE" = stock ]; then
     echo "FAILED  the stock login could not get its rights: $(head -c 200 "$T/err")"; echo "        Nothing changed in Inventory 2.0. Send me a screenshot of this."; exit 1; fi
   # the login as Inventory 2.0 uses it: it reads the parts, adds one and changes these columns (nothing changes: WHERE 1 = 0,
   # HAVING 1 = 0, then ROLLBACK) ...
-  stest() { local u; u=$(ulist "$2" | sed 's/`\([a-z_]*\)`/`\1` = `\1`/g')
+  stest() { local u; u=$(ulist "$2" "$3" | sed 's/`\([a-z_]*\)`/`\1` = `\1`/g')
     ssql "$1" "SELECT COUNT(id) FROM cms_products; START TRANSACTION; UPDATE cms_products SET $u WHERE 1 = 0; INSERT INTO cms_products (id) SELECT MIN(id) FROM cms_products HAVING 1 = 0; ROLLBACK;" >/dev/null; }
   if ! stest "$DBN" "$PCB"; then
     echo "FAILED  the stock login does not work: $(head -c 200 "$T/err" | sed "s/$SP/***/g")"; echo "        Nothing changed in Inventory 2.0. Send me a screenshot of this."; exit 1; fi
-  if [ $MLOK = 1 ] && ! stest "$MLN" "$PCM"; then
+  if [ $MLOK = 1 ] && ! stest "$MLN" "$PCM" "$UCM"; then
     echo "WARN    the stock login does not work on the Moto Lab billing: $(head -c 160 "$T/err" | sed "s/$SP/***/g"). Its purchase bills stay by hand."; MLOK=0; fi
   # ... and nothing more: a part's name or part number, deleting a part, any other table
   NO=('DELETE FROM cms_products WHERE 1 = 0')
@@ -1512,6 +1516,7 @@ if [ "$MODE" = stock ]; then
     [ -n "$NEWPID" ] && [ "$NEWPID" != "$OLDPID" ] && curl -s -m 3 http://127.0.0.1:3021/healthz | grep -q '"ok":true' && { UP=1; break; }; done
   if [ $UP = 1 ]; then
     if [ $MLOK = 1 ]; then echo "OK      the Manager's Approve puts a purchase bill's stock, prices, GST and alert into the Bike Surgeon and Moto Lab parts lists"
+      echo "OK      The Moto Lab's Edit product (Inventory > Parts list, double-click a part) can change every box of a Moto Lab part"
     else echo "OK      the Manager's Approve puts a purchase bill's stock, prices, GST and alert into the Bike Surgeon parts list (the Moto Lab ones stay by hand)"; fi
     echo "        New parts are added. Every change is on the bill (who, when, old and new). The owner can switch it off in Settings."
     echo "All done."; exit 0; fi

@@ -232,6 +232,9 @@ router.get('/mladd/find', can(BOSS, (m, req) => mladd.find(m, req.query.q)));
 router.get('/mladd/part/:id', can(BOSS, (m, req) => mladd.part(m, req.params.id)));
 router.post('/mladd/new', flowAsync(BOSS, (m, b) => mladd.addNew(m, b)));
 router.post('/mladd/stock/:id', flowAsync(BOSS, (m, b, req) => mladd.addStock(m, req.params.id, b)));
+// Sam 8 Dec 11:14 PM IST: Edit Product of a Moto Lab part (every box of the old app's edit page, the stock too)
+router.get('/mladd/prod/:prod', can(BOSS, (m, req) => mladd.byProd(m, req.params.prod)));
+router.post('/mladd/edit/:id', flowAsync(BOSS, (m, b, req) => mladd.edit(m, req.params.id, b)));
 router.post('/flow/counters', change(['owner'], (m, b) => flow.setCounters(m, b.counters)));
 router.post('/flow/price-mail', change(['owner'], (m, b) => {
   const list = String(b.to || '').split(',').map(x => x.trim()).filter(Boolean);

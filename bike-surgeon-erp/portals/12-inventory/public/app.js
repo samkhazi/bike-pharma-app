@@ -62,6 +62,7 @@ I.scan='<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1
 I.layers='<path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/>';
 I.camera='<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/>';
 I.list='<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>';
+I.pencil='<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>';
 const BOOTED=BOOT;let S=BOOT;const ME_U=S.me;
 const ROLE=ME_U.role,BOSS=ROLE==='owner'||ROLE==='manager',STAFF=BOSS||ROLE==='store',COST=BOSS||ROLE==='accountant',OWNER=ROLE==='owner',PAYS=BOSS||ROLE==='accountant';
 const CASH=ROLE==='cashier',SUP=ROLE==='supervisor',CTR=ROLE==='counter',NEWROLE=CASH||SUP||CTR,UPL=PAYS||CASH;   // Inventory 2.0 roles see only their own pages
@@ -137,7 +138,7 @@ async function nagTick(){if(!NAGR||document.hidden)return;let d=null;
  if(see){nagBox(d);return;}
  try{const t=nagText(d),r=nagRoute(d);parent.postMessage({bsNag:{title:`Inventory · ${t.title}`,text:t.text,button:SUP?'Open New stock':'Open New stock · price',route:r[1]!=null?`${r[0]}-${r[1]}`:r[0]}},location.origin);}catch(e){}}
 addEventListener('message',e=>{if(e.origin!==location.origin||!e.data||typeof e.data.bsGo!=='string')return;const g=e.data.bsGo,k=g.match(/^stock-add-([0-9a-f]{24})$/),f=g.match(/^(fbill|pricing)-(\d+)$/);
- if(k){if(routeOk('stockadd'))go('stockadd',k[1]);return;}if(f){if(routeOk(f[1]))go(f[1],f[2]);return;}if(ROUTES[g]&&routeOk(g))go(g);});
+ if(k){if(routeOk('stockadd'))go('stockadd',k[1]);return;}{const m=g.match(/^mledit-(\d+)$/);if(m){mlEditNo(m[1]);return;}}if(f){if(routeOk(f[1]))go(f[1],f[2]);return;}if(ROUTES[g]&&routeOk(g))go(g);});
 // the billing link: every 4 seconds a tiny question; when the billing changed, the open stock page loads again (not while
 // someone types or a form is open: then right after)
 const LIVE_PAGES=['dash','parts','nophoto','part','reorder','moves','datacheck'];let LIVE_DIRTY=false;
@@ -154,13 +155,23 @@ async function act(method,path,body,after){const d=await api(method,path,body);i
 function toast(t){const el=document.createElement('div');el.className='toast';el.textContent=t;el.setAttribute('role','status');document.body.appendChild(el);setTimeout(()=>el.remove(),3200);}
 
 // ---- navigation
-const NAV=[
+const NAV_ALL=[
  ['STOCK',[['dash','Dashboard','dash'],['parts','Parts list','box'],['add','Add part','plus'],['stockin','Stock in (vendor bill)','truck'],['reorder','Low stock & reorder','alert',()=>(S.kpis[UI.store]||{}).alertLow],['orders','Daily order sheet','cal',()=>S.kpis.orders]]],
  ['CHECKS',[['counts','Rack checks','scan',()=>S.kpis.counts],['nophoto','Parts without photo','camera'],['datacheck','Data check','shield'],['moves','Stock log','list']]],
  [SUP?'INVENTORY LIST':ONLY?'NEW STOCK':'BIKE PHARMA RESTOCK',[['upload','Upload vendor bill','upload'],['myup',CASH?'My uploads':'Uploaded bills','doc'],['newstock','New stock','box',()=>(S.flow||{badges:{}}).badges.newStock,'blink'],['pricing','New stock · price','tag',()=>(S.flow||{badges:{}}).badges.pricing,'blink'],['counter',CTR?'My counter':'Counters','layers',()=>(S.flow||{badges:{}}).badges.counter],['ctradd','Add inventory','plus'],['tracker','Restock tracker','clock']]],
  ['MONEY',[['dues','Dues & payments','wallet',()=>(S.flow||{badges:{}}).badges.dues],['paycal','Payment calendar','cal'],['vendors','Vendors','users'],['bills','Vendor bills','receipt',()=>S.kpis.vendors.lateBills]]],
  ['MORE',[['transfers','Transfers DVG ⇄ RNR','swap'],['reports','Reports & sheets','chart'],['settings',NEWROLE?'My PIN':'Settings','gear']]],
 ];
+// Sam 8 Dec 11:14 PM IST ("इन्वेंटरी एक जगह दिखना चाहिए पूरा, पार्ट ऐड इन्वेंटरी वगैरह प्रॉपरली"): The Moto Lab's manager gets the
+// inventory in one place on top: the parts list (double-click a part = Edit Product), Add inventory, low stock, the order sheet
+// and the stock log; then the checks, the new stock of vendor bills, money and more
+const NAV=ONLY==='ML'?[
+ ['INVENTORY',[['dash','Dashboard','dash'],['parts','Parts list','box'],['ctradd','Add inventory','plus'],['reorder','Low stock & reorder','alert',()=>(S.kpis[UI.store]||{}).alertLow],['orders','Daily order sheet','cal',()=>S.kpis.orders],['moves','Stock log','list']]],
+ ['CHECKS',[['counts','Rack checks','scan',()=>S.kpis.counts],['nophoto','Parts without photo','camera'],['datacheck','Data check','shield']]],
+ ['NEW STOCK',[['upload','Upload vendor bill','upload'],['myup','Uploaded bills','doc'],['newstock','New stock','box',()=>(S.flow||{badges:{}}).badges.newStock,'blink'],['pricing','New stock · price','tag',()=>(S.flow||{badges:{}}).badges.pricing,'blink'],['tracker','Restock tracker','clock']]],
+ NAV_ALL.find(g=>g[0]==='MONEY'),
+ ['MORE',[['reports','Reports & sheets','chart'],['settings','Settings','gear']]],
+]:NAV_ALL;
 function sidebar(){
  return `<aside class="side ${UI.menu?'open':''}" id="side"><button class="brand" data-go="dash">${logo('#FFFFFF')}<small>Inventory · ${esc(STORES()[UI.store])}</small></button>
  ${NAV.map(([g,all])=>{const items=all.filter(x=>routeOk(x[0]));return items.length?`<nav class="navg" aria-label="${g}"><h4>${g}</h4>${items.map(([r,l,i,b,c])=>{const n=b?b():0;return `<button class="nav ${UI.route===r?'on':''}" data-go="${r}">${ic(i)}<span>${l}</span>${n?`<span class="badge ${c||''}">${n}</span>`:''}</button>`;}).join('')}</nav>`:'';}).join('')}
@@ -235,7 +246,7 @@ function partsView(d,title){d=d||{rows:[],total:0,page:1,pages:1};
  ${title==='Parts list'&&routeOk('newstock')?(n=>`<button class="nsbar ${n?'blink':''}" data-go="newstock">${ic('box')} New stock <b>${n}</b><small>${n?'bills waiting for the Supervisor':'nothing waiting'}</small></button>`)((S.flow||{badges:{}}).badges.newStock||0):''}
  <div class="chips">${FILTERS.map(([k,l])=>`<button class="chip ${UI.f===k?'on':''}" data-act="pf" data-f="${k}">${l}</button>`).join('')}</div>
  ${sel?`<div class="demo between"><b>${sel} picked</b><span class="row"><button class="btn" data-act="stickers">${ic('printer')} Print stickers</button>${BOSS&&!lockedS(UI.store)?`<button class="btn" data-act="bulk">${ic('sliders')} Change together</button>`:''}<button class="btn" data-act="sel-none">Clear</button></span></div>`:''}
- ${table(['<input type="checkbox" data-act="sel-all" aria-label="Pick all on this page">','Part','Rack','Stock','Alert','MRP','Customer / Mech / Whole',...(COST?['Cost']:[]),'Photo'],d.rows.map(p=>`<tr class="click" data-act="part" data-id="${p.id}"><td data-stop><input type="checkbox" data-act="sel" data-id="${p.id}" ${UI.sel.has(p.id)?'checked':''} aria-label="Pick ${esc(p.name)}"></td><td>${partCell(p)}${blkChips(p.bl)}</td><td class="mono">${esc(p.rack||'—')}</td><td>${stockPill(p)}</td><td class="num">${p.alert||'—'}</td><td class="num"><b>${inr(p.mrp,p.mrp%1?2:0)}</b></td><td class="num"><small>${inr(p.prices.user)} / ${inr(p.prices.mech)} / ${inr(p.prices.whole)}</small></td>${COST?`<td class="num">${inr(p.cost)}</td>`:''}<td>${p.photos.length?`<img src="${esc(p.photos[0].url)}" alt="" loading="lazy" style="width:40px;height:40px;object-fit:cover;border-radius:8px">`:p.photoCount?pill(`${p.photoCount} old`,'gray'):pill('None','orange')}</td></tr>`),'No part matches. Check the spelling or clear the filter.')}
+ ${table(['<input type="checkbox" data-act="sel-all" aria-label="Pick all on this page">','Part','Rack','Stock','Alert','MRP','Customer / Mech / Whole',...(COST?['Cost']:[]),'Photo',...(MLED()?['']:[])],d.rows.map(p=>`<tr class="click" data-act="part" data-id="${p.id}"${MLED()?' data-mle="1" title="Double-click to edit"':''}><td data-stop><input type="checkbox" data-act="sel" data-id="${p.id}" ${UI.sel.has(p.id)?'checked':''} aria-label="Pick ${esc(p.name)}"></td><td>${partCell(p)}${blkChips(p.bl)}</td><td class="mono">${esc(p.rack||'—')}</td><td>${stockPill(p)}</td><td class="num">${p.alert||'—'}</td><td class="num"><b>${inr(p.mrp,p.mrp%1?2:0)}</b></td><td class="num"><small>${inr(p.prices.user)} / ${inr(p.prices.mech)} / ${inr(p.prices.whole)}</small></td>${COST?`<td class="num">${inr(p.cost)}</td>`:''}<td>${p.photos.length?`<img src="${esc(p.photos[0].url)}" alt="" loading="lazy" style="width:40px;height:40px;object-fit:cover;border-radius:8px">`:p.photoCount?pill(`${p.photoCount} old`,'gray'):pill('None','orange')}</td>${MLED()?`<td data-stop><button type="button" class="btn sm" data-act="ml-edit" data-id="${p.id}">${ic('pencil')} Edit</button></td>`:''}</tr>`),'No part matches. Check the spelling or clear the filter.')}
  <div class="between"><span class="muted">Page ${d.page} of ${d.pages}</span><span class="row"><button class="btn" data-act="pg" data-p="${d.page-1}" ${d.page<=1?'disabled':''}>${ic('back')} Back</button><button class="btn" data-act="pg" data-p="${d.page+1}" ${d.page>=d.pages?'disabled':''}>Next ${ic('chev')}</button></span></div></section>`;}
 
 // one part
@@ -244,7 +255,7 @@ ROUTES.part={data:()=>api('GET',`/parts/${UI.param}`),view:d=>{if(!d)return `${t
  // The Moto Lab bills at its own selling price (net cost price in its billing), not at MRP less a discount
  const pr=p.store==='ML'&&p.sell>0?[['Moto Lab bill price',null,p.sell]]:[['Customer',p.dUser,p.prices.user],['Mechanic',p.dMech,p.prices.mech],['Wholesaler / dealer',p.dWhole,p.prices.whole]];
  return `${topbar(esc(p.name),`<span class="mono">${esc(p.pno)}</span> · ${esc(STORES()[p.store])}${p.model?' · '+esc(p.model):''}${p.active?'':' · '+pill('Removed','red')}`,`<button class="btn" data-go="parts">${ic('back')} Parts</button>`)}${liveBar(p.store)}
- <div class="grid g2"><section class="card"><div class="card-h"><h2>Details</h2><div class="row">${STAFF&&ED?`<button class="btn" data-act="edit-part">${ic('doc')} Edit</button>`:''}<button class="btn" data-act="stickers-one" data-id="${p.id}">${ic('printer')} Sticker</button></div></div>
+ <div class="grid g2"><section class="card"><div class="card-h"><h2>Details</h2><div class="row">${STAFF&&ED?`<button class="btn" data-act="edit-part">${ic('doc')} Edit</button>`:''}${LK&&p.store==='ML'&&MLROLE?`<button class="btn pri" data-act="ml-edit" data-id="${p.id}">${ic('pencil')} Edit product</button>`:''}<button class="btn" data-act="stickers-one" data-id="${p.id}">${ic('printer')} Sticker</button></div></div>
  ${grid(150,[['Brand',p.brand],['Model',p.model],['Rack',p.rack],['HSN',p.hsn],['GST',p.gst+' %'+(p.gstIncl?' (in MRP)':' (on top)')],['Batch',p.batch],['Barcode',p.bar||p.pno],[p.store==='ML'?'Category / size':'Description',p.store==='ML'?[p.cat,p.size].filter(Boolean).join(' · '):p.descr],...(p.wty?[['Warranty',p.wty+' months']]:[]),['Added',`${p.addedBy} · ${dmy(p.addedAt)}`],['Last sale',dmy(p.lastSale)]].map(([l,v])=>`<div class="cell2"><small>${l}</small><b>${esc(v||'—')}</b></div>`).join(''))}
  <div class="kpis">${kpi('In stock',p.stock,p.alert?`Alert at ${p.alert}`:'No alert set')}${kpi('MRP',inr(p.mrp,2),COST?`Cost ${inr(p.cost,2)}${p.mrp>0?` · margin ${Math.round((1-p.cost/p.mrp)*100)} %`:''}`:'')}${kpi('Sold in 90 days',d.sales.qty90,`${d.sales.bills90} bills`)}</div>
  ${table(['Price for','Discount','Price'],pr.map(([l,dd,v])=>`<tr><td>${l}</td><td class="num">${dd==null?'—':dd+' %'}</td><td class="num"><b>${inr(v,2)}</b></td></tr>`))}
@@ -729,6 +740,7 @@ ROUTES.ctradd={view:()=>{const p=CA.part;
 // (server/mladd.js). First the part / serial number check (a part the list has gets Add stock), then the old form with its own
 // fields and words, straight into The Moto Lab parts list
 const MLA=()=>ONLY==='ML';
+const MLROLE=OWNER||(ROLE==='manager'&&ONLY==='ML'),MLED=()=>UI.store==='ML'&&MLROLE;   // who may Edit Product of a Moto Lab part (server: mladd.who)
 const MA={q:'',rows:null,f:{tax:'18'},img:null,imgName:''};
 const MAF=[['mln','name'],['mld','descr'],['mlb','brand'],['mlm','model'],['mlmrp','mrp'],['mlcp','cp'],['mltax','tax'],['mlrack','rack'],['mldu','du'],['mldw','dw'],['mldm','dm'],['mlst','stock'],['mlal','alert'],['mlbat','batch'],['mlsn','sn'],['mlbar','bar'],['mlhsn','hsn'],['mlbuy','buy']];
 function keepMa(){if(!document.getElementById('mln'))return;for(const [id,k] of MAF)MA.f[k]=val(id);const q=document.getElementById('mlq');if(q)MA.q=q.value.trim();}
@@ -792,13 +804,48 @@ async function mlSubmit(f){
   for(const [id,k] of Object.entries(K)){const v=val(id);if(v!==String(OV.init[id]))b[k]=v;}
   if(!(num(b.qty)>0)&&Object.keys(b).length===1){toast('Type the pieces that came in');document.getElementById('msq').focus();return true;}
   const d=await api('POST',`/mladd/stock/${p.id}`,b);if(!d)return true;toast(d.msg);OV=null;
-  if(MA.q){const r=await api('GET',`/mladd/find?${qs({q:MA.q})}`);if(r)MA.rows=r.rows;}await refreshState();render();return true;}
+  if(MA.q){const r=await api('GET',`/mladd/find?${qs({q:MA.q})}`);if(r)MA.rows=r.rows;}await refreshState();if(UI.route==='ctradd')render();else await load();return true;}
  return false;}
 async function mlCopy(id){const d=await api('GET',`/mladd/part/${id}`);if(!d)return;const p=d.part,gs=S.lists.gst.map(String);
  Object.assign(MA.f,{name:p.name,descr:p.descr,brand:p.brand,model:p.model,mrp:n0(p.mrp),cp:n0(p.cp),rack:p.rack,du:n0(p.du),dw:n0(p.dw),dm:n0(p.dm),alert:String(p.alert||''),batch:p.batch,sn:p.sn,bar:p.bar,hsn:p.hsn,stock:''},gs.includes(String(p.tax))?{tax:String(p.tax)}:{});
  render();toast('Filled from the part. Change what is different, then press Add Product.');const el=document.getElementById('mln');if(el)el.scrollIntoView({behavior:'smooth',block:'center'});}
 const ctrAddView=ROUTES.ctradd.view;
 ROUTES.ctradd={data:()=>MLA()?api('GET','/mladd/status'):null,view:d=>MLA()?mlAddView(d):ctrAddView(d)};
+
+// ---- Sam 8 Dec 11:14 PM IST ("सारे प्रोडक्ट एडिट ऑप्शन ... पार्ट लिस्ट में अगर मैं डबल क्लिक करता हूँ तो एडिट होना चाहिए"): Edit Product of a
+// Moto Lab part (server/mladd.js edit): every box of the old app's edit page, the stock too (the counted number). Double-click a
+// part in the Parts list, its Edit button, Edit product on its page, or from The Moto Lab panel's Stock page
+const MEF=[['men','name'],['med','descr'],['meb','brand'],['mem','model'],['memrp','mrp'],['mecp','cp'],['metax','tax'],['merack','rack'],['medu','du'],['medw','dw'],['medm','dm'],['mest','stock'],['meal','alert'],['mebat','batch'],['mesn','sn'],['mebar','bar'],['mehsn','hsn']];
+function keepMe(){if(!OV||OV.t!=='mledit')return;for(const [id,k] of MEF){const el=document.getElementById(id);if(el)OV.v[k]=el.value.trim();}}
+function mlEditModal(){const p=OV.p,v=OV.v,gs=S.lists.gst.map(String),tx=String(v.tax);
+ const opts=(gs.includes(tx)?[]:[[tx,`${tx} % (now)`]]).concat(gs.map(g=>[g,g+' %']));
+ const brands=[...new Set(S.lists.brands.filter(b=>b.store==='ML').map(b=>b.brand))],racks=[...new Set(S.lists.racks.filter(b=>b.store==='ML').map(b=>b.rack))];
+ return modal(`Edit Product · ${esc(p.name)}`,`<span class="muted"><span class="mono">${esc(p.sn||p.bar||p.pno)}</span> · ${esc(STORES().ML||'The Moto Lab')} · stock now <b>${esc(p.stock||'0')}</b>${p.rack?' · rack '+esc(p.rack):''}</span>
+ <div class="mlgrid"><div class="mlcol">${field('men','Product Name *',v.name)}${field('med','Description *',v.descr)}${field('meb','Brand *',v.brand,{list:'mebrl'})}${field('mem','Model *',v.model)}${field('memrp','Maximum Retail Price (MRP) *',v.mrp,{num:1})}${field('mecp','Net Cost Price *',v.cp,{num:1})}<small class="muted mlhint">The Moto Lab bills at the Net Cost Price.</small>${field('metax','Tax Rate (%) *',v.tax,{type:'select',opts})}${field('merack','Rack Number *',v.rack,{list:'merkl'})}</div>
+ <div class="mlcol">${field('medu','Discount % for User',v.du,{num:1})}${field('medw','Discount % for Wholeseller',v.dw,{num:1})}${field('medm','Discount % for Mechanic',v.dm,{num:1})}${field('mest','Stock *',v.stock,{num:1})}<small class="muted mlhint">The pieces on the rack now. For new pieces that came in, use Add stock.</small>${field('meal','Stock Alert',v.alert,{num:1})}${field('mebat','Batch Number',v.batch)}${field('mesn','Serial Number',v.sn)}${field('mebar','Bar Code',v.bar)}${field('mehsn','HSN Code',v.hsn,{num:1})}</div></div>
+ <datalist id="mebrl">${brands.map(b=>`<option value="${esc(b)}">`).join('')}</datalist><datalist id="merkl">${racks.map(b=>`<option value="${esc(b)}">`).join('')}</datalist>
+ <div class="row" style="flex-wrap:wrap"><button class="btn pri" style="padding:12px 18px">${ic('check')} Update Product</button><button type="button" class="btn" data-act="ml-stk" data-id="${p.id}">${ic('plus')} Add stock</button>${UI.route==='part'?'':`<button type="button" class="btn" data-act="ml-page" data-id="${p.id}">${ic('box')} Part page</button>`}<small class="muted">Only what you change is saved, with your name in the stock log.</small></div>`,'mledit',true);}
+async function mlOpenEdit(id,prod){const d=await api('GET',prod?`/mladd/prod/${encodeURIComponent(prod)}`:`/mladd/part/${id}`);if(!d)return;const p=d.part;
+ const v={name:p.name||'',descr:p.descr||'',brand:p.brand||'',model:p.model||'',mrp:n0(p.mrp),cp:n0(p.cp),tax:String(p.tax),rack:p.rack||'',du:n0(p.du),dw:n0(p.dw),dm:n0(p.dm),stock:p.stock||'',alert:String(p.alert||0),batch:p.batch||'',sn:p.sn||'',bar:p.bar||'',hsn:p.hsn||''};
+ OV={t:'mledit',p,v,init:{...v}};render();const el=document.getElementById('men');if(el)el.focus();}
+async function mlEditSave(){if(!OV||OV.t!=='mledit')return;keepMe();const p=OV.p,x=OV.v,I0=OV.init,pct=v=>v!==''&&!(num(v)>=0&&num(v)<=100);
+ const bad=!x.name?['men','Type the Product Name']:!x.descr&&I0.descr?['med','Type the Description']:!x.brand&&I0.brand?['meb','Type the Brand']:!x.model&&I0.model?['mem','Type the Model']
+  :!(num(x.mrp)>0)?['memrp','Type the MRP of one piece']:!(num(x.cp)>0)?['mecp','Type the Net Cost Price of one piece']:num(x.cp)>num(x.mrp)?['mecp','The Net Cost Price cannot be more than the MRP']
+  :!x.rack&&I0.rack?['merack','Type the Rack Number']:pct(x.du)?['medu','Discount % for User: 0 to 100']:pct(x.dw)?['medw','Discount % for Wholeseller: 0 to 100']:pct(x.dm)?['medm','Discount % for Mechanic: 0 to 100']
+  :(x.stock===''&&I0.stock!=='')||(x.stock!==''&&!/^\d+$/.test(x.stock))?['mest','Stock: whole pieces, 0 or more']:x.alert!==''&&!/^\d+$/.test(x.alert)?['meal','Stock Alert: a whole number, 0 or more']:null;
+ if(bad){toast(bad[1]);const el=document.getElementById(bad[0]);if(el)el.focus();return;}
+ const b={was:p.stock};let n=0;for(const [,k] of MEF){if(String(x[k])!==String(I0[k])){b[k]=x[k];n++;}}
+ if(!n){toast('Nothing changed');return;}
+ if(b.stock!=null&&!confirmBox(`Set the stock of ${p.name} from ${p.stock||'0'} to ${b.stock}?`))return;
+ let d=await api('POST',`/mladd/edit/${p.id}`,b);
+ if(!d&&LASTERR&&Array.isArray(LASTERR.dup)&&LASTERR.dup.length){const o=LASTERR.dup[0];
+  if(!confirmBox(`${o.name} (${o.pno}) has this number already, stock ${o.stock}.\n\nOK = save anyway\nCancel = change the number`))return;
+  d=await api('POST',`/mladd/edit/${p.id}`,{...b,anyway:true});}
+ if(!d){if(LASTERR&&LASTERR.stock!=null&&OV&&OV.t==='mledit'){const was=String(I0.stock);if(String(x.stock)===was)x.stock=String(LASTERR.stock);p.stock=String(LASTERR.stock);I0.stock=String(LASTERR.stock);render();}return;}
+ OV=null;await refreshState();await load();}
+// a page of The Moto Lab panel opens a part's Edit here (#mledit-<its number in the Moto Lab parts list>)
+let ME_PEND=null,PCLK=null;
+function mlEditNo(no){if(!MLROLE)return;UI.store='ML';if(UI.route!=='parts'&&UI.route!=='part')go('parts');mlOpenEdit(null,no);}
 
 // ---- admin: where every bill is
 ROUTES.tracker={data:()=>api('GET','/flow/tracker'),view:d=>{d=d||{rows:[],kpi:{}};const k=d.kpi;
@@ -810,6 +857,7 @@ ROUTES.tracker={data:()=>api('GET','/flow/tracker'),view:d=>{d=d||{rows:[],kpi:{
 // ---- overlays, clicks and forms of the flow (called from the shared handlers)
 function flowOverlay(){
  if(OV.t==='mlstk')return mlStkModal();
+ if(OV.t==='mledit')return mlEditModal();
  if(OV.t==='fdue'){const b=OV.b;return modal(`Change due date · ${esc(b.inv_no)}`,`<span class="muted">${esc(b.vendor_name)} · balance ${inr(b.balance,2)} · now due ${esc(dmy(b.due))}</span>${field('fdnew','New due date *',b.due,{type:'date'})}${field('fdwhy','Reason *','',{type:'area',rows:2,ph:'Vendor gave 15 more days on call'})}
   <button class="btn pri" style="padding:12px">Save new date</button>${OV.hist&&OV.hist.length?`<b>Earlier changes</b>${OV.hist.map(h=>`<small>${esc(h.at)} · ${esc(dmy(h.old))} → ${esc(dmy(h.new))} · ${esc(h.by)}: ${esc(h.why)}</small>`).join('')}`:''}`,'fdue');}
  if(OV.t==='cmgr')return `<div class="scrim" data-act="close-ov"><div class="modal" data-stop role="alertdialog" aria-label="Contact your manager" style="text-align:center;align-items:center"><span class="avatar p-orange" style="width:56px;height:56px">${ic('lock')}</span><h2 style="font-size:20px">Contact your manager</h2><p class="muted" style="margin:0">${esc(OV.name)} has no selling price yet. It cannot go into stock or be sold until the manager sets the price.</p><button class="btn pri" data-act="close-ov" style="padding:12px 28px">OK</button></div></div>`;
@@ -837,6 +885,8 @@ function flowOverlay(){
 async function flowClick(a,t,id){
  switch(a){
   case 'ml-stk':keepMa();await mlOpenStk(id);return true;
+  case 'ml-edit':await mlOpenEdit(id);return true;
+  case 'ml-page':OV=null;go('part',id);return true;
   case 'ml-copy':keepMa();await mlCopy(id);return true;
   case 'ml-img-x':keepMa();MA.img=null;MA.imgName='';render();return true;
   case 'stkback':try{if(window.parent!==window){parent.postMessage({bsOpen:{panel:'admin',route:'parts-requests'}},location.origin);return true;}}catch(e){}toast('Open the parts request in the Admin panel.');return true;
@@ -918,6 +968,7 @@ async function bfAdd(input){const files=[...input.files];if(!files.length||!OV||
  if(ok)toast(ok>1?`${ok} pages added.`:'Bill photo added.');
  const r=await api('GET',`/flow/bills/${bid}/files`);if(r&&OV&&OV.t==='bfiles'&&OV.bill===bid){Object.assign(OV,{files:r.files,canAdd:r.canAdd,i:Math.max(0,r.files.length-1),changed:OV.changed||ok>0});render();}}
 async function flowSubmit(f){
+ if(f==='mledit'){await mlEditSave();return true;}
  if(/^ml(find|add|stk)$/.test(f))return mlSubmit(f);
  if(f==='ctradd'){keepCa();const b={part:CA.part?CA.part.id:undefined,pno:CA.pno,name:CA.name,brand:CA.brand,qty:num(CA.qty),mrp:num(CA.mrp),gst:num(CA.gst),hsn:CA.hsn,from:CA.from,note:CA.note};if(!CTR)b.ctr=CA.ctr;
   const bad=!b.pno?['cap','Type the part no.']:!b.name?['can','Type the part name']:!(b.qty>=1)||!Number.isInteger(b.qty)?['caq','How many pieces? (whole pieces)']:!(b.mrp>0)?['cam','Type the MRP of one piece']:!CTR&&!ONLY&&!b.ctr?['cac','Pick the counter']:null;
@@ -968,6 +1019,7 @@ function code128(text){const s=String(text).replace(/[^\x20-\x7E]/g,'');const co
 const sticker=p=>`<div class="stkone"><b>${esc(p.name.slice(0,38))}</b><small>${esc([p.brand,p.model].filter(Boolean).join(' · ').slice(0,40))}</small>${code128(p.bar||p.pno)}<div class="between"><span class="mono">${esc(p.bar||p.pno)}</span><b>MRP ${inr(p.mrp)}</b></div><small>Rack ${esc(p.rack||'—')} · Bike Surgeon</small></div>`;
 
 // ---------------- events
+root.addEventListener('dblclick',e=>{const tr=e.target.closest('tr[data-mle]');if(!tr||e.target.closest('input,button,a,select,[data-stop]'))return;e.preventDefault();clearTimeout(PCLK);PCLK=null;try{window.getSelection().removeAllRanges();}catch(x){}mlOpenEdit(tr.dataset.id);});
 root.addEventListener('click',async e=>{
  if(UI.route==='stockin'&&document.getElementById('sv'))keepSi();
  if(UI.route==='upload')keepFu();
@@ -986,7 +1038,7 @@ root.addEventListener('click',async e=>{
   case 'nt':UI.nt=!UI.nt;if(UI.nt){ALERTS=null;render();const d=await api('GET','/alerts');ALERTS=d?d.alerts:[];if(S.unseen){api('POST','/alerts/seen',{});S.unseen=0;}}render();break;
   case 'alert':{const k=t.dataset.k,r=t.dataset.ref;UI.nt=false;if(['newstock','price','tat','disc'].includes(k)){go(k==='price'?'pricing':k==='disc'?'dues':k==='tat'?(SUP?'newstock':BOSS?'tracker':HOME):'newstock');break;}if(['low','out','neg'].includes(k)){UI.q=r;UI.f='';go('parts');}else if(k==='count')go('count',r);else if(['due','late','bill'].includes(k)){UI.bq=r;go('bills');}else if(k==='link')go('settings');else render();break;}
   case 'store':UI.store=ONLY||t.dataset.s;UI.brand='';UI.page=1;UI.sel=new Set();await load();break;
-  case 'part':e.preventDefault();go('part',id);break;
+  case 'part':e.preventDefault();if(t.dataset.mle){clearTimeout(PCLK);PCLK=setTimeout(()=>{PCLK=null;go('part',id);},280);break;}go('part',id);break;
   case 'vendor':go('vendor',id);break;
   case 'bill':go('bill',id);break;
   case 'pf':UI.f=t.dataset.f;UI.page=1;if(UI.route!=='parts')UI.route='parts';await load();break;
@@ -1098,8 +1150,8 @@ root.addEventListener('submit',async e=>{e.preventDefault();const f=e.target.dat
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&OV){const ch=OV.changed;OV=null;if(ch)load();else render();}});
 
 // start on the page in the address (#parts, #part/12 …)
-const fromHash=()=>{const sk=location.hash.slice(1).match(/^stock-add-([0-9a-f]{24})$/);if(sk)return ['stockadd',sk[1]];const h=location.hash.slice(1).split('/').map(x=>{try{return decodeURIComponent(x)}catch(e){return x}});return h[0]&&ROUTES[h[0]]?h:null;};
+const fromHash=()=>{const sk=location.hash.slice(1).match(/^stock-add-([0-9a-f]{24})$/);if(sk)return ['stockadd',sk[1]];const me=location.hash.slice(1).match(/^mledit-(\d+)$/);if(me){ME_PEND=me[1];return ['parts'];}const h=location.hash.slice(1).split('/').map(x=>{try{return decodeURIComponent(x)}catch(e){return x}});return h[0]&&ROUTES[h[0]]?h:null;};
 // a typed address or a pasted link (#part/12) opens that page
-window.addEventListener('hashchange',()=>{const h=fromHash();if(h&&(h[0]!==UI.route||(h[1]||null)!==(UI.param==null?null:String(UI.param))))go(h[0],h[1]||null);});
-(function(){const h=fromHash();if(h){UI.route=h[0];UI.param=h[1]||null;}load();})();
+window.addEventListener('hashchange',()=>{const h=fromHash();if(ME_PEND){const pe=ME_PEND;ME_PEND=null;mlEditNo(pe);return;}if(h&&(h[0]!==UI.route||(h[1]||null)!==(UI.param==null?null:String(UI.param))))go(h[0],h[1]||null);});
+(function(){const h=fromHash();if(h){UI.route=h[0];UI.param=h[1]||null;}const pe=ME_PEND;ME_PEND=null;if(pe){try{history.replaceState(null,'','#parts')}catch(e){}if(MLROLE)UI.store='ML';}load();if(pe&&MLROLE)mlOpenEdit(null,pe);})();
 };

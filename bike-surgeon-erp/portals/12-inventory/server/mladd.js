@@ -220,4 +220,97 @@ async function addStock(me, id, b) {
   });
 }
 
-module.exports = { status, find, part, addNew, addStock, who };
+// ---------------- Edit Product (Sam 8 Dec 11:14 PM IST: "सारे प्रोडक्ट एडिट ऑप्शन ... पार्ट लिस्ट में अगर मैं डबल क्लिक करता हूँ
+// तो एडिट होना चाहिए"): every box of the old app's edit-inventory.php, the stock too (set to the counted number). Only what changed
+// is written, in one go, and only while the stock is still the one shown on the form (else a bill came in between: nothing is saved)
+const TXT = [['name', 'name', 'Product Name', 160], ['descr', 'description', 'Description', 400], ['brand', 'brand', 'Brand', 60], ['model', 'model', 'Model', 200],
+  ['batch', 'batch_no', 'Batch Number', 60], ['sn', 'serial_no', 'Serial Number', 100], ['bar', 'bar_code', 'Bar Code', 100]];
+const NEED = new Set(['name', 'descr', 'brand', 'model']);   // the old form's must-boxes: empty only when they were empty before
+const EDIT_OFF = 'Changing the name, description, brand, model, batch, serial number or bar code is not switched on on the server yet (the owner runs the stock step once). Nothing was saved.';
+async function edit(me, id, b) {
+  who(me);
+  if (!SW.isOn(STORE)) fail(409, `Writing into ${NAME()} is off (Settings > Purchase bills into the parts list). Nothing was saved.`);
+  const p = ours(id);
+  return lock(`stk:${p.old_id}`, async () => {
+    const have = await SW._.cols(STORE);
+    const r = await rowOf(p.old_id, have);
+    if (!r) fail(409, `${p.name} is not in ${NAME()} any more.`);
+    const o = vals(r), set = [], logs = [], add = (what, a, z) => logs.push([what, a, z]);
+    // the stock on the form must still be the stock of the part (a bill or Add stock may have changed it meanwhile)
+    const was = b.was == null ? o.stock : S(b.was);
+    if (was !== o.stock) throw Object.assign(new Error(`The stock of ${o.name || p.name} changed just now: ${was || '0'} → ${o.stock || '0'} (a bill or Add stock). Look at it and save again.`), { status: 409, extra: { stock: o.stock } });
+    for (const [k, col, label, len] of TXT) {
+      if (b[k] == null || !have.has(col)) continue;
+      const v = cut(b[k], len);
+      if (v === o[k]) continue;
+      if (!v && NEED.has(k)) fail(400, `Type the ${label}.`);
+      set.push(`\`${col}\` = ${q(v)}`);
+      add(label, o[k] || '—', v || '—');
+    }
+    // the numbers: MRP, Net Cost Price and Tax Rate must stay filled; an empty discount or alert box = 0
+    const nv = {};
+    for (const [k] of CH) { const e = b[k] == null || String(b[k]).trim() === ''; nv[k] = b[k] == null ? null : e ? (['du', 'dw', 'dm', 'alert'].includes(k) ? 0 : NaN) : nb(b[k]); }
+    if (nv.mrp != null && !(Number.isFinite(nv.mrp) && nv.mrp > 0)) fail(400, 'Type the MRP of one piece.');
+    if (nv.cp != null && !(Number.isFinite(nv.cp) && nv.cp > 0)) fail(400, 'Type the Net Cost Price of one piece.');
+    const mrp = nv.mrp != null ? nv.mrp : o.mrp, cp = nv.cp != null ? nv.cp : o.cp;
+    if ((nv.mrp != null || nv.cp != null) && cp > mrp + 0.004) fail(400, 'The Net Cost Price cannot be more than the MRP.');
+    if (nv.tax != null && !(Number.isFinite(nv.tax) && (inv.gstSlabs().includes(nv.tax) || Math.abs(nv.tax - o.tax) < 0.005))) fail(400, 'Pick the Tax Rate.');
+    pctOk(nv.du, 'Discount % for User'); pctOk(nv.dw, 'Discount % for Wholeseller'); pctOk(nv.dm, 'Discount % for Mechanic');
+    if (nv.alert != null && !(Number.isInteger(nv.alert) && nv.alert >= 0 && nv.alert <= 9999)) fail(400, 'Stock Alert must be a whole number, 0 or more.');
+    const raw = { mrp: r.mrp, cp: r.cp, tax: r.tax, du: r.du, dw: r.dw, dm: r.dm, alert: r.al };
+    for (const [k, col, label, read, show] of CH) {
+      if (nv[k] == null || !have.has(col)) continue;
+      const w = raw[k], empty = w == null || String(w).trim() === '';
+      if (empty ? nv[k] === 0 && ['du', 'dw', 'dm', 'alert'].includes(k) : Math.abs(read(w) - nv[k]) < 0.005) continue;
+      set.push(`\`${col}\` = ${q(k === 'alert' ? String(Math.trunc(nv[k])) : n2(nv[k]))}`);
+      add(label, empty ? '—' : show(w), show(nv[k]));
+    }
+    for (const [k, col, label, len] of [['rack', 'rack', 'Rack Number', 20], ['hsn', 'hsn', 'HSN Code', 12]]) {
+      if (b[k] == null || !have.has(col)) continue;
+      const v = k === 'hsn' ? cut(b[k], len).replace(/\s/g, '') : cut(b[k], len);
+      if (v === o[k]) continue;
+      if (k === 'rack' && !v) fail(400, 'Type the Rack Number.');
+      set.push(`\`${col}\` = ${q(v)}`);
+      add(label, o[k] || '—', v || '—');
+    }
+    // the stock: the counted number, set as it is
+    let stockTo = null;
+    if (b.stock != null) {
+      const n = nb(b.stock);
+      if (!(n != null && Number.isInteger(n) && n >= 0 && n <= 99999)) fail(400, 'Type the Stock: whole pieces, 0 or more.');
+      if (String(n) !== o.stock) { stockTo = n; set.unshift(`\`stock\` = ${q(String(n))}`); logs.unshift(['Stock (set)', o.stock || '0', String(n)]); }
+    }
+    if (!set.length) fail(400, 'Nothing changed.');
+    // a serial number or bar code that another part of the list has
+    const sn = b.sn != null ? cut(b.sn, 100) : o.sn, bar = b.bar != null ? cut(b.bar, 100) : o.bar;
+    if ((sn !== o.sn || bar !== o.bar) && !b.anyway) {
+      const same = dups({ sn: sn !== o.sn ? sn : '', bar: bar !== o.bar ? bar : '' }).filter(x => x.id !== p.id);
+      if (same.length) throw Object.assign(new Error(`${same[0].name} (${same[0].pno}) has this number already, stock ${same[0].stock}. Save anyway?`), { status: 409, extra: { dup: same } });
+    }
+    // only while the row's stock is the one read: else nothing is saved (the duplicate id stops the transaction)
+    const guard = o.stock === '' ? " AND (`stock` IS NULL OR TRIM(`stock`) = '')" : ` AND TRIM(\`stock\`) = ${q(o.stock)}`;
+    try {
+      await SW._.run(STORE, ['START TRANSACTION;', `UPDATE \`cms_products\` SET ${set.join(', ')} WHERE id = ${Number(p.old_id)}${guard};`,
+        'INSERT INTO `cms_products` (`id`) SELECT MIN(`id`) FROM `cms_products` HAVING ROW_COUNT() <> 1;', 'COMMIT;'].join('\n'));
+    } catch (e) {
+      if (!e.killed && /command denied/i.test(e.message)) fail(409, EDIT_OFF);
+      if (!e.killed && /duplicate entry/i.test(e.message)) fail(409, `${p.name} changed in ${NAME()} just now. Open it again and save again.`);
+      unknown(e);
+    }
+    const name = b.name != null && cut(b.name, 160) ? cut(b.name, 160) : o.name || p.name;
+    db.tx(() => { for (const [what, a, z] of logs) log(me, Number(p.old_id), sn || bar || p.pno, name, what, a, z); });
+    inv.audit(me, 'edit product (The Moto Lab)', `${name} (${sn || bar || p.pno}) · ${logs.map(([w, a, z]) => `${w}: ${a} → ${z}`).join(' · ')}`.slice(0, 1000));
+    await billing.pull(true).catch(() => null);
+    const mine = db.one('SELECT id FROM parts WHERE store = ? AND old_id = ? ORDER BY active DESC, id DESC LIMIT 1', STORE, Number(p.old_id));
+    return { msg: `${name}: saved (${logs.length} change${logs.length === 1 ? '' : 's'})${stockTo != null ? `, stock now ${stockTo}` : ''}.`, id: mine ? mine.id : p.id };
+  });
+}
+// the part of a Moto Lab parts list number (The Moto Lab panel's Stock page opens its Edit here)
+function byProd(me, prod) {
+  who(me);
+  const p = db.one('SELECT id FROM parts WHERE store = ? AND old_id = ? ORDER BY active DESC, id DESC LIMIT 1', STORE, Number(prod) || 0);
+  if (!p) fail(404, `Part not found in ${NAME()}.`);
+  return part(me, p.id);
+}
+
+module.exports = { status, find, part, addNew, addStock, edit, byProd, who };

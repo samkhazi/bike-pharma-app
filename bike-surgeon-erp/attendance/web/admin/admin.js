@@ -85,7 +85,7 @@ const ic = (n, c) => '<svg class="i' + (c ? ' ' + c : '') + '" viewBox="0 0 24 2
 function menu() {
   const me = A.me.admin, l = [['today', 'Today'], ['staff', 'Staff'], ['weekoff', 'Week off & shifts'], ['requests', 'Requests'], ['attendance', 'Attendance'], ['fines', 'Fines']];
   if (me.money) l.push(['salary', 'Salary']);
-  if (me.full || me.mgr_dept) l.push(['incentives', 'Incentives']);
+  if (me.full) l.push(['incentives', 'Incentives']);   // Sam 8 Dec 10:37 PM IST: the managers do not see the incentives
   if (me.full) l.push(['reports', 'Reports']);
   l.push(['security', 'GPS & security'], ['org', 'Org chart']);
   if (me.boss) l.push(['admins', 'Admin users'], ['settings', 'Settings']);
@@ -107,11 +107,15 @@ function draw() {
     '<div class="tb-r"><button class="rb" id="thm" title="Dark or light look">' + ic(A.dark ? 'sun' : 'moon') + '</button>' +
     '<button class="rb" id="bell" title="Requests waiting">' + ic('bell') + (A.waiting ? '<s></s>' : '') + '</button>' +
     '<button class="tb-u" id="um"><span class="pf">' + esc(String(me.name || '?').trim().charAt(0).toUpperCase()) + '</span><span><b>' + esc(me.name) + '</b><small>' + esc(me.role_label) + '</small></span></button></div></header>' +
+    // inside the panel (A.emb): the panel's own menu shows these pages (front-door shell.js reads this hidden menu as it reads
+    // a panel's: aside.side nav.navg, .nav buttons, a label span and a .badge), so the page has no menu or top bar of its own
+    (A.emb ? '<aside class="side" id="side"><nav class="navg">' + items.map(([k, l]) => '<button class="nav' + (A.page === k ? ' on' : '') + '" data-p="' + k + '">' + ic(k) + '<span>' + l + '</span>' +
+      (k === 'requests' && A.waiting ? '<span class="badge blink">' + A.waiting + '</span>' : '') + '</button>').join('') + '</nav></aside>' :
     '<aside id="side"><small class="nav-h">ATTENDANCE</small><nav>' +
     items.map(([k, l]) => '<button class="m' + (A.page === k ? ' on' : '') + '" data-p="' + k + '">' + ic(k) + '<span>' + l + '</span>' + nbadge(k) + '</button>').join('') + '</nav>' +
     // opened from the panel's menu (Sam 8 Dec 9:37 PM IST): the panel's own sign-in, so no logout and no password of its own here
     (me.gate ? '' : '<div class="me"><span class="pf">' + esc(String(me.name || '?').trim().charAt(0).toUpperCase()) + '</span><button id="mypw"><b>' + esc(me.name) + '</b><small>My password</small></button>' +
-    '<button class="rb sm" id="out" title="Logout">' + ic('logout') + '</button></div>') + '</aside>' +
+    '<button class="rb sm" id="out" title="Logout">' + ic('logout') + '</button></div>') + '</aside>') +
     '<main><div id="page"></div></main>' +
     '<nav class="dock">' + dock.map(([k, l]) => '<button class="' + (A.page === k ? 'on' : '') + '" data-p="' + k + '"><span class="di">' + ic(k) + '</span><span>' + l + '</span>' + nbadge(k) + '</button>').join('') +
     '<button id="more" class="' + (dock.some(([k]) => k === A.page) ? '' : 'on') + '"><span class="di">' + ic('more') + '</span><span>More</span></button></nav></div>';
@@ -133,7 +137,8 @@ async function logout() { popClose(); sheetClose(); try { await api('logout'); }
 /** The requests count on the menu, the bottom bar and the bell. */
 function navBadge() {
   const w = A.waiting || 0;
-  $$('[data-p=requests]').forEach(b => { let e = $('.nbadge', b); if (!w) { if (e) e.remove(); return; } if (!e) { e = document.createElement('em'); e.className = 'nbadge'; b.appendChild(e); } e.textContent = w; });
+  $$('button.nav[data-p=requests]').forEach(b => { let e = $('.badge', b); if (!w) { if (e) e.remove(); return; } if (!e) { e = document.createElement('span'); e.className = 'badge blink'; b.appendChild(e); } e.textContent = w; });
+  $$('[data-p=requests]:not(.nav)').forEach(b => { let e = $('.nbadge', b); if (!w) { if (e) e.remove(); return; } if (!e) { e = document.createElement('em'); e.className = 'nbadge'; b.appendChild(e); } e.textContent = w; });
   const bell = $('#bell');
   if (bell) { const s = $('s', bell); if (w && !s) bell.insertAdjacentHTML('beforeend', '<s></s>'); if (!w && s) s.remove(); bell.title = w ? w + ' requests waiting' : 'Requests'; }
 }
@@ -541,10 +546,12 @@ function newRole(done) {
   inp.focus();
   $('form', d).onsubmit = e => { e.preventDefault(); act($('.btn.y', d), async () => { const res = await api('role_add', { name: inp.value }); close(); done(res); toast(res.message); }); };
 }
-function weekOffForm(id, name) {
-  const from = A.me.today > '2026-11-13' ? A.me.today : '2026-11-13';
-  modal('<h2>Week off · ' + esc(name) + '</h2><form id="wf" class="form"><div><label>Day</label><select name="week_off_day">' + DAYS.slice(1).map((d, i) => '<option value="' + (i + 1) + '">' + d + '</option>').join('') + '</select></div>' +
-    '<div><label>From date</label><input type="date" name="from" value="' + from + '" min="2026-11-13"></div><div class="full hint">Old days stay as they were. Default for everyone is Sunday.</div>' +
+// Sam 8 Dec 10:37 PM IST: Edit of an existing week off too (the managers for their own staff, the owner for everyone): the form
+// opens on the staff's day now; the new day counts from the date given, the days before stay as they were
+function weekOffForm(id, name, day, edit) {
+  const from = A.me.today > '2026-11-13' ? A.me.today : '2026-11-13', cur = +day || 7;
+  modal('<h2>' + (edit ? 'Edit week off · ' : 'Week off · ') + esc(name) + '</h2><form id="wf" class="form"><div><label>Day</label><select name="week_off_day">' + DAYS.slice(1).map((d, i) => '<option value="' + (i + 1) + '"' + (i + 1 === cur ? ' selected' : '') + '>' + d + '</option>').join('') + '</select></div>' +
+    '<div><label>From date</label><input type="date" name="from" value="' + from + '" min="2026-11-13"></div><div class="full hint">' + (edit ? 'Now: ' + DAYS[cur] + '. ' : '') + 'The new day counts from this date. Old days stay as they were. Default for everyone is Sunday.</div>' +
     '<div class="full mbtns"><button type="button" class="btn" onclick="closeModal()">Cancel</button><button class="btn y">Save</button></div></form>');
   $('#wf').onsubmit = e => { e.preventDefault(); act($('.btn.y', e.target), async () => { const res = await api('week_off_set', { id, ...formData(e.target) }); closeModal(); toast(res.message); draw(); }); };
 }
@@ -555,11 +562,19 @@ PAGES.weekoff = async pg => {
   const full = A.me.admin.full;
   pg.innerHTML = pageTop('Week off & shifts', 'Shop is open all 7 days. Each staff has one week off (default Sunday).', full ? '<button class="btn y" id="ns">+ New shift</button>' : '') +
     (r.not_set.length ? '<div class="alert">Week off not set (counted as Sunday): ' + r.not_set.map(u => '<span data-w="' + u.id + '" data-n="' + esc(u.name) + '" style="text-decoration:underline;cursor:pointer">' + esc(u.name) + '</span>').join(', ') + '</div>' : '') +
-    '<h3>Who is off on which day</h3><div class="cards">' + r.days.map(d => '<div class="card"><h3>' + d.day + ' <span class="chip">' + d.names.length + '</span></h3><div class="mut">' + (d.names.map(esc).join(', ') || '—') + '</div></div>').join('') + '</div>' +
+    '<h3>Who is off on which day</h3><div class="cards">' + r.days.map(d => '<div class="card"><h3>' + d.day + ' <span class="chip">' + d.names.length + '</span></h3><div class="mut">' +
+      ((d.people || []).map(x => '<span data-w="' + x.id + '" data-n="' + esc(x.name) + '" data-d="' + d.n + '" data-e="1" class="wlink" title="Edit the week off">' + esc(x.name) + '</span>').join(', ') || '—') + '</div></div>').join('') + '</div>' +
+    // Sam 8 Dec 10:37 PM IST: the week off of each staff, with Edit (managers: their own staff; owner: everyone)
+    '<div class="wo-h"><h3>Week off of each staff</h3><input id="wq" placeholder="Search a name" autocomplete="off"></div>' +
+    '<div id="wtab">' + table(['Staff', 'Week off', 'Since', 'Next change', ''], (r.staff || []).map(u =>
+      '<tr data-q="' + esc((u.name + ' ' + u.department).toLowerCase()) + '"><td><b>' + esc(u.name) + '</b><small class="mut">' + esc(u.department) + '</small></td><td>' + DAYS[u.day] + (u.set ? '' : ' <span class="chip o">not set</span>') + '</td>' +
+      '<td>' + (u.from ? dL(u.from) : '—') + '</td><td>' + (u.next_from ? DAYS[u.next_day] + ' from ' + dL(u.next_from) : '—') + '</td>' +
+      '<td class="n"><button class="btn s" data-w="' + u.id + '" data-n="' + esc(u.name) + '" data-d="' + u.day + '" data-e="1">Edit</button></td></tr>'), { empty: 'No staff' }) + '</div>' +
     '<h3 style="margin-top:24px">Shifts</h3>' + table(['Name', 'Start', 'End', { t: 'Lunch', n: 1 }, { t: 'Staff', n: 1 }, ''], r.shifts.map(s =>
       '<tr><td class="bold">' + esc(s.name) + '</td><td>' + t12(s.start_time) + '</td><td>' + t12(s.end_time) + '</td><td class="n">' + s.lunch_minutes + ' min</td><td class="n">' + s.staff + '</td><td>' + (full ? '<button class="btn s" data-s="' + s.id + '">Edit</button>' : '') + '</td></tr>')) +
     '<p class="mut">Late rule is counted from each staff\'s own shift start: ' + 'grace, then late fines, then flat 50%, then half day. To move a staff to another shift, edit the staff.</p>';
-  $$('[data-w]').forEach(s => s.onclick = () => weekOffForm(+s.dataset.w, s.dataset.n));
+  $$('[data-w]').forEach(s => s.onclick = () => weekOffForm(+s.dataset.w, s.dataset.n, +s.dataset.d || 7, !!s.dataset.e));
+  $('#wq').oninput = e => { const q = e.target.value.trim().toLowerCase(); $$('#wtab tr[data-q]').forEach(t => { t.hidden = !!q && !t.dataset.q.includes(q); }); };
   const sf = s => { modal('<h2>' + (s ? 'Edit shift' : 'New shift') + '</h2><form id="shf" class="form"><div class="full"><label>Name (optional)</label><input name="name" value="' + esc(s?.name) + '"></div>' +
     '<div><label>Start</label><input type="time" name="start_time" value="' + hm(s?.start_time) + '" required></div><div><label>End</label><input type="time" name="end_time" value="' + hm(s?.end_time) + '" required></div>' +
     '<div><label>Lunch minutes</label><input name="lunch_minutes" inputmode="numeric" value="' + (s?.lunch_minutes ?? 45) + '"></div>' +
@@ -1703,6 +1718,9 @@ PAGES.settings = async pg => {
 async function boot() {
   A.dark = document.documentElement.dataset.theme === 'dark';
   try { A.me = await api('me'); } catch (e) { A.me = null; }
+  A.emb = !!(window.bsEmb && A.me && A.me.admin && A.me.admin.gate);
+  document.documentElement.classList.toggle('emb', A.emb);
+  if (A.emb && A.dark) { A.dark = false; document.documentElement.dataset.theme = 'light'; }   // the panel is light; the choice stays for later
   const h = location.hash.slice(1);
   if (h && PAGES[h]) A.page = h;
   if (A.me) api('today', {}).then(r => { A.waiting = r.waiting; navBadge(); }).catch(() => {});

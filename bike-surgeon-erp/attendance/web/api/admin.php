@@ -329,16 +329,25 @@ case 'shifts': {
     $ad = admin();
     $staff = my_staff($ad);
     $map = bs_weekoff_map(db(), array_map(fn($u) => (int)$u['id'], $staff));
-    $per = array_fill(1, 7, []); $notSet = [];
+    $per = array_fill(1, 7, []); $who = array_fill(1, 7, []); $notSet = []; $list = [];
     $d = max(today(), BS_WEEKOFF_START);
     foreach ($staff as $u) {
-        if (!isset($map[(int)$u['id']])) { $notSet[] = ['id' => (int)$u['id'], 'name' => $u['name'], 'department' => dept_label($u['department'])]; continue; }
-        $per[bs_weekoff_day($map, (int)$u['id'], $d)][] = $u['name'];
+        $id = (int)$u['id'];
+        // Sam 8 Dec 10:37 PM IST: each staff's week off with an Edit (the managers their own staff, the owner everyone): the day
+        // now and since when, and a change already set for a later date (rows are newest first)
+        $cur = null; $next = null;
+        foreach ($map[$id] ?? [] as $row) { if ($row[0] <= $d) { $cur = $row; break; } $next = $row; }
+        $list[] = ['id' => $id, 'name' => $u['name'], 'department' => dept_label($u['department']), 'day' => $cur ? (int)$cur[1] : 7, 'from' => $cur ? $cur[0] : null,
+            'next_day' => $next ? (int)$next[1] : null, 'next_from' => $next ? $next[0] : null, 'set' => isset($map[$id])];
+        if (!isset($map[$id])) { $notSet[] = ['id' => $id, 'name' => $u['name'], 'department' => dept_label($u['department'])]; continue; }
+        $wd = bs_weekoff_day($map, $id, $d);
+        $per[$wd][] = $u['name']; $who[$wd][] = ['id' => $id, 'name' => $u['name']];
     }
     $count = [];
     foreach (qall('SELECT shift_id, COUNT(*) n FROM users WHERE status = ? GROUP BY shift_id', ['active']) as $r) $count[(int)$r['shift_id']] = (int)$r['n'];
     $shifts = array_map(fn($s) => $s + ['staff' => $count[(int)$s['id']] ?? 0], qall('SELECT * FROM shifts ORDER BY start_time'));
-    ok(['days' => array_map(fn($i) => ['day' => BS_DAY_NAMES[$i], 'names' => $per[$i]], range(1, 7)), 'not_set' => $notSet, 'shifts' => $shifts]);
+    ok(['days' => array_map(fn($i) => ['day' => BS_DAY_NAMES[$i], 'n' => $i, 'names' => $per[$i], 'people' => $who[$i]], range(1, 7)), 'not_set' => $notSet, 'staff' => $list,
+        'today' => $d, 'shifts' => $shifts]);
 }
 
 case 'shift_save': {
@@ -615,7 +624,7 @@ case 'fine_waive': {
 
 /* ---------- incentives ---------- */
 case 'incentives': {
-    $ad = admin();
+    $ad = admin(); need_full($ad);   // Sam 8 Dec 10:37 PM IST: the managers do not see the incentives
     $all = full($ad);
     $dept = $all ? null : bs_manager_dept($ad['role']);
     $team = $all ? null : bs_role_team($ad['role']);     // a team's manager sees the team (Sam 2 Dec 8:55 IST)
@@ -748,7 +757,7 @@ case 'inc_team_save': {
 }
 
 case 'incentive_pdf': {   // the month as a PDF: everybody, a team, a role or one person (Sam 2 Dec 8:55 IST)
-    $ad = admin();
+    $ad = admin(); need_full($ad);   // Sam 8 Dec 10:37 PM IST: the managers do not see the incentives
     $all = full($ad);
     $dept = $all ? null : bs_manager_dept($ad['role']);
     $team = $all ? null : bs_role_team($ad['role']);
@@ -768,7 +777,7 @@ case 'incentive_pdf': {   // the month as a PDF: everybody, a team, a role or on
 }
 
 case 'incentive_save': {
-    $ad = admin();
+    $ad = admin(); need_full($ad);   // Sam 8 Dec 10:37 PM IST: the managers do not see the incentives
     $month = (string)arg('month');
     if (!valid_month($month)) fail('Pick a month');
     if (bs_month_state(db(), $month)['status'] === 'approved') fail('This month is approved. The owner can reopen it.');

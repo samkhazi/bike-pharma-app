@@ -26,6 +26,10 @@
   // a panel the person sees only a part of has its own heading (30 Nov: the Admin panel's bill desk = "Bills", the managers'
   // sales report = "Reports"), so only the owners and the accountant see "Admin"
   const G = list.map(p => ({ key: p.key, name: p.label || NAMES[p.key] || p.name, items: [], frame: null, state: 'wait', shut: false, obs: null, t: 0 }));
+  // Sam 8 Dec 10:37 PM IST: the attendance (owners: everyone; Sultan, Ganesh, Mehek: their own staff) is one more part of this
+  // same menu, its pages under "Attendance" as a panel's (read from its own hidden menu, admin.js), not a second panel with its
+  // own top bar and menu
+  if (me.att) G.push({ key: 'att', name: 'Attendance', src: '/attendance/admin/', items: [], frame: null, state: 'wait', shut: false, obs: null, t: 0 });
   const byKey = k => G.find(g => g.key === k);
   const LAST = 'bs-last-' + me.email;
   let last = null; try { last = JSON.parse(localStorage.getItem(LAST) || 'null'); } catch { /* private window */ }
@@ -36,8 +40,6 @@
   if (me.gaadi) TOOLS.push({ key: 'gaadi', name: 'Vehicle number', frame: null, svg: '<rect x="2.5" y="6.5" width="19" height="11" rx="2.5"/><path d="M6.5 12h2.5M11 12h2M15 12h2.5"/>' });
   if (me.cat) TOOLS.push({ key: 'cat', name: 'Find Part', frame: null, svg: '<path d="M3.5 5.5c2.6-1 5.4-1 8.5.8v13c-3.1-1.8-5.9-1.8-8.5-.8z"/><path d="M20.5 5.5c-2.6-1-5.4-1-8.5.8v13c3.1-1.8 5.9-1.8 8.5-.8z"/>' });
   // Website enquiries (Sam 2 Dec 22:22 IST): what the website's chatbot was asked for; the owners and the logins with its tick (8 Dec)
-  // Sam 8 Dec 9:37 PM IST: the attendance admin in this screen (owners: everyone; Sultan, Ganesh, Mehek: their own staff)
-  if (me.att) TOOLS.push({ key: 'att', name: 'Attendance', frame: null, svg: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/><path d="m9 15 2 2 4-4"/>' });
   if (me.enq != null) TOOLS.push({ key: 'enq', name: 'Website enquiries', frame: null, badge: Number(me.enq) || 0, svg: '<path d="M4 5.5h16v10.5H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/>' });
   const toolOf = k => TOOLS.find(t => t.key === k);
   // the panels read this (inshell.js): without the Vehicle number page their buttons to it hide (the details stay as text)
@@ -65,7 +67,7 @@
   function makeFrame(g) {
     if (g.frame) return;
     const f = document.createElement('iframe');
-    f.title = g.name; f.src = `/p/${g.key}/` + (g.go ? '#' + g.go : ''); g.go = '';
+    f.title = g.name; f.src = (g.src || `/p/${g.key}/`) + (g.go ? '#' + g.go : ''); g.go = '';
     f.addEventListener('load', () => watch(g));
     g.frame = f; $('frames').append(f);
     if (g.key === cur) f.classList.add('show');
@@ -129,8 +131,8 @@
   // no: a vehicle number for Vehicle number; "reg=..." / "vin=..." for the Catalogue
   function toolFrame(t, no) {
     if (t.key === 'cat') return catFrame(t, no);
-    if (t.key === 'enq' || t.key === 'att') {
-      if (!t.frame) { const f = document.createElement('iframe'); f.title = t.name; f.src = t.key === 'att' ? '/attendance/admin/' : '/__gate/enq'; t.frame = f; $('frames').append(f); }
+    if (t.key === 'enq') {
+      if (!t.frame) { const f = document.createElement('iframe'); f.title = t.name; f.src = '/__gate/enq'; t.frame = f; $('frames').append(f); }
       return t.frame;
     }
     if (!t.frame) {
@@ -294,10 +296,11 @@
     const box = $('groups'), top = $('menu').scrollTop;
     box.innerHTML = tool + html; $('menu').scrollTop = top;
     const g = byKey(cur), on = g && g.items.find(x => x.on);
-    $('mtitle').textContent = tOn ? tOn.name : on ? on.label : g ? g.name : ML ? 'The Moto Lab' : 'Bike Surgeon';
+    const onL = on ? (g.key === 'att' && on.label !== 'Attendance' ? 'Attendance · ' + on.label : on.label) : '';
+    $('mtitle').textContent = tOn ? tOn.name : on ? onL : g ? g.name : ML ? 'The Moto Lab' : 'Bike Surgeon';
     // The Moto Lab on screen: its panel, or the Admin panel's The Moto Lab page (the owners' report of the store)
     const admMl = !!(g && g.key === 'admin' && on && on.label === 'The Moto Lab'), mlOn = cur === 'motolab' || admMl;
-    document.title = (tOn ? tOn.name + ' · ' : on ? on.label + ' · ' : '') + (ML || mlOn ? 'The Moto Lab' : 'Bike Surgeon');
+    document.title = (tOn ? tOn.name + ' · ' : on ? onL + ' · ' : '') + (ML || mlOn ? 'The Moto Lab' : 'Bike Surgeon');
     HTML.classList.toggle('ml-on', mlOn);
     const ad = byKey('admin'), adDoc = ad && docOf(ad); if (adDoc && adDoc.documentElement) adDoc.documentElement.classList.toggle('ml-page', admMl);
   }
@@ -305,7 +308,7 @@
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.tool) { const t = toolOf(b.dataset.tool); if (!t) return; show(t.key); try { localStorage.setItem(LAST, JSON.stringify({ key: t.key, label: t.name })); } catch { /* private window */ } closeMenu(); return; }
     if (b.dataset.sh != null) { const g = G[+b.dataset.sh]; g.shut = !g.shut; makeFrame(g); draw(); return; }
-    if (b.dataset.re != null) { const g = G[+b.dataset.re]; g.state = 'wait'; g.items = []; g.sig = ''; if (g.frame) g.frame.src = `/p/${g.key}/`; draw(); return; }
+    if (b.dataset.re != null) { const g = G[+b.dataset.re]; g.state = 'wait'; g.items = []; g.sig = ''; if (g.frame) g.frame.src = g.src || `/p/${g.key}/`; draw(); return; }
     if (b.dataset.g != null) { const g = G[+b.dataset.g]; open(g, g.items[+b.dataset.i]); }
   });
 

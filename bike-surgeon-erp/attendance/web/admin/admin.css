@@ -510,3 +510,47 @@ tr.itot2 td{border-top:2px solid var(--ink);background:var(--soft)}
 .sub .box{background:var(--card);border:1px solid var(--st);border-radius:22px;padding:20px;width:100%;max-width:400px;box-shadow:0 24px 60px rgba(40,25,10,.24)}
 .sub h2{margin:0 0 12px;font-size:18px}
 @media (max-width:860px){.nbg{grid-template-columns:1fr}}
+
+/* Week off & shifts: each staff's week off with Edit (Sam 8 Dec 10:37 PM IST) */
+.wo-h{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:24px 0 10px}
+.wo-h h3{margin:0}
+.wo-h input{max-width:240px}
+.wlink{cursor:pointer;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
+.wlink:hover{color:var(--ink);text-decoration-color:currentColor}
+
+/* Sam 8 Dec 10:37 PM IST: inside the panel (the one screen of panel.bikesurgeon.online) the attendance is one more part of the
+   same panel, not a second Bike Surgeon panel: the panel's own menu shows its pages (shell.js reads the hidden menu, admin.js),
+   so its own top bar, side menu and phone bar hide, and the pages take the panel's look: white cards on the panel's light grey,
+   Plus Jakarta Sans, the panel's buttons, black for what is selected, yellow for what to press. Always light, as the panel. */
+html.emb{--bg:#F6F5F2;--card:#FFFFFF;--card2:#F6F5F2;--ink:#1F1F1F;--mut:#6B6B6B;--mut2:#94948F;--line:#E7E7E4;--line2:#EFEEEB;--soft:#F1F0EC;
+  --gl:#FFFFFF;--gl2:#FFFFFF;--st:#E7E7E4;--hov:rgba(248,192,24,.12);--sh:0 4px 16px rgba(20,20,20,.06);--sh2:0 4px 16px rgba(20,20,20,.05);
+  --shp:0 18px 44px rgba(20,20,20,.18);--k:#262626;--kf:#FFFFFF;--ky:#F8C018;--wire:#D9D8D3;color-scheme:light}
+html.emb body{font-family:"Plus Jakarta Sans",ui-sans-serif,system-ui,sans-serif;background:var(--bg)}
+html.emb body::before{display:none}
+html.emb .tb,html.emb #side,html.emb .dock{display:none!important}
+html.emb .shell{display:block;padding:24px 28px 40px;max-width:none;min-height:0}
+html.emb main{padding:0;border:0;border-radius:0;background:none;box-shadow:none}
+html.emb .top{align-items:center;margin-bottom:18px}
+html.emb .top h1{font-size:26px;letter-spacing:0;line-height:1.2}
+html.emb .top small{margin-top:4px;font-size:13px}
+html.emb .btn{min-height:38px;padding:0 14px;border-radius:10px;font-size:13px;background:var(--card);box-shadow:none}
+html.emb .btn:hover{box-shadow:none;background:var(--soft)}
+html.emb .btn.y{background:var(--y);border-color:var(--y);box-shadow:none}
+html.emb .btn.k{background:var(--k);border-color:var(--k);color:#fff}
+html.emb .btn.s{min-height:30px;padding:0 11px;font-size:12px}
+html.emb .seg{border-radius:12px;background:var(--card)}
+html.emb .seg button{border-radius:9px;font-size:12.5px;color:var(--mut)}
+html.emb .seg button.on{background:var(--k);color:#fff}
+html.emb :is(.tile,.tw,.card){border:0;border-radius:20px;background:var(--card);box-shadow:var(--sh)}
+html.emb th{font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;background:var(--soft)}
+html.emb .datep{border-radius:10px;background:var(--card)}
+html.emb :is(input,select,textarea){border-radius:10px}
+html.emb #modal{background:rgba(15,15,15,.42);-webkit-backdrop-filter:none;backdrop-filter:none}
+html.emb #modal .box{border-radius:20px;border:0}
+html.emb #toast{right:20px;bottom:20px;left:auto}
+@media (max-width:860px){html.emb .shell{padding:14px 12px 28px}html.emb .top h1{font-size:22px}}
+/* a Moto Lab login (Mehek): white and red, as her panel */
+html.emb.bs-ml{--bg:#FFFFFF;--soft:#FAF5F5;--card2:#FAF5F5;--line:#EEE6E6;--st:#EEE6E6;--y:#D92E35;--y2:#FBE9EA;--yt:#B3232A;--hov:rgba(217,46,53,.08);--ky:#D92E35}
+html.emb.bs-ml :is(.tile,.tw,.card){border:1px solid var(--line)}
+html.emb.bs-ml .btn.y{color:#FFFFFF}
+html.emb.bs-ml .tile.sel{outline-color:#D92E35}

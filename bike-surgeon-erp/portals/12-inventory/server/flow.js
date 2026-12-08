@@ -40,6 +40,19 @@ const TAT_H = 24;   // hours for the supervisor, and again for the manager
 const storeFor = s => (billing.on() ? (['BS', 'ML'].includes(s) && billing.live(s) ? s : billing.live('BS') ? 'BS' : 'ML') : STORE);
 const isLive = s => s === 'BS' || s === 'ML';
 const STORE_NAME = { BS: 'Bike Surgeon / Bike Pharma', ML: 'The Moto Lab', BP: 'Bike Pharma' };
+// Sam 8 Dec 9:37 PM IST: The Moto Lab is its manager's, end to end (Mehek: upload a vendor bill, check it, price it, into its
+// parts list, pay it). A login kept to one store (accounts.one_store) sees and does only that store's bills; the other staff
+// logins (not the owner) no longer get the work of a store that has its own manager (New stock, price, popups, counts).
+const ownStores = () => db.all("SELECT DISTINCT one_store s FROM accounts WHERE active = 1 AND one_store != '' AND role IN ('owner','manager')").map(r => r.s);
+const only = (me, a = 'b') => (me && me.only ? { w: ` AND ${a}.store = ?`, x: [me.only] } : { w: '', x: [] });
+function work(me, a = 'b') {
+  if (!me || me.only) return only(me, a);
+  if (me.role === 'owner') return { w: '', x: [] };
+  const own = ownStores();
+  return own.length ? { w: ` AND ${a}.store NOT IN (${own.map(() => '?').join(',')})`, x: own } : { w: '', x: [] };
+}
+const own = store => ownStores().includes(store);
+const mineOr404 = (me, store, what = 'Vendor bill') => { if (me && me.only && store !== me.only) fail(404, `${what} not found.`); };
 const findPart = (store, pno) => { const k = pkeyOf(pno); return k ? db.one('SELECT * FROM parts WHERE store = ? AND pkey = ? AND active = 1 ORDER BY stock DESC, id LIMIT 1', store, k) : null; };
 // the billing's part of a line: the one picked (still the billing's), else the same part number now
 function matchOf(store, l) {
@@ -104,6 +117,7 @@ function dues(me, o = {}) {
   if (o.vendor) { where.push('b.vendor = ?'); args.push(int(o.vendor)); }
   if (o.show === 'open' || !o.show) where.push("b.status = 'PENDING'");
   if (o.show === 'paid') where.push("b.status = 'CLEARED'");
+  if (me && me.only) { where.push('b.store = ?'); args.push(me.only); }
   const bills = db.all(`SELECT b.*, v.name vendor_name, v.days vendor_days, v.acc_name, v.acc_no, v.ifsc, v.bank_name, v.branch, v.bank vendor_upi FROM vendor_bills b JOIN vendors v ON v.id = b.vendor WHERE ${where.join(' AND ')} ORDER BY b.due, b.id LIMIT 1000`, ...args).map(billRow);
   const t = today(), wk = C.ymd(C.addDays(C.now(), 7));
   const open = bills.filter(b => b.status === 'PENDING');
@@ -113,6 +127,7 @@ function dues(me, o = {}) {
 
 function editDue(me, id, b) {
   const bill = db.one('SELECT * FROM vendor_bills WHERE id = ?', int(id)) || fail(404, 'Vendor bill not found.');
+  mineOr404(me, bill.store);
   if (bill.status !== 'PENDING') fail(400, `This bill is ${bill.status === 'CLEARED' ? 'fully paid' : 'cancelled'}. Its due date cannot change.`);
   const nd = isDay(b.due) ? b.due : fail(400, 'Pick the new due date.');
   const why = txt(b.why, 300);
@@ -126,17 +141,17 @@ function editDue(me, id, b) {
     return { msg: `Due date of ${bill.inv_no} changed to ${C.dmy(C.parse(nd))}. Saved in the edit history.` };
   });
 }
-const dueHistory = (o = {}) => db.all(`SELECT e.*, b.no, b.inv_no, v.name vendor_name FROM due_edits e JOIN vendor_bills b ON b.id = e.bill JOIN vendors v ON v.id = b.vendor
-  ${o.vendor ? 'WHERE b.vendor = ?' : o.bill ? 'WHERE e.bill = ?' : ''} ORDER BY e.id DESC LIMIT 300`, ...(o.vendor ? [int(o.vendor)] : o.bill ? [int(o.bill)] : []));
+const dueHistory = (o = {}, me = null) => db.all(`SELECT e.*, b.no, b.inv_no, v.name vendor_name FROM due_edits e JOIN vendor_bills b ON b.id = e.bill JOIN vendors v ON v.id = b.vendor
+  WHERE 1 = 1${o.vendor ? ' AND b.vendor = ?' : o.bill ? ' AND e.bill = ?' : ''}${only(me).w} ORDER BY e.id DESC LIMIT 300`, ...(o.vendor ? [int(o.vendor)] : o.bill ? [int(o.bill)] : []), ...only(me).x);
 
 // Payment calendar: every open bill on its due day, plus what was paid each day of that month
 function calendar(me, month) {
   const m = /^\d{4}-\d{2}$/.test(String(month || '')) ? month : today().slice(0, 7);
   const from = `${m}-01`, to = `${m}-31`;
   const bills = db.all(`SELECT b.*, v.name vendor_name, v.acc_name, v.acc_no, v.ifsc, v.bank_name, v.branch, v.bank vendor_upi FROM vendor_bills b JOIN vendors v ON v.id = b.vendor
-    WHERE b.status = 'PENDING' AND b.due >= ? AND b.due <= ? ORDER BY b.due, v.name`, from, to).map(billRow);
-  const late = db.all(`SELECT b.*, v.name vendor_name, v.acc_name, v.acc_no, v.ifsc, v.bank_name, v.branch, v.bank vendor_upi FROM vendor_bills b JOIN vendors v ON v.id = b.vendor WHERE b.status = 'PENDING' AND b.due < ? ORDER BY b.due`, today()).map(billRow);
-  const paid = db.all(`SELECT p.day, sum(p.amount) amount, count(*) n FROM vendor_payments p WHERE p.day >= ? AND p.day <= ? GROUP BY p.day`, from, to);
+    WHERE b.status = 'PENDING' AND b.due >= ? AND b.due <= ?${only(me).w} ORDER BY b.due, v.name`, from, to, ...only(me).x).map(billRow);
+  const late = db.all(`SELECT b.*, v.name vendor_name, v.acc_name, v.acc_no, v.ifsc, v.bank_name, v.branch, v.bank vendor_upi FROM vendor_bills b JOIN vendors v ON v.id = b.vendor WHERE b.status = 'PENDING' AND b.due < ?${only(me).w} ORDER BY b.due`, today(), ...only(me).x).map(billRow);
+  const paid = db.all(`SELECT p.day, sum(p.amount) amount, count(*) n FROM vendor_payments p JOIN vendor_bills b ON b.id = p.bill WHERE p.day >= ? AND p.day <= ?${only(me).w} GROUP BY p.day`, from, to, ...only(me).x);
   return { month: m, bills, late, paid };
 }
 
@@ -166,6 +181,7 @@ function uploadBill(me, b) {
   const v = db.one('SELECT * FROM vendors WHERE id = ?', int(b.vendor)) || fail(400, 'Pick the vendor from the list.');
   if (!v.active) fail(400, `${v.name} is switched off. Ask the accountant.`);
   if (v.internal) fail(400, 'Pick the vendor from the list.');
+  if (me.only && !inv.vendorSeen(me, v)) fail(400, 'Pick the vendor from the list.');
   const invNo = txt(b.invNo, 40) || fail(400, "Type the vendor's bill number.");
   const invDate = isDay(b.invDate) ? b.invDate : fail(400, 'Pick the bill date.');
   if (invDate > today()) fail(400, 'Bill date is in the future.');
@@ -175,13 +191,17 @@ function uploadBill(me, b) {
   const locked = me.role === 'cashier';
   const store = storeFor(b.store), live = isLive(store);
   const gstBill = Number(b.tax) > 0 ? r2(b.tax) : null;
+  // Sam 8 Dec 9:37 PM IST: the store's own manager (Mehek, The Moto Lab) does the whole bill: no supervisor's check, straight
+  // to New stock · price
+  const self = !!me.only && me.role === 'manager' && store === me.only;
   return db.tx(() => {
     const dup = db.one("SELECT no FROM vendor_bills WHERE vendor = ? AND upper(inv_no) = upper(?) AND status != 'CANCELLED'", v.id, invNo);
     if (dup && !b.dupOk) throw httpError(409, `Bill ${invNo} of ${v.name} is already entered (${dup.no}).`, { dup: dup.no });
     const no = inv_nextNo();
     const due = C.ymd(C.addDays(C.parse(invDate), v.days));
-    const r = db.run(`INSERT INTO vendor_bills (no, store, vendor, inv_no, inv_date, due, amount, notes, by, at, posted, flow, stage, sent_at, read_note, gst_bill)
-      VALUES (?,?,?,?,?,?,?,?,?,?,0,1,'nagaraj',?,?,?)`, no, store, v.id, invNo, invDate, due, 0, txt(b.notes, 300), me.name, stamp(), stamp(), read ? 'AI read' : txt(b.readNote, 120) || 'Typed by hand', gstBill);
+    const r = db.run(`INSERT INTO vendor_bills (no, store, vendor, inv_no, inv_date, due, amount, notes, by, at, posted, flow, stage, sent_at, asg_at, read_note, gst_bill)
+      VALUES (?,?,?,?,?,?,?,?,?,?,0,1,?,?,?,?,?)`, no, store, v.id, invNo, invDate, due, 0, txt(b.notes, 300), me.name, stamp(), self ? 'ganesh' : 'nagaraj', stamp(), self ? stamp() : null,
+      read ? 'AI read' : txt(b.readNote, 120) || 'Typed by hand', gstBill);
     const billId = Number(r.lastInsertRowid);
     let total = 0, gstLines = 0;
     lines.forEach((l, i) => {
@@ -211,15 +231,19 @@ function uploadBill(me, b) {
       const amount = r2(qty * rate * (1 + gst / 100));
       total += amount; gstLines += qty * rate * gst / 100;
       const disc = discOf(mrp, rate, gst);
-      db.run(`INSERT INTO vendor_bill_lines (bill, part, pno, name, hsn, gst, qty, rate, mrp, amount, brand, cost, disc, disc_bill, mrp_by, ctr, st, mrp_bill, rcv)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',?,?)`, billId, p ? p.id : null, pno, name, txt(l.hsn, 12) || (p ? p.hsn : ''), gst, qty, rate, mrp, amount, brand, r2(rate * (1 + gst / 100)), disc, disc, mrpBy,
-        store === 'ML' ? 'ML' : ctrOf(brand), mrp, qty);
+      db.run(`INSERT INTO vendor_bill_lines (bill, part, pno, name, hsn, gst, qty, rate, mrp, amount, brand, cost, disc, disc_bill, mrp_by, ctr, st, mrp_bill, rcv, asg_by, asg_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, billId, p ? p.id : null, pno, name, txt(l.hsn, 12) || (p ? p.hsn : ''), gst, qty, rate, mrp, amount, brand, r2(rate * (1 + gst / 100)), disc, disc, mrpBy,
+        store === 'ML' ? 'ML' : ctrOf(brand), self ? 'assigned' : 'pending', mrp, qty, self ? me.name : null, self ? stamp() : null);
     });
     const amount = Number(b.amount) > 0 ? r2(b.amount) : r2(Math.round(total));
     db.run('UPDATE vendor_bills SET amount = ? WHERE id = ?', amount, billId);
-    if (Math.abs(amount - total) > Math.max(5, total * 0.02)) inv.addAlert('bill', no, `${no} (${v.name} ${invNo}): bill total ₹${amount} but lines add up to ₹${r2(total)}. Check it.`, { key: `billdiff:${billId}`, roles: 'owner,manager,accountant' });
-    if (gstBill && Math.abs(gstBill - gstLines) > Math.max(2, gstLines * 0.01)) inv.addAlert('bill', no, `${no} (${v.name} ${invNo}): the bill's GST is ₹${gstBill} but the lines' GST adds up to ₹${r2(gstLines)}. Check it.`, { key: `gstdiff:${billId}`, roles: 'owner,manager,accountant' });
-    inv.addAlert('newstock', no, `New stock${live ? ` (${STORE_NAME[store]})` : ''}: ${v.name} bill ${invNo}, ${lines.length} items. ${store === 'ML' ? 'Write a remark where something is not right' : 'Give each item its counter (and a remark where something is not right)'}, then send it to the Manager.`, { roles: 'owner,supervisor', push: true, key: `ns:${billId}` });
+    if (Math.abs(amount - total) > Math.max(5, total * 0.02)) inv.addAlert('bill', no, `${no} (${v.name} ${invNo}): bill total ₹${amount} but lines add up to ₹${r2(total)}. Check it.`, { key: `billdiff:${billId}`, roles: 'owner,manager,accountant', store });
+    if (gstBill && Math.abs(gstBill - gstLines) > Math.max(2, gstLines * 0.01)) inv.addAlert('bill', no, `${no} (${v.name} ${invNo}): the bill's GST is ₹${gstBill} but the lines' GST adds up to ₹${r2(gstLines)}. Check it.`, { key: `gstdiff:${billId}`, roles: 'owner,manager,accountant', store });
+    if (self) {
+      audit(me, 'vendor bill uploaded', `${no} ${v.name} ${invNo} ₹${amount}, ${lines.length} lines, for ${STORE_NAME[store] || store} (straight to the price)`);
+      return { id: billId, no, msg: `${invNo} is in New stock · price: set the selling prices, then it goes into ${SW.NAMES[store] || 'the parts list'}. Pay ₹${amount.toLocaleString('en-IN')} by ${C.dmy(C.parse(due))}.` };
+    }
+    inv.addAlert('newstock', no, `New stock${live ? ` (${STORE_NAME[store]})` : ''}: ${v.name} bill ${invNo}, ${lines.length} items. ${store === 'ML' ? 'Write a remark where something is not right' : 'Give each item its counter (and a remark where something is not right)'}, then send it to the Manager.`, { roles: own(store) ? 'owner,manager' : 'owner,supervisor', push: true, key: `ns:${billId}`, store });
     audit(me, 'vendor bill uploaded', `${no} ${v.name} ${invNo} ₹${amount}, ${lines.length} lines${live ? `, for ${STORE_NAME[store]}` : ''}`);
     return { id: billId, no, msg: `${invNo} sent to the Supervisor (New stock). Pay ₹${amount.toLocaleString('en-IN')} by ${C.dmy(C.parse(due))}.` };
   });
@@ -232,7 +256,7 @@ function inv_nextNo() {
 }
 function myUploads(me) {
   const rows = db.all(`SELECT b.id, b.no, b.inv_no, b.inv_date, b.amount, b.stage, b.at, b.store, v.name vendor_name, (SELECT count(*) FROM vendor_bill_lines WHERE bill = b.id) items
-    FROM vendor_bills b JOIN vendors v ON v.id = b.vendor WHERE b.flow = 1 AND b.kind != 'counter' ${me.role === 'cashier' ? 'AND b.by = ?' : ''} ORDER BY b.id DESC LIMIT 100`, ...(me.role === 'cashier' ? [me.name] : []));
+    FROM vendor_bills b JOIN vendors v ON v.id = b.vendor WHERE b.flow = 1 AND b.kind != 'counter' ${me.role === 'cashier' ? 'AND b.by = ?' : ''}${only(me).w} ORDER BY b.id DESC LIMIT 100`, ...(me.role === 'cashier' ? [me.name] : []), ...only(me).x);
   const fc = BF.counts(rows.map(r => r.id));
   return rows.map(r => ({ ...r, files: fc.get(r.id) || 0 }));
 }
@@ -256,7 +280,8 @@ const billHead = b => ({ id: b.id, no: b.no, invNo: b.inv_no, invDate: b.inv_dat
   asgAt: b.asg_at, pricedAt: b.priced_at, doneAt: b.done_at, readNote: b.read_note, store: b.store, storeName: STORE_NAME[b.store] || b.store, gstBill: b.gst_bill, kind: b.kind || '' });
 
 function newStock(me, o = {}) {
-  const bills = db.all(`SELECT b.*, v.name vendor_name FROM vendor_bills b JOIN vendors v ON v.id = b.vendor WHERE b.flow = 1 AND b.kind != 'counter' AND b.status != 'CANCELLED' ORDER BY b.id DESC LIMIT 400`);
+  const wk = work(me);
+  const bills = db.all(`SELECT b.*, v.name vendor_name FROM vendor_bills b JOIN vendors v ON v.id = b.vendor WHERE b.flow = 1 AND b.kind != 'counter' AND b.status != 'CANCELLED'${wk.w} ORDER BY b.id DESC LIMIT 400`, ...wk.x);
   const lines = db.all(`SELECT bill, st, brand, count(*) n, sum(remark != '') rem FROM vendor_bill_lines WHERE bill IN (SELECT id FROM vendor_bills WHERE flow = 1 AND kind != 'counter') GROUP BY bill, st, brand`);
   const rows = bills.map(b => {
     const ls = lines.filter(x => x.bill === b.id), cnt = st => ls.filter(x => x.st === st).reduce((s, x) => s + x.n, 0);
@@ -272,6 +297,7 @@ function newStock(me, o = {}) {
 }
 function flowBill(me, id) {
   const b = db.one('SELECT b.*, v.name vendor_name FROM vendor_bills b JOIN vendors v ON v.id = b.vendor WHERE b.id = ? AND b.flow = 1', int(id)) || fail(404, 'This bill is not in New stock.');
+  mineOr404(me, b.store, 'This bill is not in New stock. It');
   let lines = db.all('SELECT * FROM vendor_bill_lines WHERE bill = ? ORDER BY id', b.id);
   if (me.role === 'counter') lines = lines.filter(l => l.ctr === me.ctr);
   const head = billHead(b);
@@ -292,6 +318,7 @@ function flowBill(me, id) {
 // different). Save keeps them; Send to the Manager sends the whole bill to the manager, who changes what is needed.
 function assign(me, id, b) {
   const bill = db.one('SELECT b.*, v.name vendor_name FROM vendor_bills b JOIN vendors v ON v.id = b.vendor WHERE b.id = ? AND b.flow = 1', int(id)) || fail(404, 'This bill is not in New stock.');
+  mineOr404(me, bill.store, 'This bill is not in New stock. It');
   if (bill.status === 'CANCELLED') fail(400, 'This bill is cancelled.');
   if (bill.stage !== 'nagaraj') fail(409, bill.stage === 'done' ? 'This bill is in stock already.' : 'This bill is with the Manager already.');
   const list = Array.isArray(b.lines) ? b.lines : [];
@@ -332,13 +359,13 @@ function assign(me, id, b) {
 
 // ---- 4 · manager: pricing ------------------------------------------------------------------------------------------
 function pricing(me, o = {}) {
-  const done = o.tab === 'done';
+  const done = o.tab === 'done', wk = work(me);
   const rows = db.all(`SELECT l.*, b.no bill_no, b.inv_no, b.asg_at bill_asg, b.store bstore, b.kind bkind, b.by bby, v.name vendor_name FROM vendor_bill_lines l JOIN vendor_bills b ON b.id = l.bill JOIN vendors v ON v.id = b.vendor
-    WHERE b.flow = 1 AND b.status != 'CANCELLED' AND ${done ? "l.st IN ('priced','stocked') AND (l.pr_at >= ? OR l.bw IN ('err','unsure','sending'))" : "l.st = 'assigned'"} ORDER BY l.asg_at, l.id LIMIT 500`, ...(done ? [today()] : []));
-  return { tab: done ? 'done' : 'waiting', waiting: db.one("SELECT count(*) n FROM vendor_bill_lines l JOIN vendor_bills b ON b.id = l.bill WHERE b.flow = 1 AND b.status != 'CANCELLED' AND l.st = 'assigned'").n,
-    doneToday: db.one("SELECT count(*) n FROM vendor_bill_lines WHERE pr_at >= ?", today()).n,
+    WHERE b.flow = 1 AND b.status != 'CANCELLED' AND ${done ? "l.st IN ('priced','stocked') AND (l.pr_at >= ? OR l.bw IN ('err','unsure','sending'))" : "l.st = 'assigned'"}${wk.w} ORDER BY l.asg_at, l.id LIMIT 500`, ...(done ? [today()] : []), ...wk.x);
+  return { tab: done ? 'done' : 'waiting', waiting: db.one(`SELECT count(*) n FROM vendor_bill_lines l JOIN vendor_bills b ON b.id = l.bill WHERE b.flow = 1 AND b.status != 'CANCELLED' AND l.st = 'assigned'${wk.w}`, ...wk.x).n,
+    doneToday: db.one(`SELECT count(*) n FROM vendor_bill_lines l JOIN vendor_bills b ON b.id = l.bill WHERE l.pr_at >= ?${wk.w}`, today(), ...wk.x).n,
     // update 26: approvals that did not reach the billing yet (shown first, with Try again)
-    notIn: db.one("SELECT count(*) n FROM vendor_bill_lines l JOIN vendor_bills b ON b.id = l.bill WHERE b.flow = 1 AND b.status != 'CANCELLED' AND l.st = 'priced' AND l.bw IN ('err','unsure','sending')").n,
+    notIn: db.one(`SELECT count(*) n FROM vendor_bill_lines l JOIN vendor_bills b ON b.id = l.bill WHERE b.flow = 1 AND b.status != 'CANCELLED' AND l.st = 'priced' AND l.bw IN ('err','unsure','sending')${wk.w}`, ...wk.x).n,
     write: SW.status(),
     counters: counters(), files: Object.fromEntries(BF.counts(rows.filter(l => l.bkind !== 'counter').map(l => l.bill))),
     rows: rows.map(l => { const m = matchOf(l.bstore, l);
@@ -359,6 +386,7 @@ function price(me, b) {
     for (const x of list) {
       const l = db.one(`SELECT l.*, b.store bstore, b.kind bkind, b.no bill_no, b.inv_no, v.name vendor_name FROM vendor_bill_lines l JOIN vendor_bills b ON b.id = l.bill
         JOIN vendors v ON v.id = b.vendor WHERE l.id = ? AND b.status != 'CANCELLED'`, int(x.id)) || fail(404, 'Item not found.');
+      mineOr404(me, l.bstore, 'Item');
       if (!['assigned', 'priced'].includes(l.st)) fail(409, l.st === 'pending' ? `${l.name} is not sent by the supervisor yet.` : `${l.name} is already in stock. Change its price on the part.`);
       if (['done', 'sending'].includes(l.bw)) fail(409, `${l.name} is already in the parts list. Change its price on the part.`);
       if (l.bw === 'unsure') fail(409, `${l.name}: it is not known whether the last approval reached the parts list. Check the part, then press Write again or Already in.`);
@@ -411,13 +439,13 @@ function price(me, b) {
         const diff = r2((discBill - disc) / 100 * mrp * l.qty);
         audit(me, 'purchase discount changed', `${l.bill_no} ${l.pno}: bill ${discBill} % → ${disc} %`);
         if (diff) inv.addAlert('disc', l.bill_no, `${l.vendor_name} bill ${l.inv_no}: ${l.name} discount should be ${disc} % (bill says ${discBill} %). ${diff > 0 ? `Ask the vendor for ₹${Math.abs(diff)} back` : `Vendor billed ₹${Math.abs(diff)} less`}.`,
-          { roles: 'owner,manager,accountant', key: `disc:${l.id}:${disc}` });
+          { roles: 'owner,manager,accountant', key: `disc:${l.id}:${disc}`, store: l.bstore });
       }
       // short or damaged pieces: the accountant asks the vendor for a credit note (the bill amount stays as billed)
       if (!add && (rcv < l.qty || dmg > 0)) {
         const miss = l.qty - rcv, value = r2((miss + dmg) * cost);
         inv.addAlert('short', l.bill_no, `${l.vendor_name} bill ${l.inv_no}: ${l.name} (${l.pno}) ${[miss && `${miss} short`, dmg && `${dmg} damaged`].filter(Boolean).join(', ')} of ${l.qty}, worth ₹${value}. Ask the vendor for a credit note.`,
-          { roles: 'owner,manager,accountant', key: `short:${l.id}:${miss}:${dmg}` });
+          { roles: 'owner,manager,accountant', key: `short:${l.id}:${miss}:${dmg}`, store: l.bstore });
         if (miss !== l.qty - (l.rcv ?? l.qty) || dmg !== (l.dmg || 0)) audit(me, 'pieces short or damaged', `${l.bill_no} ${l.pno}: ${miss} short, ${dmg} damaged of ${l.qty}`);
       }
       // the Bike Pharma restock store (link off) keeps its prices here; a billing's part gets them in the billing (approval)
@@ -445,7 +473,7 @@ async function toBilling(me, ids, { again = false } = {}) {
   const want = [...new Set((ids || []).map(int).filter(n => n > 0))].slice(0, 500);
   const out = { written: 0, failed: 0, unsure: 0, off: 0, msgs: [] };
   if (!want.length) return out;
-  for (const store of ['BS', 'ML']) {
+  for (const store of ['BS', 'ML'].filter(x => !me.only || x === me.only)) {
     const token = `c${Date.now()}${Math.random().toString(36).slice(2, 8)}`;
     const okSt = again ? "('', 'err', 'unsure', 'sending')" : "('', 'err')";
     const claimed = db.tx(() => {
@@ -476,7 +504,7 @@ async function toBilling(me, ids, { again = false } = {}) {
         if (unsure) out.unsure += claimed.length; else out.failed += claimed.length;
         out.msgs.push(`${SW.NAMES[store]}: ${msg}`);
         audit(me, 'parts list stock write failed', `${claimed.length} items: ${msg}`.slice(0, 900));
-        inv.addAlert('link', 'stock', `${claimed.length} approved item${claimed.length > 1 ? 's' : ''} did not go into the ${SW.NAMES[store]}: ${msg}`, { roles: 'owner,manager', key: `sw:${token}` });
+        inv.addAlert('link', 'stock', `${claimed.length} approved item${claimed.length > 1 ? 's' : ''} did not go into the ${SW.NAMES[store]}: ${msg}`, { roles: 'owner,manager', key: `sw:${token}`, store });
         return;
       }
       const ins = db.get().prepare('INSERT INTO stock_writes (at, who, bill, line, store, prod, pno, name, what, old, new) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
@@ -520,7 +548,7 @@ function markWritten(me, ids) {
     let n = 0;
     for (const id of want) {
       const l = db.one("SELECT l.*, b.store bstore FROM vendor_bill_lines l JOIN vendor_bills b ON b.id = l.bill WHERE l.id = ? AND l.st = 'priced' AND l.bw IN ('unsure','sending','err')", id);
-      if (!l) continue;
+      if (!l || (me.only && l.bstore !== me.only)) continue;
       const p = matchOf(l.bstore, l);
       if (l.bstore === 'ML') db.run("UPDATE vendor_bill_lines SET bw = 'done', bw_id = ?, bw_at = ?, bw_by = ?, bw_err = NULL, st = 'stocked', sk_by = ?, sk_at = ? WHERE id = ?", p && p.old_id, stamp(), me.name, me.name, stamp(), l.id);
       else db.run("UPDATE vendor_bill_lines SET bw = 'done', bw_id = ?, bw_at = ?, bw_by = ?, bw_err = NULL WHERE id = ?", p && p.old_id, stamp(), me.name, l.id);
@@ -539,16 +567,17 @@ function markWritten(me, ids) {
 // ---- 5 · counter -----------------------------------------------------------------------------------------------------
 function counterList(me, o = {}) {
   const ctr = me.role === 'counter' ? me.ctr : String(o.ctr || 'C1').toUpperCase();
-  const brand = txt(o.brand, 40);
+  const brand = txt(o.brand, 40), wk = work(me);
   const rows = db.all(`SELECT l.*, b.no bill_no, b.inv_no, b.store bstore, b.kind bkind, b.by bby, v.name vendor_name, p.rack FROM vendor_bill_lines l JOIN vendor_bills b ON b.id = l.bill JOIN vendors v ON v.id = b.vendor LEFT JOIN parts p ON p.id = l.part
-    WHERE b.flow = 1 AND b.status != 'CANCELLED' AND l.ctr = ? AND (l.st IN ('assigned','priced') OR (l.st = 'stocked' AND l.sk_at >= ?)) ${brand ? 'AND l.brand = ?' : ''}
-    ORDER BY CASE l.st WHEN 'priced' THEN 0 WHEN 'assigned' THEN 1 ELSE 2 END, l.id LIMIT 500`, ctr, today(), ...(brand ? [brand] : []));
+    WHERE b.flow = 1 AND b.status != 'CANCELLED' AND l.ctr = ? AND (l.st IN ('assigned','priced') OR (l.st = 'stocked' AND l.sk_at >= ?)) ${brand ? 'AND l.brand = ?' : ''}${wk.w}
+    ORDER BY CASE l.st WHEN 'priced' THEN 0 WHEN 'assigned' THEN 1 ELSE 2 END, l.id LIMIT 500`, ctr, today(), ...(brand ? [brand] : []), ...wk.x);
   return { ctr, brands: counters()[ctr] || [], rows: rows.map(l => ({ ...lineOut(l, me), billNo: l.bill_no, invNo: l.bkind === 'counter' ? '' : l.inv_no, vendor: l.bkind === 'counter' ? `Counter add · ${l.bby}` : l.vendor_name, rack: l.rack,
     // update 26: an approved item waits for its write into the billing before the counter can submit it
     wait: isLive(l.bstore) && SW.isOn(l.bstore) && l.st === 'priced' && l.bw !== 'done' })) };
 }
 async function stockLine(me, id, b) {
   const l = db.one('SELECT l.*, b.no bill_no, b.inv_no, b.status bst, b.store bstore FROM vendor_bill_lines l JOIN vendor_bills b ON b.id = l.bill WHERE l.id = ? AND b.flow = 1', int(id)) || fail(404, 'Item not found.');
+  mineOr404(me, l.bstore, 'Item');
   if (me.role === 'counter' && l.ctr !== me.ctr) fail(403, `This item is for counter ${l.ctr}.`);
   if (l.bst === 'CANCELLED') fail(400, 'This bill is cancelled.');
   if (l.st === 'stocked') fail(409, `${l.name} is already in stock.`);
@@ -585,8 +614,9 @@ async function stockLine(me, id, b) {
 
 // ---- admin: flow tracker, late alerts, email to the manager -------------------------------------------------------------
 function tracker(me) {
+  const wk = work(me);
   const bills = db.all(`SELECT b.*, v.name vendor_name FROM vendor_bills b JOIN vendors v ON v.id = b.vendor WHERE b.flow = 1 AND b.status != 'CANCELLED'
-    AND (b.stage != 'done' OR b.done_at >= ?) ORDER BY b.id DESC LIMIT 300`, C.ymd(C.addDays(C.now(), -7)));
+    AND (b.stage != 'done' OR b.done_at >= ?)${wk.w} ORDER BY b.id DESC LIMIT 300`, C.ymd(C.addDays(C.now(), -7)), ...wk.x);
   const rows = bills.map(b => ({ ...billHead(b), nagaraj: b.asg_at ? { done: true, hours: r2((C.parse(b.asg_at) - C.parse(b.sent_at)) / 3600000) } : tat(b.sent_at),
     ganesh: b.priced_at ? { done: true, hours: r2((C.parse(b.priced_at) - C.parse(b.asg_at)) / 3600000) } : b.asg_at ? tat(b.asg_at) : null,
     counters: b.done_at ? { done: true } : db.one("SELECT count(*) n, sum(st = 'stocked') s FROM vendor_bill_lines WHERE bill = ?", b.id),
@@ -597,8 +627,8 @@ function tracker(me) {
 // Every hour: bills over the 1-day time get one bell alert (and push) for the person and the owner
 function lateCheck() {
   for (const b of db.all("SELECT b.*, v.name vname FROM vendor_bills b JOIN vendors v ON v.id = b.vendor WHERE b.flow = 1 AND b.status != 'CANCELLED' AND b.stage IN ('nagaraj','ganesh')")) {
-    if (b.stage === 'nagaraj' && tat(b.sent_at).late) inv.addAlert('tat', b.no, `Late: ${b.vname} bill ${b.inv_no} waiting for the supervisor more than 1 day.`, { roles: 'owner,supervisor', push: true, key: `tat1:${b.id}` });
-    if (b.stage === 'ganesh' && tat(b.asg_at).late) inv.addAlert('tat', b.no, `Late: ${b.vname} bill ${b.inv_no} waiting for selling price more than 1 day.`, { roles: 'owner,manager', push: true, key: `tat2:${b.id}` });
+    if (b.stage === 'nagaraj' && tat(b.sent_at).late) inv.addAlert('tat', b.no, `Late: ${b.vname} bill ${b.inv_no} waiting for the supervisor more than 1 day.`, { roles: own(b.store) ? 'owner,manager' : 'owner,supervisor', store: b.store, push: true, key: `tat1:${b.id}` });
+    if (b.stage === 'ganesh' && tat(b.asg_at).late) inv.addAlert('tat', b.no, `Late: ${b.vname} bill ${b.inv_no} waiting for selling price more than 1 day.`, { roles: 'owner,manager', store: b.store, push: true, key: `tat2:${b.id}` });
   }
 }
 // Mail to the manager the same day the supervisor assigns (MAIL_* in .env; see server/mail.js). One mail per bill.
@@ -616,12 +646,12 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 
 // Counts for the menu (the New stock count blinks while a bill waits for the supervisor)
 function badges(me) {
-  const one = (sql, ...a) => db.one(sql, ...a).n;
+  const one = (sql, ...a) => db.one(sql, ...a).n, wk = work(me), on = only(me);
   return {
-    newStock: one("SELECT count(*) n FROM vendor_bills WHERE flow = 1 AND kind != 'counter' AND stage = 'nagaraj' AND status != 'CANCELLED'"),
-    pricing: one("SELECT count(*) n FROM vendor_bill_lines l JOIN vendor_bills b ON b.id = l.bill WHERE b.flow = 1 AND b.status != 'CANCELLED' AND l.st = 'assigned'"),
-    counter: me.role === 'counter' ? one("SELECT count(*) n FROM vendor_bill_lines l JOIN vendor_bills b ON b.id = l.bill WHERE b.flow = 1 AND b.status != 'CANCELLED' AND l.ctr = ? AND l.st = 'priced'", me.ctr) : 0,
-    dues: one("SELECT count(*) n FROM vendor_bills WHERE status = 'PENDING' AND due < ?", today()),
+    newStock: one(`SELECT count(*) n FROM vendor_bills b WHERE b.flow = 1 AND b.kind != 'counter' AND b.stage = 'nagaraj' AND b.status != 'CANCELLED'${wk.w}`, ...wk.x),
+    pricing: one(`SELECT count(*) n FROM vendor_bill_lines l JOIN vendor_bills b ON b.id = l.bill WHERE b.flow = 1 AND b.status != 'CANCELLED' AND l.st = 'assigned'${wk.w}`, ...wk.x),
+    counter: me.role === 'counter' ? one(`SELECT count(*) n FROM vendor_bill_lines l JOIN vendor_bills b ON b.id = l.bill WHERE b.flow = 1 AND b.status != 'CANCELLED' AND l.ctr = ? AND l.st = 'priced'${wk.w}`, me.ctr, ...wk.x) : 0,
+    dues: one(`SELECT count(*) n FROM vendor_bills b WHERE b.status = 'PENDING' AND b.due < ?${on.w}`, today(), ...on.x),
   };
 }
 
@@ -631,12 +661,12 @@ function badges(me) {
 // shows on whatever page the person is.
 function nag(me) {
   if (!['supervisor', 'manager'].includes(me.role)) return { who: '', n: 0, bills: [] };
-  const sup = me.role === 'supervisor';
+  const sup = me.role === 'supervisor', wk = work(me);
   const rows = db.all(`SELECT b.id, b.no, b.inv_no, b.inv_date, b.store, b.kind, b.by, b.sent_at, b.asg_at, v.name vendor_name,
       (SELECT count(*) FROM vendor_bill_lines WHERE bill = b.id) items,
       (SELECT count(*) FROM vendor_bill_lines WHERE bill = b.id AND st = 'assigned') waiting,
       (SELECT count(*) FROM vendor_bill_lines WHERE bill = b.id AND remark != '') remarks
-    FROM vendor_bills b JOIN vendors v ON v.id = b.vendor WHERE b.flow = 1 AND b.status != 'CANCELLED' AND b.stage = ? ${sup ? "AND b.kind != 'counter'" : ''} ORDER BY b.id LIMIT 60`, sup ? 'nagaraj' : 'ganesh');
+    FROM vendor_bills b JOIN vendors v ON v.id = b.vendor WHERE b.flow = 1 AND b.status != 'CANCELLED' AND b.stage = ? ${sup ? "AND b.kind != 'counter'" : ''}${wk.w} ORDER BY b.id LIMIT 60`, sup ? 'nagaraj' : 'ganesh', ...wk.x);
   const list = sup ? rows : rows.filter(r => r.waiting > 0);
   const fc = BF.counts(list.map(r => r.id));
   return { who: sup ? 'supervisor' : 'manager', n: list.length, items: list.reduce((s, r) => s + (sup ? r.items : r.waiting), 0),
@@ -656,9 +686,12 @@ function internalVendor() {
 }
 function counterAdd(me, b) {
   const ctrs = counters();
-  const ctr = me.role === 'counter' ? String(me.ctr || '').toUpperCase() : String(b.ctr || '').toUpperCase();
-  if (!ctrs[ctr]) fail(400, me.role === 'counter' ? 'Your login has no counter. Ask the owner.' : 'Pick the counter.');
-  const store = storeFor('BS'), live = isLive(store);
+  // Sam 8 Dec 9:37 PM IST: Add inventory for The Moto Lab by its manager (Mehek): no counter there, its own price step
+  const ml = !!me.only;
+  const ctr = ml ? me.only : me.role === 'counter' ? String(me.ctr || '').toUpperCase() : String(b.ctr || '').toUpperCase();
+  if (!ml && !ctrs[ctr]) fail(400, me.role === 'counter' ? 'Your login has no counter. Ask the owner.' : 'Pick the counter.');
+  const store = ml ? storeFor(me.only) : storeFor('BS'), live = isLive(store);
+  if (ml && store !== me.only) fail(409, `${STORE_NAME[me.only] || me.only} is not linked yet. Ask the owner.`);
   const pno = txt(b.pno, 40) || fail(400, 'Type the part number.');
   const qty = Number(b.qty);
   if (!(Number.isInteger(qty) && qty >= 1 && qty <= 999)) fail(400, 'Pieces must be a whole number, 1 to 999.');
@@ -682,15 +715,15 @@ function counterAdd(me, b) {
     const r = db.run(`INSERT INTO vendor_bills (no, store, vendor, inv_no, inv_date, due, amount, paid, status, notes, by, at, posted, flow, stage, sent_at, asg_at, read_note, kind, cleared_at)
       VALUES (?,?,?,?,?,?,0,0,'CLEARED',?,?,?,0,1,'ganesh',?,?,'Counter add','counter',?)`, no, store, internalVendor(), no, day, day, [from && `From: ${from}`, note].filter(Boolean).join(' · '), me.name, at, at, at, at);
     const billId = Number(r.lastInsertRowid);
-    const remark = [`Added by ${me.name} (${ctr})`, from && `from ${from}`, note].filter(Boolean).join(' · ').slice(0, 200);
+    const remark = [`Added by ${me.name}${ml ? '' : ` (${ctr})`}`, from && `from ${from}`, note].filter(Boolean).join(' · ').slice(0, 200);
     db.run(`INSERT INTO vendor_bill_lines (bill, part, pno, name, hsn, gst, qty, rate, mrp, amount, brand, cost, disc, disc_bill, mrp_by, ctr, st, mrp_bill, rcv, asg_by, asg_at, remark, rem_by, rem_at)
       VALUES (?,?,?,?,?,?,?,0,?,0,?,NULL,NULL,NULL,'typed',?,'assigned',?,?,?,?,?,?,?)`, billId, p ? p.id : null, pno, name, hsn, gst, qty, mrp, brand, ctr, mrp, qty, me.name, at, remark, me.name, at);
-    inv.addAlert('price', no, `Counter add (${ctr} · ${me.name}): ${name} (${pno}), ${qty} piece${qty > 1 ? 's' : ''}${from ? `, from ${from}` : ''}. Set the purchase discount and the selling price.`,
-      { roles: 'owner,manager', push: true, key: `pr:${billId}` });
+    inv.addAlert('price', no, `${ml ? 'Add inventory' : 'Counter add'} (${ml ? '' : `${ctr} · `}${me.name}): ${name} (${pno}), ${qty} piece${qty > 1 ? 's' : ''}${from ? `, from ${from}` : ''}. Set the purchase discount and the selling price.`,
+      { roles: 'owner,manager', push: true, key: `pr:${billId}`, store });
     audit(me, 'counter add', `${no} ${pno} × ${qty}${from ? ` from ${from}` : ''}`);
-    return { id: billId, no, msg: `${name} × ${qty} sent to the Manager. After the price it comes to your counter list for the shelf.` };
+    return { id: billId, no, msg: ml ? `${name} × ${qty} is in New stock · price: set its selling price, then it goes into ${SW.NAMES[store] || 'the parts list'}.` : `${name} × ${qty} sent to the Manager. After the price it comes to your counter list for the shelf.` };
   });
 }
 
-module.exports = { nag, counterAdd, counters, setCounters, ctrOf, brandList, dues, editDue, dueHistory, calendar, keepRead, lookLines, uploadBill, myUploads, newStock, flowBill, assign, pricing, price,
+module.exports = { ownStores, nag, counterAdd, counters, setCounters, ctrOf, brandList, dues, editDue, dueHistory, calendar, keepRead, lookLines, uploadBill, myUploads, newStock, flowBill, assign, pricing, price,
   toBilling, markWritten, counterList, stockLine, tracker, lateCheck, badges, payStatus, discOf, offMrp, storeFor, TAT_H, STORE_NAME };

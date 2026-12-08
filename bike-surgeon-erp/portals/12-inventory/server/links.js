@@ -68,7 +68,11 @@ const SENDERS = {
   push: async row => {
     if (!env('ONESIGNAL_APP_ID') || !env('ONESIGNAL_REST_KEY')) return null;
     const b = JSON.parse(row.body);
-    const ids = db.all(`SELECT d.player FROM push_devices d JOIN accounts a ON a.id = d.account WHERE a.active = 1 AND a.role IN (${b.roles.map(() => '?').join(',')})`, ...b.roles).map(x => x.player);
+    // Sam 8 Dec 9:37 PM IST: an alert about one store goes to the logins kept to that store (and not to those kept to another);
+    // a store with its own manager keeps its alerts from the other staff logins (the owners get every one)
+    const st = String(b.store || ''), own = st ? inv.ownStores().includes(st) : false;
+    const ids = db.all(`SELECT d.player FROM push_devices d JOIN accounts a ON a.id = d.account WHERE a.active = 1 AND a.role IN (${b.roles.map(() => '?').join(',')})
+      AND (a.one_store = '' OR a.one_store = ?)${own ? " AND (a.role = 'owner' OR a.one_store = ?)" : ''}`, ...b.roles, st, ...(own ? [st] : [])).map(x => x.player);
     if (!ids.length) return { ok: true };
     const r = await call('https://onesignal.com/api/v1/notifications', { method: 'POST', headers: { Authorization: 'Basic ' + env('ONESIGNAL_REST_KEY') },
       body: { app_id: env('ONESIGNAL_APP_ID'), include_player_ids: ids, headings: { en: b.title }, contents: { en: b.text }, url: env('PUBLIC_URL') || undefined } });

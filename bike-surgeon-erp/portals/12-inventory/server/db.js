@@ -59,6 +59,14 @@ function migrate() {
   add('vendor_bill_lines', [['remark', "TEXT NOT NULL DEFAULT ''"], ['rem_by', 'TEXT'], ['rem_at', 'TEXT']]);
   add('vendor_bills', [['kind', "TEXT NOT NULL DEFAULT ''"]]);
   add('vendors', [['internal', 'INTEGER NOT NULL DEFAULT 0']]);
+  // Sam 8 Dec 9:37 PM IST: The Moto Lab is its manager's, end to end: Mehek is its manager here (kept to its store) once; a vendor
+  // added for one store, and an alert about one store, keep that store
+  add('vendors', [['store', "TEXT NOT NULL DEFAULT ''"]]);
+  add('alerts', [['store', "TEXT NOT NULL DEFAULT ''"]]);
+  if (!db.prepare("SELECT 1 FROM settings WHERE key = 'one_store_manager'").get()) {
+    db.exec("UPDATE accounts SET role = 'manager' WHERE one_store != '' AND role = 'store'");
+    db.prepare("INSERT INTO settings (key, value) VALUES ('one_store_manager', 'done')").run();
+  }
   db.exec(`CREATE TABLE IF NOT EXISTS bill_files (id INTEGER PRIMARY KEY, bill INTEGER NOT NULL REFERENCES vendor_bills(id), file TEXT NOT NULL, mime TEXT NOT NULL,
     size INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL, who TEXT NOT NULL DEFAULT '');
     CREATE INDEX IF NOT EXISTS bill_files_bill ON bill_files(bill);

@@ -78,3 +78,13 @@ button{font:inherit;cursor:pointer}
   .frames.has-ctr iframe{top:64px;height:calc(100% - 64px)}
 }
 @media (prefers-reduced-motion:reduce){.menu{transition:none}.it .badge.blink,.gh .sum.blink{animation:none}}
+/* Sam 8 Dec 9:37 PM IST: The Moto Lab completely white and red with its own logo: after a Moto Lab login on every page
+   (html.ml) and for every other login while The Moto Lab is on screen (html.ml-on). The open page is a red pill with white
+   text, counts and initials are red, and The Moto Lab's logo (black + red, made for white) takes the Bike Surgeon logo's place. */
+.lg img.ml{display:none}
+html.ml .lg img.bs,html.ml-on .lg img.bs{display:none}
+html.ml .lg img.ml,html.ml-on .lg img.ml{display:block}
+html.ml,html.ml-on{--sel:#D92E35;--onSel:#FFFFFF;--yel:#D92E35;--onYel:#FFFFFF;--side2:#FBF1F1;--line:#EFE7E7}
+html.ml .it.on svg,html.ml-on .it.on svg{stroke:#FFFFFF}
+.brand img.ml{width:150px}
+.mbar .lg img.ml{height:30px}

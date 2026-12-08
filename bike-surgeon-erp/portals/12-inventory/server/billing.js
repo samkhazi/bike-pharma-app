@@ -154,9 +154,9 @@ function sync(store, rows) {
       if (first) return;
       if (p.alert > 0 && after <= p.alert && before > p.alert) {
         inv.addAlert(after <= 0 ? 'out' : 'low', p.pno, `${after <= 0 ? 'Out of stock' : 'Low stock'}: ${p.name} (${p.pno}${p.model ? ', ' + p.model : ''}) has ${after} left, alert at ${p.alert}. Rack ${p.rack || '—'}.`,
-          { key: `low:${p.id}:${today}`, push: true });
+          { key: `low:${p.id}:${today}`, push: true, store });
       } else if (after < 0 && before >= 0) {
-        inv.addAlert('neg', p.pno, `${p.name} (${p.pno}) went below 0 (${after}) in the billing. Count the rack.`, { key: `neg:${p.id}:${today}`, push: true });
+        inv.addAlert('neg', p.pno, `${p.name} (${p.pno}) went below 0 (${after}) in the billing. Count the rack.`, { key: `neg:${p.id}:${today}`, push: true, store });
       }
     };
     for (const r of rows) {

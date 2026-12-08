@@ -75,6 +75,16 @@ function oneStore(m, req) {
   if ((id = x(/^\/bills\/(\d+)(?:\/|$)/))) mine(db.one('SELECT store FROM vendor_bills WHERE id = ?', Number(id)), 'Vendor bill');
   if ((id = x(/^\/orders\/(\d+)(?:\/|$)/))) mine(db.one('SELECT store FROM order_sheet WHERE id = ?', Number(id)), 'Order row');
   if ((id = x(/^\/counts\/([^/]+)(?:\/|$)/))) mine(db.one('SELECT p.store FROM counts c JOIN parts p ON p.id = c.part WHERE c.no = ? LIMIT 1', id), 'Rack check');
+  // Sam 8 Dec 9:37 PM IST (The Moto Lab end to end for its manager): New stock bills and their items, bill photos, vendors
+  if ((id = x(/^\/flow\/bills\/(\d+)(?:\/|$)/))) mine(db.one('SELECT store FROM vendor_bills WHERE id = ?', Number(id)), 'Vendor bill');
+  if ((id = x(/^\/flow\/lines\/(\d+)(?:\/|$)/))) mine(db.one('SELECT b.store FROM vendor_bill_lines l JOIN vendor_bills b ON b.id = l.bill WHERE l.id = ?', Number(id)), 'Item');
+  if ((id = x(/^\/bill-files\/(\d+)(?:\/|$)/))) mine(db.one('SELECT b.store FROM bill_files f JOIN vendor_bills b ON b.id = f.bill WHERE f.id = ?', Number(id)), 'Bill photo');
+  if ((id = x(/^\/vendors\/(\d+)(?:\/|$)/)) && !inv.vendorSeen(m, db.one('SELECT * FROM vendors WHERE id = ?', Number(id)))) throw httpError(404, 'Vendor not found.');
+  if (b && /^\/flow\/(price|lines\/write|lines\/written)$/.test(at))
+    for (const lid of [...(Array.isArray(b.lines) ? b.lines.map(l => l && l.id) : []), ...(Array.isArray(b.ids) ? b.ids : [])])
+      if (lid) mine(db.one('SELECT b.store FROM vendor_bill_lines l JOIN vendor_bills b ON b.id = l.bill WHERE l.id = ?', Number(lid)), 'Item');
+  // the Bike Surgeon-only work: branch transfers, the counters' sticker stock add, the links to the other portals
+  if (/^\/(transfers|stk|links|flow\/counter$|flow\/counters)/.test(at)) throw httpError(403, 'This is not for your login.');
   if (b) for (const pid of [b.part, ...(Array.isArray(b.lines) ? b.lines.map(l => l && l.part) : [])]) if (pid) part(pid);
 }
 const change = (roles, fn) => can(roles, (m, req, res) => {
@@ -109,12 +119,12 @@ router.get('/state', can(EVERY, m => ({
   live: billing.view(m),
   flow: { badges: flow.badges(m), counters: flow.counters(), brands: flow.brandList(), tatHours: flow.TAT_H, ...(m.role === 'owner' ? { priceMail: db.setting('price_mail', process.env.PRICE_MAIL_TO || '') } : {}),
     // update 26: the billings a vendor bill can be for (link on), and whether approved items go straight into them
-    stores: billing.on() ? ['BS', 'ML'].filter(s => billing.live(s)).map(s => ({ id: s, name: flow.STORE_NAME[s] })) : [], write: SW.status() },
+    stores: billing.on() ? ['BS', 'ML'].filter(s => billing.live(s) && (!m.only || s === m.only)).map(s => ({ id: s, name: flow.STORE_NAME[s] })) : [], write: SW.status() },
   lists: {
     stores: inv.STORES, gst: inv.gstSlabs(), reduceWhy: inv.REDUCE_WHY, payModes: inv.PAY_MODES, mlCats: inv.ML_CATS,
-    brands: db.all("SELECT store, brand, count(*) n FROM parts WHERE active = 1 AND brand != '' GROUP BY store, brand ORDER BY brand"),
-    racks: db.all("SELECT store, rack, count(*) n FROM parts WHERE active = 1 AND rack != '' GROUP BY store, rack ORDER BY rack"),
-    vendors: db.all('SELECT id, name, active, days, gstin, phone FROM vendors WHERE internal = 0 ORDER BY name'),
+    brands: db.all(`SELECT store, brand, count(*) n FROM parts WHERE active = 1 AND brand != ''${m.only ? ' AND store = ?' : ''} GROUP BY store, brand ORDER BY brand`, ...(m.only ? [m.only] : [])),
+    racks: db.all(`SELECT store, rack, count(*) n FROM parts WHERE active = 1 AND rack != ''${m.only ? ' AND store = ?' : ''} GROUP BY store, rack ORDER BY rack`, ...(m.only ? [m.only] : [])),
+    vendors: inv.vendorsList(m).map(v => ({ id: v.id, name: v.name, active: v.active, days: v.days, gstin: v.gstin, phone: v.phone })).sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0)),
   },
   settings: { reduceAlert: Number(db.setting('reduce_alert', 2000)), ...(m.role === 'owner' ? { alertPhones: inv.alertPhones() } : {}), oldPhotos: !!process.env.OLD_PHOTO_URL },
   push: process.env.ONESIGNAL_APP_ID ? { appId: process.env.ONESIGNAL_APP_ID } : null,
@@ -161,7 +171,7 @@ router.post('/vendor-returns/:no/done', change(BOSS, (m, b, req) => inv.vendorRe
 const MONEY = ['owner', 'manager', 'accountant'], UPLOAD = ['owner', 'manager', 'accountant', 'cashier'];
 router.get('/flow/dues', can(MONEY, (m, req) => flow.dues(m, req.query)));
 router.post('/flow/bills/:id/due', change(MONEY, (m, b, req) => flow.editDue(m, req.params.id, b)));
-router.get('/flow/due-history', can(MONEY, (m, req) => ({ rows: flow.dueHistory(req.query) })));
+router.get('/flow/due-history', can(MONEY, (m, req) => ({ rows: flow.dueHistory(req.query, m) })));
 router.get('/flow/calendar', can(MONEY, (m, req) => flow.calendar(m, req.query.month)));
 router.post('/flow/read', express.json({ limit: '60mb' }), can(UPLOAD, async (m, req) => {
   const r = await reader.readBill((req.body || {}).files);
@@ -244,7 +254,7 @@ router.get('/reports/gst', can(ALL, (m, req) => ({ rows: inv.gstStock(req.query.
 router.get('/data-check', can(ALL, (m, req) => inv.dataCheck(m, req.query.store)));
 router.post('/parts/:id/join', change(BOSS, (m, b, req) => inv.mergeParts(m, req.params.id, b.ids)));
 router.post('/data-check/gst-done', change(BOSS, (m, b) => inv.dropGstCheck(m, b.store, b.pno)));
-router.get('/reports/dues', can(['owner', 'manager', 'accountant'], () => ({ rows: inv.dues() })));
+router.get('/reports/dues', can(['owner', 'manager', 'accountant'], m => ({ rows: inv.dues(m) })));
 const SHEETS = {
   parts: (m, q) => csv.exportParts(m, q),
   moves: (m, q) => csv.toCsv(['at', 'store', 'serial_no', 'name', 'qty', 'before', 'after', 'why', 'ref', 'from', 'who', 'note'], inv.movesLog({ ...q, limit: 5000 }).map(x => [x.at, x.store, x.pno, x.name, x.qty, x.before, x.after, x.why, x.ref, x.src, x.who, x.note])),

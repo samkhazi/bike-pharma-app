@@ -104,8 +104,8 @@ const PEOPLE = [
   // Sultan gives it; no other page
   { key: 'ravi', name: 'Ravi', from: ['staff', 64, 'ravi'], sample: '', alias: [], panels: [['floor', 'service_advisor', { cover: 'mech' }]] },
   { key: 'mehek', name: 'Mehek Taj', from: ['staff', 24, 'meh'], sample: '9845000333', alias: ['mehek', 'mehak', 'mehak taj'],
-    // Inventory: only The Moto Lab's stock, not Bike Surgeon's (Sam 8 Dec 9:33 IST)
-    panels: [['motolab', 'manager'], ['inventory', 'store', { only: 'ML' }], ['accounts', 'manager', { business: 'ml' }]] },
+    // Inventory: only The Moto Lab's stock, not Bike Surgeon's (Sam 8 Dec 9:33 IST); its manager there, end to end (Sam 8 Dec 9:37 PM IST)
+    panels: [['motolab', 'manager'], ['inventory', 'manager', { only: 'ML' }], ['accounts', 'manager', { business: 'ml' }]] },
 ];
 // the database file of each panel inside its folder (DB_FILE in that folder's .env wins)
 const DBFILE = { admin: 'admin.db', accounts: 'accounts.db', cashier: 'cashier.db', counter: 'counter.db', desk: 'desk.db', floor: 'portal.db',

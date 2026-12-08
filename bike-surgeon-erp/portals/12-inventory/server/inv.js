@@ -188,7 +188,7 @@ function editPart(me, id, b) {
     if (!cols.length) return { id: p.id, msg: 'Nothing changed.' };
     db.run(`UPDATE parts SET ${cols.map(c => `${c} = ?`).join(', ')}, upd = ?, v = v + 1 WHERE id = ?`, ...cols.map(c => f[c]), Date.now(), p.id);
     audit(me, 'part changed', `${p.pno} ${p.name}: ` + cols.map(c => `${c} ${p[c]} → ${f[c]}`).join(', '));
-    if (cols.includes('mrp') && p.mrp > 0 && f.mrp < p.mrp * 0.7) addAlert('price', p.pno, `MRP of ${p.name} (${p.pno}) cut from ₹${p.mrp} to ₹${f.mrp} by ${me.name}.`, { roles: 'owner', key: `price:${p.id}:${p.v}` });
+    if (cols.includes('mrp') && p.mrp > 0 && f.mrp < p.mrp * 0.7) addAlert('price', p.pno, `MRP of ${p.name} (${p.pno}) cut from ₹${p.mrp} to ₹${f.mrp} by ${me.name}.`, { roles: 'owner', key: `price:${p.id}:${p.v}`, store: p.store });
     return { id: p.id, msg: 'Saved.' };
   });
 }
@@ -231,9 +231,9 @@ function move(me, partId, qty, why, { ref = '', src = 'inventory', note = '', al
     stamp(), p.id, qty, p.stock, after, why, String(ref || ''), src, me.name || '', String(note || '').slice(0, 300));
   if (p.alert > 0 && after <= p.alert && p.stock > p.alert) {
     addAlert(after <= 0 ? 'out' : 'low', p.pno, `${after <= 0 ? 'Out of stock' : 'Low stock'}: ${p.name} (${p.pno}${p.model ? ', ' + p.model : ''}) has ${after} left, alert at ${p.alert}. Rack ${p.rack || '—'}.`,
-      { key: `low:${p.id}:${today()}`, push: true });
+      { key: `low:${p.id}:${today()}`, push: true, store: p.store });
   } else if (after < 0 && p.stock >= 0) {
-    addAlert('neg', p.pno, `${p.name} (${p.pno}) went below 0 (${after}) after ${ref || why}. Count the rack.`, { key: `neg:${p.id}:${today()}`, push: true });
+    addAlert('neg', p.pno, `${p.name} (${p.pno}) went below 0 (${after}) after ${ref || why}. Count the rack.`, { key: `neg:${p.id}:${today()}`, push: true, store: p.store });
   }
   return after;
 }
@@ -251,7 +251,7 @@ function reduce(me, id, b) {
     audit(me, 'stock reduced', `${p.pno} ${p.name} -${qty} (${b.why}) ${note}`);
     const limit = Number(db.setting('reduce_alert', 2000));
     if (value >= limit) {
-      addAlert('reduce', p.pno, `${me.name} cut ${qty} × ${p.name} (${p.pno}) from stock, ₹${value}: ${b.why}${note ? ', ' + note : ''}.`, { roles: 'owner', key: `reduce:${p.id}:${Date.now()}`, push: true, wa: true });
+      addAlert('reduce', p.pno, `${me.name} cut ${qty} × ${p.name} (${p.pno}) from stock, ₹${value}: ${b.why}${note ? ', ' + note : ''}.`, { roles: 'owner', key: `reduce:${p.id}:${Date.now()}`, push: true, wa: true, store: p.store });
       queue('admin', '/api/alerts/incoming', { kind: 'stock', ref: `${p.pno} ${p.name}`.slice(0, 120), who: `${me.name} (Bike Surgeon inventory)`, detail: `Stock cut by ${qty}: ${b.why}${note ? ', ' + note : ''}`, amt: value, extId: `INV-RD-${p.id}-${Date.now()}` });
     }
     return { msg: `${qty} taken out of stock. ${after} left.` };
@@ -280,14 +280,25 @@ const BANK_KEYS = ['bank', 'acc_name', 'acc_no', 'ifsc', 'bank_name', 'branch'];
 const PAYERS = ['owner', 'manager', 'accountant'];
 const bankless = v => { const o = { ...v }; for (const k of BANK_KEYS) delete o[k]; return o; };
 const forRole = (me, v) => (me && PAYERS.includes(me.role) ? v : bankless(v));
+// Sam 8 Dec 9:37 PM IST: The Moto Lab's vendors are its manager's. A login kept to one store sees the vendors added for that
+// store and the vendors with a bill of that store (their dues of that store only); the other staff logins (not the owner) do not
+// see the vendors added for a store with its own manager.
+function vendorWhere(me) {
+  if (me && me.only) return { w: " AND (v.store = ? OR EXISTS (SELECT 1 FROM vendor_bills x WHERE x.vendor = v.id AND x.store = ? AND x.kind != 'counter'))", x: [me.only, me.only], b: ' AND store = ?', bx: [me.only] };
+  if (!me || me.role === 'owner') return { w: '', x: [], b: '', bx: [] };
+  const own = ownStores();
+  return own.length ? { w: ` AND v.store NOT IN (${own.map(() => '?').join(',')})`, x: own, b: '', bx: [] } : { w: '', x: [], b: '', bx: [] };
+}
+const vendorSeen = (me, v) => !!v && !v.internal && !!db.one(`SELECT 1 FROM vendors v WHERE v.id = ?${vendorWhere(me).w}`, v.id, ...vendorWhere(me).x);
 function vendorsList(me) {
+  const vw = vendorWhere(me), bw = vw.b, bx = vw.bx;
   return db.all(`SELECT v.*,
-      coalesce((SELECT sum(amount - paid) FROM vendor_bills WHERE vendor = v.id AND status = 'PENDING'), 0) + v.opening due,
-      (SELECT count(*) FROM vendor_bills WHERE vendor = v.id AND status = 'PENDING') pending,
-      (SELECT count(*) FROM vendor_bills WHERE vendor = v.id AND status = 'PENDING' AND due < ?) late,
-      (SELECT max(inv_date) FROM vendor_bills WHERE vendor = v.id) last,
-      (SELECT count(*) FROM vendor_bills WHERE vendor = v.id AND status != 'CANCELLED' AND kind != 'counter') bills
-    FROM vendors v WHERE v.internal = 0 ORDER BY v.active DESC, v.name`, today()).map(v => forRole(me, { ...v, due: r2(v.due), bankOk: !!(v.acc_no && v.ifsc) }));
+      coalesce((SELECT sum(amount - paid) FROM vendor_bills WHERE vendor = v.id AND status = 'PENDING'${bw}), 0) + ${me && me.only ? 0 : 'v.opening'} due,
+      (SELECT count(*) FROM vendor_bills WHERE vendor = v.id AND status = 'PENDING'${bw}) pending,
+      (SELECT count(*) FROM vendor_bills WHERE vendor = v.id AND status = 'PENDING' AND due < ?${bw}) late,
+      (SELECT max(inv_date) FROM vendor_bills WHERE vendor = v.id${bw}) last,
+      (SELECT count(*) FROM vendor_bills WHERE vendor = v.id AND status != 'CANCELLED' AND kind != 'counter'${bw}) bills
+    FROM vendors v WHERE v.internal = 0${vw.w} ORDER BY v.active DESC, v.name`, ...bx, ...bx, today(), ...bx, ...bx, ...bx, ...vw.x).map(v => forRole(me, { ...v, due: r2(v.due), bankOk: !!(v.acc_no && v.ifsc) }));
 }
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 function saveVendor(me, id, b) {
@@ -309,13 +320,14 @@ function saveVendor(me, id, b) {
     if (same) fail(409, 'A vendor with this name is already there.');
     if (id) {
       realVendor(id);
+      if (me.only && !vendorSeen(me, db.one('SELECT * FROM vendors WHERE id = ?', Number(id)))) fail(404, 'Vendor not found.');
       db.run(`UPDATE vendors SET ${Object.keys(f).map(k => `${k} = ?`).join(', ')} WHERE id = ?`, ...Object.values(f), Number(id));
       if (b.active != null) db.run('UPDATE vendors SET active = ? WHERE id = ?', b.active ? 1 : 0, Number(id));
       audit(me, 'vendor changed', f.name);
       return { id: Number(id), msg: 'Vendor saved.' };
     }
-    const r = db.run('INSERT INTO vendors (name, phone, address, gstin, days, opening, brands, bank, acc_name, acc_no, ifsc, bank_name, branch, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      f.name, f.phone, f.address, f.gstin, f.days, f.opening || 0, f.brands, f.bank || '', f.acc_name || '', f.acc_no || '', f.ifsc || '', f.bank_name || '', f.branch || '', stamp());
+    const r = db.run('INSERT INTO vendors (name, phone, address, gstin, days, opening, brands, bank, acc_name, acc_no, ifsc, bank_name, branch, created_at, store) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      f.name, f.phone, f.address, f.gstin, f.days, f.opening || 0, f.brands, f.bank || '', f.acc_name || '', f.acc_no || '', f.ifsc || '', f.bank_name || '', f.branch || '', stamp(), me.only || '');
     audit(me, 'vendor added', f.name);
     return { id: Number(r.lastInsertRowid), msg: 'Vendor added.' };
   });
@@ -325,12 +337,12 @@ function saveVendor(me, id, b) {
 const files = () => require('./billfiles');
 function vendorPage(me, id) {
   const v = vendorRow(id);
-  if (v.internal) fail(404, 'Vendor not found.');
+  if (v.internal || (me.only && !vendorSeen(me, v))) fail(404, 'Vendor not found.');
   const one = me.only ? ' AND b.store = ?' : '', oa = me.only ? [me.only] : [];   // Sam 8 Dec: a one-store login sees only its store's bills
   const bills = db.all(`SELECT b.*, (SELECT count(*) FROM vendor_bill_lines WHERE bill = b.id) items FROM vendor_bills b WHERE b.vendor = ? AND b.kind != 'counter'${one} ORDER BY b.inv_date DESC, b.id DESC LIMIT 300`, v.id, ...oa);
   const fc = files().counts(bills.map(b => b.id)), money = PAYERS.includes(me.role);
   return { vendor: vendorsList(me).find(x => x.id === v.id), bills: bills.map(b => ({ ...billOut(b), files: fc.get(b.id) || 0 })), seesFiles: files().VIEW.includes(me.role),
-    payments: money ? db.all('SELECT p.*, b.no, b.inv_no FROM vendor_payments p JOIN vendor_bills b ON b.id = p.bill WHERE b.vendor = ? ORDER BY p.day DESC, p.id DESC LIMIT 300', v.id) : null,
+    payments: money ? db.all(`SELECT p.*, b.no, b.inv_no FROM vendor_payments p JOIN vendor_bills b ON b.id = p.bill WHERE b.vendor = ?${one} ORDER BY p.day DESC, p.id DESC LIMIT 300`, v.id, ...oa) : null,
     returns: me.role === 'cashier' ? null : db.all(`SELECT r.*, p.name, p.pno FROM vendor_returns r JOIN parts p ON p.id = r.part WHERE r.vendor = ?${me.only ? ' AND p.store = ?' : ''} ORDER BY r.id DESC LIMIT 100`, v.id, ...oa) };
 }
 const billOut = b => ({ ...b, balance: b.status === 'PENDING' ? r2(b.amount - b.paid) : 0, late: b.status === 'PENDING' && b.due && b.due < today() });
@@ -606,7 +618,7 @@ function startCount(me, b) {
       db.run('INSERT INTO counts (no, rack, part, system, counted, by, at) VALUES (?,?,?,?,?,?,?)', no, txt(b.rack, 20).toUpperCase() || p.rack, p.id, p.stock, counted, me.name, stamp());
     }
     if (!diff) db.run("UPDATE counts SET status = 'applied', done_by = ?, done_at = ? WHERE no = ?", me.name, stamp(), no);
-    else addAlert('count', no, `${me.name} counted rack ${txt(b.rack, 20) || ''}: ${diff} of ${lines.length} parts differ. Check and apply ${no}.`, { key: `count:${no}`, push: true });
+    else addAlert('count', no, `${me.name} counted rack ${txt(b.rack, 20) || ''}: ${diff} of ${lines.length} parts differ. Check and apply ${no}.`, { key: `count:${no}`, push: true, store: partRow(lines[0].part).store });
     audit(me, 'rack check', `${no} ${lines.length} parts, ${diff} differ`);
     return { no, msg: diff ? `${no} saved: ${diff} parts differ. A manager applies it.` : `${no}: every count matches the stock.` };
   });
@@ -736,20 +748,31 @@ function delPhoto(me, id, photoId) {
 const GST_DEFAULT = [0, 5, 12, 18, 28, 40];
 function gstSlabs() { try { const v = JSON.parse(db.setting('gst_slabs', JSON.stringify(GST_DEFAULT))); return Array.isArray(v) && v.length ? v.map(Number) : GST_DEFAULT; } catch (e) { return GST_DEFAULT; } }
 // A bell alert; push: also a browser push; wa: also a WhatsApp message to the alert phones now (else it is in the daily summary)
-function addAlert(kind, ref, text, { roles = 'owner,manager', key = null, push = false, wa = false } = {}) {
+// store: the store the alert is about ('' = not one store). Sam 8 Dec 9:37 PM IST: a login kept to one store (Mehek: The Moto Lab)
+// sees only that store's alerts, and the other staff logins (not the owner) no longer get those of a store with its own manager.
+function addAlert(kind, ref, text, { roles = 'owner,manager', key = null, push = false, wa = false, store = '' } = {}) {
   if (key && db.one('SELECT 1 FROM alerts WHERE key = ?', key)) return;
-  db.run('INSERT INTO alerts (at, kind, ref, text, roles, key) VALUES (?,?,?,?,?,?)', stamp(), kind, String(ref || ''), text, roles, key);
-  if (push) queue('push', '/notifications', { roles: roles.split(','), title: 'Bike Surgeon inventory', text });
+  db.run('INSERT INTO alerts (at, kind, ref, text, roles, key, store) VALUES (?,?,?,?,?,?,?)', stamp(), kind, String(ref || ''), text, roles, key, String(store || ''));
+  if (push) queue('push', '/notifications', { roles: roles.split(','), title: store === 'ML' ? 'The Moto Lab inventory' : 'Bike Surgeon inventory', text, store: String(store || '') });
   if (wa) for (const to of alertPhones()) queue('whatsapp', '/', { to: '91' + to, via: 'whatsapp', text: `Bike Surgeon inventory: ${text}`, ref: `${kind}:${ref}` });
 }
 const alertPhones = () => String(db.setting('alert_phones', process.env.ALERT_PHONES || '')).split(',').map(s => s.replace(/\D/g, '').slice(-10)).filter(s => s.length === 10);
+const ownStores = () => db.all("SELECT DISTINCT one_store s FROM accounts WHERE active = 1 AND one_store != '' AND role IN ('owner','manager')").map(r => r.s);
+function storeSees(me) {
+  if (me.only) return s => s === me.only;
+  if (me.role === 'owner') return () => true;
+  const own = ownStores();
+  return s => !s || !own.includes(s);
+}
 function alertsFor(me) {
-  const rows = db.all('SELECT * FROM alerts ORDER BY id DESC LIMIT 200').filter(a => a.roles.split(',').includes(me.role));
+  const ok = storeSees(me);
+  const rows = db.all('SELECT * FROM alerts ORDER BY id DESC LIMIT 400').filter(a => a.roles.split(',').includes(me.role) && ok(a.store || '')).slice(0, 200);
   return rows.map(a => ({ id: a.id, at: a.at, kind: a.kind, ref: a.ref, text: a.text, seen: JSON.parse(a.seen).includes(me.id) }));
 }
 function seeAlerts(me) {
-  db.tx(() => { for (const a of db.all('SELECT id, seen, roles FROM alerts ORDER BY id DESC LIMIT 200')) {
-    const s = JSON.parse(a.seen); if (a.roles.split(',').includes(me.role) && !s.includes(me.id)) db.run('UPDATE alerts SET seen = ? WHERE id = ?', JSON.stringify([...s, me.id]), a.id);
+  const ok = storeSees(me);
+  db.tx(() => { for (const a of db.all('SELECT id, seen, roles, store FROM alerts ORDER BY id DESC LIMIT 400')) {
+    const s = JSON.parse(a.seen); if (a.roles.split(',').includes(me.role) && ok(a.store || '') && !s.includes(me.id)) db.run('UPDATE alerts SET seen = ? WHERE id = ?', JSON.stringify([...s, me.id]), a.id);
   } });
   return { msg: 'All read.' };
 }
@@ -765,7 +788,7 @@ function dailyAlerts(force = false) {
     for (const b of due) {
       const kind = b.due < t ? 'late' : b.due === t ? 'due' : 'soon';
       addAlert(kind === 'soon' ? 'due' : kind, b.no, `${kind === 'late' ? 'Late' : kind === 'due' ? 'Due today' : 'Due in 3 days'}: ${b.vname} bill ${b.inv_no} (${b.no}), ₹${r2(b.amount - b.paid)}, due ${C.dmy(C.parse(b.due))}.`,
-        { roles: 'owner,manager,accountant', key: `due:${b.id}:${kind}:${kind === 'late' ? t.slice(0, 7) + (d.getDate() <= 15 ? 'a' : 'b') : ''}` });
+        { roles: 'owner,manager,accountant', store: b.store, key: `due:${b.id}:${kind}:${kind === 'late' ? t.slice(0, 7) + (d.getDate() <= 15 ? 'a' : 'b') : ''}` });
     }
     const low = db.all('SELECT store, count(*) n, sum(stock <= 0) o FROM parts WHERE active = 1 AND alert > 0 AND stock <= alert GROUP BY store');
     const lateSum = due.filter(b => b.due < t).reduce((s, b) => s + b.amount - b.paid, 0);
@@ -822,15 +845,16 @@ function gstStock(store = 'BS') {
     round(sum(max(stock,0) * CASE WHEN gst_incl = 1 THEN mrp - mrp / (1 + gst / 100.0) ELSE mrp * gst / 100.0 END), 2) tax
     FROM parts WHERE active = 1 AND store = ? GROUP BY hsn, gst ORDER BY taxable DESC`, storeOf(store));
 }
-function dues() {
+function dues(me = null) {
   const t = today(), d30 = C.ymd(C.addDays(C.now(), -30)), d60 = C.ymd(C.addDays(C.now(), -60));
+  const vw = vendorWhere(me), one = me && me.only;
   return db.all(`SELECT v.id, v.name, v.opening,
       coalesce(sum(CASE WHEN b.due >= ? THEN b.amount - b.paid END),0) notdue,
       coalesce(sum(CASE WHEN b.due < ? AND b.due >= ? THEN b.amount - b.paid END),0) late30,
       coalesce(sum(CASE WHEN b.due < ? AND b.due >= ? THEN b.amount - b.paid END),0) late60,
       coalesce(sum(CASE WHEN b.due < ? THEN b.amount - b.paid END),0) late90
-    FROM vendors v LEFT JOIN vendor_bills b ON b.vendor = v.id AND b.status = 'PENDING' GROUP BY v.id HAVING notdue + late30 + late60 + late90 + v.opening > 0 ORDER BY late90 DESC, late60 DESC`,
-  t, t, d30, d30, d60, d60);
+    FROM vendors v LEFT JOIN vendor_bills b ON b.vendor = v.id AND b.status = 'PENDING'${one ? ' AND b.store = ?' : ''} WHERE v.internal = 0${vw.w} GROUP BY v.id HAVING notdue + late30 + late60 + late90 + ${one ? 0 : 'v.opening'} > 0 ORDER BY late90 DESC, late60 DESC`,
+  t, t, d30, d30, d60, d60, ...(one ? [me.only] : []), ...vw.x).map(r => (one ? { ...r, opening: 0 } : r));
 }
 
 
@@ -902,7 +926,7 @@ function queue(target, p, body, extId = null) {
   db.run('INSERT INTO outbox (target, path, body, ext_id, created_at) VALUES (?,?,?,?,?)', target, p, b, extId, stamp());
 }
 
-module.exports = {
+module.exports = { vendorSeen, ownStores,
   reorderCount, STORES, ML_CATS, REDUCE_WHY, PAY_MODES, httpError, fail, pkeyOf, seesCost, gstSlabs, partOut, partRow, listParts, getPart, findByCode, addPart, editPart, setActive, bulkEdit,
   move, reduce, returnIn, vendorsList, saveVendor, vendorPage, billPage, listBills, stockIn, cancelBill, pay, vendorReturn, vendorReturnDone,
   transfer, listTransfers, addOrder, editOrder, carryOrders, orderSheet, reorder, startCount, listCounts, countPage, applyCount,

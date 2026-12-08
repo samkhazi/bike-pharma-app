@@ -59,6 +59,10 @@ function start(port = Number(process.env.PORT || 3000)) {
   if (seed()) console.log(`First run: ${process.env.EMPTY_START === '1' ? 'empty start' : 'sample data loaded'}. Sample logins: server/seed.js, PIN ${process.env.SEED_PIN || '1234'}.`);
   // WhatsApp messages and rows for the accountant and admin panels that could not go out are tried again every minute
   setInterval(() => { notify.flush().catch(() => {}); require('./links').flush().catch(() => {}); }, 60000).unref();
+  // Sam 8 Dec 9:37 PM IST (the owners' Moto Lab report clean): the day's report also goes every 15 minutes, not only after a
+  // change, so the Admin panel's The Moto Lab page has today's numbers from the morning on (no "Not updated today")
+  setTimeout(() => { try { require('./links').putSummary(); } catch (e) { console.error('summary', e.message); } }, 30000).unref();
+  setInterval(() => { try { require('./links').putSummary(); } catch (e) { console.error('summary', e.message); } }, 15 * 60000).unref();
   backupTick(); setInterval(backupTick, 5 * 60 * 1000).unref();
   // real items and bills of the Moto Lab billing: straight from its database every 3 seconds, else through the admin panel every minute (oldlink.js)
   require('./oldlink').start();

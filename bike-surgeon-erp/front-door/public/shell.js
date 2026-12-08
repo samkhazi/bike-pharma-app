@@ -48,7 +48,12 @@
   const PHONE = (() => { try { return matchMedia('(max-width: 900px), (pointer: coarse)').matches; } catch { return false; } })();
   if (G.length > 3 || PHONE) G.forEach(g => { g.shut = g.key !== cur; });
 
-  $('who').textContent = me.owner ? 'Owner · everything in one place' : 'Your pages';
+  // Sam 8 Dec 9:37 PM IST: The Moto Lab in its own white and red with its logo. A Moto Lab login (its panels are only The Moto
+  // Lab's) has it on every page; any other login while The Moto Lab is on screen (show). The panels read __bsML (inshell.js).
+  const ML = !!me.ml, HTML = document.documentElement;
+  window.__bsML = ML;
+  if (ML) { HTML.classList.add('ml'); document.title = 'The Moto Lab'; }
+  $('who').textContent = me.owner ? 'Owner · everything in one place' : ML ? 'The Moto Lab · your pages' : 'Your pages';
   $('mename').textContent = me.name; $('memail').textContent = me.email;
   $('av').textContent = (String(me.name || '').match(/[A-Za-z]+/g) || ['?']).map(w => w[0]).join('').slice(0, 2).toUpperCase();
   if (me.owner) { $('logins').hidden = false; $('appdb').hidden = false; }
@@ -66,7 +71,7 @@
   function watch(g) {
     const d = docOf(g);
     if (!d || !d.location || d.location.pathname.startsWith('/__gate/')) return toLogin();
-    if (d.documentElement) { d.documentElement.classList.toggle('bs-no-gaadi', !toolOf('gaadi')); d.documentElement.classList.toggle('bs-ctr', !!window.__bsCtr); }
+    if (d.documentElement) { d.documentElement.classList.toggle('bs-no-gaadi', !toolOf('gaadi')); d.documentElement.classList.toggle('bs-ctr', !!window.__bsCtr); d.documentElement.classList.toggle('bs-ml', ML); }
     if (g.obs) g.obs.disconnect();
     g.state = 'load'; read(g);
     g.obs = new MutationObserver(() => { clearTimeout(g.t); g.t = setTimeout(() => read(g), 120); });
@@ -287,8 +292,12 @@
     const box = $('groups'), top = $('menu').scrollTop;
     box.innerHTML = tool + html; $('menu').scrollTop = top;
     const g = byKey(cur), on = g && g.items.find(x => x.on);
-    $('mtitle').textContent = tOn ? tOn.name : on ? on.label : g ? g.name : 'Bike Surgeon';
-    document.title = (tOn ? tOn.name + ' · ' : on ? on.label + ' · ' : '') + 'Bike Surgeon';
+    $('mtitle').textContent = tOn ? tOn.name : on ? on.label : g ? g.name : ML ? 'The Moto Lab' : 'Bike Surgeon';
+    // The Moto Lab on screen: its panel, or the Admin panel's The Moto Lab page (the owners' report of the store)
+    const admMl = !!(g && g.key === 'admin' && on && on.label === 'The Moto Lab'), mlOn = cur === 'motolab' || admMl;
+    document.title = (tOn ? tOn.name + ' · ' : on ? on.label + ' · ' : '') + (ML || mlOn ? 'The Moto Lab' : 'Bike Surgeon');
+    HTML.classList.toggle('ml-on', mlOn);
+    const ad = byKey('admin'), adDoc = ad && docOf(ad); if (adDoc && adDoc.documentElement) adDoc.documentElement.classList.toggle('ml-page', admMl);
   }
   $('groups').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;

@@ -386,7 +386,7 @@ const BAR = '<script src="/__gate/bar.js" defer></script>';
 // Pages (HTML) are never kept. This replaces emptying the browser cache at every sign in, which made each login cold.
 const gateVer = {};
 const gv = f => gateVer[f] || (gateVer[f] = crypto.createHash('sha1').update(fs.readFileSync(path.join(PUB, f))).digest('hex').slice(0, 10));
-const versionGate = t => t.replace(/(\/__gate\/([a-z-]+\.(?:js|css|svg|jpg)))"/g, (m, u, f) => { try { return `${u}?v=${gv(f)}"`; } catch { return m; } });
+const versionGate = t => t.replace(/(\/__gate\/([a-z-]+\.(?:js|css|svg|jpg|png)))"/g, (m, u, f) => { try { return `${u}?v=${gv(f)}"`; } catch { return m; } });
 const INSHELL_T = '<link rel="stylesheet" href="/__gate/inshell.css"><script src="/__gate/inshell.js"></script>';
 const STATIC_RE = /\.(?:js|css|svg|png|jpg|webp|ico|woff2?)(?:\?|$)/i;
 // version of a panel's own file = a hash of the file itself, read from the panel (on this server, fast) and kept 20 s
@@ -489,10 +489,10 @@ function fail(req, res, e) {
 }
 const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function json(res, status, v) { const b = JSON.stringify(v); res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'content-length': Buffer.byteLength(b) }); res.end(b); }
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg', '.png': 'image/png' };
 function page(res, file, status = 200, vars = {}, csp, keep) {
   const ext = path.extname(file), isHtml = ext === '.html';
-  let t = fs.readFileSync(path.join(PUB, file), ext === '.jpg' ? null : 'utf8');   // the sign-in photo is sent as it is
+  let t = fs.readFileSync(path.join(PUB, file), ext === '.jpg' || ext === '.png' ? null : 'utf8');   // the sign-in photo is sent as it is
   if (typeof t === 'string') { for (const [k, v] of Object.entries(vars)) t = t.split(`{{${k}}}`).join(v); }
   if (isHtml) t = versionGate(t);
   res.writeHead(status, { 'content-type': TYPES[path.extname(file)], 'cache-control': isHtml ? 'no-store' : keep ? 'public, max-age=31536000, immutable' : 'no-cache', 'content-length': Buffer.byteLength(t),
@@ -510,7 +510,15 @@ function body(req, limit = 100000) {
 // ---------------- the front door's own pages and API ------------------------------------------------------------------
 const meOf = s => ({ name: s.name, email: idOf(s), owner: !!s.owner, portal: s.portal, portalName: PORTALS[s.portal] && PORTALS[s.portal].name,
   panels: panelsOf(s.login_id).map(p => ({ key: p.portal, name: PORTALS[p.portal].name, label: labelOf(p.portal, p.phone) })),
-  gaadi: toolOk(s, 'gaadi'), cat: catalogue.on() && toolOk(s, 'cat'), enq: partbot.canSee(s, { toolOk }) ? partbot.newCount() : null, hide: hideOf(s) });
+  gaadi: toolOk(s, 'gaadi'), cat: catalogue.on() && toolOk(s, 'cat'), enq: partbot.canSee(s, { toolOk }) ? partbot.newCount() : null, hide: hideOf(s), ml: mlLogin(s) });
+// Sam 8 Dec 9:37 PM IST: a Moto Lab login (not an owner; The Moto Lab panel and otherwise only the panels it shares, kept to
+// The Moto Lab inside them: Inventory, Accounts) sees the one screen in The Moto Lab's white and red, with its logo (shell.js)
+const ML_SHARED = new Set(['motolab', 'inventory', 'accounts']);
+function mlLogin(s) {
+  if (s.owner) return false;
+  const ps = panelsOf(s.login_id).map(p => p.portal);
+  return ps.includes('motolab') && ps.every(p => ML_SHARED.has(p));
+}
 // the heading of a panel in a person's menu when the person sees only a part of it (Admin: "Bills", "Reports")
 const labelOf = (portal, phone) => (one('SELECT label FROM people WHERE portal = ? AND phone = ?', portal, phone) || {}).label || '';
 // who a phone is inside a panel: a real staff member (people) or a person of the sample data
@@ -562,7 +570,7 @@ async function gateRoute(req, res, u) {
     const app = appOrigin(req) || appRef(req);   // inside the customer app: its own start screen (the staff sign-in is there)
     return app ? redirect(res, app + '/?staff=out') : page(res, 'login.html');
   }
-  if (m === 'GET' && /^\/__gate\/(login\.js|login\.css|building\.jpg|logo-white\.svg|bar\.js|logins\.js|gate\.css|logo\.svg|shell\.js|shell\.css|inshell\.js|inshell\.css|out\.js|gaadi\.js|gaadi\.css|fp\.js|fp\.css|appdb\.js|appdb\.css|enq\.js|enq\.css)$/.test(p)) return page(res, p.slice(8), 200, {}, undefined, /^v=[0-9a-f]{10}$/.test(u.search.slice(1)) && u.search.slice(3) === gv(p.slice(8)));
+  if (m === 'GET' && /^\/__gate\/(login\.js|login\.css|building\.jpg|logo-white\.svg|ml-logo\.png|bar\.js|logins\.js|gate\.css|logo\.svg|shell\.js|shell\.css|inshell\.js|inshell\.css|out\.js|gaadi\.js|gaadi\.css|fp\.js|fp\.css|appdb\.js|appdb\.css|enq\.js|enq\.css)$/.test(p)) return page(res, p.slice(8), 200, {}, undefined, /^v=[0-9a-f]{10}$/.test(u.search.slice(1)) && u.search.slice(3) === gv(p.slice(8)));
   if (m === 'POST' && p === '/__gate/login') {
     const b = await body(req); const raw = signIn(b.login ?? b.email, b.password);
     setCookie(res, raw, DAYS * 86400); preLogin(raw); return json(res, 200, { ok: true });

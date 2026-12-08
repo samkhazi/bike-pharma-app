@@ -46,7 +46,8 @@
 #                                                       databases first in /root/bs-orders-backup-<time>; any time)
 #               bash /root/bs-erp-update.sh billdelete (test vendor bills out for good: lists the bills sent from Upload vendor
 #                                                       bill on 4 Dec (or the day typed after the word, like  billdelete
-#                                                       05-12-2026), deletes the ones you type after you type YES, from
+#                                                       05-12-2026, or one bill number, like  billdelete VB-0003),
+#                                                       deletes the ones you type after you type YES, from
 #                                                       everywhere (uploads, New stock, the price list and popups, alerts,
 #                                                       dues); never one whose items went into the stock or the parts list;
 #                                                       a copy of the database first in /root/bs-bills-backup-<time>)

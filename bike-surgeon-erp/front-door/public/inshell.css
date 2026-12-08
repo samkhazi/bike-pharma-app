@@ -17,3 +17,16 @@ html.bs-no-gaadi [data-act="gaadi"].link{pointer-events:none!important;cursor:de
 /* 4 Dec (Sam): a counter's login has its counter strip on top of every page (shell.js): the Admin panel's counter card on the
    Parts requests and the Inventory's big logos on My counter do not show it a second time */
 html.bs-ctr .wf-ctr,html.bs-ctr .blg-mine{display:none!important}
+/* Sam 8 Dec 9:37 PM IST: The Moto Lab completely white and red. Its pages (p-motolab, for every login) and every page of a
+   Moto Lab login (bs-ml: its Inventory too) sit on white with a thin line around the cards; what is selected or to press is
+   red (the panels' dark chips and buttons too); black stays only for the text. ml-page: the Admin panel's The Moto Lab page
+   (the owners' report of the store) while it is on screen (shell.js). */
+html.in-shell.p-motolab,html.in-shell.bs-ml,html.in-shell.ml-page{--bg:#FFFFFF;--soft:#FAF5F5;--line:#EEE6E6;--yel:#D92E35;--onYel:#FFFFFF;--link:#B3232A;--side:#D92E35}
+html.in-shell.p-motolab body,html.in-shell.bs-ml body,html.in-shell.ml-page body{background:#FFFFFF}
+html.in-shell.p-motolab :is(.card,.kpi),html.in-shell.bs-ml :is(.card,.kpi),html.in-shell.ml-page :is(.card,.kpi){border:1px solid var(--line);box-shadow:0 4px 16px rgba(20,20,20,.05)}
+html.in-shell.p-motolab .btn.dark,html.in-shell.bs-ml :is(.btn.dark,.btn.fu-dark){background:#D92E35;border-color:#D92E35;color:#FFFFFF}
+html.in-shell.p-motolab .chip.on i,html.in-shell.bs-ml .chip.on i,html.in-shell.ml-page .chip.on i{color:#FFFFFF}
+html.in-shell.bs-ml .blink{color:#FFFFFF!important}
+html.in-shell.bs-ml .fu-n{background:#D92E35;color:#FFFFFF}
+html.in-shell.bs-ml .hero{border-bottom:4px solid #D92E35}
+html.in-shell.ml-page :is(.seg button.on,.btn.dark){background:#D92E35;border-color:#D92E35;color:#FFFFFF}

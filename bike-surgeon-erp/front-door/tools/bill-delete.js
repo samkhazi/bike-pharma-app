@@ -8,8 +8,10 @@
 // A copy of the database goes to the backup folder first. The next bill number is the one after the highest bill left.
 //   node bill-delete.js list   <inventory.db> <day>
 //   node bill-delete.js delete <inventory.db> <day> <backup folder> VB-0001 …   (or ALL: every bill of that day that may go)
-// <day>: 2026-12-04, 04-12-2026, 4-12 or 4/12 (this year); empty = 4 Dec 2026 (the day Sam named). BILL_DIR = the bill photos'
-// folder when Inventory 2.0's .env moves it (else "bills" next to the database).
+// <day>: 2026-12-04, 04-12-2026, 4-12 or 4/12 (this year); empty = 4 Dec 2026 (the day Sam named); or a bill number, like
+// VB-0003 (Sam 8 Dec 10:23 PM: "Ad Bajaj 2265, uploaded at the start for testing: out from Misba's uploads, its items, the
+// requests to the Manager and Nagaraj, the admin panel, everywhere"): that one bill, whatever day it came. BILL_DIR = the bill
+// photos' folder when Inventory 2.0's .env moves it (else "bills" next to the database).
 'use strict';
 const fs = require('node:fs'), path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
@@ -36,8 +38,11 @@ function dayOf(s) {
   return '';
 }
 function ok(y, mo, d) { const t = new Date(Date.UTC(y, mo - 1, d)); return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d ? `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}` : ''; }
-const DAY = dayOf(dayIn);
-if (!DAY) { console.log(`FAILED  "${cut(dayIn, 20)}" is not a day (type it like 04-12-2026). Nothing changed.`); process.exit(1); }
+// typed forms: VB-0007, vb-7, VB7 and V8-0007 (an 8 for the B) are all VB-0007
+const norm = w => { const m = /^V[B8]-?0*(\d{1,6})$/.exec(w); return m ? `VB-${m[1].padStart(4, '0')}` : w; };
+const BYNO = /^V[B8]-?\d{1,6}$/.test(String(dayIn || '').toUpperCase().replace(/[^A-Z0-9-]/g, '')) ? norm(String(dayIn).toUpperCase().replace(/[^A-Z0-9-]/g, '')) : '';
+const DAY = BYNO ? '' : dayOf(dayIn);
+if (!BYNO && !DAY) { console.log(`FAILED  "${cut(dayIn, 20)}" is not a day (type it like 04-12-2026) or a bill number (like VB-0003). Nothing changed.`); process.exit(1); }
 const dmy = s => { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(String(s || '')); return m ? `${m[3]}-${m[2]}-${m[1]}` : String(s || ''); };
 
 const STAGE = { nagaraj: 'with the Supervisor (New stock)', ganesh: 'with the Manager (price)', counters: 'with the counters', done: 'in stock' };
@@ -54,14 +59,15 @@ function blockOf(b) {
   return '';
 }
 const BILLS = D.prepare(`SELECT b.*, v.name vname, (SELECT count(*) FROM vendor_bill_lines l WHERE l.bill = b.id) items FROM vendor_bills b LEFT JOIN vendors v ON v.id = b.vendor
-  WHERE b.flow = 1 AND substr(b.at, 1, 10) = ? ORDER BY b.id`).all(DAY);
+  WHERE b.flow = 1 AND ${BYNO ? 'b.no = ?' : 'substr(b.at, 1, 10) = ?'} ORDER BY b.id`).all(BYNO || DAY);
+const OF = BYNO ? `${BYNO}` : `bills of ${dmy(DAY)}`;
 for (const b of BILLS) b.block = blockOf(b);
 
 if (mode === 'list') {
-  console.log(`Vendor bills sent from Upload vendor bill on ${dmy(DAY)}:`);
-  if (!BILLS.length) { console.log('  none'); process.exit(3); }
+  console.log(BYNO ? `Vendor bill ${BYNO} (sent from Upload vendor bill):` : `Vendor bills sent from Upload vendor bill on ${dmy(DAY)}:`);
+  if (!BILLS.length) { console.log(BYNO ? `  none: ${BYNO} is not a bill sent from Upload vendor bill, or it is gone already` : '  none'); process.exit(3); }
   for (const b of BILLS) {
-    console.log(`  ${b.no.padEnd(8)} ${String(b.at).slice(11, 16)}  ${cut(b.vname || '?', 22).padEnd(22)}  bill ${cut(b.inv_no, 14).padEnd(14)} ${rs(b.amount).padEnd(11)} ${String(b.items).padStart(3)} item${b.items === 1 ? ' ' : 's'}  by ${cut(b.by, 14).padEnd(14)} ${b.status === 'CANCELLED' ? 'cancelled' : STAGE[b.stage] || b.stage}${b.block ? `  STAYS: ${b.block}` : ''}`);
+    console.log(`  ${b.no.padEnd(8)} ${BYNO ? dmy(b.at) + ' ' : ''}${String(b.at).slice(11, 16)}  ${cut(b.vname || '?', 22).padEnd(22)}  bill ${cut(b.inv_no, 14).padEnd(14)} ${rs(b.amount).padEnd(11)} ${String(b.items).padStart(3)} item${b.items === 1 ? ' ' : 's'}  by ${cut(b.by, 14).padEnd(14)} ${b.status === 'CANCELLED' ? 'cancelled' : STAGE[b.stage] || b.stage}${b.block ? `  STAYS: ${b.block}` : ''}`);
   }
   process.exit(0);
 }
@@ -69,11 +75,9 @@ if (mode !== 'delete') { console.log('Use: list or delete'); process.exit(1); }
 
 const [bk, ...words] = rest;
 const all = words.length === 1 && /^all$/i.test(words[0]);
-// typed forms: VB-0007, vb-7, VB7 and V8-0007 (an 8 for the B) are all VB-0007
-const norm = w => { const m = /^V[B8]-?0*(\d{1,6})$/.exec(w); return m ? `VB-${m[1].padStart(4, '0')}` : w; };
 const want = all ? null : [...new Set(words.map(w => norm(String(w).toUpperCase().replace(/[^A-Z0-9-]/g, ''))).filter(Boolean))];
 if (!all && !want.length) { console.log('No bill number typed. Nothing changed.'); process.exit(3); }
-if (want) for (const w of want) if (!BILLS.some(b => b.no === w)) { console.log(`FAILED  ${w} is not in the list above (bills of ${dmy(DAY)}). Nothing changed.`); process.exit(1); }
+if (want) for (const w of want) if (!BILLS.some(b => b.no === w)) { console.log(`FAILED  ${w} is not in the list above (${OF}). Nothing changed.`); process.exit(1); }
 const P = BILLS.filter(b => (all ? !b.block : want.includes(b.no)));
 const stays = P.filter(b => b.block);
 if (stays.length) { for (const b of stays) console.log(`FAILED  ${b.no} stays: ${b.block}.`); console.log('Nothing changed.'); process.exit(1); }

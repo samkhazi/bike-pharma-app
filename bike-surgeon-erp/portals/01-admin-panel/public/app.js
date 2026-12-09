@@ -622,6 +622,23 @@ function mlTodayCard(){if(!navOk('motolab')||UI.biz==='bs')return '';const s=ML(
  <div class="cell2" style="gap:8px;min-width:0">${m.target?mlBar(m,8)+`<div class="row" style="gap:8px;flex-wrap:wrap">${pill(m.status[0],m.status[1])}<small class="muted">needs ${inr(m.need)} a day for the rest of the month</small></div>`:''}
  ${s?(act.length?`<div class="chips">${act.map(a=>pill(a,'orange')).join('')}</div>`:`<small class="muted">No customer orders or warranty claims need action.</small>`):''}</div></div></section>`;}
 
+// The Moto Lab's Sales report on this page (Sam 9 Dec 8:27 AM IST: "when I select yesterday it downloads directly, not showing the
+// data in the panel"; the money split like Bike Surgeon's; Mehek's target): server/reports.js mlJson, the same blocks as its PDF
+function mlrGet(qs){const k='mlr?'+qs,c=BD[k];if(c&&c.rev===REV)return c;
+ if(!c||!c.loading){const prev=c||{};BD[k]={data:prev.data||null,err:prev.err||'',loading:true,rev:prev.rev??-1};
+  fetch('/api/reports/motolab.json?'+qs).then(async r=>{if(r.status===401){location.reload();return;}const d=await r.json().catch(()=>({error:'The report could not be read.'}));BD[k]={rev:REV,data:r.ok&&Array.isArray(d.blocks)?d:prev.data||null,err:r.ok?'':(d.error||'The report could not be read.')};render();},
+   ()=>{BD[k]={rev:REV,data:prev.data||null,err:'No connection. Showing the last answer.'};render();});}
+ return BD[k];}
+const rbCell=(c,num,bold)=>{const o=c&&typeof c==='object'?c:{v:c};return `<td${num?' class="mono" style="text-align:right;white-space:nowrap"':''}>${bold||o.b?`<b>${esc(o.v??'')}</b>`:esc(o.v??'')}${o.s?`<br><small class="muted">${esc(o.s)}</small>`:''}</td>`;};
+function rbTable(b,key){const n=b.rows.length,num=b.cols.map(c=>!!c[1]);if(!n)return `<div class="empty">${esc(b.none||'Nothing in these dates.')}</div>`;
+ const rows=UI.tab[key]||n<=45?b.rows:b.rows.slice(0,40);
+ return `<div class="tablewrap"><table style="min-width:${Math.min(1100,Math.max(440,b.cols.length*95))}px"><thead><tr>${b.cols.map((c,k)=>`<th${num[k]?' style="text-align:right"':''}>${esc(c[0])}</th>`).join('')}</tr></thead><tbody>${rows.map((r,k)=>`<tr${b.grey&&b.grey[k]?' style="opacity:.45;text-decoration:line-through"':''}>${r.map((c,x)=>rbCell(c,num[x],false)).join('')}</tr>`).join('')}${b.foot?`<tr style="border-top:2px solid var(--char)">${b.foot.map((c,x)=>rbCell(c,num[x],true)).join('')}</tr>`:''}</tbody></table></div>${rows.length<n?`<button class="btn" data-act="tab" data-k="${key}" data-f="1" style="align-self:flex-start">Show all ${n} rows</button>`:''}`;}
+// the blocks as cards: h starts a card, kp = number tiles, tbl = a table, note = a small line; skip = the target blocks (the card above shows this month's)
+function rbBlocks(L,skip){let out='',cur=null;const flush=()=>{if(cur)out+=card(esc(cur.h),cur.body||'<div class="empty">Nothing in these dates.</div>');cur=null;};
+ L.forEach((b,i)=>{if(skip&&b.k==='tgt')return;if(b.t==='h'){flush();cur={h:b.text,body:''};return;}
+  const html=b.t==='kp'?`<div class="kpis">${b.list.map(x=>kpi(esc(x[0]),esc(x[1]),esc(x[2]||''))).join('')}</div>`:b.t==='tbl'?rbTable(b,'mlrall'+i):b.t==='note'?`<small class="muted">${esc(b.text)}</small>`:'';
+  if(cur)cur.body+=html;else out+=html;});
+ flush();return out;}
 function pMotoLab(){const s=ML(),m=mlMonth(),td=mlToday(),bills=mlBills();
  const sub0=s?`Mehek Taj's store, tracked on its own · Last update from the Moto Lab portal: ${esc(s.date)} at ${esc(s.at||'')}`:"Mehek Taj's store, tracked on its own, never added to Bike Surgeon numbers";
  const empty=!s?`<section class="card"><div class="empty" style="padding:22px 12px"><b style="display:block;font-size:16px;margin-bottom:6px">No report from the Moto Lab portal yet</b>When the Moto Lab portal sends its first update (POST /api/import/motolab), the month target, today's money, customer orders, warranty claims, purchase budget and closing show here. Until then this page shows the Moto Lab bills and stock already in the admin.</div></section>`:
@@ -633,14 +650,18 @@ function pMotoLab(){const s=ML(),m=mlMonth(),td=mlToday(),bills=mlBills();
  const catTot=sum(rowsNA(s&&s.byCat,r=>+r[2]||0),x=>x)||1;
  const paid=bills.filter(v=>v.st==='paid'),billSum=sum(paid,total),ret=bills.filter(v=>/^MR-/.test(v.no)||v.type==='Return');
  const shown=bills.slice(0,60);
- const mlPdf=LIVE&&['owner','accountant','manager'].includes(ME.role)?`<section class="card" style="flex-direction:row;flex-wrap:wrap;gap:8px;align-items:center"><b style="margin-right:6px">Sales report PDF</b>${[['today','Today'],['yesterday','Yesterday'],['this_week','This week'],['this_month','This month'],['last_month','Last month']].map(([k,l])=>`<a class="btn" href="/api/reports/motolab.pdf?range=${k}" download>${ic('download')} ${l}</a>`).join('')}<small class="muted" style="flex-basis:100%">Bills, cash / UPI / card, split bills, customer order advances, fitting charges and every bill of The Moto Lab.</small></section>`:'';
- return topbar('The Moto Lab',sub0)+mlPdf+`
+ const canRep=LIVE&&['owner','accountant','manager'].includes(ME.role),rq=canRep?bq(brQ('mlr','today')):'',rst=canRep?mlrGet(rq):null,RD=rst&&rst.data;
+ const mlRep=canRep?`<div class="between" style="flex-wrap:wrap;gap:10px"><h2 style="font-size:18px;font-weight:800;margin:0">Sales report · The Moto Lab</h2><a class="btn pri" href="/api/reports/motolab.pdf?${rq}" download>${ic('download')} Download PDF</a></div>`+brBar('mlr','today')
+  +(RD?bErr(rst)+`<small class="muted">Showing <b>${esc(RD.range.text)}</b>${RD.built?` · bills as read at ${esc(String(RD.built).slice(11,16)||RD.built)}`:''}${rst.loading?' · updating…':''}</small>`+rbBlocks(RD.blocks,!!(RD.target&&RD.target.key===ML_MONTH)):bWait(rst,'The Moto Lab sales report')):'';
+ const tgBtn=ME.role==='owner'?`<button class="btn" data-act="ml-settgt">${ic('target')} ${m.target?'Change target':'Set target'}</button>`:'';
+ return topbar('The Moto Lab',sub0)+`
  ${empty}
- <section class="card" aria-label="Month target"><div class="card-h"><h2>${esc(m.name)} sale vs Mehek's target<span class="sub">day ${m.wdD} of ${m.wdT} working days · Sundays closed</span></h2>${pill(m.status[0],m.status[1])}</div>
-  <div class="row" style="gap:32px;flex-wrap:wrap;align-items:flex-end"><div class="cell2" style="gap:4px"><small class="muted">Sale this month</small><b style="font-size:32px;font-weight:800;line-height:1.1" class="mono">${inr(m.sale)}</b><small class="muted">${m.target?`of ${inr(m.target)} target · ${Math.round(m.pct)}%`:'No target set (Manager targets)'}</small></div>
+ <section class="card" aria-label="Month target"><div class="card-h"><h2>${esc(m.name)} sale vs Mehek's target<span class="sub">working day ${m.wdD} of ${m.wdT} · Sundays closed</span></h2><div class="row" style="gap:8px">${pill(m.status[0],m.status[1])}${tgBtn}</div></div>
+  <div class="row" style="gap:32px;flex-wrap:wrap;align-items:flex-end"><div class="cell2" style="gap:4px"><small class="muted">Sale this month (paid bills)</small><b style="font-size:32px;font-weight:800;line-height:1.1" class="mono">${inr(m.sale)}</b><small class="muted">${m.target?`of ${inr(m.target)} target · ${Math.round(m.pct)}%`:'No target set yet: the owner sets it in The Moto Lab panel (Reports > Set target)'}</small></div>
    ${m.target?mlCell('Should be at by today',inr(Math.round(m.exp)))+mlCell('At this pace',inr(m.proj),`${m.proj>=m.target?'reaches':'misses'} the target`)+mlCell('Needed per day',inr(m.need),`for ${Math.max(0,m.wdT-m.wdD)} working days left`):''}</div>
   ${m.target?mlBar(m):''}</section>
- <div class="kpis">${kpi('Sale today',inr(td.sale),td.from==='bills'?'From the bills here':'From the Moto Lab portal')}${kpi('Bills today',td.bills)}${kpi('Cash',inr(td.cash))}${kpi('UPI',inr(td.upi))}${kpi('Fitting charges',inr(td.fit))}${kpi('Advances taken',inr(td.advIn||0),td.refunds?`${inr(td.refunds)} refunded`:'No refunds today')}</div>
+ ${mlRep}
+ ${canRep?'':`<div class="kpis">${kpi('Sale today',inr(td.sale),td.from==='bills'?'From the bills here':'From the Moto Lab portal')}${kpi('Bills today',td.bills)}${kpi('Cash',inr(td.cash))}${kpi('UPI',inr(td.upi))}${kpi('Fitting charges',inr(td.fit))}${kpi('Advances taken',inr(td.advIn||0),td.refunds?`${inr(td.refunds)} refunded`:'No refunds today')}</div>`}
  ${s&&s.month&&Array.isArray(s.month.days)?card('Sale per day',mlSvg(m,1060,190,12,[1,5,10,15,20,25,30],'only-desk')+mlSvg(m,320,130,10,[1,10,20,30],'only-mob')+`<div class="row" style="gap:16px;flex-wrap:wrap;font-size:12.5px"><span class="row" style="gap:6px"><span style="width:10px;height:10px;border-radius:3px;background:var(--yel)"></span>Sale</span><span class="row" style="gap:6px"><span style="width:10px;height:10px;border-radius:3px;background:var(--char)"></span>Today</span><span class="row" style="gap:6px"><span style="width:10px;height:10px;border-radius:3px;background:var(--line)"></span>Needed per day from now</span></div>`,'',`${esc(m.name)}, day by day`):''}
  <div class="grid g2e">${card('By category',table(['Category','Qty','Amount',''],rowsNA(s&&s.byCat,r=>`<tr><td><b>${esc(r[0])}</b></td><td class="mono">${+r[1]||0}</td>${R(inr(+r[2]||0))}<td><div class="bar" style="width:90px"><span style="width:${Math.round((+r[2]||0)/catTot*100)}%;background:var(--yel)"></span></div></td></tr>`),420,'No category report yet.'),'','this month')}
  ${card('Top items',table(['Item','Qty','Amount'],rowsNA(s&&s.top,r=>`<tr><td><b>${esc(r[0])}</b></td><td class="mono">${+r[1]||0}</td>${R(inr(+r[2]||0))}</tr>`),380,'No top items yet.'),'','this month')}</div>
@@ -690,6 +711,7 @@ document.addEventListener('click',e=>{
    if(!k){toast(`The ${w} download is not built yet. Use the CSV downloads for now.`);break;}const [kind,q]=k.split('&');
    if(!(EXPORT_ROLES[kind]||[]).includes(ME.role)){toast(`Your login (${ME.roleLabel}) cannot download this.`);break;}
    if(/PDF/.test(w)&&!/CSV/.test(w))toast('PDF is not built yet. This downloads the CSV file (opens in Excel).');location.href='/api/export/'+kind+'.csv'+(UI.biz!=='all'||q?'?'+[UI.biz!=='all'?'b='+UI.biz:'',q||''].filter(Boolean).join('&'):'');break;}
+  case 'ml-settgt':wfOpen('motolab','reports-target','This login has no Moto Lab panel: the owner sets the target there (Reports > Set target).');break;
   case 'ml-csv':if(!EXPORT_ROLES.sales.includes(ME.role)){toast(`Your login (${ME.roleLabel}) cannot download this.`);break;}location.href=`/api/export/sales.csv?b=ml&month=${TODAY.slice(6)}-${TODAY.slice(3,5)}`;break;
   case 'noop':toast(t.dataset.msg);break;
   case 'copy':copy(t.dataset.txt);break;

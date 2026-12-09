@@ -21,6 +21,7 @@ function ind(v, dec = 2) {                                            // Indian 
   return (n < 0 ? '-' : '') + g + (d ? '.' + d : '');
 }
 const rs = v => '₹' + ind(v);
+const rs0 = v => '₹' + ind(Math.round(Number(v) || 0), 0);                // whole rupees (the target lines)
 const low = s => String(s ?? '').trim().toLowerCase();
 const okDay = v => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : '');
 const ymd = d => { const m = /^(\d{1,2})-(\d{1,2})-(\d{4})/.exec(String(d || '')); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : okDay(String(d || '').slice(0, 10)); };
@@ -418,14 +419,65 @@ async function mechJson(q) {
 }
 
 /* ---- 10 The Moto Lab sales (Sam 8 Dec 10:35 PM IST: the Moto Lab panel's Reports and the owner's The Moto Lab page as a PDF) ---- */
+// Sam 9 Dec 8:27 AM IST ("the target for Mehek is 6 lakh: in the system, the dashboard and the sales report"; the money split like
+// Bike Surgeon's; Yesterday shows the data on the page first): Mehek's monthly target, the money received and the same report as
+// JSON for the pages (mlJson). The owner sets the target in The Moto Lab panel (Reports > Set target): from that month on, until
+// changed. Sold = The Moto Lab's paid bills of the month (the bill amount with GST), as this report; working days Monday to Saturday.
+const ymOf = k => { const m = /^(\d{2})-(\d{4})$/.exec(String(k ?? '')); return m ? `${m[2]}-${m[1]}` : ''; };   // 'mm-yyyy' → 'yyyy-mm'
+// the targets [['mm-yyyy', amount], ...]: from the Moto Lab panel when it asks (tg=, the pub routes only), else its last summary here
+function mlTgList(q) {
+  const t = typeof q.tg === 'string' ? q.tg : '';
+  if (/^\d{2}-\d{4}:\d{1,9}(,\d{2}-\d{4}:\d{1,9}){0,119}$/.test(t)) return t.split(',').map(x => x.split(':')).filter(([k]) => ymOf(k)).map(([k, a]) => [k, Number(a)]);
+  let M = null; try { M = require('./store').readCollection('motolab'); } catch { /* no summary yet */ }
+  if (M && Array.isArray(M.targets)) return M.targets.filter(x => Array.isArray(x) && ymOf(x[0]) && Number(x[1]) >= 0).map(x => [String(x[0]), Number(x[1])]);
+  const mo = M && M.month;
+  return mo && ymOf(mo.key) && Number(mo.target) > 0 ? [[String(mo.key), Number(mo.target)]] : [];
+}
+// a month's target (ym = 'yyyy-mm'): the last one set in that month or before it
+const tgOf = (L, ym) => L.filter(x => ymOf(x[0]) <= ym).sort((a, b) => byYmd(ymOf(a[0]), ymOf(b[0]))).reduce((a, x) => x[1], 0);
+const workDays = (y, m, upto) => { let n = 0; for (let d = 1; d <= upto; d++) if (new Date(Date.UTC(y, m - 1, d)).getUTCDay() !== 0) n++; return n; };
+// the target of the month of the report's last day (today at the latest), as on that day
+function mlTarget(S, R, q) {
+  const end = R.to < S.today ? R.to : S.today, [y, m, d] = end.split('-').map(Number), ym = end.slice(0, 7), dim = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const LT = mlTgList(q), amt = tgOf(LT, ym), over = d === dim && end < S.today, M = B.mlSummary(S, `${ym}-01`, end, '');
+  const later = !amt && LT.some(x => ymOf(x[0]) > ym && Number(x[1]) > 0);     // a target set in a later month (none for this one)
+  const sold = M.success ? M.summary.total_sales : 0, bills = M.success ? M.reconcile.paid_count : 0, wdT = workDays(y, m, dim), wdD = workDays(y, m, d);
+  const exp = Math.round(amt * wdD / wdT), left = Math.max(0, wdT - wdD), need = Math.max(0, Math.round((amt - sold) / Math.max(1, left))), proj = wdD ? Math.round(sold / wdD * wdT) : 0;
+  const status = !amt ? 'No target' : sold >= amt ? 'Reached' : over ? 'Short' : sold >= exp ? 'On track' : sold >= exp * 0.9 ? 'Slightly behind' : 'Behind';
+  return { ok: !!M.success, key: `${pad2(m)}-${y}`, month: `${MONTHS[m - 1]} ${y}`, upto: end, amt, sold, bills, pct: amt ? R2(sold / amt * 100) : 0, wdT, wdD, left, exp, need, proj, status, over, later };
+}
+function tgBlocks(T) {
+  const h = { t: 'h', k: 'tgt', text: `Mehek's monthly target · ${T.month}${T.amt ? ' · ' + T.status : ''}` };
+  if (!T.amt) return [h, { t: 'note', k: 'tgt', text: T.later ? `No target for ${T.month}: a target counts from the month it is set.`
+    : 'No monthly target set yet. The owner sets it in The Moto Lab panel: Reports > Set target (it stays every month until changed).' }];
+  const dd = dmy(T.upto), short = Math.max(0, R2(T.amt - T.sold));
+  const list = T.over ? [['Monthly target', rs0(T.amt)], ['Sold in the month', rs(T.sold), `${T.bills} bills paid`], ['Result', `${B.nf(T.pct, 1)}%`, short ? `Short by ${rs(short)}` : `Reached, ${rs(T.sold - T.amt)} above`]]
+    : [['Monthly target', rs0(T.amt), `${T.wdT} working days (Sundays closed)`], ['Sold this month', rs(T.sold), `${B.nf(T.pct, 1)}% · ${T.bills} bills paid up to ${dd}`],
+      [`Should be by ${dd}`, rs0(T.exp), `working day ${T.wdD} of ${T.wdT}`],
+      T.left ? ['Needed per working day', rs0(T.need), `for the ${T.left} working day${T.left === 1 ? '' : 's'} left`] : ['Still needed', rs(short), 'by the month end'],
+      ['Month end at this pace', rs0(T.proj), `${pctOf(T.proj, T.amt)} of the target`]];
+  return [h, { ...kp(list), k: 'tgt' }, { t: 'note', k: 'tgt', text: 'Sold = The Moto Lab’s paid bills of the month (the bill amount with GST), as in this report. Working days: Monday to Saturday.' }];
+}
+// the money of these dates, each rupee once on the day it came: the paid bills less the customer order advance used on them (that
+// came on the order day), the advances taken, less what was given back
+const mlMoneyRows = MI => { const M = MI.money, g = (l, o, neg) => [l, ...['cash', 'upi', 'card', 'total'].map(k => (neg && o[k] ? '−' : '') + rs(o[k]))];
+  return [g('Paid bills (the bill amounts)', M.paid), ...(M.used.total ? [g(`Less: order advance used on ${M.used_bills} of these bill${M.used_bills === 1 ? '' : 's'} (came on the order day)`, M.used, 1)] : []),
+    g(`Customer order advances taken (${MI.taken})`, M.adv), ...(M.back.total ? [g(`Given back to customers (${MI.given})`, M.back, 1)] : [])]; };
 async function rMotolab(S, q, me, R) {
   const D = B.sales(S, R.from, R.to, R.staff), ml = D.motolab && D.motolab.success ? D.motolab : null;
   if (!ml) throw fail(409, 'The Moto Lab bills could not be read just now. Try again in a minute.');
-  const L = [...ml.invoices].sort(billSort), Sm = ml.summary, Cm = ml.collected, RC = ml.reconcile, A = await advSafe(me, R), out = [];
-  out.push(kp([['Total sales', rs(Sm.total_sales), `${RC.paid_count} bills paid`], ['Cash', rs(Cm.cash)], ['UPI', rs(Cm.upi)], ['Card', rs(Cm.card)],
+  const L = [...ml.invoices].sort(billSort), Sm = ml.summary, Cm = ml.collected, RC = ml.reconcile, A = await advSafe(me, R), T = mlTarget(S, R, q), out = [];
+  let MI = null;
+  if (!R.staff) try { MI = await ctr.mlMoneyIn(D, R.from, R.to); } catch (e) { console.error('report money (Moto Lab):', e.message); }
+  out.push(kp([['Total sales', rs(Sm.total_sales), `${RC.paid_count} bills paid · GST ${ind(Sm.gst_total)}`],
+    MI ? ['Money received', rs(MI.money.total.total), `Bills ${ind(MI.money.bills.total)} · advances ${ind(R2(MI.money.adv.total - MI.money.back.total))}`] : ['Paid at the bills', rs(Cm.total)],
+    ['Cash', rs(Cm.cash)], ['UPI', rs(Cm.upi)], ['Card', rs(Cm.card)],
     ['Parts', rs(Sm.parts_total), Sm.special_discount ? `after discount ${ind(Sm.special_discount)}` : 'after discounts'], ['Fitting charges', rs(Sm.labour_total), 'labour on the bills'],
-    ['GST in these bills', rs(Sm.gst_total)], ['Not paid yet', rs(RC.pending_value), `${RC.pending_count} bills`]]));
-  out.push(...payTbl(L, ['Payment methods', 'Bills: by the way the bill was paid. Cash / UPI / Card: the money in each mode.']));
+    ['Not paid yet', rs(RC.pending_value), `${RC.pending_count} bills`]]));
+  out.push(...tgBlocks(T));
+  if (MI) out.push(...sec('Money received (on the day it came)', tbl([['From'], ['Cash', 1], ['UPI', 1], ['Card', 1], ['Total', 1]], mlMoneyRows(MI),
+    ['Total money received', ...['cash', 'upi', 'card', 'total'].map(k => rs(MI.money.total[k]))]), MONEY_NOTE));
+  out.push(...payTbl(L, ['Payment methods', 'Bills: by the way the bill was paid. Cash / UPI / Card: the money in each mode (a split bill in its parts).']));
   out.push(...splitTbl(L, false));
   out.push(...sec('Staff-wise collection', tbl([['Staff'], ['Bills', 1], ['Cash', 1], ['UPI', 1], ['Card', 1], ['Total', 1]],
     (ml.staff_wise || []).map(w => [w.name, w.bills, rs(w.cash), rs(w.upi), rs(w.card), rs(w.total)]), null, 'No paid bill in these dates.')));
@@ -438,7 +490,13 @@ async function rMotolab(S, q, me, R) {
     L.map((x, i) => [i + 1, x.invoice_no, x.date, x.customer_name, payOf(x), x.collected_by_name, rs(x.parts_amount), rs(x.labour_amount), rs(x.special_discount), rs(x.amount)]),
     ['', 'Total', '', '', '', '', rs(sum(L, x => x.parts_amount)), rs(sum(L, x => x.labour_amount)), rs(sum(L, x => x.special_discount)), rs(sum(L, x => x.amount))], 'No paid bill in these dates.'),
   'Parts are after the bill’s discount; Amount = the bill.'));
-  return { blocks: out };
+  return { blocks: out, target: T };
+}
+// the same report for the pages (The Moto Lab panel's Reports through its server, the owner's The Moto Lab page): shown first, the PDF on a button
+async function mlJson(q, me) {
+  q = q || {};
+  const S = await B.snapshot(), r = B.dateRange(q, S.today), o = await rMotolab(S, q, me || {}, { from: r.from, to: r.to, text: r.text, staff: '' });
+  return { range: { key: r.key, label: r.label, from: r.from, to: r.to, text: r.text }, title: REPORTS.motolab[0], blocks: o.blocks, target: o.target, built: S.builtAt || '' };
 }
 
 const REPORTS = {
@@ -771,6 +829,6 @@ async function zipBuild(q) {
   return { name: `Invoices-${label}-${dmy(z.from)}-to-${dmy(z.to)}.zip`, body: B.zipFiles(files, C.now()), bills: n };
 }
 
-module.exports = { report, zipCheck, zipBuild, mechJson, REPORTS: Object.keys(REPORTS),
+module.exports = { report, zipCheck, zipBuild, mechJson, mlJson, REPORTS: Object.keys(REPORTS),
   // for the tests
   _: { Pdf, invoicePdf, reportPdf, colWidths, enc, tw, wrap, fit, ind, zipPick, HV, HB } };

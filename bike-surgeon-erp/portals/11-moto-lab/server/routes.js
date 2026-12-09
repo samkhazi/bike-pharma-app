@@ -202,24 +202,38 @@ router.get('/export/:kind.csv', wrap((req, res) => {
 // Sam 8 Dec 10:35 PM IST: the Sales report as a PDF (bills, cash / UPI / card, split bills, customer order advances, fitting charges,
 // every bill). The admin panel makes it from the same bills (its server/reports.js, the same numbers as its The Moto Lab page), asked
 // on this machine only (ADMIN_LOCAL, else http://127.0.0.1:3040); ?range=today|yesterday|this_week|last_week|this_month|last_month
-// or range=custom&from=yyyy-mm-dd&to=yyyy-mm-dd
+// or range=custom&from=yyyy-mm-dd&to=yyyy-mm-dd. Sam 9 Dec 8:27 AM IST: the same report as JSON for the Reports page (shown first,
+// the PDF on a button), with Mehek's monthly target kept here (tg=mm-yyyy:amount,...) and the money received.
 const ML_RANGES = new Set(['today', 'yesterday', 'this_week', 'last_week', 'this_month', 'last_month', 'custom']);
-router.get('/reports/sales.pdf', wrap(async (req, res) => {
+function repParams(req) {
   const me = actor(req);
   if (!['owner', 'accountant', 'manager'].includes(me.role)) throw httpError(403, 'Not allowed.');
   const q = req.query || {}, p = new URLSearchParams(), day = v => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : '');
   p.set('range', ML_RANGES.has(String(q.range)) ? String(q.range) : 'today');
   if (p.get('range') === 'custom') { const f = day(q.from), t = day(q.to); if (!f && !t) p.set('range', 'today'); else { p.set('from', f || t); p.set('to', t || f); } }
   if (me.name) p.set('by', String(me.name).slice(0, 60));
+  const tg = K.targetLog().slice(-120).map(x => `${x[0]}:${Math.max(0, Math.round(Number(x[1]) || 0))}`).join(',');
+  if (tg) p.set('tg', tg);
+  return p;
+}
+async function adminRep(path, p) {
   let r;
-  try { r = await fetch(`${(process.env.ADMIN_LOCAL || 'http://127.0.0.1:3040').replace(/\/+$/, '')}/api/pub/ml-sales.pdf?${p}`, { signal: AbortSignal.timeout(60000) }); }
+  try { r = await fetch(`${(process.env.ADMIN_LOCAL || 'http://127.0.0.1:3040').replace(/\/+$/, '')}${path}?${p}`, { signal: AbortSignal.timeout(60000) }); }
   catch { throw httpError(502, 'The admin panel did not answer. Try again in a minute.'); }
   if (!r.ok) { const j = await r.json().catch(() => ({})); throw httpError(r.status === 404 ? 409 : r.status >= 500 ? 502 : r.status, r.status === 404 ? 'The admin panel has no Moto Lab sales report yet: the owner runs the update.' : j.error || 'The report could not be made.'); }
-  const cd = String(r.headers.get('content-disposition') || '');
+  return r;
+}
+router.get('/reports/sales.pdf', wrap(async (req, res) => {
+  const r = await adminRep('/api/pub/ml-sales.pdf', repParams(req)), cd = String(r.headers.get('content-disposition') || '');
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Disposition', /^attachment; filename="[A-Za-z0-9._-]+"$/.test(cd) ? cd : 'attachment; filename="The-Moto-Lab-sales-report.pdf"');
   res.end(Buffer.from(await r.arrayBuffer()));
+}));
+router.get('/reports/sales.json', wrap(async (req, res) => {
+  const r = await adminRep('/api/pub/ml-sales.json', repParams(req));
+  res.setHeader('Cache-Control', 'no-store');
+  return r.json();
 }));
 router.get('/outbox', wrap(req => { const me = actor(req); if (me.role !== 'owner') throw httpError(403, 'Owner only.'); return { outbox: store.read('outbox'), links: links.status() }; }));
 router.get('/audit', wrap(req => { const me = actor(req); if (me.role !== 'owner') throw httpError(403, 'Owner only.'); return { log: db.all('SELECT * FROM audit_log ORDER BY id DESC LIMIT ?', Math.min(500, Number(req.query.limit) || 100)) }; }));

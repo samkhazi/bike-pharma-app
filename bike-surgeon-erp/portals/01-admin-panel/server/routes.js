@@ -488,6 +488,8 @@ const pubBy = q => ({ name: String(q.by || '').replace(/[^\p{L}\p{N} .'-]/gu, ''
 router.get('/pub/mech-report.json', (req, res) => pubRep(req, res, async (rep, q) => res.json(await rep.mechJson(q))));
 router.get('/pub/mech-report.pdf', (req, res) => pubRep(req, res, async (rep, q) => pubPdf(res, await rep.report('mechanics', q, pubBy(q)))));
 router.get('/pub/ml-sales.pdf', (req, res) => pubRep(req, res, async (rep, q) => pubPdf(res, await rep.report('motolab', q, pubBy(q)))));
+// Sam 9 Dec 8:27 AM IST: the same report shown on the Moto Lab panel's Reports page first (the PDF on a button); tg= Mehek's targets
+router.get('/pub/ml-sales.json', (req, res) => pubRep(req, res, async (rep, q) => res.json(await rep.mlJson(q, pubBy(q)))));
 
 router.use(requireUser);
 
@@ -985,10 +987,11 @@ const repGate = req => {
   if (!repCan(req.me)) throw Object.assign(new Error('Your login cannot see this.'), { status: 403 });
   if (!billing.on()) throw Object.assign(new Error('The old panel link is off.'), { status: 409 });
 };
+const noTg = q => { const o = { ...(q || {}) }; delete o.tg; return o; };   // Mehek's targets come from the Moto Lab panel only
 router.get('/reports/:name.pdf', async (req, res) => {
   try {
     repGate(req);
-    const f = await rep.report(String(req.params.name), req.query, req.me);
+    const f = await rep.report(String(req.params.name), noTg(req.query), req.me);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${f.name}"`);
     res.setHeader('Cache-Control', 'no-store'); res.end(f.body);
@@ -997,6 +1000,10 @@ router.get('/reports/:name.pdf', async (req, res) => {
 // Mechanics report today / Mechanics reports (Sam 8 Dec 10:41 PM IST): each mechanic's job cards of the dates, for the page
 router.get('/reports/mechanics.json', async (req, res) => {
   try { repGate(req); res.setHeader('Cache-Control', 'no-store'); res.json(await rep.mechJson(req.query)); } catch (e) { repFail(res, e, true); }
+});
+// The Moto Lab's Sales report on the owner's The Moto Lab page (Sam 9 Dec 8:27 AM IST): shown first, the PDF on a button
+router.get('/reports/motolab.json', async (req, res) => {
+  try { repGate(req); res.setHeader('Cache-Control', 'no-store'); res.json(await rep.mlJson(noTg(req.query), req.me)); } catch (e) { repFail(res, e, true); }
 });
 router.get('/export/invoices', async (req, res) => {
   try { repGate(req); res.setHeader('Cache-Control', 'no-store'); res.json(await rep.zipCheck(req.query)); } catch (e) { repFail(res, e, true); }

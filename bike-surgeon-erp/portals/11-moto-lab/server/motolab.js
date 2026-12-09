@@ -77,9 +77,11 @@ const lowLevel = it => !moving(it) ? '' : it.stock <= 0 ? (it.s30 > 0 ? 'Out, se
 // no sale for DEAD_DAYS (an item never sold: counted from the day it is known to be in the store, it.since)
 const isDead = it => it.stock > 0 && !!(it.last || it.since) && daysAgo(it.last || it.since) >= DEAD_DAYS();
 
-// What the drawer and the Paytm QR should show today
+// What the drawer and the Paytm QR should show today. Sale = the paid bills (Sam 9 Dec 8:27 AM IST: as the Sales report; a bill
+// not paid yet in the billing site is 'Pending': pn bills, pend rupees)
+const paidBill = b => b.mode !== 'Pending';
 function totals(d = today()) {
-  const B = store.read('bills').filter(b => b.date === d);
+  const A = store.read('bills').filter(b => b.date === d), B = A.filter(paidBill);
   const orders = store.read('orders');
   const O = orders.filter(o => o.date === d);
   const OR = orders.filter(o => o.ret && o.ret.date === d);
@@ -87,7 +89,8 @@ function totals(d = today()) {
   const R = store.read('rets').filter(r => r.date === d && r.kind === 'refund');
   const t = {
     n: B.length, sale: sum(B, saleOf) - sum(R, r => r.amt), fit: sum(B, b => b.fit || 0),
-    cash: sum(B, cashOf), upi: sum(B, upiOf), card: sum(B, b => b.mode === 'Card' ? recv(b) : 0), pend: sum(B, b => b.mode === 'Pending' ? recv(b) : 0), advN: O.length, advC: sum(O, advCash), advU: sum(O, advUpi),
+    cash: sum(B, cashOf), upi: sum(B, upiOf), card: sum(B, b => b.mode === 'Card' ? recv(b) : 0), pend: sum(A, b => b.mode === 'Pending' ? recv(b) : 0), pn: A.length - B.length,
+    advN: O.length, advC: sum(O, advCash), advU: sum(O, advUpi),
     refC: sum(R.filter(r => r.mode === 'Cash'), r => r.amt), refU: sum(R.filter(r => r.mode === 'UPI'), r => r.amt),
     advR: sum(OR.filter(o => o.ret.mode === 'Cash'), o => o.ret.amt) + sum(OB.filter(o => o.back.mode === 'Cash'), o => o.back.amt),
     advRU: sum(OR.filter(o => o.ret.mode === 'UPI'), o => o.ret.amt) + sum(OB.filter(o => o.back.mode === 'UPI'), o => o.back.amt),
@@ -98,17 +101,29 @@ function totals(d = today()) {
   t.advIn = t.advC + t.advU;
   return t;
 }
-// Sale this month: the old site's days before the portal started + the portal's bills, less refunds
+// Sale this month: the old site's days before the portal started + the portal's paid bills, less refunds; the working days (Monday
+// to Saturday, Sundays closed) for the target, as the admin panel counts them
+const workDays = (d, n) => Array.from({ length: n }, (_, i) => new Date(d.getFullYear(), d.getMonth(), i + 1).getDay()).filter(w => w !== 0).length;
 function month(d = C.now()) {
   const key = C.dmy(d).slice(3);
   const h = store.read('hist');
   const days = Array.from({ length: d.getDate() }, () => 0);
   if (h.month === key) (h.days || []).forEach((v, i) => { if (i < days.length) days[i] += Number(v) || 0; });
-  for (const b of store.read('bills')) if (b.date.slice(3) === key) days[+b.date.slice(0, 2) - 1] += saleOf(b);
+  for (const b of store.read('bills')) if (b.date.slice(3) === key && paidBill(b)) days[+b.date.slice(0, 2) - 1] += saleOf(b);
   for (const r of store.read('rets')) if (r.kind === 'refund' && r.date.slice(3) === key) days[+r.date.slice(0, 2) - 1] -= r.amt;
-  const tg = store.read('target');
-  return { key, days, sale: sum(days, x => x), target: tg.month === key ? tg.amt || 0 : tg.amt || 0, daysIn: new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate() };
+  const daysIn = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  return { key, days, sale: sum(days, x => x), target: targetFor(key), daysIn, wdT: workDays(d, daysIn), wdD: workDays(d, d.getDate()) };
 }
+// Mehek's monthly sale target (Sam 9 Dec 8:27 AM IST: ₹6,00,000), set by the owner: each one counts from its month on, until changed.
+// store 'target' = {month, amt, by, log: [['mm-yyyy', amount, by, time], ...]} (a target saved before: its amount from its month on)
+const ymKey = k => String(k).slice(3) + String(k).slice(0, 2);
+function targetLog() {
+  const t = store.read('target') || {};
+  const L = Array.isArray(t.log) ? t.log.filter(x => Array.isArray(x) && /^\d{2}-\d{4}$/.test(String(x[0])) && Number(x[1]) >= 0)
+    : /^\d{2}-\d{4}$/.test(String(t.month || '')) && Number(t.amt) > 0 ? [[String(t.month), Number(t.amt), t.by || '', '']] : [];
+  return [...L].sort((a, b) => (ymKey(a[0]) < ymKey(b[0]) ? -1 : ymKey(a[0]) > ymKey(b[0]) ? 1 : 0));
+}
+const targetFor = key => targetLog().filter(x => ymKey(x[0]) <= ymKey(key)).reduce((a, x) => Number(x[1]) || 0, 0);
 const committed = () => { const b = store.read('budget'); return (b.bought || 0) + sum(store.read('plans').filter(p => p.st === 'Planned' || p.st === 'Ordered' || p.st === 'Waiting for owner'), p => p.amt); };
 
 // ---- helpers ------------------------------------------------------------------------------------------
@@ -525,9 +540,11 @@ function setBudget(me, body) {
   return { msg: `Budget set to ${inr(amt)} for this month.` };
 }
 function setTarget(me, body) {
-  const amt = int(body.amt); if (!(amt >= 0)) bad('Type the target.');
-  store.write('target', { month: C.dmy(C.now()).slice(3), amt, by: me.name });
-  return { msg: `Target set to ${inr(amt)}.` };
+  const amt = int(body.amt); if (!(amt >= 0)) bad('Type the target.'); if (amt > 999999999) bad('Type a smaller target.');
+  const now = C.now(), key = C.dmy(now).slice(3), L = targetLog().filter(x => x[0] !== key);
+  L.push([key, amt, me.name, nowT()]); while (L.length > 60) L.shift();
+  store.write('target', { month: key, amt, by: me.name, log: L });
+  return { msg: amt ? `Target set to ${inr(amt)} a month, from ${C.MONTHS[now.getMonth()]} on.` : `No target from ${C.MONTHS[now.getMonth()]} on.` };
 }
 
 // ---- day closing ----------------------------------------------------------------------------------
@@ -554,5 +571,5 @@ function reopenDay(me) {
 }
 
 module.exports = { saleOf, SIZES, szKind, addMon, saveSizes, newClaim, claimStep, OPEN_FLOAT, DISC_MAX, DIFF_LIMIT, RETURN_DAYS, DEAD_DAYS, NOTES, CATS, today, nowT, sum, inr, phone, daysAgo, subOf, amtOf, recv, cashOf, upiOf, advCash, advUpi,
-  itemsView, lowLevel, isDead, totals, month, committed, dayLocked, nameOf, makeBill, returnBill, newOrder, orderArrived, orderCancel, orderBilled, applyAdvances, live, advUsed, orderReceipt,
+  itemsView, lowLevel, isDead, totals, month, targetLog, committed, dayLocked, nameOf, makeBill, returnBill, newOrder, orderArrived, orderCancel, orderBilled, applyAdvances, live, advUsed, orderReceipt,
   newItem, editItem, countItem, stockIn, newPlan, planStep, planDecide, setBudget, setTarget, closing, reopenDay, cleanFits };

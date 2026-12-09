@@ -86,8 +86,7 @@ const stockOut = it => ({ serial: it.sku, name: M.nameOf(it), brand: it.brand, m
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 function summaryOut() {
   const now = C.now(), d = M.today(), t = M.totals(), mo = M.month();
-  const y = now.getFullYear(), m = now.getMonth(), daysIn = mo.daysIn;
-  const work = n => Array.from({ length: n }, (_, i) => new Date(y, m, i + 1).getDay()).filter(w => w !== 0).length; // Mon–Sat
+  const m = now.getMonth(), daysIn = mo.daysIn;
   const S = require('./store'), orders = S.read('orders');
   const items = M.itemsView(), claims = S.read('claims'), cust = S.read('cust'), B = S.read('budget'), H = S.read('handovers');
   const MB = S.read('bills').filter(b => b.date.slice(3) === mo.key);
@@ -97,7 +96,8 @@ function summaryOut() {
   const openC = claims.filter(c => c.st !== 'Given back'), since = c => c.steps[c.steps.length - 1][1];
   const dead = items.filter(M.isDead), last = H[0] || null;
   return { date: d, at: M.nowT(),
-    month: { key: mo.key, name: MONTHS[m], sale: mo.sale, target: mo.target, days: mo.days, daysIn, workDays: work(daysIn), workDone: work(now.getDate()) },
+    month: { key: mo.key, name: MONTHS[m], sale: mo.sale, target: mo.target, days: mo.days, daysIn, workDays: mo.wdT, workDone: mo.wdD },   // working days Mon–Sat
+    targets: M.targetLog().map(x => [x[0], Number(x[1]) || 0]),   // Mehek's target of each month it was set (Sam 9 Dec: the admin's Sales report)
     today: { sale: t.sale, bills: t.n, cash: t.cash, upi: t.upi, card: t.card, pend: t.pend, fit: t.fit, advIn: t.advIn, refunds: t.refC + t.refU },
     orders: { open: open.length, arrived: open.filter(o => o.st === 'arrived').length, late: open.filter(o => o.st === 'ordered' && o.eta && M.daysAgo(o.eta) > 0).length, advHeld: M.sum(open, o => o.adv) },
     claims: { open: openC.length, ready: openC.filter(c => ['Replaced', 'Repaired', 'Rejected'].includes(c.st)).length, late: openC.filter(c => c.st === 'Sent to brand' && M.daysAgo(since(c)) > 14).length,

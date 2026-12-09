@@ -685,20 +685,7 @@ async function moneyIn(D, from, to, staff = '') {
     if (mine.has(id) || (c && advAt(c.invoice))) { add(used, mode, part); usedN++; }
   }
   // The Moto Lab bills paid with a customer order's advance (saved paid in full there): that advance came on the order day
-  if (S && S.mlOk && D.motolab && D.motolab.success) {
-    const day = new Map(S.mlDay), byNo = new Map();
-    for (const c of S.ml.values()) byNo.set(String(c.invoice_no || '').toUpperCase(), c);
-    for (const r of db.all('SELECT j FROM ml_orders')) {
-      let o; try { o = JSON.parse(r.j); } catch { continue; }
-      const A = R2(fl(o.used));
-      if (o.st !== 'given' || !o.linked || !(A > 0) || !o.bill) continue;
-      const c = byNo.get(String(o.bill).toUpperCase()), d = c ? day.get(c.id) : null;
-      if (!c || !c.paid || !d || d < from || d > to) continue;
-      if (staff && (staff === '__none__' ? lw(c.staff) !== '' : lw(c.staff) !== lw(staff))) continue;
-      const ca = R2(Math.min(o.mode === 'Cash' ? A : o.mode === 'Split' ? fl(o.cash) : 0, A));
-      add(used, 'cash', ca); add(used, 'upi', R2(A - ca)); usedN++;
-    }
-  }
+  usedN += mlUsed(S, D, from, to, staff, (m, a) => add(used, m, a));
   for (const r of rows) { if (r.void) continue; if (r.amount >= 0) add(adv, r.mode, r.amount); else add(back, r.mode, -r.amount); }
   const DR = (D.dealer_credit && D.dealer_credit.received) || {};
   for (const k of ['cash', 'upi', 'card', 'bank']) add(dealer, k, fl(DR[k]));
@@ -706,6 +693,48 @@ async function moneyIn(D, from, to, staff = '') {
   const live = rows.filter(r => !r.void);
   return { from, to, note, money: { paid, used, used_bills: usedN, bills, adv, dealer, back, total },
     taken: live.filter(r => r.amount >= 0).length, given: live.filter(r => r.amount < 0).length, rows: rows.slice(-300).map(advOut), count: rows.length, held: advHeld() };
+}
+// the Moto Lab bills of these dates paid with a customer order's advance (saved paid in full in the billing): each one's advance,
+// cash first, the rest UPI (as the panel uses it), to add(mode, amount); how many bills
+function mlUsed(S, D, from, to, staff, add) {
+  if (!(S && S.mlOk && D.motolab && D.motolab.success)) return 0;
+  const lw = v => String(v || '').trim().toLowerCase();
+  const day = new Map(S.mlDay), byNo = new Map();
+  for (const c of S.ml.values()) byNo.set(String(c.invoice_no || '').toUpperCase(), c);
+  let n = 0;
+  for (const r of db.all('SELECT j FROM ml_orders')) {
+    let o; try { o = JSON.parse(r.j); } catch { continue; }
+    const A = R2(fl(o.used));
+    if (o.st !== 'given' || !o.linked || !(A > 0) || !o.bill) continue;
+    const c = byNo.get(String(o.bill).toUpperCase()), d = c ? day.get(c.id) : null;
+    if (!c || !c.paid || !d || d < from || d > to) continue;
+    if (staff && (staff === '__none__' ? lw(c.staff) !== '' : lw(c.staff) !== lw(staff))) continue;
+    const ca = R2(Math.min(o.mode === 'Cash' ? A : o.mode === 'Split' ? fl(o.cash) : 0, A));
+    add('cash', ca); add('upi', R2(A - ca)); n++;
+  }
+  return n;
+}
+// The Moto Lab alone (its Sales report, Sam 9 Dec 8:27 AM IST: "divided like cash, how much paid ... as Bike Surgeon's"): the money
+// of these dates, each rupee once on the day it came, as moneyIn: its paid bills' money without the customer order advance in them
+// (it came on the order day), the order advances taken, minus what went back (a cancelled order, an advance above its bill).
+// D = the Sales report of these dates (billing.js sales()). null when The Moto Lab bills could not be read.
+async function mlMoneyIn(D, from, to) {
+  const ML = D && D.motolab && D.motolab.success ? D.motolab : null;
+  if (!ML) return null;
+  const { out, note, S } = await advRows(from, to);
+  const Z = () => ({ cash: 0, upi: 0, card: 0, bank: 0, total: 0 });
+  const add = (o, m, a) => { const k = modeKey(m); o[k] = R2(o[k] + a); o.total = R2(o.total + a); };
+  const paid = Z(), used = Z(), adv = Z(), back = Z(), bills = Z(), total = Z(), C0 = ML.collected || {};
+  for (const k of ['cash', 'upi', 'card']) add(paid, k, fl(C0[k]));
+  const usedN = mlUsed(S, D, from, to, '', (m, a) => add(used, m, a));
+  const rows = out.filter(r => r.biz === 'ml');
+  for (const r of rows) { if (r.void) continue; if (r.amount >= 0) add(adv, r.mode, r.amount); else add(back, r.mode, -r.amount); }
+  for (const k of ['cash', 'upi', 'card', 'bank', 'total']) { bills[k] = R2(paid[k] - used[k]); total[k] = R2(bills[k] + adv[k] - back[k]); }
+  const live = rows.filter(r => !r.void);
+  let hn = 0, hs = 0;
+  for (const r of db.all('SELECT j FROM ml_orders')) { try { const o = JSON.parse(r.j); if (o.st === 'ordered' || o.st === 'arrived') { hn++; hs += fl(o.adv); } } catch { /* skipped */ } }
+  return { from, to, note, money: { paid, used, used_bills: usedN, bills, adv, back, total },
+    taken: live.filter(r => r.amount >= 0).length, given: live.filter(r => r.amount < 0).length, rows: rows.slice(-300).map(advOut), count: rows.length, held: { count: hn, amount: R2(hs) } };
 }
 const ymdOf = v => { const s = String(v || ''); const m = /^(\d{2})-(\d{2})-(\d{4})$/.exec(s); return m ? `${m[3]}-${m[2]}-${m[1]}` : /^\d{4}-\d\d-\d\d$/.test(s) ? s : ''; };
 const hm = v => { const m = /(\d{1,2}):(\d{2})\s*([ap]m)?/i.exec(String(v || '')); if (!m) return '00:00:00'; let h = +m[1]; const ap = (m[3] || '').toLowerCase(); if (ap === 'pm' && h < 12) h += 12; if (ap === 'am' && h === 12) h = 0; return `${String(h).padStart(2, '0')}:${m[2]}:00`; };
@@ -1155,6 +1184,6 @@ function counts(me) {
 const bump = () => { try { db.setSetting('revision', Number(db.setting('revision', '0')) + 1); } catch { /* the pages ask again later */ } };
 
 module.exports = { pubMl, tables, takeAdvance, removeAdvance, billAdv, afterPay, poList, poCreate, poAct, poLink, poFor, billNew, poGet: id => poOut(poGet(id), true), poPrint, pubPo, pubMw, mwPrint,
-  advances, moneyIn, mlOrders, mechAdd, mechSet, mechFind, mechList, mechOne, mechOnb, mechPh, mechFromApp, cmCreate, isCm, cmOf, billMech, walletUse, walletRelease, reconcile, pushAll, counts, tplMap, saveTpl,
+  advances, moneyIn, mlMoneyIn, mlOrders, mechAdd, mechSet, mechFind, mechList, mechOne, mechOnb, mechPh, mechFromApp, cmCreate, isCm, cmOf, billMech, walletUse, walletRelease, reconcile, pushAll, counts, tplMap, saveTpl,
   // for the tests
   cmLines, poOut, ymdOf, hm };

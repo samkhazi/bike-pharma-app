@@ -890,14 +890,17 @@ const PARTS_ACTS = {
   assign: (me, b) => bw.assign(me, b), unassign: (me, b) => bw.unassign(me, b.id), weekly: (me, b) => bw.weekly(me, b),
   order: (me, b) => bw.orderPart(me, b),   // Sam 1 Dec: a requested part onto the billing's Daily Order Sheet, brand-wise
   // Sam 2 Dec, the parts request flow: the brand's counter attends, adds each part, sends the rest to Nagaraj; Nagaraj arranges
-  fattend: (me, b) => bw.prfAttend(me, b), fadd: (me, b) => bw.prfAdd(me, b), fsend: (me, b) => bw.prfSend(me, b), fmark: (me, b) => bw.prfMark(me, b),
+  // Sam 10 Dec 11:33 IST: Saniya's Open invoice (fopen; fadd of an older page opens it too: the pushed part is never added by
+  // itself), Added = the bill's line that is the part (fmark with line), Not in stock = to Nagaraj from her (fnis)
+  fattend: (me, b) => bw.prfAttend(me, b), fopen: (me, b) => bw.prfOpen(me, b), fadd: (me, b) => bw.prfOpen(me, b), fsend: (me, b) => bw.prfSend(me, b),
+  fmark: (me, b) => bw.prfMark(me, b), fnis: (me, b) => bw.prfNis(me, b),
   farr: (me, b) => bw.prfArranged(me, b), fnf: (me, b) => bw.prfNotFound(me, b),
   fask: (me, b) => bw.prfAsk(me, b),   // Sam 2 Dec 18:14 IST: Nagaraj sends a part for the customer's approval (the day it comes)
   // Sam 4 Dec, the workflow: Nagaraj confirms he arranges it; the counter sends the parts in stock to Saniya, adds an arranged part
   // to stock (the Inventory's form, or by hand), and Saniya puts them on the bill (5 minutes)
   fsan: (me, b) => bw.prfSan(me, b), fcf: (me, b) => bw.prfConfirm(me, b), fstk: (me, b) => bw.prfStkTok(me, b), fstkman: (me, b) => bw.prfStkMan(me, b),
   // Sam 4 Dec (inventory points, 4): a push For checking: Saniya's Part ready, Received back, Given back; the counter's Received back
-  // (Use on this job card is fadd / fmark with use)
+  // (Use on this job card is fmark with use and the bill's line)
   fready: (me, b) => bw.prfReady(me, b), fback: (me, b) => bw.prfBack(me, b), fgive: (me, b) => bw.prfGiveBack(me, b), fctrback: (me, b) => bw.prfCtrBack(me, b),
 };
 router.post('/bill/parts/:act', bwRun(async (req, b) => {
@@ -907,6 +910,7 @@ router.post('/bill/parts/:act', bwRun(async (req, b) => {
   const out = await bw.requests(req.me, String(b.missed || '').slice(0, 10));
   if (r && typeof r.msg === 'string') out.msg = r.msg;
   if (r && typeof r.tok === 'string') out.tok = r.tok;   // Add to stock: the Inventory form's one-time key
+  if (r && r.bill > 0) out.bill = r.bill;                 // Open invoice: the bill that opens
   return out;
 }));
 // Sam 1 Dec (Saniya): Add to invoice: a request's parts go on its job card's bill (made when it has none), then the bill opens

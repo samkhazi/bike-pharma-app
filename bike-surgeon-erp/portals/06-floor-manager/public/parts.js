@@ -13,6 +13,8 @@
 // typed when it is in no list); the box shows the picked parts with their Ref and stock, then Push: the request goes to the counter
 // of the bike's brand (every counter and Saniya see it; that counter's 15 minutes start at the push). The same box for Prasad and
 // Sameer.
+// Sam 10 Dec 11:33 IST (Figma "Parts on the invoice (10 Dec)" P1 646:5): a part can be typed in the box again (its name and how many,
+// + Add): it goes in the picked list as Typed and is pushed with the rest, as the old system's typed parts were.
 'use strict';
 (() => {
 const B = window.BSF;
@@ -51,14 +53,14 @@ function ctrOf(id) {
 B.ppTag = id => { const c = ctrOf(id); return c.n ? `<span class="pp-tag">${logo(c.b, 'pp-lg')}${pill(`${c.b} · goes to Counter ${c.n}`, 'gray')}</span>` : pill('No brand · every counter', 'orange'); };
 
 // ---------------- one job card's part push ------------------------------------------------------------------------------------
-const S = {};   // job card -> { cart: [{ k, n, pn, q, ref, sec, st, rack, src: dg | ours | typed }], sending: '' | inv | chk }
-const st = id => S[id] || (S[id] = { cart: [], sending: '' });
+const S = {};   // job card -> { cart: [{ k, n, pn, q, ref, sec, st, rack, src: dg | ours | typed }], sending: '' | inv | chk, tn, tq }
+const st = id => S[id] || (S[id] = { cart: [], sending: '', tn: '', tq: 1 });
 const stockPill = c => (c.src !== 'typed' && typeof c.st === 'number' ? (c.st > 0 ? pill(`In stock ${c.st}`, 'green') : pill('Out of stock', 'red')) : pill('Not in inventory', 'gray'));
 function rowHtml(id, c, i) {
   const tag = c.ref ? `Ref ${c.ref}` : c.src === 'ours' ? 'Our stock' : c.src === 'typed' ? 'Typed' : 'No Ref';
-  const sub = c.src === 'typed' ? 'Typed in Find Part: in no list'
+  const sub = c.src === 'typed' ? 'Typed: in no list'
     : [c.pn ? `<span class="mono">${esc(c.pn)}</span>` : '', esc(c.sec), c.rack ? 'rack ' + esc(c.rack) : ''].filter(Boolean).join(' · ');
-  return `<div class="pp-pk"><span class="pp-ref${c.ref ? '' : ' no'}">${esc(tag)}</span><span class="grow"><b>${esc(c.n)}</b>${sub ? `<small class="muted">${sub}</small>` : ''}</span>
+  return `<div class="pp-pk${c.src === 'typed' ? ' typ' : ''}"><span class="pp-ref${c.ref ? '' : ' no'}${c.src === 'typed' ? ' typ' : ''}">${esc(tag)}</span><span class="grow"><b>${esc(c.n)}</b>${sub ? `<small class="muted">${sub}</small>` : ''}</span>
     <span class="pp-pks2">${stockPill(c)}<span class="pp-qty"><button data-pp="qm" data-id="${id}" data-i="${i}" aria-label="One less">−</button><b>${c.q}</b><button data-pp="qp" data-id="${id}" data-i="${i}" aria-label="One more">+</button></span>
     <button class="pp-rm" data-pp="del" data-id="${id}" data-i="${i}">Remove</button></span></div>`;
 }
@@ -66,15 +68,21 @@ function rowHtml(id, c, i) {
 function box(id) {
   const s = st(id), c = ctrOf(id), n = s.cart.length;
   const tile = `<button class="pp-fpt" data-pp="fp" data-id="${id}"><span class="pp-fpi">${ic('search')}</span><span class="grow"><b>Find Part</b><small>The full catalogue opens on this bike. Tap a number or a row, Add, then Push.</small></span><b class="go">Open ›</b></button>`;
-  const head = `<div class="pp-ph"><b>Picked · ${n} part${n === 1 ? '' : 's'}</b><small class="muted">Added in Find Part</small></div>`;
-  const list = n ? `<div class="pp-pks">${s.cart.map((x, i) => rowHtml(id, x, i)).join('')}</div>` : '<div class="pp-none">Nothing picked yet: open Find Part and Add the parts.</div>';
+  // Sam 10 Dec: a part typed by its name (not in Find Part): + Add puts it in the list as Typed
+  const typ = `<div class="pp-typ"><div class="pp-typh"><b>Not in Find Part? Type the part</b>${pill('New', 'yel')}</div>
+    <div class="pp-typf"><input class="inp" id="pp-tn-${id}" data-ppi="tn" data-id="${id}" value="${esc(s.tn)}" maxlength="120" placeholder="Part name, e.g. Clutch cable" autocomplete="off" aria-label="Part name">
+    <span class="pp-qty"><button data-pp="tqm" data-id="${id}" aria-label="One less">−</button><b>${s.tq}</b><button data-pp="tqp" data-id="${id}" aria-label="One more">+</button></span>
+    <button class="btn pp-tadd" data-pp="tadd" data-id="${id}">${ic('plus')}Add</button></div>
+    <small>The part name as the counter knows it, and how many. It goes in the list below as Typed.</small></div>`;
+  const head = `<div class="pp-ph"><b>Picked · ${n} part${n === 1 ? '' : 's'}</b><small class="muted">Added in Find Part or typed</small></div>`;
+  const list = n ? `<div class="pp-pks">${s.cart.map((x, i) => rowHtml(id, x, i)).join('')}</div>` : '<div class="pp-none">Nothing picked yet: open Find Part and Add the parts, or type one above.</div>';
   const to = c.n ? `Goes to Counter ${c.n} · ${c.lab}` : 'Goes to every counter';
   const why = c.n ? `Every counter and Saniya see it. Only Counter ${c.n} attends. Their 15 min starts when you push.`
     : 'The job card has no brand the counters know: every counter and Saniya see it, and any counter can attend. The 15 min starts when you push.';
   const bar = `<div class="pp-bar">${c.n ? `<span class="pp-ctrlg">${CTRS[c.n - 1][2].map(b => logo(b, b === c.b ? 'on' : '')).join('')}</span>` : ''}<span class="grow"><b>${esc(to)}</b><small>${esc(why)}</small></span>${pushBtns(id, 'send', 'sendchk')}</div>`;
   // Sam 4 Dec (inventory points, 4): two choices: For invoice (as always) or For checking (the part goes out and must come back)
   const note = '<p class="pp-two"><b>For invoice:</b> as always, the part goes on the job card\'s invoice. <b>For checking:</b> the mechanic only tries it; it must come back to the counter and nothing goes on the invoice (if it fits, Saniya puts it on: Use on this job card).</p>';
-  return `<div class="pp">${tile}${head}${list}${bar}${note}</div>`;
+  return `<div class="pp">${tile}${typ}${head}${list}${bar}${note}</div>`;
 }
 B.ppBox = box;
 // the two pushes: For invoice and For checking
@@ -161,6 +169,21 @@ function pParts() {
 B.routes.parts = pParts;
 
 // ---------------- events ------------------------------------------------------------------------------------------------------
+// typing in the box: nothing is drawn again under the fingers (the page reads its job card every few seconds)
+const before = B.hold;
+B.hold = () => !!(before && before()) || (() => { const a = document.activeElement; return !!(a && a.closest && a.closest('.pp-typ') && a.tagName === 'INPUT'); })();
+// Sam 10 Dec: the typed part into the list (once; up to 30), the box ready for the next one
+function addTyped(id) {
+  const s = st(id), el = document.getElementById('pp-tn-' + id), n = line(el ? el.value : s.tn, 120);
+  const again = () => { const f = document.getElementById('pp-tn-' + id); if (f) f.focus(); };
+  if (pk(n).length < 2) { toast('Type the part name first.'); again(); return; }
+  const c = { n, pn: '', q: Math.min(Math.max(Math.floor(s.tq) || 1, 1), 99), ref: '', sec: '', st: null, rack: '', src: 'typed' }, k = keyOf(c);
+  if (s.cart.some(y => keyOf(y) === k)) { toast(`${n} is already in the list.`); again(); return; }
+  if (s.cart.length >= 30) { toast('Up to 30 parts in one push.'); return; }
+  s.cart.push(c); s.tn = ''; s.tq = 1;
+  R(); if (FP.jc === id) { fpHead(); fpHave(); }
+  again();
+}
 async function push(id, chk) {
   const s = st(id);
   if (!s.cart.length || s.sending) return;
@@ -189,11 +212,19 @@ document.addEventListener('click', e => {
     case 'fpclose': fpClose(); break;
     case 'fppush': if (s.cart.length && !s.sending) push(id).then(() => { if (!s.cart.length) fpClose(); }); break;
     case 'fppushchk': if (s.cart.length && !s.sending) push(id, true).then(() => { if (!s.cart.length) fpClose(); }); break;
+    case 'tqm': if (s.tq > 1) { s.tq--; R(); } break;
+    case 'tqp': if (s.tq < 99) { s.tq++; R(); } break;
+    case 'tadd': addTyped(id); break;
   }
 });
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.dataset && t.dataset.ppi === 'find') { PQ = t.value.slice(0, 40); R(); }
+  if (t.dataset && t.dataset.ppi === 'tn') { const id = Math.floor(+t.dataset.id || 0); if (id) st(id).tn = t.value.slice(0, 120); }
+});
+document.addEventListener('keydown', e => {
+  const t = e.target;
+  if (e.key === 'Enter' && t.dataset && t.dataset.ppi === 'tn') { e.preventDefault(); const id = Math.floor(+t.dataset.id || 0); if (id) addTyped(id); }
 });
 // opened straight on the parts login's page (a reload): live.js drew it before this file was there
 if (isPP() || B.ui.route === 'parts') R();

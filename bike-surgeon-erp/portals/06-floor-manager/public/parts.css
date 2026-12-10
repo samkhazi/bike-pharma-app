@@ -92,3 +92,15 @@ html.pp-fp-on,html.pp-fp-on body{overflow:hidden}
 .pp-ctrlg img{height:36px;max-width:88px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:8px;padding:3px;opacity:.4}
 .pp-ctrlg img.on{opacity:1;border-color:var(--fg)}
 @media (max-width:700px){.pp-ctrlg img{height:30px;max-width:72px}}
+/* Sam 10 Dec (Figma 646:5): a part typed by its name, + Add; a typed row in the list is yellow with a dark Typed tag */
+.pp-typ{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--yel);border-radius:12px;background:color-mix(in srgb,var(--yel) 16%,var(--card))}
+.pp-typh{display:flex;align-items:center;gap:8px}.pp-typh b{font-size:14px}
+.pp-typf{display:flex;align-items:center;gap:8px}
+.pp-typf .inp{flex:1;min-width:0}
+.pp-typf .pp-qty{background:var(--card)}
+.pp-typf .pp-qty button{height:34px}
+.btn.pp-tadd{flex:none;background:#111;border-color:#111;color:#fff}
+.pp-typ>small{font-size:12px;color:var(--muted)}
+.pp-pk.typ{background:color-mix(in srgb,var(--yel) 14%,var(--card))}
+.pp-ref.typ{background:#111;color:#fff}
+@media (max-width:700px){.pp-typf{flex-wrap:wrap}.pp-typf .inp{flex-basis:100%}.btn.pp-tadd{flex:1;justify-content:center}}

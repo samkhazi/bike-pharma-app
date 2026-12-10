@@ -1743,7 +1743,7 @@ function pBill(){const id=+UI.param||0,head=(a,b)=>topbar(a,b,['invoice-new','Ne
  if(PB.length&&(!UI.bwPoB||UI.bwPoB.id!==v.id||UI.bwPoB.ph!==pph))UI.bwPoB={id:v.id,ph:pph,ids:bwPoDef(PB)};
  const poTop=PB.length?`<section class="card" style="background:color-mix(in srgb,var(--yel) 14%,var(--card));border:1px solid var(--yel);gap:12px"><div class="row" style="gap:12px;align-items:center"><span style="flex:none;width:34px;height:34px;border-radius:10px;background:var(--yel);color:var(--onYel);display:grid;place-items:center;font-weight:800;font-size:12px">PO</span><div class="cell2"><b style="font-size:16px">${esc(PB[0].cust)} has ${PB.length===1?'a pre-order':PB.length+' pre-orders'}</b><small>Found by the mobile on this bill. Its parts go on the bill and its advance comes off: only the balance is collected.</small></div></div>${PB.map(p=>bwPoPick(p,UI.bwPoB.ids.includes(p.id),busy,'bill')).join('')}<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn pri" data-act="bpo-add" ${busy}>${ic('plus')} Add to this bill</button><button class="btn" data-act="bpo-no" ${busy}>Not now</button></div></section>`:'';
  const poDone=UI.bwNote&&UI.bwNote.id===v.id&&Date.now()-UI.bwNote.at<120000?`<section class="card" style="background:color-mix(in srgb,var(--green) 12%,var(--card));padding:12px 18px"><b style="color:var(--greenT)">✓ ${esc(UI.bwNote.text)}</b></section>`:'';
- return head(title,subT)+warn+poDone+poTop+`<div class="grid g21"><div class="grid">${J?bwJcCard(J)+items+bwLabour(J,L2)+bwParts(J,busy)+bwTray(J,v.id,busy):items}</div><div class="grid">${bill}${bwMechCard(v,busy)}${cust}${billTo}</div></div>`;}
+ return head(title,subT)+warn+poDone+poTop+bwFlow(v,J,busy)+`<div class="grid g21"><div class="grid">${J?bwJcCard(J)+items+bwLabour(J,L2)+bwParts(J,busy)+bwTray(J,v.id,busy):items}</div><div class="grid">${bill}${bwMechCard(v,busy)}${cust}${billTo}</div></div>`;}
 
 // ---- the job card parts of a service bill (update 17, bill-details.php): the bike, the labour, the parts asked for, the tray
 const ORD={1:'1st',2:'2nd',3:'3rd'};
@@ -1775,6 +1775,80 @@ function bwParts(J,busy){const rq=J.request;if(!rq)return '';const pushed=tIST(r
  return card('Parts requested',`<div class="row" style="gap:14px;flex-wrap:wrap"><small class="muted">Pushed ${esc(bwDT(rq.at))}${rq.by?` · attended by ${esc(rq.by)}`:''}</small>${open?`<small>Time to attend: ${cd(pushed+900000)}</small>`:''}${rq.missed?pill('Overdue','orange'):''}</div>`
   +(rq.items.length?rq.items.map(row).join(''):`<div class="list">${rq.products.map(p=>`<div class="row" style="gap:6px">${ic('box')}<b>${esc(p)}</b></div>`).join('')}</div>`)
   +(J.can.parts?'':'<small class="muted">Inventory staff, the manager or the owner mark the parts.</small>'),'',rq.items.length?`${ready} of ${rq.items.length} ready`:'');}
+// ---- Sam 10 Dec 11:33 IST (Figma "Parts on the invoice (10 Dec)" P4 647:2; the old bill page's "Parts Requested" box,
+// bill-details.php): the job card's parts requests on top of its invoice. The pushed part never goes on the bill by itself: Saniya
+// (or the owner) adds the real part in Items (the same OEM part or a suitable one of our stock), then Added on its row picks the
+// bill's line that is it. Find puts the part's name in the search; Not in stock sends it to Nagaraj (his 30 minutes).
+const BWF_DROP=/^(SET|ASSY|ASSEMBLY|COMP|COMPL|KIT|THE|AND|FOR|WITH|OEM|NEW)$/i;
+// the search words of a part's name: its first 2 words that say what it is (not SET, ASSY, COMP …; "H/L" stays as it is)
+const bwfWords=n=>{const all=String(n||'').split(/[\s,]+/).map(x=>x.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g,'')).filter(Boolean),w=all.filter(x=>x.length>1&&!BWF_DROP.test(x));return (w.length?w:all).slice(0,2).join(' ');};
+function bwfState(F,f,it){const due=x=>((it.steps.filter(y=>y.s===x).pop())||{}).due,sm=t=>`<small class="muted">${t}</small>`;
+ switch(it.st){
+  case 'bill':return pill(`On the bill · ${pfT(it.add.at)}`,'green')+sm(`${it.add.nm?'Added: '+esc(it.add.nm):'On the bill'}${it.n>1?' ×'+it.n:''}${it.add.by?' · '+esc(it.add.by):''}`);
+  case 'san':return `<span class="pill p-blue">${F.san?'With you':'With Saniya'} · ${pfcd(due('san'))}</span>`;
+  case 'new':return `<span class="pill p-orange">With ${f.ctr?'Counter '+f.ctr:'the counter'} · ${pfcd(due('ctr'))}</span>`;
+  case 'nag':return `<span class="pill p-violet">With Nagaraj · ${pfcd(due('nag'))}</span>`+(it.nis?sm(`Not in stock · ${pfT(it.nis.at)} · ${esc(it.nis.by)}`):'');
+  case 'cf':return `<span class="pill p-violet">Nagaraj confirmed · ${pfcd(due('nag'))}</span>`;
+  case 'ask':return pill('With the advisor · customer’s OK','violet');
+  case 'yes':return pill(`Customer approved · Nagaraj by ${pfD2(it.ap.eta)}`,'green');
+  case 'no':return pill('Not approved · next service','gray');
+  case 'arr':return pill(`Arranged ${pfT(it.arr.at)} · the counter adds it to stock`,'orange');
+  case 'stk':return pill('In stock · the counter sends it to Saniya','green');
+  case 'nf':return pill('Not found · '+it.nf.why,'gray')+(it.nf.ord?sm(esc(it.nf.ord)):'');
+  case 'crd':return pill(`Out for checking · Prasad · ${pfT(it.rd.at)}`,'orange');
+  case 'crb':return pill(`Back with Saniya · ${pfT(it.rb.at)}`,'blue');
+  case 'cgb':return pill('Given back to the counter','violet');
+  case 'cback':return pill('Back at the counter','green');}
+ return pill(it.st||'—','gray');}
+// which line of the bill is the part: newest first, the newest not used for another part picked
+function bwfChooser(v,it,used,busy){const L=v.items.slice().sort((a,b)=>b.id-a.id),P=UI.pfLine;
+ if(!L.length)return `<div class="bwf-ch" id="bwf-ch"><b>Nothing is on the bill yet</b><small>Add ${esc(it.name)} or a suitable part in Items below (search or scan), then tap Added.</small><div class="row" style="gap:8px"><button class="btn" data-act="bwf-cancel">Close</button></div></div>`;
+ const sel=P.sel&&L.some(x=>x.id===P.sel)?P.sel:(L.find(x=>!used.has(x.id))||L[0]).id;
+ return `<div class="bwf-ch" id="bwf-ch"><b>Which line on the bill is the ${esc(it.name)}?</b>${L.map((x,i)=>`<label class="bwf-o"><input type="radio" name="bwfl" value="${x.id}" ${x.id===sel?'checked':''}><span class="cell2"><b>${esc(x.name)}</b><small class="muted">${esc([x.brand,x.part].filter(Boolean).join(' · '))}${x.brand||x.part?' · ':''}×${x.qty}${used.has(x.id)?' · Added for '+esc(used.get(x.id)):i===0?' · newest on the bill':''}</small></span></label>`).join('')}
+  <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn pri" data-act="bwf-save" ${busy}>${ic('check')} Save · Added</button><button class="btn" data-act="bwf-cancel">Cancel</button></div></div>`;}
+function bwfRow(v,F,f,it,used,busy){const k=esc(it.k),ps=F.ps&&F.ps[it.k],s=ps&&ps.st,mine=F.san&&v.can.edit&&(f.chk?it.st==='crd':it.st==='san'),use=f.chk?1:0;
+ const stock=it.pn?(s?(s.n>0?` · OEM in stock ${s.n}${s.rack?' · rack '+esc(s.rack):''}`:' · OEM out of stock'):ps&&ps.many?` · ${ps.many} parts of this name`:' · not in our list'):'';
+ const sub=it.pn?`${esc(it.pn)} · ×${it.q}${stock}`:`Typed part · ×${it.q}`;
+ const acts=mine?`<span class="bwf-a"><button class="btn" data-act="bwf-find" data-n="${esc(it.name)}" data-id="${f.id}" data-k="${k}" data-use="${use}" ${busy}>${ic('search')} Find</button><button class="btn pri" data-act="bwf-added" data-id="${f.id}" data-k="${k}" data-use="${use}" ${busy}>${ic('check')} ${f.chk?'Use on this job card':'Added'}</button>${f.chk?'':`<button class="btn" data-act="bwf-nis" data-id="${f.id}" data-k="${k}" data-n="${esc(it.name)}" ${busy}>Not in stock</button>`}</span>`:'';
+ const P=UI.pfLine,open=mine&&P&&P.bill===v.id&&P.id===f.id&&P.k===it.k;
+ return `<div class="bwf-r${mine?' mine':''}"><span class="cell2"><b>${esc(it.name)}</b><small class="muted">${sub}</small></span><span class="bwf-s">${bwfState(F,f,it)}</span>${acts}</div>${open?bwfChooser(v,it,used,busy):''}`;}
+function bwFlow(v,J,busy){const F=J&&J.flow;if(!F||!F.reqs||!F.reqs.length)return '';
+ const all=F.reqs.flatMap(f=>f.items.map(it=>({f,it}))),n=all.length,on=all.filter(x=>x.it.st==='bill').length,used=new Map();
+ for(const x of all)if(x.it.add&&x.it.add.line>0)used.set(x.it.add.line,x.it.name);
+ const open=all.filter(x=>x.it.st==='san'),dues=open.map(x=>((x.it.steps.filter(y=>y.s==='san').pop())||{}).due).filter(Boolean).sort(),act=F.san&&v.can.edit;
+ const head=`<div class="between" style="gap:10px;flex-wrap:wrap;align-items:flex-start"><b style="font-size:16px">Parts requested · ${n} part${n===1?'':'s'}</b><div class="row" style="gap:6px;flex-wrap:wrap">${pill(`${on} of ${n} on the bill`,on===n?'green':'orange')}${dues.length?`<span class="pill p-blue">${F.san?'Your':'Saniya’s'} 5 min · ${pfcd(dues[0])}</span>`:''}</div></div>`;
+ const grp=f=>{const sn=f.items.filter(it=>it.san),by=[...new Set(sn.map(it=>it.san.by).filter(Boolean))],sa=sn.map(it=>it.san.at).sort()[0];
+  return `<small class="muted">${f.chk?'<span class="pf-chk sm">FOR CHECKING</span> ':''}Pushed ${pfT(f.pushed)}${sa?` · sent to ${F.san?'you':'Saniya'} ${pfT(sa)}${by.length?' by '+esc(by.join(', ')):''}${f.ctr?` (Counter ${f.ctr})`:''}`:''}${f.done?' · done '+pfT(f.done):''}</small><div class="bwf-l">${f.items.map(it=>bwfRow(v,F,f,it,used,busy)).join('')}</div>`;};
+ const help=act&&open.length?'<small>Add the real part in Items below: the same OEM part or a suitable one from our stock. Then tap Added on its row. Find puts the part’s name in the search.</small>':'';
+ const foot=act?'<small class="muted">Not in stock = no OEM and no suitable part in our stock: it goes to Nagaraj to arrange (his 30 minutes start). After Arranged the counter adds it to stock and sends it to you again. When every part is Added, the request is done and Prasad sees Ready for pickup.</small>':'';
+ return `<section class="card bwf">${head}${help}${F.reqs.map(grp).join('')}${foot}</section>`;}
+async function bwfPost(act,body){const r=await bprPost(act,body);if(r){UI.pfLine=null;delete JG['/api/bill/'+(+UI.param||0)];render();}return r;}
+// a part added after its Find: its Added chooser opens with the new line picked (Saniya still taps Save · Added)
+function bwfAfterAdd(bid){const P=UI.pfFind;if(!P||P.bill!==bid)return;UI.pfFind=null;UI.pfLine={...P,sel:0};render();const c=document.getElementById('bwf-ch');if(c)c.scrollIntoView({block:'center',behavior:'smooth'});}
+document.addEventListener('change',e=>{const t=e.target;if(t.name==='bwfl'&&UI.pfLine)UI.pfLine.sel=+t.value||0;});
+document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]');if(!t||t.tagName==='INPUT')return;const a=t.dataset.act;if(!/^bwf-/.test(a))return;
+ const bid=+UI.param||0,id=+t.dataset.id||0,k=t.dataset.k||'',use=t.dataset.use==='1';
+ if(a==='bwf-find'){const s=bwfWords(t.dataset.n);UI.pfFind={bill:bid,id,k,use};UI.q.bwq=s;clearTimeout(BWQT);
+  fetch('/api/bill/search?q='+encodeURIComponent(s)).then(r=>r.json()).then(d=>{if((UI.q.bwq||'').trim()!==s||UI.route!=='bill')return;UI.bwRes={id:bid,q:s,list:d.list||[],more:!!d.more};render();}).catch(()=>{});
+  render();const q=document.getElementById('bwq');if(q){q.focus();q.scrollIntoView({block:'center',behavior:'smooth'});}return;}
+ if(a==='bwf-added'){UI.pfLine={bill:bid,id,k,use,sel:0};render();const c=document.getElementById('bwf-ch');if(c)c.scrollIntoView({block:'nearest',behavior:'smooth'});return;}
+ if(a==='bwf-cancel'){UI.pfLine=null;render();return;}
+ if(a==='bwf-save'){const P=UI.pfLine;if(!P)return;const x=document.querySelector('input[name="bwfl"]:checked'),line=x?+x.value:0;if(!line){toast('Pick the line on the bill');return;}
+  await bwfPost('fmark',{id:P.id,k:P.k,line,...(P.use?{use:1}:{})});return;}
+ if(a==='bwf-nis'){if(!confirm(`${t.dataset.n||'This part'}: not in stock, and no suitable part in our stock? It goes to Nagaraj to arrange (his 30 minutes start).`))return;await bwfPost('fnis',{id,k});return;}});
+document.head.insertAdjacentHTML('beforeend',`<style>
+.bwf{border:1.5px solid var(--yel);gap:10px}
+.bwf-l{display:flex;flex-direction:column;gap:8px}
+.bwf-r{display:grid;grid-template-columns:minmax(160px,1.2fr) minmax(150px,1fr) auto;gap:8px 14px;align-items:center;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.bwf-r.mine{background:color-mix(in srgb,var(--yel) 16%,var(--card));border-color:var(--yel)}
+.bwf-s{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0}
+.bwf-a{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.bwf-ch{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--yel);border-radius:12px;background:color-mix(in srgb,var(--yel) 16%,var(--card))}
+.bwf-o{display:flex;gap:10px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);cursor:pointer}
+.bwf-o:has(input:checked){border:1.5px solid var(--fg)}
+.bwf-o input{accent-color:#111;width:18px;height:18px;flex:none;margin:0}
+@media (max-width:760px){.bwf-r{grid-template-columns:1fr}.bwf-a{justify-content:flex-start}}
+</style>`);
 function bwTray(J,id,busy){if(!J.tray)return '';const th=UI.bwTh===id?jget(`/api/bill/${id}/tray`):null;
  const hist=th?th.data?(th.data.list.length?`<div class="list" style="gap:6px">${th.data.list.map(x=>`<div class="between" style="gap:8px;flex-wrap:wrap"><span class="row" style="gap:6px">${pill('Tray '+x.tray,'yel')}${esc(x.notes||'—')}</span><small class="muted">${esc(x.by)} · ${esc(bwDT(x.at))} · ${esc(x.st)}</small></div>`).join('')}</div>`:'<small class="muted">No tray pushed yet.</small>')
   :`<small class="muted">${th.err?esc(th.err):'Reading…'}</small>`:'';
@@ -1919,7 +1993,7 @@ document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]
  if(a==='bpo-chkskip'&&OV&&OV.t==='bwpochk'){const o=OV;OV=null;render();bwPayGo(o.id,o.a,o.type,true);}});
 async function bwSet(body,msg){try{const r=await api('/api/bill/settings',body);for(const k of Object.keys(JG))if(k.startsWith('/api/bill/'))delete JG[k];JG['/api/bill/settings']={rev:REV,data:r,err:''};render();if(msg)toast(msg);}catch(e){toast(e.message);render();}}
 document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]');if(!t||t.tagName==='INPUT'||t.tagName==='SELECT')return;const a=t.dataset.act;if(!/^bw-/.test(a))return;const id=+UI.param||0;
- if(a==='bw-add'){const r=await bwAct(id,'add',{product_id:+t.dataset.pid},r=>`${r.added} added`);if(r){UI.bwRes=null;UI.q.bwq='';render();const q=document.getElementById('bwq');if(q)q.focus();}}
+ if(a==='bw-add'){const r=await bwAct(id,'add',{product_id:+t.dataset.pid},r=>`${r.added} added`);if(r){UI.bwRes=null;UI.q.bwq='';render();const q=document.getElementById('bwq');if(q)q.focus();bwfAfterAdd(id);}}
  if(a==='bw-del'){if(confirm('Remove this item?'))bwAct(id,'remove',{item_id:+t.dataset.item},'Item removed');}
  if(a==='bw-lock')bwAct(id,'lock',{lock:t.dataset.on==='1'},t.dataset.on==='1'?'Bill locked':'Bill unlocked');
  if(a==='bw-pay'||a==='bw-split')bwPayGo(id,a,t.dataset.type||'',false);
@@ -1955,7 +2029,7 @@ document.addEventListener('submit',async e=>{const f=e.target.dataset.form||'';i
  if(f==='bw-scan'){const code=val('bwq');if(!code){toast('Scan a barcode or type a part number');return;}
   const r=await bwAct(id,'scan',{code});if(!r)return;
   if(r.added){UI.q.bwq='';UI.bwRes=null;toast(`${r.added} added`);}else{UI.bwRes={id,q:code,list:r.list||[],more:false};if(!(r.list||[]).length)toast('No part with this barcode or part number');}
-  render();const q=document.getElementById('bwq');if(q)q.focus();}
+  render();const q=document.getElementById('bwq');if(q)q.focus();if(r.added)bwfAfterAdd(id);}
  if(f==='bw-cust'){const v=bwBill(id);if(!v)return;const c=bwCust(v);if(!bwCustOk(c))return;if(c.ds!==''&&!/^\d+(\.\d{1,2})?$/.test(c.ds)){toast('Special discount: rupees, like 50 or 12.50');return;}
   if(await bwAct(id,'customer',{phone:c.ph,name:c.nm,disc:c.ds},'Customer saved'))UI.bwc=null;render();}
  if(f==='bw-billto'){const g=(document.getElementById('bwBg')||{}).value||'',bb={name:val('bwBn'),address:(document.getElementById('bwBa')||{}).value||'',gstin:g.replace(/\s/g,'').toUpperCase()};
@@ -2182,24 +2256,25 @@ const pfS=n=>n===1?'':'s';
 function pfItem(D,r,it,can,sel,busy){const p=D.ps&&D.ps[it.k],s=p&&p.st,id=r.id,k=esc(it.k),picked=sel.has(it.k),me=(D.flow||{}).me||{},san=!!(me.san||me.owner);
  // Sam 4 Dec (the workflow, Flow 4): only Saniya puts the parts on the bill; the counter sends a part in stock to her, ticks the
  // rest for Nagaraj, adds an arranged part to stock (the Inventory form, discounts locked) and then sends it to her
- const add=`<button class="btn pri" data-act="pf-add" data-id="${id}" data-k="${k}" ${busy}>${ic('receipt')} Add to invoice</button>`,
-  mark=`<button class="btn" data-act="pf-mark" data-id="${id}" data-k="${k}" data-n="${esc(it.name)}" ${busy}>${ic('check')} Mark added</button>`,
+ // Sam 10 Dec 11:33 IST: Saniya's Open invoice: she adds the real part there (the same OEM part or a suitable one) and taps Added;
+ // the pushed part never goes on the bill by itself. The counter can send a part to her also when the OEM is out of stock.
+ const oinv=`<button class="btn pri" data-act="pf-oinv" data-id="${id}" data-k="${k}" ${busy}>${ic('receipt')} Open invoice ›</button>`,
   toSan=`<button class="btn pri" data-act="pf-san" data-id="${id}" data-k="${k}" ${busy}>${ic('user')} Send to Saniya</button>`,
-  due=x=>(it.steps.find(y=>y.s===x)||{}).due;
+  due=x=>((it.steps.filter(y=>y.s===x).pop())||{}).due;
  // Sam 4 Dec (inventory points, 4): a push For checking: Saniya gives the part to Prasad (Part ready), takes it back (Received back)
  // or puts it on the invoice when it fits (Use on this job card), gives it back to the counter person; the counter: Received back
- const chk=!!(r.f&&r.f.chk),to=(it.san&&it.san.by)||'the counter',nm=esc(it.name),
+ const chk=!!(r.f&&r.f.chk),to=(it.san&&it.san.by)||'the counter',
   ready=`<button class="btn pri" data-act="pf-ready" data-id="${id}" data-k="${k}" ${busy}>${ic('check')} Part ready</button>`;
  let act='';
- if(it.st==='bill')act=pill(`On the bill${it.n>1?' ×'+it.n:''} · ${pfT(it.add.at)}`,'green')+(it.add.by?`<small class="muted">${esc(it.add.by)}${it.add.man?' (by hand)':''}${chk?' · it fits: used on this job card':''}</small>`:'');
+ if(it.st==='bill')act=pill(`On the bill${it.n>1?' ×'+it.n:''} · ${pfT(it.add.at)}`,'green')+`<small class="muted">${it.add.nm?'Added: '+esc(it.add.nm)+(it.add.by?' · ':''):''}${esc(it.add.by||'')}${chk?' · it fits: used on this job card':''}</small>`;
  else if(it.st==='nf')act=pill('Not found · '+it.nf.why,'gray')+`<small class="muted">${esc(it.nf.ord)}</small>`;
- else if(it.st==='nag')act=`<span class="pill p-violet">With Nagaraj · ${pfcd(due('nag'))}</span>`;
+ else if(it.st==='nag')act=`<span class="pill p-violet">With Nagaraj · ${pfcd(due('nag'))}</span>`+(it.nis?`<small class="muted">Saniya: not in stock · ${pfT(it.nis.at)}</small>`:'');
  else if(it.st==='cf')act=`<span class="pill p-violet">Nagaraj confirmed ${pfT(it.cf.at)} · ${pfcd(due('nag'))}</span>`;
  else if(it.st==='arr')act=`<span class="pill p-orange">Arranged ${pfT(it.arr.at)} · ${pfcd(due('again'))}</span>`+(it.arr.from?`<small class="muted">${esc(it.arr.from)}${it.arr.paid!=null?' · paid '+inr(it.arr.paid,it.arr.paid%1?2:0):''}</small>`:'')
   +(can?`<button class="btn pri" data-act="pf-stk" data-id="${id}" data-k="${k}" ${busy}>${ic('box')} Add to stock</button><button class="btn" data-act="pf-stkman" data-id="${id}" data-k="${k}" data-n="${esc(it.name)}" ${busy}>Added by hand</button>`:'');
  else if(it.st==='stk')act=`<span class="pill p-green">In stock ×${it.stk.q||it.q} · ${pfcd(due('again'))}</span>`+(can?toSan:'<small class="muted">The counter sends it to Saniya</small>');
- else if(it.st==='san')act=`<span class="pill p-blue">With Saniya · ${pfcd(due('san'))}</span>`+(san?(chk?ready:s?add:mark):chk?'<small class="muted">Saniya gives it to Prasad</small>':'');
- else if(it.st==='crd')act=`<span class="pill p-orange">Out for checking · Prasad · ${pfT(it.rd.at)}</span>`+(san?`<button class="btn" data-act="${s?'pf-use':'pf-usemark'}" data-id="${id}" data-k="${k}" data-n="${nm}" ${busy}>${ic('receipt')} Use on this job card</button><button class="btn pri" data-act="pf-back" data-id="${id}" data-k="${k}" ${busy}>${ic('check')} Received back</button>`:'<small class="muted">It comes back to Saniya</small>');
+ else if(it.st==='san')act=`<span class="pill p-blue">With Saniya · ${pfcd(due('san'))}</span>`+(san?(chk?ready:oinv):chk?'<small class="muted">Saniya gives it to Prasad</small>':'<small class="muted">Saniya adds the real part on the invoice</small>');
+ else if(it.st==='crd')act=`<span class="pill p-orange">Out for checking · Prasad · ${pfT(it.rd.at)}</span>`+(san?`<button class="btn" data-act="pf-oinv" data-id="${id}" data-k="${k}" ${busy}>${ic('receipt')} Use on this job card ›</button><button class="btn pri" data-act="pf-back" data-id="${id}" data-k="${k}" ${busy}>${ic('check')} Received back</button>`:'<small class="muted">It comes back to Saniya</small>');
  else if(it.st==='crb')act=pill(`Back with Saniya · ${pfT(it.rb.at)}`,'blue')+`<small class="muted">${it.gv?`Prasad: given ${pfT(it.gv.at)}`:'Prasad: Given to the counter'}</small>`+(san?`<button class="btn pri" data-act="pf-give" data-id="${id}" data-k="${k}" ${busy}>${ic('user')} Given back to ${esc(to)}</button>`:'');
  else if(it.st==='cgb')act=pill(`Given back to ${to} · ${pfT(it.gb.at)}`,'violet')+(can?`<button class="btn pri" data-act="pf-ctrback" data-id="${id}" data-k="${k}" ${busy}>${ic('check')} Received back</button>`:'<small class="muted">The counter taps Received back</small>');
  else if(it.st==='cback')act=pill(`Back at the counter · ${pfT(it.cr.at)}`,'green')+(it.cr.by?`<small class="muted">${esc(it.cr.by)}</small>`:'');
@@ -2209,7 +2284,7 @@ function pfItem(D,r,it,can,sel,busy){const p=D.ps&&D.ps[it.k],s=p&&p.st,id=r.id,
  else if(!can)act=pill('Not yet','gray');
  else if(picked)act=pill('Selected for Nagaraj','violet');
  else if(s&&s.n>0)act=toSan;
- else act=(s?'':toSan)+'<small class="muted">or tick it for Nagaraj</small>';
+ else act=toSan+`<small class="muted">${s?'OEM out of stock. A suitable part on the shelf? Send to Saniya. Else tick it for Nagaraj.':'Not in our list. On the shelf? Send to Saniya. Else tick it for Nagaraj.'}</small>`;
  const box=it.st==='new'&&can?`<input type="checkbox" data-pfpick="1" data-id="${id}" data-k="${k}" ${picked?'checked':''} ${busy} aria-label="Pick ${esc(it.name)} for Nagaraj">`:'';
  return `<div class="pf-tr ${picked?'pick':''} ${it.st==='san'&&san?'san':''}"><span class="c">${box}</span><span class="p cell2"><b>${esc(it.name)}</b><small>${it.pn?esc(it.pn):'typed'}</small></span><span class="q mono">×${it.q}</span><span class="s">${pfStock(D,it)}</span><span class="a pf-act">${act}</span></div>`;}
 function pfCard(D,r,busy){const f=r.f,can=pfCan(D,f),sel=new Set((UI.pfSel&&UI.pfSel[r.id])||[]),ctr=f.ctr?`Counter ${f.ctr} · ${f.lab}`:'Any counter';
@@ -2243,7 +2318,7 @@ function pfBox4(b){const T=((JG[bprUrl()]||{}).data||{}).today||'',d=String(b.du
 const pfNfOf=(r,it)=>UI.pfNf&&UI.pfNf.id===r.id&&UI.pfNf.k===it.k?UI.pfNf:null,pfApOf=(r,it)=>UI.pfAp&&UI.pfAp.id===r.id&&UI.pfAp.k===it.k?UI.pfAp:null,pfArOf=(r,it)=>UI.pfAr&&UI.pfAr.id===r.id&&UI.pfAr.k===it.k?UI.pfAr:null;
 const pfTo=it=>String((it.sent&&it.sent.by)||'').trim().split(/\s+/)[0]||'the counter';
 function pfNagRow(D,r,it,sup,busy){const k=esc(it.k),nf=pfNfOf(r,it),ap=pfApOf(r,it),ar=pfArOf(r,it),cf=it.st==='cf';
- const row=`<div class="pf-row"><span class="cell2" style="flex:1;min-width:200px"><b>${esc(it.name)}</b><small>${it.pn?esc(it.pn)+' · ':''}qty ${it.q}${cf?` · confirmed ${pfT(it.cf.at)}`:''}</small></span><span class="row" style="gap:6px;flex-wrap:wrap">${pfStock(D,it)}</span>
+ const row=`<div class="pf-row"><span class="cell2" style="flex:1;min-width:200px"><b>${esc(it.name)}</b><small>${it.pn?esc(it.pn)+' · ':''}qty ${it.q}${cf?` · confirmed ${pfT(it.cf.at)}`:''}${it.nis?` · Saniya: not in stock, no suitable part (${pfT(it.nis.at)})`:''}</small></span><span class="row" style="gap:6px;flex-wrap:wrap">${pfStock(D,it)}</span>
   ${sup&&!nf&&!ap&&!ar?(cf?`<button class="btn pri" data-act="pf-arr" data-id="${r.id}" data-k="${k}" ${busy}>${ic('check')} Arranged, send to ${esc(pfTo(it))}</button>`:`<button class="btn pri" data-act="pf-cf" data-id="${r.id}" data-k="${k}" ${busy}>${ic('check')} Confirm</button>`)
    +`<button class="btn" data-act="pf-ask" data-id="${r.id}" data-k="${k}" ${busy}>${ic('user')} Send to the advisor</button><button class="btn" data-act="pf-nf" data-id="${r.id}" data-k="${k}" ${busy}>${ic('x')} Not found</button>`:''}</div>`;
  return row+(nf?pfNfForm(D,nf,busy):'')+(ap?pfApForm(D,ap,busy):'')+(ar?pfArForm(ar,busy):'');}
@@ -2342,9 +2417,9 @@ function pfTl(r,today){const f=r,st=(c,b,s)=>`<div class="pf-st"><span class="pf
  const ev=[st('','Pushed',pfT(f.pushed)+(f.pushed.slice(0,10)!==today?`, ${f.pushed.slice(8,10)}-${f.pushed.slice(5,7)}`:''))];
  if(f.att)ev.push(st('','Attended',`${esc(f.att.by)} · ${pfT(f.att.at)}`));
  for(const e of f.tl){const a=e.n-e.nf,lab=e.kind==='bill'?`${e.n} on the bill`:e.kind==='san'?`${e.n} to Saniya`:e.kind==='send'?`${e.n} to Nagaraj`:e.kind==='ask'?`Nagaraj · ${e.n} sent for the customer’s OK`:e.kind==='cs'?`Advisor · ${e.n} sent to the customer`
-   :e.kind==='yes'?`Customer · said yes to ${e.n}`:e.kind==='no'?`Customer · said no to ${e.n}`:e.kind==='rd'?`Saniya · ${e.n} out for checking (Prasad)`:e.kind==='rb'?`Saniya · ${e.n} received back`
+   :e.kind==='yes'?`Customer · said yes to ${e.n}`:e.kind==='no'?`Customer · said no to ${e.n}`:e.kind==='rd'?`Saniya · ${e.n} out for checking (Prasad)`:e.kind==='nis'?`Saniya · ${e.n} not in stock, to Nagaraj`:e.kind==='rb'?`Saniya · ${e.n} received back`
    :e.kind==='gv'?`Prasad · ${e.n} given to the counter`:e.kind==='gb'?`Saniya · ${e.n} given back to the counter`:e.kind==='cr'?`Counter · ${e.n} received back`
-   :`Nagaraj · ${[a?a+' arranged':'',e.nf?e.nf+' not found':''].filter(Boolean).join(', ')}`,mins=['bill','san','send','ask','nag','rd'].includes(e.kind)&&e.min>0;
+   :`Nagaraj · ${[a?a+' arranged':'',e.nf?e.nf+' not found':''].filter(Boolean).join(', ')}`,mins=['bill','san','send','ask','nag','rd','nis'].includes(e.kind)&&e.min>0;
   ev.push(st(e.late?'late':'',lab,`${esc(e.by.join(', '))}${e.by.length?' · ':''}${pfT(e.at)}${pfDay(e.at)}${mins?` · in ${e.min} min`:''}${e.late?' · late':''}`));}
  if(f.done)ev.push(st('','Done',pfT(f.done)));
  else{const nx=pfNext(f);if(nx)ev.push(st('now',nx.lab,pfNx(nx)));const end=pfEnd(f);ev.push(st('next',f.chk?'Back at the counter':'On the bill',f.t4&&f.t4.open?'after the part comes, by '+pfD2(f.t4.due):end?'by '+pfTm(end):''));}
@@ -2409,12 +2484,10 @@ document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]
  const id=+t.dataset.id||0,k=t.dataset.k||'';
  if(a==='pf-open'||a==='pf-fold'){UI.pfX={...(UI.pfX||{}),[id]:a==='pf-open'};render();return;}
  if(a==='pf-att'){await bprPost('fattend',{id});return;}
- if(a==='pf-add'){if(await bprPost('fadd',{id,k}))delete JG['/api/bill/today'];return;}
+ // Sam 10 Dec: Open invoice: the job card's bill opens (made when it has none); its Parts requested box on top has Added
+ if(a==='pf-oinv'){const r=await bprPost('fopen',{id,k});if(r&&r.bill>0){delete JG['/api/bill/today'];delete JG['/api/bill/'+r.bill];UI.bwc=null;UI.bwt=null;UI.bwRes=null;UI.q.bwq='';UI.pfLine=null;go('bill',String(r.bill));}return;}
  // For checking (Sam 4 Dec): Part ready, Received back, Given back (Saniya); Received back (the counter); Use on this job card
  if(a==='pf-ready'||a==='pf-back'||a==='pf-give'||a==='pf-ctrback'){await bprPost({'pf-ready':'fready','pf-back':'fback','pf-give':'fgive','pf-ctrback':'fctrback'}[a],{id,k});return;}
- if(a==='pf-use'){if(confirm(`${t.dataset.n||'This part'} fits: put it on the invoice of this job card? It does not come back then.`)&&await bprPost('fadd',{id,k,use:1}))delete JG['/api/bill/today'];return;}
- if(a==='pf-usemark'){if(confirm(`${t.dataset.n||'This part'} fits and stays on the bike. Put it on the bill yourself first, then tap OK.`))await bprPost('fmark',{id,k,use:1});return;}
- if(a==='pf-mark'){if(confirm(`Is ${t.dataset.n||'this part'} on the bill now? Put it on the bill yourself first, then tap OK.`))await bprPost('fmark',{id,k});return;}
  if(a==='pf-send'){const ks=(UI.pfSel&&UI.pfSel[id])||[];if(!ks.length)return;if(await bprPost('fsend',{id,ks})){delete UI.pfSel[id];render();}return;}
  // Sam 4 Dec (Flow 4): Confirm, then Arranged with where Nagaraj got it and the price; the counter adds it to stock (the Inventory's
  // form, the discounts locked) and sends it to Saniya; only she puts it on the bill. The advisor's answer (Flow 5): Approved / Not.

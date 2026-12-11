@@ -168,6 +168,7 @@ async function poll(force) {
     if (window.BSF.afterPoll) BSF.afterPoll(D);   // pickup.js: a new home pickup pops up
     if (UI.route === 'jobs') loadList(true);
     if (UI.route === 'jc') loadJc();
+    pfCards();
   } catch (e) { NET = e.message; chip(); }
   finally { polling = false; }
 }
@@ -177,7 +178,7 @@ const listKey = () => JSON.stringify([UI.tab, UI.q.trim(), UI.mine, UI.age]);
 const listUrl = (n, before) => `/live/list?tab=${UI.tab}&q=${encodeURIComponent(UI.q.trim())}&mine=${UI.mine ? 1 : 0}&age=${UI.age}&n=${n}${before ? '&before=' + before : ''}`;
 async function loadList(keep) {
   const key = listKey(), n = keep && LIST && LIST.key === key && LIST.cards ? Math.min(200, Math.max(100, LIST.cards.length)) : 100, seq = ++LSEQ;
-  try { const d = await api('GET', listUrl(n)); if (seq === LSEQ) { LIST = { ...d, key }; render(); } }
+  try { const d = await api('GET', listUrl(n)); if (seq === LSEQ) { LIST = { ...d, key }; render(); pfCards(); } }
   catch (e) { if (seq === LSEQ) { LIST = { key, err: e.message, cards: [] }; render(); } }
 }
 async function more() {
@@ -187,10 +188,41 @@ async function more() {
   catch (e) { toast(e.message); }
   finally { BUSY = false; render(); }
 }
+// Sam 11 Dec 10:59 AM IST ("everything must open at once, in Prasad's and Sameer's too, no Reading…"): a job card opened before
+// shows its last answer at once (JCS) while it is read again; the job card's own boxes (the mechanic manager's buttons, the bike
+// check, the labour) are asked at the same time as the card, not after it; and the job cards on screen are read in the background
+// (pfCards), a few at a time while the page is in sight, so the first tap opens them at once too.
+const JCS = new Map();
 async function loadJc() {
   const id = Math.floor(+UI.param); if (!(id > 0)) return;
-  try { const d = await api('GET', '/live/jc/' + id); if (UI.route === 'jc' && +UI.param === id) { JC = d; JCERR = ''; if (!hold()) render(); loadVr(d.jc.p); if (window.BSF.onJc) BSF.onJc(id); } }
-  catch (e) { if (UI.route === 'jc' && +UI.param === id) { JC = null; JCERR = e.message; render(); } }
+  if (window.BSF.onJc) BSF.onJc(id);
+  try {
+    const d = await api('GET', '/live/jc/' + id); keepJc(id, d);
+    if (UI.route === 'jc' && +UI.param === id) { JC = d; JCERR = ''; if (!hold()) render(); loadVr(d.jc.p); }
+  }
+  catch (e) { JCS.delete(id); if (UI.route === 'jc' && +UI.param === id) { JC = null; JCERR = e.message; render(); } }
+}
+function keepJc(id, d) { JCS.delete(id); JCS.set(id, d); if (JCS.size > 60) JCS.delete(JCS.keys().next().value); }
+// a weak network (data saver, 2G) reads only what is opened
+const slowNet = () => { const c = navigator.connection; return !!(c && (c.saveData || /2g$/.test(c.effectiveType || ''))); };
+let PFT = 0, PFON = false;
+function pfCards() {
+  clearTimeout(PFT);
+  PFT = setTimeout(async () => {
+    if (PFON || !UI.authed || document.hidden || slowNet()) return;
+    const ids = [], add = c => { const n = Math.floor(+(c && c.id)); if (n > 0 && !JCS.has(n) && !ids.includes(n)) ids.push(n); };
+    if (UI.route === 'jobs' && LIST && LIST.cards) LIST.cards.slice(0, 10).forEach(add);
+    if (D && Array.isArray(D.cards)) D.cards.filter(c => c.tab === 'o' || c.tab === 'p').sort((a, b) => b.id - a.id).slice(0, 12).forEach(add);
+    PFON = true;
+    try {
+      for (const id of ids.slice(0, 12)) {
+        if (document.hidden || !UI.authed || UI.route === 'new') break;
+        if (JCS.has(id)) continue;
+        try { keepJc(id, await api('GET', '/live/jc/' + id)); if (window.BSF.pfJc) BSF.pfJc(id); } catch { /* read when opened, as before */ }
+        await new Promise(r => setTimeout(r, 300));
+      }
+    } finally { PFON = false; }
+  }, 2500);
 }
 // the vehicle's VR Garage details saved at the front door (never asks VR Garage; outside the one screen there are none)
 const regKey = p => String(p || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
@@ -203,7 +235,7 @@ async function loadVr(p) {
 }
 function routeLoad() {
   if (UI.route === 'jobs' && (!LIST || LIST.key !== listKey())) loadList();
-  if (UI.route === 'jc' && (!JC || JC.jc.id !== +UI.param)) { JC = null; JCERR = ''; loadJc(); }
+  if (UI.route === 'jc' && (!JC || JC.jc.id !== +UI.param)) { JC = JCS.get(Math.floor(+UI.param)) || null; JCERR = ''; loadJc(); }
   if (UI.route === 'new' && window.BSF && BSF.onNew) BSF.onNew(UI.param);
   if (UI.route === 'check' && window.BSF && BSF.onCheck) BSF.onCheck(UI.param);
   if ((UI.route === 'cover' || UI.route === 'idle') && window.BSF && BSF.onCover) BSF.onCover(UI.route);

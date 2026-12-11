@@ -20,6 +20,7 @@ const attendance = require('./attendance');   // the attendance app on /attendan
 const appdb = require('./appdb');   // the customer app's database for the owners, like phpMyAdmin (Sam 2 Dec 20:22 IST): appdb.js
 const partbot = require('./partbot');   // Find Part in the website's chatbot + Website enquiries (Sam 2 Dec 22:22 IST): partbot.js
 const mechob = require('./mechob');   // Mechanic onboarding from the Bike Pharma app (Sam 4 Dec 18:52 IST): mechob.js
+const speed = require('./speed');   // packed answers, own fonts, every file kept by version (Sam 11 Dec 10:59 AM IST): speed.js
 
 const COOKIE = 'bs_gate';
 const DAYS = 14;
@@ -410,20 +411,20 @@ const STATIC_RE = /\.(?:js|css|svg|png|jpg|webp|ico|woff2?)(?:\?|$)/i;
 // version of a panel's own file = a hash of the file itself, read from the panel (on this server, fast) and kept 20 s
 const assetVer = new Map();
 function panelVer(portal, file) {
-  const k = portal + '/' + file, hit = assetVer.get(k);
+  const p = file.startsWith('/') ? file : '/' + file, k = portal + p, hit = assetVer.get(k);
   if (hit && Date.now() - hit.at < 20000) return Promise.resolve(hit.v);
+  if (assetVer.size > 2000) assetVer.clear();
   return new Promise(resolve => {
-    const r = http.request({ host: '127.0.0.1', port: PORTALS[portal].port, path: '/' + file, method: 'GET', timeout: 3000 }, res => {
+    const r = http.request({ host: '127.0.0.1', port: PORTALS[portal].port, path: p, method: 'GET', timeout: 3000 }, res => {
       const h = crypto.createHash('sha1'); res.on('data', d => h.update(d));
       res.on('end', () => { const v = res.statusCode === 200 ? h.digest('hex').slice(0, 10) : ''; assetVer.set(k, { v, at: Date.now() }); resolve(v); });
     });
     r.on('timeout', () => r.destroy()); r.on('error', () => resolve('')); r.end();
   });
 }
-async function versionPanel(portal, t) {
-  const files = [...new Set([...t.matchAll(/(?:src|href)="([a-z0-9_-]+\.(?:js|css|svg))"/gi)].map(m => m[1]))];
-  const v = Object.fromEntries(await Promise.all(files.map(async f => [f, await panelVer(portal, f)])));
-  return t.replace(/((?:src|href)=")([a-z0-9_-]+\.(?:js|css|svg))"/gi, (m, a, f) => (v[f] ? `${a}${f}?v=${v[f]}"` : m));
+// Sam 11 Dec: every file the page names (also hls.light.min.js, the logos, the Service floor's live.js?v=30, ../player.js)
+async function versionPanel(portal, t, pagePath = '/') {
+  return speed.versionAll(t, pagePath, f => panelVer(portal, f));
 }
 const html0 = r => /text\/html/i.test(r.headers['content-type'] || '') && r.statusCode === 200;
 // pre = '/p/<key>' when the panel is shown inside the one-screen menu (shell), '' for the old single-panel way
@@ -451,19 +452,29 @@ function forward(req, res, s, portal, retry, url = req.url, pre = '') {
     }
     const keep = pre && r.statusCode === 200 && /[?&]v=[0-9a-f]{10}(&|$)/.test(url) && STATIC_RE.test(url);
     if (keep) { out['cache-control'] = 'public, max-age=31536000, immutable'; delete out.vary; }   // versioned file of a panel
+    // Sam 11 Dec: a picture or font of a panel named only by its JS (the counters' brand logos): kept 10 minutes, then shown at
+    // once while the browser checks for a newer one (each panel has its own /p/<key>/ address, so no Vary: Cookie needed)
+    else if (pre && r.statusCode === 200 && req.method === 'GET' && speed.PIC_RE.test(url.split('#')[0]) && !/^\/api\//.test(url)) {
+      out['cache-control'] = 'public, max-age=600, stale-while-revalidate=2592000'; delete out.vary;
+    }
     else { out['cache-control'] = 'no-cache'; out.vary = 'Cookie'; }   // the same /app.js is a different file in each panel
+    if (/no-transform/i.test(String(r.headers['cache-control'] || ''))) out['cache-control'] += ', no-transform';   // the panel asks: sent as it is
     const html = html0(r) && req.method === 'GET';
-    if (!html) { res.writeHead(r.statusCode, out); return r.pipe(res); }
+    if (!html) return speed.pipeOut(req, res, r.statusCode, out, r);   // packed (br / gzip) when it is text
     out['cache-control'] = 'no-store';
     const parts = []; r.on('data', d => parts.push(d));
     r.on('end', async () => {
       let t = Buffer.concat(parts).toString('utf8');
       const INSHELL = versionGate(INSHELL_T);
-      if (pre) { t = /<head[^>]*>/i.test(t) ? t.replace(/<head[^>]*>/i, m => m + INSHELL) : INSHELL + t; t = await versionPanel(portal, t).catch(() => t); }  // inside the one-screen menu
+      if (pre) {   // inside the one-screen menu
+        t = /<head[^>]*>/i.test(t) ? t.replace(/<head[^>]*>/i, m => m + INSHELL) : INSHELL + t;
+        t = speed.ownFonts(t, `/__gate/fonts.css?v=${gv('fonts.css')}`);   // the fonts from this server, not Google
+        if (out['content-security-policy']) out['content-security-policy'] = speed.cspFonts(out['content-security-policy']);
+        t = await versionPanel(portal, t, url.split(/[?#]/)[0]).catch(() => t);
+      }
       else t = t.includes('</body>') ? t.replace('</body>', BAR + '</body>') : t + BAR;
-      delete out.etag; delete out['last-modified'];
-      out['content-length'] = Buffer.byteLength(t);
-      res.writeHead(200, out); res.end(t);
+      delete out.etag; delete out['last-modified']; delete out['content-length']; delete out['transfer-encoding'];
+      speed.sendOut(req, res, 200, out, t);
     });
   });
   up.on('error', () => fail(req, res, err(503, `${p.name} is not running right now.`)));
@@ -506,17 +517,16 @@ function fail(req, res, e) {
   json(res, status, { error: msg });
 }
 const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-function json(res, status, v) { const b = JSON.stringify(v); res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'content-length': Buffer.byteLength(b) }); res.end(b); }
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg', '.png': 'image/png' };
+function json(res, status, v) { speed.sendOut(res.req, res, status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }, JSON.stringify(v)); }
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg', '.png': 'image/png', '.woff2': 'font/woff2' };
 function page(res, file, status = 200, vars = {}, csp, keep) {
   const ext = path.extname(file), isHtml = ext === '.html';
-  let t = fs.readFileSync(path.join(PUB, file), ext === '.jpg' || ext === '.png' ? null : 'utf8');   // the sign-in photo is sent as it is
+  let t = fs.readFileSync(path.join(PUB, file), ext === '.jpg' || ext === '.png' || ext === '.woff2' ? null : 'utf8');   // the sign-in photo is sent as it is
   if (typeof t === 'string') { for (const [k, v] of Object.entries(vars)) t = t.split(`{{${k}}}`).join(v); }
   if (isHtml) t = versionGate(t);
-  res.writeHead(status, { 'content-type': TYPES[path.extname(file)], 'cache-control': isHtml ? 'no-store' : keep ? 'public, max-age=31536000, immutable' : 'no-cache', 'content-length': Buffer.byteLength(t),
-    'content-security-policy': csp || "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'; frame-ancestors 'none'",
-    'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin' });
-  res.end(t);
+  speed.sendOut(res.req, res, status, { 'content-type': TYPES[path.extname(file)], 'cache-control': isHtml ? 'no-store' : keep ? 'public, max-age=31536000, immutable' : 'no-cache',
+    'content-security-policy': csp || "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; frame-ancestors 'none'",
+    'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin' }, t);
 }
 function body(req, limit = 100000) {
   return new Promise((resolve, reject) => { let n = 0; const parts = [];
@@ -588,7 +598,9 @@ async function gateRoute(req, res, u) {
     const app = appOrigin(req) || appRef(req);   // inside the customer app: its own start screen (the staff sign-in is there)
     return app ? redirect(res, app + '/?staff=out') : page(res, 'login.html');
   }
-  if (m === 'GET' && /^\/__gate\/(login\.js|login\.css|building\.jpg|logo-white\.svg|ml-logo\.png|bar\.js|logins\.js|gate\.css|logo\.svg|shell\.js|shell\.css|inshell\.js|inshell\.css|out\.js|gaadi\.js|gaadi\.css|fp\.js|fp\.css|appdb\.js|appdb\.css|enq\.js|enq\.css)$/.test(p)) return page(res, p.slice(8), 200, {}, undefined, /^v=[0-9a-f]{10}$/.test(u.search.slice(1)) && u.search.slice(3) === gv(p.slice(8)));
+  if (m === 'GET' && /^\/__gate\/(login\.js|login\.css|building\.jpg|logo-white\.svg|ml-logo\.png|bar\.js|logins\.js|gate\.css|logo\.svg|shell\.js|shell\.css|inshell\.js|inshell\.css|out\.js|gaadi\.js|gaadi\.css|fp\.js|fp\.css|appdb\.js|appdb\.css|enq\.js|enq\.css|fonts\.css)$/.test(p)) return page(res, p.slice(8), 200, {}, undefined, /^v=[0-9a-f]{10}$/.test(u.search.slice(1)) && u.search.slice(3) === gv(p.slice(8)));
+  // the fonts (fonts.css names them; they never change: a new font file gets a new name)
+  if (m === 'GET' && /^\/__gate\/fonts\/(?:pjs|jbm)-latin(?:-ext)?\.woff2$/.test(p)) return page(res, p.slice(8), 200, {}, undefined, true);
   if (m === 'POST' && p === '/__gate/login') {
     const b = await body(req); const raw = signIn(b.login ?? b.email, b.password);
     setCookie(res, raw, DAYS * 86400); preLogin(raw); return json(res, 200, { ok: true });
@@ -716,12 +728,12 @@ function route(req, u) {
   const h = String(req.headers['x-gate-p'] || ''); const key = PORTALS[h] ? h : refKey(req);
   return { key, pre: key ? '/p/' + key : '', path: u.pathname, url: req.url, frame };
 }
-const SHELL_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; script-src 'self'; frame-src 'self'; frame-ancestors 'none'";
-const PROBLEM_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'; frame-ancestors 'self'";
+const SHELL_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; script-src 'self'; frame-src 'self'; frame-ancestors 'none'";
+const PROBLEM_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; frame-ancestors 'self'";
 const OUT_CSP = "default-src 'self'; script-src 'self'; frame-ancestors 'self'";
-const GAADI_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; script-src 'self'; connect-src 'self'; frame-ancestors 'self'";
-const FP_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; script-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'";
-const APPDB_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const GAADI_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; script-src 'self'; connect-src 'self'; frame-ancestors 'self'";
+const FP_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; script-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'";
+const APPDB_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 function redirect(res, to) { res.writeHead(302, { location: to, 'cache-control': 'no-store' }); res.end(); }
 
 async function handle(req, res) {

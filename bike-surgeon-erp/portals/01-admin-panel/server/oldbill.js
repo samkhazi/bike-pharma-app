@@ -47,7 +47,12 @@ async function q(which, table, cols, where = '') {
   if (sum && c && c.sum === sum && Date.now() - c.at < FULL_MS) return c.rows;
   const rows = await q1(which, table, cols, where);
   used[which].add(table);
-  if (sum) cache.set(k, { sum, rows, at: Date.now() }); else cache.delete(k);
+  if (sum) {
+    // read again only because 10 minutes passed, with the same checksum and the same rows: the same list is handed back, so
+    // nothing that is worked out from it (the bill engine, billing.js) is worked out again for nothing (Sam 11 Dec: speed)
+    if (c && c.sum === sum && c.rows.length === rows.length && JSON.stringify(c.rows) === JSON.stringify(rows)) { c.at = Date.now(); return c.rows; }
+    cache.set(k, { sum, rows, at: Date.now() });
+  } else cache.delete(k);
   return rows;
 }
 // CHECKSUM TABLE of every table read from that database: Map table -> checksum (NULL for a table that is not there)
@@ -654,7 +659,9 @@ async function pull(force = false) {
   const status = { at: C.stamp(C.now()), ok: false };
   let key = '', quiet = false;
   try {
-    sums = { bs: null, ml: null };
+    // Sam 11 Dec (speed): the checksums of the last round stay while the new ones are asked (a few hundred ms every 3 s).
+    // They were emptied first, and a page asking the bill engine (billing.js) just then found no checksum: every table
+    // was read again in full and the whole engine worked out again, many times an hour, with nothing changed.
     if (Date.now() >= sumPauseTill) {
       const t0 = Date.now();
       try {
@@ -664,9 +671,10 @@ async function pull(force = false) {
         key = hash([sb ? [...sb] : null, sm ? [...sm] : null]);
       } catch (e) {
         // the checksums could not be had: everything is read now, and every OLD_SECONDS until they work again
+        sums = { bs: null, ml: null };
         sumPauseTill = Date.now() + slow() * 1000; status.sumErr = e.message.slice(0, 200); force = true;
       }
-    }
+    } else sums = { bs: null, ml: null };
     if (!force && Date.now() - lastTry < slow() * 1000 && (!key || !lastOk || key === lastKey)) { quiet = true; return { ok: lastOk, same: true, changed: [] }; }
     lastTry = Date.now();
     const t1 = Date.now();
@@ -693,6 +701,7 @@ async function pull(force = false) {
         db.setSetting('revision', store.revision() + 1);
       }
     });
+    if (changed.length) warmBills();   // the bill engine's copy is worked out now, before the pages ask for it
     workMs = Date.now() - t1;
     Object.assign(status, { ok: true, bills: lists.invoices.length, jobs: lists.jobs.length, customers: lists.customers.length, changed });
     if (bs && bs.warn.length) status.warn = bs.warn.join(' · ').slice(0, 300);   // e.g. the labour rate card could not be read
@@ -713,10 +722,14 @@ async function pull(force = false) {
   return status;
 }
 
+// the bill engine (billing.js) worked out ahead: at the start and after a change, so no page waits for it
+const warmBills = () => { try { const B = require('./billing'); if (B.warm) B.warm(); } catch (e) { console.error('old billing link, bill engine:', e.message); } };
 function start() {
   if (!on()) return null;
+  let first = true;
   const loop = async () => {
     try { await pull(); } catch (e) { console.error('old billing link:', e.message); }   // a round never stops the link
+    if (first) { first = false; warmBills(); }
     setTimeout(loop, nextIn());
   };
   loop();

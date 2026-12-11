@@ -271,7 +271,7 @@ const newCount = () => one("SELECT count(*) n FROM web_enq WHERE st = 'new'").n;
 const js = s => { try { const v = JSON.parse(s || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
 const view = r => ({ id: r.id, at: r.at, phone: r.phone, name: r.name || '', reg: r.reg || '', bike: r.bike || '', parts: js(r.parts), finds: js(r.finds), note: r.note || '',
   page: r.page || '', st: r.st, stBy: r.st_by || '', stAt: r.st_at || '', staffNote: r.staff_note || '' });
-const ENQ_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; script-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'";
+const ENQ_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; script-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'";
 async function admin(req, res, u, s, h) {
   const p = u.pathname, m = req.method;
   if (!canSee(s, h)) throw fail(403, 'Website enquiries are not on for your login. The owner can switch it on in Logins.');

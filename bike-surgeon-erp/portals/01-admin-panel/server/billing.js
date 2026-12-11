@@ -242,27 +242,49 @@ const mysqlSource = {
     return { T, cols, missing };
   },
 };
-let source = mysqlSource, last = null, loading = null;
-const useSource = s => { source = s; last = null; };
+let source = mysqlSource, last = null, loading = null, wantGen = 0;
+const useSource = s => { source = s; last = null; loading = null; };
 // One worked-out copy of the billing for every page: rebuilt only when a table changed (oldbill hands back the same
-// rows while a table's checksum is unchanged) or the day changed; at most one load at a time.
-function snapshot(maxAgeMs = 2500) {
-  if (last && Date.now() - last.at < maxAgeMs) return Promise.resolve(last.S);
-  if (loading) return loading;
-  loading = (async () => {
+// rows while a table's checksum is unchanged) or the day changed; at most one load at a time. last.gen = how many ERP
+// writes (freshen) had happened when its load started: a load that started before the newest write is followed by one more.
+function load() {
+  if (loading) return loading.gen === wantGen ? loading : loading.then(load, load);
+  const gen = wantGen;
+  const p = (async () => {
     const { T, cols, missing } = await source.load();
     const today = C.ymd(C.now());
     const arrays = [];
     for (const w of ['bs', 'ml']) for (const t of Object.keys(NEED[w])) arrays.push(T[w] ? T[w][t] : undefined);
-    if (last && last.today === today && last.mlError === (T.mlError || '') && arrays.every((a, i) => a === last.arrays[i])) { last.at = Date.now(); return last.S; }
+    if (last && last.today === today && last.mlError === (T.mlError || '') && arrays.every((a, i) => a === last.arrays[i])) { last.at = Date.now(); last.gen = gen; return last.S; }
     const S = build(T, cols, today); S.missing = missing; S.builtAt = C.stamp(C.now());
-    last = { at: Date.now(), arrays, today, mlError: T.mlError || '', S };
+    const had = !!last;
+    last = { at: Date.now(), arrays, today, mlError: T.mlError || '', S, gen };
+    if (had) changedNow();
     return S;
-  })().finally(() => { loading = null; });
-  return loading;
+  })();
+  p.gen = gen; loading = p;
+  p.then(() => { if (loading === p) loading = null; }, () => { if (loading === p) loading = null; });
+  return p;
 }
-// after the ERP wrote a bill (billwrite.js): the next page or print reads the billing again instead of the copy of 2.5 s
-const freshen = () => { if (last) last.at = 0; };
+// Sam 11 Dec 10:59 AM IST ("Reading the bills… nahi aana chahiye, instantly open hona chahiye"): a page no longer waits while
+// the copy is worked out again after a change in the billing. It gets the last copy at once and the new one is worked out
+// meanwhile; when that one is different the panel's revision goes up, so the open pages ask again (within 3 seconds) and
+// show the new figures. A page waits only for the very first copy, on a new day, and right after the ERP itself wrote a
+// bill (freshen: the bill just made must be on its print). strict = wait for a copy newer than maxAgeMs (prints, downloads).
+function snapshot(maxAgeMs = 2500, strict = false) {
+  const ok = last && last.gen === wantGen && last.today === C.ymd(C.now());
+  if (ok && Date.now() - last.at < maxAgeMs) return Promise.resolve(last.S);
+  if (ok && !strict) { load().catch(e => console.error('billing copy:', String(e.message).slice(0, 200))); return Promise.resolve(last.S); }
+  return load();
+}
+// after the ERP wrote a bill (billwrite.js): the next page or print waits for a copy read after the write
+const freshen = () => { wantGen++; };
+// a background load found the billing changed: the panel's revision goes up (the open pages ask again)
+function changedNow() {
+  try { const db = require('./db'), store = require('./store'); db.setSetting('revision', store.revision() + 1); } catch { /* the tests' copy without the panel */ }
+}
+// worked out ahead (oldbill.js: at the start and after a change it saw), so the first page after it does not wait
+const warm = () => { if (ob().on()) load().catch(e => console.error('billing copy:', String(e.message).slice(0, 200))); };
 
 /* ============================== Bike Surgeon bill engine (includes/bs-invoice-calc.php) ============================== */
 const LABOUR_GST = 18, LABOUR_SAC = '998714';
@@ -3108,12 +3130,12 @@ async function incentives(month) {
 
 const API = { sales: salesApi, invoices: invoicesApi, vendors: vendorsApi, vendor: vendorApi, dealers: dealersApi, dealer: dealerApi, pnl: pnlApi, chart: chartApi, bays: liveBaysApi };
 const on = () => ob().on();
-async function zoho(q = {}, me = {}) { return zohoFile(await snapshot(), q || {}, me || {}); }
-async function vendorFile(q = {}) { return vendorZoho(await snapshot(), q || {}); }
-async function creditNote(q = {}) { return creditNoteHtml(await snapshot(), q || {}); }
-async function dealerStatement(q = {}) { return dealerStatementHtml(await snapshot(), q || {}); }
-async function pnlFile(q = {}) { return pnlExcel(await snapshot(), q || {}); }
-const billPrint = kind => async (q = {}, me = {}) => billPrintHtml(await snapshot(), kind, q || {}, me || {});
+async function zoho(q = {}, me = {}) { return zohoFile(await snapshot(2500, true), q || {}, me || {}); }
+async function vendorFile(q = {}) { return vendorZoho(await snapshot(2500, true), q || {}); }
+async function creditNote(q = {}) { return creditNoteHtml(await snapshot(2500, true), q || {}); }
+async function dealerStatement(q = {}) { return dealerStatementHtml(await snapshot(2500, true), q || {}); }
+async function pnlFile(q = {}) { return pnlExcel(await snapshot(2500, true), q || {}); }
+const billPrint = kind => async (q = {}, me = {}) => billPrintHtml(await snapshot(2500, true), kind, q || {}, me || {});   // a print: the bill just made must be on it
 const printThermal = billPrint('thermal'), printInvoice = billPrint('invoice'), printService = billPrint('service'), printBill = billPrint('bill');
 async function api(what, q = {}, me = {}) {
   if (!Object.hasOwn(API, what)) { const e = new Error('No such report.'); e.status = 404; throw e; }
@@ -3121,5 +3143,5 @@ async function api(what, q = {}, me = {}) {
   return API[what](S, q || {}, me || {});
 }
 
-module.exports = { api, on, zoho, liveCam, liveCheck, liveBaysApi, camTarget, camRewrite, vendorFile, creditNote, dealerStatement, pnlFile, printThermal, printInvoice, printService, printBill, billPrintHtml, pnlApi, chartApi, pnlExcel, pnlSheets, bizReport, brCollect, brSales, brXlsx, rpm, hEven, dealerStatementHtml, vendorsApi, vendorApi, vendorZoho, dealersApi, dealerApi, creditNoteHtml, amountWords, dateRange, salesApi, invoicesApi, zohoFile, xlsxSheet, csvOf, zohoItemName, PInt, pstr, empty, billRows, billMatches, listFilters, invView, strtotime, fmtDt, timeTaken, fl, iv, rp, nf, ptrim, strToDate, natcasesort, decUnits, bsEngine, mlEngine, bsPayBucket, mlPayBucket, staffOf, useSource, snapshot, freshen,
+module.exports = { api, on, zoho, liveCam, liveCheck, liveBaysApi, camTarget, camRewrite, vendorFile, creditNote, dealerStatement, pnlFile, printThermal, printInvoice, printService, printBill, billPrintHtml, pnlApi, chartApi, pnlExcel, pnlSheets, bizReport, brCollect, brSales, brXlsx, rpm, hEven, dealerStatementHtml, vendorsApi, vendorApi, vendorZoho, dealersApi, dealerApi, creditNoteHtml, amountWords, dateRange, salesApi, invoicesApi, zohoFile, xlsxSheet, csvOf, zohoItemName, PInt, pstr, empty, billRows, billMatches, listFilters, invView, strtotime, fmtDt, timeTaken, fl, iv, rp, nf, ptrim, strToDate, natcasesort, decUnits, bsEngine, mlEngine, bsPayBucket, mlPayBucket, staffOf, useSource, snapshot, freshen, warm,
   build, sales, mlSummary, dlCreditBills, dlStatus, dlNotesInRange, dlReport, dlPaidMap, dlDealers, pharmaBreakdown, incentiveFeed, incWork, incentives, zipFiles, xlsxBuild };

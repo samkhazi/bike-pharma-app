@@ -509,7 +509,7 @@ const REPORTS = {
 async function report(name, q, me) {
   if (!Object.hasOwn(REPORTS, name)) throw fail(404, 'No such report.');
   q = q || {}; me = me || {};
-  const S = await B.snapshot(), r = B.dateRange(q, S.today);
+  const S = await B.snapshot(2500, true), r = B.dateRange(q, S.today);
   const R = { from: r.from, to: r.to, text: r.text, staff: typeof q.staff === 'string' ? q.staff.trim().slice(0, 80) : '' };
   const [title, fn] = REPORTS[name], o = await fn(S, q, me, R);
   const sub = o.sub !== undefined ? o.sub : R.staff ? 'Staff: ' + (R.staff === '__none__' ? '(not recorded)' : R.staff) : '';
@@ -808,7 +808,7 @@ function poMap() {                                                    // a bill 
 }
 async function zipBuild(q) {
   q = q || {};
-  const S = await B.snapshot(), z = zipPick(S, q), n = z.rows.length;
+  const S = await B.snapshot(2500, true), z = zipPick(S, q), n = z.rows.length;
   if (!n || n > ZIP_MAX) throw fail(n ? 413 : 404, zipMsg(n));
   const ctx = { mlAdv: mlAdvMap(), po: poMap() }, files = [], used = new Set();
   const reg = [['Business', 'Bill no', 'Date', 'Customer', 'Mobile', 'Vehicle', 'GSTIN', 'Status', 'Payment', 'Cash', 'UPI', 'Card', 'Items total', 'Labour', 'Discounts', 'Taxable', 'GST', 'Round off', 'Net payable', 'Advance', 'Billed by', 'File']];

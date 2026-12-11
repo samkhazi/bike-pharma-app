@@ -1,0 +1,7 @@
+f366cb5a9123a6340591dacdd532310ec145ef181e9e538b792ec29de95e7dca  01-admin-panel/public/app.js
+556c798734c92ae4377f95c69e15c59e8b9edf4b805aba1c162e1a5770b40157  01-admin-panel/server/billing.js
+2437ddf583c89f3385a2e9001ffbce7a2c0b60213f479310829a587c4817a9d2  01-admin-panel/server/oldbill.js
+7ecdfbce281d2533c2227779234d320e3cbb1d9fcbd9676c4e14cad548f16d2c  01-admin-panel/server/reports.js
+cc87d18c05132dfd10f8cd537f0b5ddc4efb648e49b846a5f6352ca97d73c7a4  06-floor-manager/public/live.html
+23e8221d892f189155b63cc3cb760f7344788fd3eeda2be016dea9ec15d92bf8  06-floor-manager/public/live.js
+0805515b66fa791d7e2264b0f0c52407631f447e777faf4ce5c7ea877dd3e0e3  06-floor-manager/public/mech.js

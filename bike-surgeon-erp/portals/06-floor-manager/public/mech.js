@@ -53,6 +53,8 @@ B.onJc = id => {
   B.api('GET', '/mm/jc/' + id).then(d => { if (seq !== SEQ) return; MD[id] = d; if (!B.hold()) R(); },
     e => { if (seq !== SEQ) return; MD[id] = { err: e.message }; R(); });
 };
+// a job card read in the background (live.js pfCards, Sam 11 Dec): its buttons too, once, so it opens at once
+B.pfJc = id => { if (!B.mmOn() || MD[id]) return; B.api('GET', '/mm/jc/' + id).then(d => { if (!MD[id]) MD[id] = d; }, () => {}); };
 function after(id) { if (id) B.onJc(id); setTimeout(() => B.poll(), 600); setTimeout(() => B.poll(), 2500); }
 async function send(key, url, body, id) {
   if (SAVING) return null;

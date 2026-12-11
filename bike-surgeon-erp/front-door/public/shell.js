@@ -50,7 +50,11 @@
   // there too, so the page on screen lagged. On a phone (and in the app) a panel opens when its part of the menu is opened;
   // a computer opens them all as before.
   const PHONE = (() => { try { return matchMedia('(max-width: 900px), (pointer: coarse)').matches; } catch { return false; } })();
-  if (G.length > 3 || PHONE) G.forEach(g => { g.shut = g.key !== cur; });
+  // Sam 11 Dec 10:59 AM IST ("jahan light network aata hai wahan open hi nahi ho raha"): on a weak network (the browser's own
+  // measure: 2G / 3G speed, or data saver on) a computer also opens only the panel on screen; the others open when their part
+  // of the menu is opened, so the page on screen gets the whole connection
+  const SLOW = (() => { try { const c = navigator.connection; return !!(c && (c.saveData || /^(slow-2g|2g|3g)$/.test(String(c.effectiveType || '')))); } catch { return false; } })();
+  if (G.length > 3 || PHONE || SLOW) G.forEach(g => { g.shut = g.key !== cur; });
 
   // Sam 8 Dec 9:37 PM IST: The Moto Lab in its own white and red with its logo. A Moto Lab login (its panels are only The Moto
   // Lab's) has it on every page; any other login while The Moto Lab is on screen (show). The panels read __bsML (inshell.js).
@@ -357,11 +361,14 @@
   // the other panels one after another, each when the one before has loaded (or after 10 s), so they do not slow the open page;
   // the open page gets a head start of 1.5 s for its own data (28 Nov, Sam: "data load hone me bahut time"). Once loaded, a
   // panel that is not on screen rests (inshell.js): it asks the server once in 30 s instead of every 3-4 s.
-  const queue = PHONE ? [] : G.filter(g => g !== first);
+  // Sam 11 Dec: the others start only once the open page has drawn its data (its menu is read), not at the frame's first
+  // load, so the page on screen is not slowed by the others' data; and each next panel when the one before has drawn its own
+  const queue = PHONE || SLOW ? [] : G.filter(g => g !== first);
+  const drawn = (g, fn, max) => { const t0 = Date.now(); const ck = () => { if (g.state === 'ok' || g.state === 'bad' || Date.now() - t0 > max) fn(); else setTimeout(ck, 250); }; ck(); };
   const next = () => { const g = queue.shift(); if (!g) return; if (g.frame) return next();
     makeFrame(g); let done = false; const go = () => { if (!done) { done = true; next(); } };
-    g.frame.addEventListener('load', () => setTimeout(go, 300), { once: true }); setTimeout(go, 10000); };
+    g.frame.addEventListener('load', () => drawn(g, () => setTimeout(go, 300), 10000), { once: true }); setTimeout(go, 12000); };
   if (first && first.frame) { let started = false; const begin = () => { if (!started) { started = true; next(); } };
-    first.frame.addEventListener('load', () => setTimeout(begin, 1500), { once: true }); setTimeout(begin, 8000); }
+    first.frame.addEventListener('load', () => drawn(first, () => setTimeout(begin, 1500), 15000), { once: true }); setTimeout(begin, 20000); }
   else next();
 })();

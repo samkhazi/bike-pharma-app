@@ -66,6 +66,7 @@ const fmtPh=p=>String(p).replace(/(\d{5})(\d{5})/,'$1 $2');
 // ---------------- sample data (fictional customers, real menu and staff roles)
 // ---------------- data from the server
 let S=BOOT.state,VER=BOOT.ver,REV=BOOT.rev,SYNCED={},pending=0,syncQ=Promise.resolve(),RETRY=false;
+let PFDRY=null;   // while a menu page is read in the background (pfPage): the reads it started; nothing is drawn, saved or opened then
 // a save the internet cut off is sent again by the 20 s check below (before any reload), and leaving the page asks first (round 6)
 window.addEventListener('beforeunload',e=>{if(pending||RETRY){e.preventDefault();e.returnValue='';}});
 const ME=BOOT.me;
@@ -89,7 +90,7 @@ const oldNote=()=>LIVE&&LIVE.err?`<section class="card" style="flex-direction:ro
 const capRows=list=>list.slice(0,ROWS);
 const moreRows=list=>list.length>ROWS?`<small class="muted">Showing ${ROWS} of ${list.length}. Search to find the others.</small>`:'';
 const invNote=()=>INV_LINK?`<section class="card" style="flex-direction:row;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><span>Stock is kept in Inventory (in the menu): add parts, stock in, transfers and stock changes are done there.</span></section>`:'';
-const save=()=>{const ch={},js={};for(const k in S){const j=JSON.stringify(S[k]);if(j!==SYNCED[k]){ch[k]=S[k];js[k]=j;}}
+const save=()=>{if(PFDRY)return false;const ch={},js={};for(const k in S){const j=JSON.stringify(S[k]);if(j!==SYNCED[k]){ch[k]=S[k];js[k]=j;}}
  const names=Object.keys(ch);if(!names.length)return;
  const no=names.filter(k=>!CAN.has(k));if(no.length){for(const k of names)S[k]=JSON.parse(SYNCED[k]);toast(LIVE&&no.some(k=>OLD_LISTS.includes(k))?'This list is read only here.':`Your login (${ME.roleLabel}) cannot change this.`);return false;}
  for(const k of names)SYNCED[k]=js[k];pending++;
@@ -132,8 +133,8 @@ const ADV_COL={Sharath:'blue','Syed Shahid':'violet','Yaseen Raza':'teal'};
 const ST={paid:['Paid','green'],pending:['Pending','orange'],draft:['Draft','gray'],returned:['Returned','red']};
 const JST={ongoing:['In progress','blue'],done:['Done','green'],pending:['Waiting','gray'],paused:['Paused','violet'],delayed:['Late','orange'],stale:['Never closed','red']};
 const payTxt=v=>v.pay==='Credit'?'Credit':v.pay==='Split'&&v.split?`Split · cash ${inr(v.split[0])} + UPI ${inr(v.split[1])}${v.split[2]?` + card ${inr(v.split[2])}`:''}`:v.pay||'—';
-function toast(t){const el=document.createElement('div');el.className='toast';el.textContent=t;document.body.appendChild(el);setTimeout(()=>el.remove(),2400);}
-function go(route,param=''){UI.route=route;UI.param=param;UI.menu=false;OV=null;try{history.pushState(null,'','#'+route+(param?'-'+param:''))}catch(e){}render();window.scrollTo(0,0);}
+function toast(t){if(PFDRY)return;const el=document.createElement('div');el.className='toast';el.textContent=t;document.body.appendChild(el);setTimeout(()=>el.remove(),2400);}
+function go(route,param=''){if(PFDRY)return;pfSeen(route);UI.route=route;UI.param=param;UI.menu=false;OV=null;try{history.pushState(null,'','#'+route+(param?'-'+param:''))}catch(e){}render();window.scrollTo(0,0);}
 function nextNo(b){const pre=b==='bs'?'BS-':'ML-';const n=Math.max(0,...S.invoices.filter(v=>v.b===b).map(v=>+v.no.split('-')[1]||0))+1;return pre+n;}
 
 // ---------------- navigation: every option of the old panel has a home
@@ -624,11 +625,7 @@ function mlTodayCard(){if(!navOk('motolab')||UI.biz==='bs')return '';const s=ML(
 
 // The Moto Lab's Sales report on this page (Sam 9 Dec 8:27 AM IST: "when I select yesterday it downloads directly, not showing the
 // data in the panel"; the money split like Bike Surgeon's; Mehek's target): server/reports.js mlJson, the same blocks as its PDF
-function mlrGet(qs){const k='mlr?'+qs,c=BD[k];if(c&&c.rev===REV)return c;
- if(!c||!c.loading){const prev=c||{};BD[k]={data:prev.data||null,err:prev.err||'',loading:true,rev:prev.rev??-1};
-  fetch('/api/reports/motolab.json?'+qs).then(async r=>{if(r.status===401){location.reload();return;}const d=await r.json().catch(()=>({error:'The report could not be read.'}));BD[k]={rev:REV,data:r.ok&&Array.isArray(d.blocks)?d:prev.data||null,err:r.ok?'':(d.error||'The report could not be read.')};render();},
-   ()=>{BD[k]={rev:REV,data:prev.data||null,err:'No connection. Showing the last answer.'};render();});}
- return BD[k];}
+function mlrGet(qs){return cget(BD,'mlr?'+qs,'/api/reports/motolab.json?'+qs,d=>Array.isArray(d.blocks));}
 const rbCell=(c,num,bold)=>{const o=c&&typeof c==='object'?c:{v:c};return `<td${num?' class="mono" style="text-align:right;white-space:nowrap"':''}>${bold||o.b?`<b>${esc(o.v??'')}</b>`:esc(o.v??'')}${o.s?`<br><small class="muted">${esc(o.s)}</small>`:''}</td>`;};
 function rbTable(b,key){const n=b.rows.length,num=b.cols.map(c=>!!c[1]);if(!n)return `<div class="empty">${esc(b.none||'Nothing in these dates.')}</div>`;
  const rows=UI.tab[key]||n<=45?b.rows:b.rows.slice(0,40);
@@ -677,7 +674,7 @@ function pMotoLab(){const s=ML(),m=mlMonth(),td=mlToday(),bills=mlBills();
 
 const ROUTES={'mech-today':pMechRep,'mech-reports':pMechRep,bill:pBill,'bill-settings':pBillSettings,'part-info':pPartInfo,motolab:pMotoLab,today:pToday,alerts:pAlerts,'invoice-new':pInvoiceNew,invoices:pInvoices,ongoing:pOngoing,invoice:pInvoice,finalize:pFinalize,quotations:pQuotations,returns:pReturns,coupons:pCoupons,service:pService,'parts-requests':pPartsReq,'free-service':pFree,calls:pCalls,customers:pCustomers,customer:pCustomer,'mechanic-sales':pMechSales,inventory:pInventory,'item-new':pItemNew,'low-stock':pLow,'pending-images':pPendingImg,catalogue:pCatalogue,'order-sheet':pOrders,vendors:pVendors,vendor:pVendor,dealers:pCredit,dealer:pDealer,transfer:pTransfer,'counter-reports':pCounterRep,export:pExport,gst:pGst,sales:pSales,'daily-report':pDaily,'staff-report':pStaff,targets:pTargets,users:pUsers,'all-options':pAll,closing:pClosing,credit:pCredit,expenses:pExpenses,whatsapp:pWhatsapp,approvals:pApprovals,history:pHistory,commission:pCommission,'live-floor':pLive,mechanics:pMechanics,delivery:pDelivery,'spares-wait':pSparesWait,'dead-stock':pDead,'ca-export':pCaExport,attendance:pAttendance,salary:pSalary,advances:pAdvances};
 const root=document.getElementById('root');
-function render(){const focusId=document.activeElement&&document.activeElement.id;const pos=focusId&&document.activeElement.selectionStart;
+function render(){if(PFDRY)return;const focusId=document.activeElement&&document.activeElement.id;const pos=focusId&&document.activeElement.selectionStart;
  const page=(navOk(UI.route)&&ROUTES[UI.route]||(ME.desk?pInvoiceNew:SVC?pSvcHome:ME.rep?pSales:pToday))();
  root.innerHTML=`<div class="mobilebar">${logo('#FFFFFF','logo')}<div class="row">${ME.desk||ME.rep?'':`<button data-act="search" aria-label="Search">${ic('search')}</button>`}<button data-act="menu" aria-label="Menu">${ic('menu')}</button></div></div><div class="app">${sidebar()}<main class="main">${page}</main></div>${overlay()}`;
  if(focusId){const el=document.getElementById(focusId);if(el&&el.tagName==='INPUT'&&el.type!=='date'&&el.type!=='number'){el.focus();try{if(pos!=null)el.setSelectionRange(pos,pos)}catch(e){}}}
@@ -1275,11 +1272,21 @@ document.addEventListener('submit',e=>{const f=e.target.dataset.form;
 // (server/billing.js), from the same database. Asked again when the live data changes (REV); the last answer stays on screen meanwhile.
 const BD={};
 const bq=o=>Object.entries(o).filter(([,v])=>v!==''&&v!=null).map(([k,v])=>k+'='+encodeURIComponent(v)).join('&');
-function bget(what,qs=''){const k=what+'?'+qs,c=BD[k];if(c&&c.rev===REV)return c;
- if(!c||!c.loading){const prev=c||{};BD[k]={data:prev.data||null,err:prev.err||'',loading:true,rev:prev.rev??-1};const ks=Object.keys(BD);if(ks.length>40)for(const x of ks.slice(0,ks.length-40))if(x!==k)delete BD[x];
-  fetch('/api/billing/'+what+(qs?'?'+qs:'')).then(async r=>{if(r.status===401){location.reload();return;}const d=await r.json().catch(()=>({error:'The report could not be read.'}));BD[k]={rev:REV,data:r.ok?d:prev.data||null,err:r.ok?'':(d.error||'The report could not be read.')};render();},
-   ()=>{BD[k]={rev:REV,data:prev.data||null,err:'No connection. Showing the last answer.'};render();});}
- return BD[k];}
+function bget(what,qs=''){return cget(BD,what+'?'+qs,'/api/billing/'+what+(qs?'?'+qs:''));}
+// One reader for the pages' data (bget, jget, mlrGet, mrGet): each answer is kept by its address and asked again when the data
+// changes (REV), the last answer staying on screen meanwhile. Sam 11 Dec 10:59 AM IST ("Reading this file, reading these bills must
+// not come, it must open instantly"): after the first page is drawn, the menu's other pages are read in the background (pfStart,
+// at the end), so a click shows them at once. A background answer draws the page again only when the open page waits for it.
+// At most 150 answers are kept: the ones asked for longest ago go first (the open page's never, it asks on every drawing).
+function cget(M,k,url,ok=()=>true,bad='The report could not be read.'){const c=M[k];
+ if(c){c.t=Date.now();if(c.rev===REV)return c;if(c.loading){if(!PFDRY)c.want=true;return c;}}
+ const prev=c||{},L=M[k]={data:prev.data||null,err:prev.err||'',loading:true,rev:prev.rev??-1,t:Date.now(),pf:!!PFDRY};
+ const ks=Object.keys(M);if(ks.length>150){ks.sort((a,b)=>(M[a].t||0)-(M[b].t||0));for(const x of ks.slice(0,ks.length-150))if(x!==k&&!M[x].loading)delete M[x];}
+ const end=e=>{M[k]=Object.assign(e,{rev:REV,t:L.t});if(!L.pf||L.want)render();};
+ const p=fetch(url,L.pf?{priority:'low'}:undefined).then(async r=>{if(r.status===401){location.reload();return;}const d=await r.json().catch(()=>({error:bad}));end({data:r.ok&&ok(d)?d:prev.data||null,err:r.ok?'':(d.error||bad)});},
+  ()=>end({data:prev.data||null,err:'No connection. Showing the last answer.'}));
+ if(PFDRY)PFDRY.push(p);
+ return L;}
 const R2=n=>inr(n,2);
 const BCOL={pharma:'var(--bzPh)',service:'var(--bzSvc)',motolab:'var(--bzMl)',total:'var(--yel)'};   // the business colours (checked for colour-blind readers), --bz* in the CSS below
 const B_RANGES=[['today','Today'],['yesterday','Yesterday'],['this_week','This week'],['last_week','Last week'],['this_month','This month'],['last_month','Last month']];
@@ -1634,11 +1641,7 @@ document.addEventListener('input',e=>{const t=e.target;if(['srq'].includes(t.id)
 // pick Customer / Wholeseller / Mechanic, create the invoice, then add the items, the customer and the payment inside it.
 // With OFF nothing is made here, not even a sample bill. Moto Lab bills come in its own panel.
 const JG={};
-function jget(url){const c=JG[url];if(c&&c.rev===REV)return c;
- if(!c||!c.loading){const prev=c||{};JG[url]={data:prev.data||null,err:prev.err||'',loading:true,rev:prev.rev??-1};
-  fetch(url).then(async r=>{if(r.status===401){location.reload();return;}const d=await r.json().catch(()=>({error:'This could not be read.'}));JG[url]={rev:REV,data:r.ok?d:prev.data||null,err:r.ok?'':(d.error||'This could not be read.')};render();},
-   ()=>{JG[url]={rev:REV,data:prev.data||null,err:'No connection. Showing the last answer.'};render();});}
- return JG[url];}
+function jget(url){return cget(JG,url,url,undefined,'This could not be read.');}
 function bwOn(){return !!(LIVE&&ME.business!=='ml'&&(jget('/api/bill/state').data||{}).on);}
 const BWT={U:'Customer',W:'Wholeseller',M:'Mechanic'},BWST={PAID:['Paid','green'],PENDING:['Pending','orange'],CREDIT:['Dealer credit','violet']};
 const bwPrint=id=>`<a class="btn" href="/api/billing/print/thermal?id=${id}" target="_blank" rel="noopener">${ic('printer')} Thermal print</a><a class="btn" href="/api/billing/print/invoice?id=${id}" target="_blank" rel="noopener">${ic('printer')} A4 invoice</a>`;
@@ -2865,11 +2868,7 @@ function pCustAdv(){const head=topbar('Customer advances','Every advance on the 
 
 // ---- Mechanics report today / Mechanics reports (Sam 8 Dec 10:41 PM IST): the old Mechanics page's report, each mechanic's job
 // cards (who did what), for the owner and the accountant, with Download PDF (the same report as a file)
-function mrGet(qs){const k='mr?'+qs,c=BD[k];if(c&&c.rev===REV)return c;
- if(!c||!c.loading){const prev=c||{};BD[k]={data:prev.data||null,err:prev.err||'',loading:true,rev:prev.rev??-1};
-  fetch('/api/reports/mechanics.json?'+qs).then(async r=>{if(r.status===401){location.reload();return;}const d=await r.json().catch(()=>({error:'The report could not be read.'}));BD[k]={rev:REV,data:r.ok?d:prev.data||null,err:r.ok?'':(d.error||'The report could not be read.')};render();},
-   ()=>{BD[k]={rev:REV,data:prev.data||null,err:'No connection. Showing the last answer.'};render();});}
- return BD[k];}
+function mrGet(qs){return cget(BD,'mr?'+qs,'/api/reports/mechanics.json?'+qs);}
 const MST_PILL={Completed:'green',Ongoing:'blue',Paused:'violet',Pending:'gray','Not approved':'orange'};
 function pMechRep(){const today=UI.route==='mech-today',qs=today?bq({range:'today'}):bq(brQ('mr','today'));const st=mrGet(qs),D=st.data;
  const head=topbar(today?'Mechanics report today':'Mechanics reports',today?'Each mechanic’s job cards of today: who did what':'Each mechanic’s job cards in the dates you pick: who did what');
@@ -3197,6 +3196,26 @@ document.head.insertAdjacentHTML('beforeend',`<style>
 
 function fromHash(){const h=(location.hash||'').slice(1);if(!h)return false;if(ROUTES[h]){UI.route=h;UI.param='';return true;}const m=h.match(/^(bill|invoice|customer|quotations|returns|vendor|dealer|jc)-(.+)$/);if(m&&ROUTES[m[1]]){UI.route=m[1];UI.param=m[2];if(m[1]==='jc'){UI.jcOpen=0;UI.jcErr=null;}return true;}if(ROUTES[h]){UI.route=h;UI.param='';return true;}return false;}
 fromHash();
-window.addEventListener('hashchange',()=>{if(fromHash()){OV=null;UI.menu=false;render();window.scrollTo(0,0);}});
+window.addEventListener('hashchange',()=>{if(fromHash()){OV=null;UI.menu=false;pfSeen(UI.route);render();window.scrollTo(0,0);}});
+// Sam 11 Dec 10:59 AM IST: every menu page opens at once. 2.5 s after the first page, the menu's pages are read in the background,
+// one at a time and at low priority, while this tab is in sight and no window is open: each page is drawn off screen (nothing is
+// shown, saved or opened, PFDRY) only to start its reads, and once more when those answer (a page that needs one answer before the
+// next). A long menu (the owner's) reads 12: the pages this login opened last (kept on this computer: page names only), then the
+// most used ones (PF_FIRST). Pages that need a pick (a bill, a customer) and the upload pages are not read.
+const PF_NO=new Set(['part-info','all-options','export','ca-export','history','pending-images','catalogue']);
+const PF_KEY='bs-pf-'+String(ME.id||ME.name||'').replace(/[^\w-]/g,'').slice(0,40);
+function pfSeen(r){if(!ROUTES[r]||PF_NO.has(r))return;try{const L=JSON.parse(localStorage.getItem(PF_KEY)||'[]').filter(x=>x!==r);L.unshift(r);localStorage.setItem(PF_KEY,JSON.stringify(L.slice(0,12)));}catch(e){}}
+const PF_FIRST=['today','sales','invoices','ongoing','service','parts-requests','live-floor','preorders','finalize','closing','motolab','customers'];
+function pfList(){const menu=[...new Set(NAV.flatMap(g=>g[1].map(i=>i[0])))].filter(r=>ROUTES[r]&&navOk(r)&&!PF_NO.has(r));if(menu.length<=14)return menu;
+ let seen=[];try{seen=JSON.parse(localStorage.getItem(PF_KEY)||'[]');}catch(e){}
+ return [...new Set([...seen,...PF_FIRST,...menu])].filter(r=>menu.includes(r)).slice(0,12);}
+async function pfPage(r){for(let n=0;n<3;n++){const u=UI.route,p=UI.param;let w;PFDRY=[];UI.route=r;UI.param='';
+  try{ROUTES[r]();}catch(e){}finally{UI.route=u;UI.param=p;w=PFDRY;PFDRY=null;}
+  if(!w.length)return;await Promise.all(w.map(x=>x.catch(()=>{})));}}
+function pfStart(){const L=pfList();let i=0;const idle=f=>window.requestIdleCallback?requestIdleCallback(f,{timeout:2000}):setTimeout(f,50);
+ const step=()=>{if(i>=L.length)return;if(document.hidden||OV||pending){setTimeout(step,3000);return;}const r=L[i++];
+  if(r===UI.route){step();return;}idle(()=>pfPage(r).then(()=>setTimeout(step,300),()=>setTimeout(step,300)));};
+ setTimeout(step,2500);}
 render();
+pfSeen(UI.route);pfStart();
 };

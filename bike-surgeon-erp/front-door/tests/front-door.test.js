@@ -475,6 +475,14 @@ test("2 Dec: App database (the customer app's own database) only for the owners:
   const p = await o('/__gate/appdb');
   assert.equal(p.status, 200); assert.match(p.body, /App database/); assert.match(p.body, /\/__gate\/appdb\.js\?v=[0-9a-f]{10}"/);
   assert.match(p.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+  // 11 Dec: App customers (every app login by mobile number; tick bikes, delete them from that app), owners only too
+  assert.equal((await client()('/appcust')).headers.get('location'), '/__gate/appcust');
+  assert.equal((await client()('/__gate/appcust')).headers.get('location'), '/__gate/login');
+  const ac = await o('/__gate/appcust');
+  assert.equal(ac.status, 200); assert.match(ac.body, /App customers/); assert.match(ac.body, /\/__gate\/appcust\.js\?v=[0-9a-f]{10}"/);
+  assert.equal((await o('/__gate/appcust.js')).status, 200);
+  assert.equal((await o('/__gate/api/appdb/cust')).status, 503);
+  assert.equal((await o.post('/__gate/api/appdb/cust/aaaaaaaa-0000-0000-0000-000000000001/remove', { ids: [] }, { origin: 'https://other.example' })).status, 403);
   const t = await o('/__gate/api/appdb/tables');
   assert.equal(t.status, 503); assert.match(t.body.error, /bs-erp-update\.sh/);
   assert.equal((await o.post('/__gate/api/appdb/sql', { sql: 'SELECT 1' }, { origin: 'https://other.example' })).status, 403);
@@ -485,6 +493,9 @@ test("2 Dec: App database (the customer app's own database) only for the owners:
   assert.equal((await r('/__gate/appdb')).status, 403);
   assert.equal((await r('/__gate/api/appdb/tables')).status, 403);
   assert.equal((await r.post('/__gate/api/appdb/sql', { sql: 'SELECT 1' })).status, 403);
+  assert.equal((await r('/__gate/appcust')).status, 403);
+  assert.equal((await r('/__gate/api/appdb/cust')).status, 403);
+  assert.equal((await r.post('/__gate/api/appdb/cust/aaaaaaaa-0000-0000-0000-000000000001/remove', { ids: [] })).status, 403);
 });
 
 test("2 Dec 22:22 IST: the website's chatbot (Find Part): the script for any page, the questions only from bikesurgeon.in, the enquiries in the ERP for the owners and the logins with its tick (8 Dec)", async () => {

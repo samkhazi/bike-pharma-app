@@ -201,6 +201,73 @@ async function csv(name, p, res) {
   res.end();
 }
 
+// ---------------- App customers (/__gate/appcust) ------------------------------------------------------------------------
+// Sam 11 Dec 6:43 PM IST: "in erp give me options all profiles number with open and see all vehicles and select and delete".
+// Every login of the customer app by its mobile number; open one, tick its bikes, delete them from the customer's app. A bike
+// goes out as with the app's own Remove (app-backend services/vehicles.ts archiveVehicle): the row is archived, not deleted,
+// so its bookings, job cards, bills and service history stay, and the app's integrations get its vehicle.archived event. Not
+// while a job card of it is still open (booked .. job closed), as in the app. The customer can add the same number again.
+const OPEN_JC = `j.status NOT IN ('delivered', 'cancelled')`;
+const IST = `AT TIME ZONE 'Asia/Kolkata'`;
+const isId = x => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x);
+const uuidOf = (x, what) => { x = String(x || '').trim().toLowerCase(); if (!isId(x)) throw err(400, `Which ${what}?`); return x; };
+const mask = ph => { const d = String(ph || '').replace(/\D/g, ''); return d ? '******' + d.slice(-4) : 'no mobile'; };
+async function custList(p) {
+  const q = String(p.q || '').trim().slice(0, 60), page = Math.max(1, Math.floor(Number(p.page) || 1));
+  const digits = q.replace(/\D/g, ''), plate = q.replace(/[^a-z0-9]/gi, '').toUpperCase(), any = [];
+  if (q) {
+    any.push(`c.name ILIKE ${like(q)}`);
+    if (digits.length >= 3) any.push(`regexp_replace(c.phone, '[^0-9]', '', 'g') LIKE ${like(digits)}`);
+    if (plate.length >= 3) any.push(`EXISTS (SELECT 1 FROM public.vehicles v WHERE v.customer_id = c.id AND v.registration_number LIKE ${like(plate)})`);
+  }
+  const where = `WHERE c.deleted_at IS NULL${any.length ? ` AND (${any.join(' OR ')})` : ''}`;
+  const v = await asJson(`SELECT json_build_object('total', (SELECT count(*) FROM public.customers c ${where}),
+    'all', (SELECT count(*) FROM public.customers c WHERE c.deleted_at IS NULL),
+    'rows', coalesce((SELECT json_agg(r) FROM (SELECT c.id, c.name, c.phone, to_char(c.created_at ${IST}, 'DD Mon YYYY') AS joined,
+        (SELECT count(*) FROM public.vehicles v WHERE v.customer_id = c.id AND v.archived_at IS NULL) AS bikes,
+        (SELECT count(*) FROM public.vehicles v WHERE v.customer_id = c.id AND v.archived_at IS NOT NULL) AS removed,
+        (SELECT string_agg(v.registration_number, ' ' ORDER BY v.created_at) FROM public.vehicles v WHERE v.customer_id = c.id AND v.archived_at IS NULL) AS plates
+      FROM public.customers c ${where} ORDER BY c.created_at DESC, c.id LIMIT ${PAGE} OFFSET ${(page - 1) * PAGE}) r), '[]'))`);
+  return { total: Number(v.total), all: Number(v.all), page, pages: Math.max(1, Math.ceil(Number(v.total) / PAGE)), rows: v.rows };
+}
+async function custOne(id) {
+  id = uuidOf(id, 'customer');
+  const v = await asJson(`SELECT json_build_object(
+    'c', (SELECT json_build_object('id', c.id, 'name', c.name, 'phone', c.phone, 'email', c.email, 'joined', to_char(c.created_at ${IST}, 'DD Mon YYYY'))
+      FROM public.customers c WHERE c.id = ${ql(id)}::uuid AND c.deleted_at IS NULL),
+    'bikes', coalesce((SELECT json_agg(json_build_object('id', v.id, 'plate', v.registration_number, 'make', v.make, 'model', v.model,
+        'type', v.body_type, 'colour', v.colour_name, 'year', v.make_year, 'added', to_char(v.created_at ${IST}, 'DD Mon YYYY'),
+        'removed', to_char(v.archived_at ${IST}, 'DD Mon YYYY, HH12:MI AM'),
+        'jobs', (SELECT count(*) FROM public.job_cards j WHERE j.vehicle_id = v.id),
+        'open', (SELECT string_agg(j.number, ', ' ORDER BY j.created_at) FROM public.job_cards j WHERE j.vehicle_id = v.id AND ${OPEN_JC}))
+      ORDER BY v.archived_at IS NOT NULL, v.archived_at DESC, v.created_at DESC) FROM public.vehicles v WHERE v.customer_id = ${ql(id)}::uuid), '[]'))`);
+  if (!v.c) throw err(404, 'This customer is not in the app any more (the account was deleted).');
+  return { customer: v.c, bikes: v.bikes };
+}
+// b.ids: the ticked bikes of this customer
+async function custRemove(id, b, who, audit) {
+  id = uuidOf(id, 'customer');
+  const ids = [...new Set((Array.isArray(b && b.ids) ? b.ids : []).map(x => String(x).trim().toLowerCase()))];
+  if (!ids.length) throw err(400, 'Tick the bikes to delete first.');
+  if (ids.length > 50 || !ids.every(isId)) throw err(400, 'Which bikes?');
+  const mine = `v.customer_id = ${ql(id)}::uuid AND v.id = ANY(ARRAY[${ids.map(ql).join(', ')}]::uuid[]) AND v.archived_at IS NULL`;
+  const open = `EXISTS (SELECT 1 FROM public.job_cards j WHERE j.vehicle_id = v.id AND ${OPEN_JC})`;
+  // one statement, so one transaction: the bikes go out and their events go in together
+  const r = await asJson(`WITH u AS (UPDATE public.vehicles v SET archived_at = now(), updated_at = now() WHERE ${mine} AND NOT ${open}
+      RETURNING v.id, v.customer_id, v.registration_number),
+    e AS (INSERT INTO public.integration_events (event_type, entity_type, entity_id, payload)
+      SELECT 'vehicle.archived', 'vehicle', u.id::text, jsonb_build_object('customerId', u.customer_id, 'vehicleId', u.id) FROM u RETURNING 1)
+    SELECT json_build_object('done', coalesce((SELECT json_agg(u.registration_number ORDER BY u.registration_number) FROM u), '[]'),
+      'events', (SELECT count(*) FROM e),
+      'open', coalesce((SELECT json_agg(v.registration_number ORDER BY v.registration_number) FROM public.vehicles v WHERE ${mine} AND ${open}), '[]'),
+      'phone', (SELECT c.phone FROM public.customers c WHERE c.id = ${ql(id)}::uuid))`);
+  const done = r.done || [], openOnes = r.open || [];
+  if (done.length) audit(who, `app customers: deleted ${done.join(', ')} from the app of ${mask(r.phone)} (archived, history kept)`.slice(0, 500));
+  if (!done.length && openOnes.length) throw err(409, `${openOnes.join(', ')} still ${openOnes.length === 1 ? 'has' : 'have'} a job card open, so ${openOnes.length === 1 ? 'it is' : 'they are'} not deleted. Deliver or cancel it first.`);
+  if (!done.length) throw err(409, 'These bikes are not in this customer\'s app any more. Open the customer again.');
+  return { done, open: openOnes, ...(await custOne(id)) };
+}
+
 // GET/POST /__gate/api/appdb/...: the owners only (index.js checks before)
 async function api(req, res, u, s, h) {
   if (!on()) throw err(503, 'The app database is not set up on this server yet: run  bash /root/bs-erp-update.sh  once.');
@@ -208,6 +275,11 @@ async function api(req, res, u, s, h) {
   const m = req.method, p = Object.fromEntries(u.searchParams), who = h.idOf(s);
   if (m === 'GET' && parts[0] === 'tables') return h.json(res, 200, await tables());
   if (parts[0] === 'sql' && m === 'POST') return h.json(res, 200, await sql(await h.body(req), who, h.audit));
+  if (parts[0] === 'cust') {
+    if (m === 'GET' && parts.length === 1) return h.json(res, 200, await custList(p));
+    if (m === 'GET' && parts.length === 2) return h.json(res, 200, await custOne(parts[1]));
+    if (m === 'POST' && parts.length === 3 && parts[2] === 'remove') return h.json(res, 200, await custRemove(parts[1], await h.body(req), who, h.audit));
+  }
   if (parts[0] === 't' && parts[1]) {
     const name = parts[1], act = parts[2] || '';
     if (m === 'GET' && !act) return h.json(res, 200, await list(name, p));
@@ -220,4 +292,4 @@ async function api(req, res, u, s, h) {
   throw err(404, 'Not found.');
 }
 
-module.exports = { on, api, psql, why, qi, ql, like };
+module.exports = { on, api, psql, why, qi, ql, like, _: { custList, custOne, custRemove } };

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>App customers · Bike Surgeon</title>
+<link rel="stylesheet" href="/__gate/fonts.css">
+<link rel="stylesheet" href="/__gate/appdb.css">
+</head>
+<body>
+<div class="ad">
+  <header class="ad-top">
+    <a class="ad-back" href="/" title="Back to the ERP">&larr; ERP</a>
+    <div class="ad-title"><b>App customers</b><small id="sub">Everyone signed in to the Bike Surgeon app</small></div>
+  </header>
+  <div class="ad-body ac-body" id="body">
+    <aside class="ad-side ac-side" aria-label="Customers">
+      <form id="find" class="ac-find" role="search"><input id="q" type="search" placeholder="Find by mobile, name or bike number" aria-label="Find a customer" autocomplete="off"></form>
+      <div id="clist" class="ac-list"><p class="muted">Loading…</p></div>
+      <div id="cpager" class="ac-pager"></div>
+    </aside>
+    <main class="ad-main ac-main" id="main"><div class="empty">Open a customer on the left to see their bikes.</div></main>
+  </div>
+</div>
+<div class="ad-toast" id="toast" role="status" aria-live="polite" hidden></div>
+<script src="/__gate/appcust.js"></script>
+</body>
+</html>

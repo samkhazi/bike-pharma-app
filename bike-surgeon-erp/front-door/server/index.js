@@ -598,7 +598,7 @@ async function gateRoute(req, res, u) {
     const app = appOrigin(req) || appRef(req);   // inside the customer app: its own start screen (the staff sign-in is there)
     return app ? redirect(res, app + '/?staff=out') : page(res, 'login.html');
   }
-  if (m === 'GET' && /^\/__gate\/(login\.js|login\.css|building\.jpg|logo-white\.svg|ml-logo\.png|bar\.js|logins\.js|gate\.css|logo\.svg|shell\.js|shell\.css|inshell\.js|inshell\.css|out\.js|gaadi\.js|gaadi\.css|fp\.js|fp\.css|appdb\.js|appdb\.css|enq\.js|enq\.css|fonts\.css)$/.test(p)) return page(res, p.slice(8), 200, {}, undefined, /^v=[0-9a-f]{10}$/.test(u.search.slice(1)) && u.search.slice(3) === gv(p.slice(8)));
+  if (m === 'GET' && /^\/__gate\/(login\.js|login\.css|building\.jpg|logo-white\.svg|ml-logo\.png|bar\.js|logins\.js|gate\.css|logo\.svg|shell\.js|shell\.css|inshell\.js|inshell\.css|out\.js|gaadi\.js|gaadi\.css|fp\.js|fp\.css|appdb\.js|appdb\.css|appcust\.js|enq\.js|enq\.css|fonts\.css)$/.test(p)) return page(res, p.slice(8), 200, {}, undefined, /^v=[0-9a-f]{10}$/.test(u.search.slice(1)) && u.search.slice(3) === gv(p.slice(8)));
   // the fonts (fonts.css names them; they never change: a new font file gets a new name)
   if (m === 'GET' && /^\/__gate\/fonts\/(?:pjs|jbm)-latin(?:-ext)?\.woff2$/.test(p)) return page(res, p.slice(8), 200, {}, undefined, true);
   if (m === 'POST' && p === '/__gate/login') {
@@ -607,7 +607,7 @@ async function gateRoute(req, res, u) {
   }
   const s = session(req);
   if (!s && m === 'GET' && (p === '/__gate/gaadi' || p === '/__gate/fp' || p === '/__gate/enq')) return req.headers['sec-fetch-dest'] === 'iframe' ? page(res, 'out.html', 200, {}, OUT_CSP) : redirect(res, '/__gate/login');
-  if (!s) return m === 'GET' && (p === '/__gate/logins' || p === '/__gate/appdb') ? redirect(res, '/__gate/login') : json(res, 401, { error: 'Please sign in again.' });
+  if (!s) return m === 'GET' && (p === '/__gate/logins' || p === '/__gate/appdb' || p === '/__gate/appcust') ? redirect(res, '/__gate/login') : json(res, 401, { error: 'Please sign in again.' });
   if (m === 'POST' && p === '/__gate/logout') { run('DELETE FROM sessions WHERE token = ?', s.token); keyOut(s); setCookie(res, '', 0); return json(res, 200, { ok: true }); }
   if (m === 'GET' && p === '/__gate/me') return json(res, 200, { ...meOf(s), app: appOrigin(req) });   // app: shell.js remembers it (signed out: back to the app)
   if (m === 'POST' && p === '/__gate/switch') {
@@ -651,10 +651,12 @@ async function gateRoute(req, res, u) {
   // Website enquiries (partbot.js): what the website's chatbot was asked for (the customer's number, bike, parts) and what was
   // searched; the owners and the logins with its tick in Logins (Sam 8 Dec)
   if (p === '/__gate/enq' || p === '/__gate/api/enq' || p.startsWith('/__gate/api/enq/')) return await partbot.admin(req, res, u, s, { json, body, audit, idOf, toolOk, page });
-  // owner only: the customer app's database (appdb.js: its tables, rows, SQL and CSV; every change in the audit list)
-  if (p === '/__gate/appdb' || p.startsWith('/__gate/api/appdb/')) {
+  // owner only: the customer app's database (appdb.js: its tables, rows, SQL and CSV; every change in the audit list) and its
+  // customers by mobile number, where a bike is deleted from a customer's app (App customers, Sam 11 Dec 6:43 PM IST)
+  if (p === '/__gate/appdb' || p === '/__gate/appcust' || p.startsWith('/__gate/api/appdb/')) {
     if (!s.owner) throw err(403, 'Only the owners can open the app database.');
     if (m === 'GET' && p === '/__gate/appdb') return page(res, 'appdb.html', 200, {}, APPDB_CSP);
+    if (m === 'GET' && p === '/__gate/appcust') return page(res, 'appcust.html', 200, {}, APPDB_CSP);
     return await appdb.api(req, res, u, s, { json, body, audit, idOf });
   }
   // owner only: the logins
@@ -747,6 +749,7 @@ async function handle(req, res) {
     if (u.pathname.startsWith('/__pub/')) return await partbot.handle(req, res, u);   // the website's chatbot (no sign in; its own origin check)
     if (u.pathname.startsWith('/__gate/')) return await gateRoute(req, res, u);
     if (req.method === 'GET' && (u.pathname === '/appdb' || u.pathname === '/appdb/')) return redirect(res, '/__gate/appdb');   // easy to type
+    if (req.method === 'GET' && (u.pathname === '/appcust' || u.pathname === '/appcust/')) return redirect(res, '/__gate/appcust');
     const s = session(req);
     const r = route(req, u);
     if (!s) {

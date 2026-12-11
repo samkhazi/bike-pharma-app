@@ -90,3 +90,49 @@ button{cursor:pointer}
   .grid{max-height:none}
   .panel{width:100%}
 }
+/* App customers (appcust.js, Sam 11 Dec): the customers on the left, one customer's bikes on the right */
+.ac-body{grid-template-columns:340px minmax(0,1fr)}
+.ac-side{gap:10px;padding:14px 12px}
+.ac-find input{border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%}
+.ac-list{display:flex;flex-direction:column;gap:2px;flex:1;overflow:auto;min-height:0}
+.ac-row{display:flex;align-items:center;gap:10px;border:0;background:none;text-align:left;padding:8px 10px;border-radius:12px;width:100%}
+.ac-row:hover{background:var(--soft)}
+.ac-row.on{background:var(--yel)}
+.ac-av{flex:none;width:34px;height:34px;border-radius:50%;background:var(--fg);color:#fff;display:grid;place-items:center;font-weight:800;font-size:12.5px}
+.ac-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.ac-t b{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ac-t small{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ac-row.on .ac-t small{color:var(--fg)}
+.ac-t .pl{font-family:var(--mono);font-size:11.5px}
+.ac-n{flex:none;min-width:26px;height:22px;border-radius:11px;background:var(--soft);display:grid;place-items:center;font-size:12px;font-weight:800;padding:0 7px}
+.ac-row.on .ac-n{background:#fff}
+.ac-pager{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12.5px}
+.ac-pager .btn{padding:6px 10px}
+.ac-main{max-width:880px}
+.ac-h2{font-size:12.5px;font-weight:800;margin:6px 0 0;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.ac-bikes{display:flex;flex-direction:column;gap:8px}
+.ac-bike{display:flex;align-items:flex-start;gap:12px;border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:#fff;cursor:pointer}
+.ac-bike input{width:20px;height:20px;margin:2px 0 0;accent-color:var(--fg);flex:none}
+.ac-bike.sel{border-color:var(--fg);box-shadow:0 0 0 1px var(--fg);background:#FFFBEA}
+.ac-bike.off,.ac-bike.gone{cursor:default;background:var(--soft)}
+.ac-bike.gone{opacity:.72}
+.ac-b{display:flex;flex-direction:column;gap:3px;min-width:0}
+.ac-plate{align-self:flex-start;font-family:var(--mono);font-weight:800;font-size:13px;border:1.5px solid var(--fg);border-radius:6px;padding:1px 7px;background:#fff;letter-spacing:.03em}
+.ac-b b{font-size:15px;font-weight:700}
+.ac-b small{color:var(--muted);font-size:12.5px;line-height:1.4}
+.ac-b .warn{color:var(--red);font-weight:600}
+.ac-bar{position:sticky;bottom:-18px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#fff;border-top:1px solid var(--line);padding:12px 0 16px}
+.ac-bar .sp{flex:1}
+.ac-all{display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer}
+.ac-all input{width:18px;height:18px;accent-color:var(--fg)}
+.btn.redfill{background:var(--red);border-color:var(--red);color:#fff}
+.btn.redfill:disabled{opacity:.4;cursor:not-allowed}
+.ac-backm{display:none;align-self:flex-start}
+@media (max-width:800px){
+  .ac-body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+  .ac-side{overflow:hidden;border-bottom:0}
+  .ac-body.open .ac-side{display:none}
+  .ac-body:not(.open) .ac-main{display:none}
+  .ac-backm{display:inline-block}
+  .ac-bar{bottom:-12px}
+}

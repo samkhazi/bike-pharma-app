@@ -15,6 +15,7 @@ import { roleClass, viewOf, scopeValue, canWrite, merge3, mergeCounts, mergeLots
 import { guardScoped } from './lib/custguard.mjs';
 import { vinLook, vinSetup } from './lib/vinlook.mjs';
 import { extApi } from './lib/extapi.mjs';
+import { twExport } from './lib/twexport.mjs';
 import { rcLook, rcClean, rcIsReg } from './lib/rclook.mjs';
 import { partNames } from './lib/partnames.mjs';
 import { otpConfig, makeOtp, deliverOtp } from './lib/sms.mjs';
@@ -190,6 +191,8 @@ const SPLIT_B = new Set(['hero', 'honda', 'bajaj', 'yamaha', 'royal-enfield', 't
 const SPLIT = catSplit({ file: slug => SPLIT_B.has(slug) && String(env.CAT_SPLIT || '').toLowerCase() !== 'off' ? heroFile(slug) : null, pct: +env.CAT_ROWS_DAY_PCT || 60 });
 const PNLOOK = pnLookup(PUBLIC_DIR, [HERO_OUT], { load: f => { if (!SPLIT || String(env.CAT_SPLIT || '').toLowerCase() === 'off') return null; for (const b of SPLIT_B) if (f === heroFile(b)) return SPLIT.data(f); return null; } }); setTimeout(() => { PNLOOK('').catch(() => {}); }, 4000).unref();   // index the brand files soon after start
 const EXT_API = extApi({ keys: env.FINDPART_API_KEYS, look: PNLOOK, vinLook, limited: (k, n, w) => limited(k, n, w), json: (r, c, o) => json(r, c, o), log: (...a) => console.log(new Date().toISOString(), ...a) });   // 24zq
+// 28e: the catalogue for Sai Automobiles' ERP (signed by its own key, FINDPART_PUBKEYS); dgHot / amFile are hoisted functions
+const TW_EXPORT = twExport({ pubkeys: env.FINDPART_PUBKEYS, dataDir: DATA_DIR, publicDir: PUBLIC_DIR, filesDir: FILES_DIR, amFile: () => amFile(), fitListDir: path.join(DATA_DIR, 'fit-lists'), rcLook, rcSaved: no => { const v = store.kvGet('rc', no); return v && v.r ? { ...v.r, saved: v.at } : null; }, chassis: vin => EXT_API.bike(vin), hot: (q, r, u, who) => dgHot(q, r, u, who), limited: (k, n, w) => limited(k, n, w), json: (r, c, o) => json(r, c, o), log: (...a) => console.log(new Date().toISOString(), ...a) });
 const PARTNAMES = partNames(path.join(ROOT, 'lib', 'names', 'part-names.json'));   // Sam's part-names list, server only
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
 
@@ -998,6 +1001,14 @@ function hotMerge(site, toks) {
     return site.some(s => { const w = (s[3] - s[1]) * 0.75, h = (s[4] - s[2]) * 0.75; return cx > s[1] - w && cx < s[3] + w && cy > s[2] - h && cy < s[4] + h; }); };
   return (toks || []).filter(t => Array.isArray(t) && t.length >= 5 && !near(t));
 }
+// the aftermarket list as Find Part gets it (13a upload, else the shipped one; 19s Rolon's weekly list joins it); 28e: the ERP export uses it too
+function amFile(file = path.join(PUBLIC_DIR, 'cat', 'am.json')) {
+  // 13a: the aftermarket parts list, made on Sam's Mac from All Catalogues > After Market Brands and uploaded in Admin > More > Catalogue files
+  if (fs.existsSync(path.join(FILES_DIR, 'catalogues', 'aftermarket', 'am_build.json'))) file = path.join(FILES_DIR, 'catalogues', 'aftermarket', 'am_build.json');
+  // 19s: Rolon's own weekly list (~/rolon_dump) joins the aftermarket list; on any trouble the list is served as before
+  try { const rf = rolonAmFile({ baseFile: fs.existsSync(file) ? file : null, outFile: path.join(DATA_DIR, 'am-rolon.json'), xrefFile: path.join(HERO_OUT, 'xref.json'), supFiles: ['suprajit', 'sparkminda', 'varroc', 'king', 'endurance', 'mkauto', 'sandhar', 'rex', 'gabriel', 'motherson', 'pricol', 'unominda', 'diamond', 'ask', 'makino', 'fcc', 'goetze', 'ar', 'lumax', 'spaco', 'aaa', 'ucal', 'lucastvs', 'bosch', 'ce', 'ntk', 'ngk'].map(n => [path.join(FILES_DIR, 'catalogues', 'aftermarket', n + '.json'), path.join(DATA_DIR, n + '.json')].find(f => fs.existsSync(f))).filter(Boolean) }); if (rf) file = rf; } catch (e) { console.error('rolon am:', e.message); }
+  return file;
+}
 async function dgHot(req, res, url, user) {
   if (roleClass(user) !== 'staff') { drain(req); return json(res, user ? 403 : 401, { error: user ? 'Staff login needed' : 'Please log in again' }); }
   if (url.pathname === '/api/dghot/edit') {
@@ -1143,9 +1154,7 @@ function serveStatic(req, res, url, user) {
     if (fs.existsSync(built) && mtime(built) < mtime(pub)) staleApp = true; }
   if (!staleApp && HERO_SERVED.has(rel) && fs.existsSync(path.join(HERO_OUT, path.basename(rel)))) file = path.join(HERO_OUT, path.basename(rel));
   // 13a: the aftermarket parts list, made on Sam's Mac from All Catalogues > After Market Brands and uploaded in Admin > More > Catalogue files
-  if (rel === 'cat/am.json' && fs.existsSync(path.join(FILES_DIR, 'catalogues', 'aftermarket', 'am_build.json'))) file = path.join(FILES_DIR, 'catalogues', 'aftermarket', 'am_build.json');
-  // 19s: Rolon's own weekly list (~/rolon_dump) joins the aftermarket list; on any trouble the list is served as before
-  if (rel === 'cat/am.json') { try { const rf = rolonAmFile({ baseFile: fs.existsSync(file) ? file : null, outFile: path.join(DATA_DIR, 'am-rolon.json'), xrefFile: path.join(HERO_OUT, 'xref.json'), supFiles: ['suprajit', 'sparkminda', 'varroc', 'king', 'endurance', 'mkauto', 'sandhar', 'rex', 'gabriel', 'motherson', 'pricol', 'unominda', 'diamond', 'ask', 'makino', 'fcc', 'goetze', 'ar', 'lumax', 'spaco', 'aaa', 'ucal', 'lucastvs', 'bosch', 'ce', 'ntk', 'ngk'].map(n => [path.join(FILES_DIR, 'catalogues', 'aftermarket', n + '.json'), path.join(DATA_DIR, n + '.json')].find(f => fs.existsSync(f))).filter(Boolean) }); if (rf) file = rf; } catch (e) { console.error('rolon am:', e.message); } }
+  if (rel === 'cat/am.json') file = amFile(file);
   let st; try { st = fs.statSync(file); } catch (e) { return json(res, 404, { error: 'Not found' }); }
   if (st.isDirectory()) return json(res, 404, { error: 'Not found' });
   const ext = path.extname(file).toLowerCase(); const type = MIME[ext] || 'application/octet-stream';
@@ -1202,6 +1211,7 @@ const server = http.createServer(async (req, res) => {
     MON.probe(ipOf(req), url.pathname + url.search, req.method);   // 11w: requests only hacking tools send
     const user = userOf(req);
     if (user && user.role === 'catalogue' && catDenied(url, req.method)) { req.resume(); return json(res, 403, { error: 'Bike Surgeon catalogue: Find Part only' }); }   // 24z
+    if (url.pathname.startsWith('/api/v1/tw/')) return await TW_EXPORT(req, res, url);   // 28e: the ERP's signed catalogue sync
     if (url.pathname.startsWith('/api/v1/')) return await EXT_API(req, res, url);   // 24zq: Find Part API for Bike Surgeon (API key)
     if (url.pathname.startsWith('/api/')) return await api(req, res, url, user);
     const sp = SYNC_PAGE.exec(url.pathname); if (sp) return syncPage(req, res, sp);

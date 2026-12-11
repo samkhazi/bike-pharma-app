@@ -3124,8 +3124,12 @@ async function incWork(f) {
   return out;
 }
 async function incentives(month) {
-  const f = incentiveFeed(await snapshot(), month);
-  return { ...f, work: await incWork(f) };
+  const S = await snapshot(), f = incentiveFeed(S, month);
+  // Sam 11 Dec 2026: each person's comeback minus of the month (server/comeback.js), worked out by the system, nobody confirms it
+  let comebacks;
+  try { comebacks = require('./comeback').feed(S, month); }
+  catch (e) { console.error('comebacks:', e.message); comebacks = { ok: false, error: 'The comebacks could not be worked out just now.' }; }
+  return { ...f, comebacks, work: await incWork(f) };
 }
 
 const API = { sales: salesApi, invoices: invoicesApi, vendors: vendorsApi, vendor: vendorApi, dealers: dealersApi, dealer: dealerApi, pnl: pnlApi, chart: chartApi, bays: liveBaysApi };

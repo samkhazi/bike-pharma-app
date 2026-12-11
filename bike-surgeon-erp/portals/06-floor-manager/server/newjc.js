@@ -663,6 +663,24 @@ function routes(app, requireUser) {
   // only the service advisors and the owners make job cards (Sam, 1 Dec: "Sultan will not make job card")
   const maker = (req, res, next) => canMake(req.user) ? next() : res.status(403).json({ error: 'New job cards are made by the service advisors.' });
   app.get('/api/newjc/boot', requireUser, maker, wrap(req => boot(req.user)));
+  // Sam 11 Dec 2026, comebacks: the vehicle's last service (step 1) and the repeat check of the issues typed (step 2), from the admin
+  // panel on this machine (its server/comeback.js counts the comeback by itself; nothing is marked or written here)
+  const ADMIN = () => (String(process.env.ADMIN_LOCAL || '').trim() || 'http://127.0.0.1:3040').replace(/\/+$/, '');
+  const cbAsk = async (res, path, init) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const r = await fetch(`${ADMIN()}/api/pub/cb/${path}`, { ...(init || {}), signal: AbortSignal.timeout(15000) });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok || r.status === 404) return res.json(r.ok ? j : { off: true });   // 404: the admin panel is not updated yet
+      res.status(502).json({ error: j.error || 'The last service could not be read just now.' });
+    } catch { res.status(502).json({ error: 'The admin panel did not answer.' }); }
+  };
+  const cbPlate = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16), cbJc = v => String(v || '').replace(/\D/g, '').slice(0, 10);
+  app.get('/api/njcb/last', requireUser, maker, (req, res) => cbAsk(res, `last?plate=${cbPlate((req.query || {}).plate)}&jc=${cbJc((req.query || {}).jc)}`));
+  app.post('/api/njcb/match', requireUser, maker, (req, res) => {
+    const b = body(req), issues = (Array.isArray(b.issues) ? b.issues : []).slice(0, 30).map(x => String(x || '').slice(0, 300));
+    cbAsk(res, 'match', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plate: cbPlate(b.plate), jc: cbJc(b.jc), issues }) });
+  });
   app.get('/api/newjc/find', requireUser, maker, wrap(req => find(req.query || {})));
   app.post('/api/newjc/start', requireUser, maker, wrap(req => startCard(req.user, body(req))));
   app.get('/api/newjc/:id', requireUser, maker, wrap(req => stateOf(req.params.id)));

@@ -187,3 +187,17 @@
 .nj-btns .nj-del{color:var(--redT);border-color:color-mix(in srgb,var(--redT) 45%,var(--line));display:inline-flex;align-items:center;gap:6px;margin-right:auto}
 .nj-btns .nj-del .i{width:15px;height:15px}
 .nj-btns .nj-del:hover{border-color:var(--redT)}
+
+/* Comebacks (Sam 11 Dec 2026): the last service on step 1, the repeat check of the issues on step 2 */
+.nj-last{display:flex;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:10px 0;background:#fff}
+.nj-last.back{border:2px solid #f5c518;background:#fffbea}
+.nj-lh{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.nj-last small{color:var(--mut,#667085);line-height:1.45}
+.nj-ll{display:flex;flex-direction:column;gap:6px;margin-top:4px}
+.nj-ls{display:grid;grid-template-columns:1fr auto;gap:2px 10px;border-top:1px dashed var(--line);padding-top:6px}
+.nj-ls small{grid-column:1/-1}.nj-ls.warn b{color:#b42318}
+.nj-cb{display:flex;flex-direction:column;gap:8px;border:1px solid var(--line);border-radius:14px;padding:12px;margin:10px 0;background:#fff}
+.nj-cbt{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.nj-cbr{display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid var(--line);border-radius:12px;padding:8px 10px}
+.nj-cbr.rep{flex-direction:column;align-items:stretch;gap:4px;border:2px solid #f5c518;background:#fffbea}
+.nj-cbr small{color:var(--mut,#667085);line-height:1.45}.nj-cbr b.r{color:#b42318}

@@ -129,8 +129,10 @@ function bs_incentive_schemes(): array {
         'mechanic' => ['label' => 'Service mechanic', 'group' => 'mechanic', 'chip' => 'mechanic', 'kpis' => [$att, $pun,
             ['key' => 'vehicles', 'label' => 'Vehicles serviced', 'max' => 1000, 'src' => 'feed', 'rule' => 'min', 'full' => BS_MECH_VEHICLES, 'need' => BS_MECH_VEHICLES . '+ completed job cards',
              'help' => BS_MECH_VEHICLES . ' or more job cards in the mechanic\'s name, completed in the month.'],
-            ['key' => 'comebacks', 'label' => 'First-time fix', 'max' => 2000, 'src' => 'feed', 'rule' => 'zero', 'fix' => 'manager', 'input' => 'count', 'need' => '100%: no comeback by own fault',
-             'help' => 'No comeback by the mechanic\'s fault. A comeback = the vehicle came back for a new job card within ' . BS_BACK_DAYS . ' days of the mechanic\'s completed one (and, once the feedback calls are verified, a call that says the problem was not solved). Customer misuse, a part defect, advice the customer declined earlier and a new problem do not count: the mechanic manager or the owner types the right number.'],
+            // Sam 11 Dec 2026 (7:53-8:26 PM IST): no more all-or-nothing and no typed count: the system finds the repeat work by itself
+            // (the admin panel's server/comeback.js) and each comeback takes the mechanic's share of its cost off this part
+            ['key' => 'comebacks', 'label' => 'First-time fix', 'max' => 2000, 'src' => 'feed', 'rule' => 'cbminus', 'need' => 'No repeat work: each comeback takes its share off',
+             'help' => 'A bike back within ' . BS_BACK_DAYS . ' days whose new issues or lines repeat the work of the mechanic\'s job card. The system counts it by itself (nobody marks or changes it) and takes 60% of the repeat work\'s cost off this part (at most ₹2,000 a comeback); a part the counter never gave goes to the counter person instead. A new problem, washing, accessories and accidents do not count. Not a fine.'],
             ['key' => 'rating', 'label' => 'Customer rating', 'max' => 1000, 'src' => 'feed', 'rule' => 'share', 'feedback' => true, 'need' => '5-star feedback calls',
              'help' => '₹1,000 × the share of the mechanic\'s answered feedback calls with 5 stars. Counted once the feedback calls are verified.'],
             ['key' => 'repeat', 'label' => 'Repeat customers', 'max' => 2000, 'src' => 'feed', 'rule' => 'each', 'each' => 40, 'need' => '₹40 each, max ₹2,000',
@@ -673,7 +675,29 @@ function bs_kpi_eval(array $k, array $r, array $c): array {
             $o['status'] = $closed ? $fin($m >= $tv) : ($m >= $tv ? 'ok' : 'behind');
             $o['pace_amount'] = $o['amount'];
             break;
-        case 'zero':                                                    // comebacks
+        case 'cbminus':                                                 // First-time fix (Sam 11 Dec 2026)
+            // the system finds the repeat work of a bike back within BS_BACK_DAYS by itself (the admin panel's server/comeback.js) and
+            // takes the mechanic's share of its cost off this part: not a fine, never below ₹0, nobody types or changes it
+            $cb = $c['feed']['comebacks'] ?? null; $veh = (int)($st['vehicles'] ?? 0);
+            if (!is_array($cb) || empty($cb['ok'])) { $o['status'] = 'err'; $o['text'] = 'The comebacks are not in the numbers yet (update the admin panel)'; $o['pace_amount'] = 0; break; }
+            $m = !empty($r['link']) && $r['link']['kind'] === 'mechanic' ? ($cb['mechanic'][(string)$r['link']['id']] ?? null) : null;
+            $n = (int)($m['n'] ?? 0); $minus = (int)($m['minus'] ?? 0); $pct = (int)($cb['shares']['fix'] ?? 60);
+            $o['value'] = $n; $o['minus'] = $minus; $o['cb'] = $m['items'] ?? [];
+            if ($veh <= 0 && $n <= 0) { $o['status'] = $closed ? 'miss' : 'wait'; $o['text'] = 'No completed job card yet'; $o['pace_amount'] = 0; break; }
+            $o['amount'] = max(0, $max - $minus); $o['reach'] = $max > 0 ? $o['amount'] / $max : 0;
+            if ($n > 0) {
+                $f = $m['items'][0] ?? null;
+                $o['text'] = bs_plural($n, 'comeback') . ' · ' . bs_inr(-$minus) . ($f ? ' · ' . $f['vehicle'] . ' back ' . date('j M', strtotime($f['day'])) . ($f['what'] !== '' ? ' (' . $f['what'] . ')' : '') : '');
+                $o['hint'] = 'Counted by the system: ' . $pct . '% of the repeat work\'s cost (at most ' . bs_inr((int)($cb['max'] ?? 2000)) . ' a comeback). Not a fine.';
+                $o['status'] = $closed ? $fin($o['amount'] >= $max, $o['amount'] > 0) : ($o['amount'] > 0 ? 'behind' : 'lost');
+            } else {
+                $o['text'] = '0 comebacks' . ($closed ? '' : ' so far') . ' · no repeat work within ' . BS_BACK_DAYS . ' days';
+                if (!$closed) $o['hint'] = 'A bike back for the same work takes ' . $pct . '% of its cost off this part (counted by the system).';
+                $o['status'] = $closed ? 'done' : 'ok';
+            }
+            $o['pace_amount'] = $o['amount'];
+            break;
+        case 'zero':                                                    // comebacks (before 11 Dec 2026)
             // Sam 2 Dec 9:46 IST: the vehicles back within BS_BACK_DAYS (the job cards), and the feedback calls once they are real
             $real = bs_feedback_real(); $back = (int)($st['back'] ?? 0); $calls = $real ? (int)($st['comebacks'] ?? 0) : 0;
             $auto = $back + $calls; $t = $r['typed'][$key] ?? null;
@@ -1045,6 +1069,8 @@ function bs_incentive_sheet(PDO $db, string $month, ?string $dept = null, ?strin
         if ($dept === null && $team === null) $ownView = bs_sheet_view($db, $month, $out);
         $out = bs_sheet_fit($db, $out, $own['rows'], ['from' => $from, 'to' => $to, 'today' => $today, 'closed' => $closed, 'shut' => $shut, 'ov' => $ov]);
     }
+    // Sam 11 Dec 2026: the comebacks' minus of the advisors, the service manager and the counter people (the admin panel's server/comeback.js)
+    $out = bs_cb_minus($out, $feed, $closed);
     // comparisons for the details (over everybody)
     $cmp = ['mechanic' => [], 'advisor' => []];
     foreach ($out as $r) if (isset($cmp[$r['scheme']]) && $r['link']) $cmp[$r['scheme']][] = ['name' => $r['name'], 'v' => $r['details']['vehicles']];
@@ -1061,6 +1087,47 @@ function bs_incentive_sheet(PDO $db, string $month, ?string $dept = null, ?strin
     if ($own) $sheet['fitted'] = true;
     if ($ownView) $sheet['owner'] = $ownView;                           // the owner's own list of the file (the owner's page only)
     return $sheet;
+}
+
+/**
+ * Comebacks (Sam 11 Dec 2026, the admin panel's server/comeback.js): the system's share of each repeat work's cost comes off the
+ * card total of the advisor who made the last job card, the service manager and the counter person who never gave the part (by
+ * name, else everybody of that counter); the mechanic's share is in First-time fix. Not a fine, never below ₹0, nobody types it.
+ */
+function bs_cb_minus(array $rows, array $feed, bool $closed): array {
+    $cb = $feed['comebacks'] ?? null;
+    if (!is_array($cb) || empty($cb['ok'])) return $rows;
+    $add = [];
+    $put = function (int $i, array $m, ?int $share = null) use (&$add) {
+        $a = $add[$i] ?? ['total' => 0, 'n' => 0, 'items' => []];
+        $whole = max(1, (int)$m['minus']); $a['total'] += $share ?? (int)$m['minus']; $a['n'] += (int)$m['n'];
+        foreach ($m['items'] ?? [] as $it) { if ($share !== null) $it['share'] = (int)round((int)$it['share'] * $share / $whole); $a['items'][] = $it; }
+        $add[$i] = $a;
+    };
+    foreach ($rows as $i => $r) {
+        if ($r['scheme'] === 'advisor' && !empty($r['link']) && $r['link']['kind'] === 'adviser' && !empty($cb['adviser'][(string)$r['link']['id']])) $put($i, $cb['adviser'][(string)$r['link']['id']]);
+        if ($r['scheme'] === 'service_manager' && !empty($cb['manager']['n'])) $put($i, $cb['manager']);
+    }
+    foreach ($cb['counter'] ?? [] as $c) {
+        $who = bs_name_words((string)preg_replace('/\bcounter\s*\d*\b/i', ' ', (string)($c['name'] ?? ''))); $hit = [];
+        if ($who) foreach ($rows as $i => $r) {
+            if ($r['scheme'] !== 'pharma_staff') continue;
+            if (array_intersect($who, bs_name_words($r['name'] . ' ' . implode(' ', $r['link']['names'] ?? [])))) { $hit = [$i]; break; }
+        }
+        if (!$hit && (int)($c['ctr'] ?? 0) > 0) foreach ($rows as $i => $r) if ($r['scheme'] === 'pharma_staff' && (int)($r['counter']['no'] ?? 0) === (int)$c['ctr']) $hit[] = $i;
+        if (!$hit) continue;
+        $each = intdiv((int)$c['minus'], count($hit)); $rest = (int)$c['minus'] - $each * count($hit);
+        foreach ($hit as $j => $i) $put($i, $c, $each + ($j === 0 ? $rest : 0));
+    }
+    foreach ($add as $i => $a) {
+        if ($a['total'] <= 0) continue;
+        $r = $rows[$i];
+        $rows[$i]['minus'] = $a + ['max' => (int)($cb['max'] ?? 2000), 'days' => (int)($cb['days'] ?? BS_BACK_DAYS)];
+        $rows[$i]['total'] = max(0, $r['total'] - $a['total']);
+        if (isset($r['pace_total'])) $rows[$i]['pace_total'] = max(0, $r['pace_total'] - $a['total']);
+        if (empty($r['fit'])) $rows[$i]['state'] = bs_row_state($rows[$i], $closed);
+    }
+    return $rows;
 }
 
 /**
@@ -1107,6 +1174,7 @@ function bs_team_numbers(PDO $db, array $rows, array $feed, array $c): array {
             $jc = 0; $cb = 0; $real = bs_feedback_real();
             foreach ($feed['adviser'] ?? [] as $x) $jc += (int)($x['vehicles'] ?? 0);
             foreach ($feed['mechanic'] ?? [] as $x) $cb += (int)($x['back'] ?? 0) + ($real ? (int)($x['comebacks'] ?? 0) : 0);
+            if (!empty($feed['comebacks']['ok'])) $cb = (int)$feed['comebacks']['n'];     // Sam 11 Dec 2026: the repeat work the system found
             $t['job_cards'] = $jc; $t['comebacks'] = $cb; $t['rated'] = (int)($feed['rating']['rated'] ?? 0); $t['five'] = (int)($feed['rating']['five'] ?? 0);
             $t['feedback_real'] = $real; $t['back_days'] = BS_BACK_DAYS;
             if (isset($feed['service'])) $t['svc'] = ['sales' => (float)$feed['service']['sales'], 'bills' => (int)$feed['service']['bills'], 'parts' => (float)($feed['service']['parts'] ?? 0),

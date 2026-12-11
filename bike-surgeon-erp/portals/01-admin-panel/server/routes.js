@@ -460,6 +460,9 @@ router.get('/pub/ml/:token', pubPage(t => ctr.pubMl(t)));
 // app's booking range, Attendance's return fines, the service report), from this machine only
 const wf = require('./wf');
 wf.pub(router, localOnly);
+// Sam 11 Dec 2026: comebacks (server/comeback.js): the Service floor's New job card asks the last service and the repeat check here
+const comeback = require('./comeback');
+comeback.pub(router, localOnly);
 // Mechanic onboarding from the Bike Pharma app (Sam 4 Dec 18:52 IST): the front door checks Bike Pharma's signature and hands the
 // mechanic over here, on this server only. 4xx = the app shows the sentence and stops; 5xx = the app tries again later.
 router.post('/pub/mech-onboard', (req, res) => {
@@ -542,6 +545,7 @@ router.use((req, res, next) => {
 
 router.get('/me', (req, res) => res.json({ me: req.me, clock: clock() }));
 wf.routes(router);
+comeback.routes(router);                                     // the Comebacks page (owners, the service manager): view only
 wf.start();
 
 router.post('/me/pin', (req, res) => {

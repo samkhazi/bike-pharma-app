@@ -406,6 +406,58 @@ function bookingBox() {
   return `<div class="nj-info ok"><span class="nj-tag">Booking #${S.bk}</span><span>${bits.length ? esc(bits.join(' · ')) : 'From the online bookings.'}${i && i.note ? `<br><small>${esc(i.note)}</small>` : ''}
    <br><small>${S.id ? 'This booking is marked converted.' : 'When this job card is made, the booking is marked converted.'}</small></span></div>`;
 }
+// Comebacks (Sam 11 Dec 2026, Figma "Comebacks (11 Dec)" C1-C2): the vehicle's last service on step 1 and, when it is back within
+// 15 days, the system's reading of each issue typed on step 2 (repeat issue or new problem). The admin panel counts the comeback by
+// itself (its server/comeback.js): nothing to mark here.
+const cbHm = s => { const x = String(s || ''); if (x.length < 16) return ''; const h = +x.slice(11, 13); return `${((h + 11) % 12) + 1}:${x.slice(14, 16)} ${h < 12 ? 'am' : 'pm'}`; };
+const cbDay = s => { const x = String(s || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(x) ? new Date(x + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : x; };
+const cbRs = v => (+v ? inr(+v) : '');
+function cbLast() {                                                   // asked once a vehicle number (and again for another one)
+  const reg = regKey(S.f.reg);
+  if (reg.length < 6) return null;
+  if (S.cbLast && S.cbLast.reg === reg) return S.cbLast;
+  const L = S.cbLast = { reg, busy: true, d: null };
+  B.api('GET', `/njcb/last?plate=${encodeURIComponent(reg)}&jc=${S.id || ''}`).then(d => { L.d = d && !d.off ? d : null; }, () => { L.d = null; })
+    .finally(() => { L.busy = false; if (S.cbLast === L) R(); });
+  return L;
+}
+function lastBox() {
+  const L = cbLast(), o = L && L.d && L.d.last;
+  if (!o) return '';
+  const tr = t => [t.pushed ? 'pushed ' + cbHm(t.pushed) : '', t.att ? 'counter ' + esc(t.att.by) + ' ' + cbHm(t.att.at) : '', t.san ? 'given by ' + esc(t.san.by) + ' ' + cbHm(t.san.at) : '',
+    t.bill ? 'on the bill by ' + esc(t.bill.by) + ' ' + cbHm(t.bill.at) : '', t.pick ? 'collected by ' + esc(t.pick.by) + ' ' + cbHm(t.pick.at) : ''].filter(Boolean).join(' · ');
+  const lines = o.lines.map(l => `<div class="nj-ls"><span>${esc(l.name)}${l.qty > 1 ? ' ×' + l.qty : ''}</span><b>${cbRs(l.amount)}</b>${l.trail ? `<small>${tr(l.trail)}</small>` : ''}</div>`).join('')
+    + (o.loose || []).map(t => `<div class="nj-ls warn"><span>${esc(t.part)}</span><b>${t.na ? esc(t.na) : t.given ? 'Given' : 'Not given'}</b><small>Pushed ${cbDay(t.pushed)} ${cbHm(t.pushed)}${t.who ? ' · counter ' + esc(t.who) : t.ctr ? ' · counter ' + t.ctr : ''} · not on the bill</small></div>`).join('');
+  return `<div class="nj-last${o.within ? ' back' : ''}"><div class="nj-lh"><b>Last service · job card #${o.jc}</b>${o.within ? pill(`Back in ${o.back} day${o.back === 1 ? '' : 's'}`, 'orange') : o.back !== null ? `<small>${o.back} days ago</small>` : ''}</div>
+   <small>Made ${esc(cbDay(o.made))} by ${esc(o.adv.name)} · completed ${esc(cbDay(o.at || o.done))}${o.at ? ' ' + cbHm(o.at) : ''} · mechanic ${esc(o.mech.name || '—')}${o.km ? ' · ' + o.km.toLocaleString('en-IN') + ' km' : ''}${o.inv ? ' · ' + esc(o.inv.no) + ' ' + cbRs(o.inv.amount) : ''}</small>
+   ${o.issues && o.issues.length ? `<small>Customer said then: ${o.issues.map(esc).join(' · ')}</small>` : ''}
+   ${lines ? `<div class="nj-ll">${lines}</div>` : ''}
+   ${o.within ? `<p class="note">Back within ${L.d.days || 15} days: the issues you type on the next step are checked against this job card by the system. Nothing to mark here.</p>` : ''}</div>`;
+}
+let cbT = 0;
+function cbMatch() {                                                  // the issues typed, read again after each change (0.4 s)
+  const reg = regKey(S.f.reg), list = S.issues.map(x => x.t).filter(Boolean), key = reg + '|' + list.join('\n');
+  if (reg.length < 6 || !list.length) return null;
+  if (S.cbM && S.cbM.key === key) return S.cbM;
+  const M = { key, busy: true, d: S.cbM && S.cbM.d && S.cbM.key.split('|')[0] === reg ? S.cbM.d : null };
+  S.cbM = M; clearTimeout(cbT);
+  cbT = setTimeout(() => B.api('POST', '/njcb/match', { plate: reg, jc: S.id || '', issues: list }).then(d => { M.d = d && !d.off ? d : null; }, () => { M.d = null; })
+    .finally(() => { M.busy = false; if (S.cbM === M) R(); }), 400);
+  return M;
+}
+function cbBox() {
+  const M = cbMatch(), d = M && M.d;
+  if (!d || !d.within || !d.items) return '';
+  const rep = d.items.filter(x => x.repeat), last = d.last || {};
+  const row = x => x.repeat ? `<div class="nj-cbr rep"><div class="nj-cbt"><b>${esc(x.t)}</b>${pill('Repeat issue', 'orange')}</div>
+     <small>Your words ${x.words.map(w => '<b>' + esc(w) + '</b>').join(', ')} → ${x.lines.map(l => esc(l.name)).join(', ')} (${esc(x.label)}, job card #${last.jc})</small>
+     <small>Mechanic ${esc(last.mech || '—')} · advisor ${esc(last.adv || '—')}${x.counter && x.counter.length ? ' · counter: ' + x.counter.map(t => esc(t.part) + (t.given ? ' given' + (t.san ? ' by ' + esc(t.san.by) : '') : t.na ? ' ' + esc(t.na) : ' <b class="r">never given</b>')).join(', ') : ''}</small>
+     <small>Reason: ${esc(x.why)}${x.fault ? ` · the counter (${esc(x.fault.who)}) never gave ${esc(x.fault.part)}` : ''}</small></div>`
+    : `<div class="nj-cbr"><span>${esc(x.t)}</span>${pill(x.skip || 'New problem', 'gray')}</div>`;
+  return `<div class="nj-cb"><div class="nj-cbt"><b>${rep.length ? rep.length + ' repeat issue' + (rep.length === 1 ? '' : 's') : 'No repeat issue'}</b><small>Back ${d.back} day${d.back === 1 ? '' : 's'} after job card #${last.jc}</small></div>
+   ${d.items.map(row).join('')}
+   <small class="note">${rep.length ? 'Counted by itself when this job card is saved: a small part of the repeat work\'s cost comes off the incentives (not a fine). Nothing to mark.' : 'Nothing repeats the last service: no comeback.'}</small></div>`;
+}
 function p1() {
   const f = S.f, c = S.cust, ro = S.id ? 'readonly' : '';
   const custNote = !c || c.phone !== f.phone ? '' : c.busy ? 'Looking for this number…' : c.err ? esc(c.err) : c.found ? `Known customer: <b>${esc(c.name || 'no name')}</b>` : 'A new customer.';
@@ -414,7 +466,7 @@ function p1() {
   return `${stepper()}
   <section class="card nj-card"><div class="card-h"><h2>Vehicle</h2></div>
    <div class="nj-reg">${inp('nj-reg', f.reg, 'class="mono" placeholder="KA17AB1234" maxlength="16" autocapitalize="characters" spellcheck="false" enterkeyhint="search" aria-label="Vehicle number"')}<button class="btn" data-nj="find">${ic('search')}Find</button></div>
-   ${vehicleInfo()}
+   ${vehicleInfo()}${lastBox()}
    <div class="nj-two">${field('nj-make', 'Make', inp('nj-make', f.make, 'placeholder="Hero, Honda, Bajaj…" maxlength="40"'))}${field('nj-model', 'Model', inp('nj-model', f.model, 'placeholder="Splendor, Activa…" maxlength="60"'))}</div>
   </section>
   <section class="card nj-card"><div class="card-h"><h2>Customer</h2></div>
@@ -461,7 +513,7 @@ function p2() {
   </section>
   <section class="card nj-card"><div class="card-h"><h2>General service checklist</h2><button class="link" data-nj="gscall">${gAll ? 'Clear all' : 'Select all'}</button></div><div class="nj-gsl">${gsc}</div></section>
   <section class="card nj-card"><div class="card-h"><h2>What the customer says</h2></div>
-   <div class="nj-isl">${issues}</div>
+   <div class="nj-isl">${issues}</div>${cbBox()}
    <div class="nj-cu"><input id="nj-issue" value="${esc(S.issueIn)}" placeholder="Type an issue, then Add" maxlength="300" enterkeyhint="done"><button class="btn" data-nj="addis">${ic('plus')}Add</button></div>
    ${prev}
   </section>

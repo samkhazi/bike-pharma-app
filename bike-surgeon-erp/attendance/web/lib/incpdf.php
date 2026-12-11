@@ -342,6 +342,25 @@ function bsp_person(BsPdf $p, array $r, bool $closed): void {
         foreach ($c4 as $j => [$l, $c, $b]) $p->text($p->x0 + 441, $y + $j * 9.6, $l, $j === 0 ? 8.3 : 7.5, $b, $c, 'R', $W - 445);
         $p->y += $h;
     }
+    // Sam 11 Dec 2026: the comebacks' minus of an advisor, the service manager or a counter person (counted by the system, not a fine)
+    if (!empty($r['minus']['total'])) {
+        $m = $r['minus']; $role = ['advisor' => 'advisor of the last job card', 'manager' => 'service manager', 'counter' => 'the counter never gave the part', 'mechanic' => 'mechanic'];
+        $c1 = $p->wrap('Comebacks', 104, 8.3, true);
+        $c2 = $p->wrap('No repeat work within ' . (int)($m['days'] ?? BS_BACK_DAYS) . ' days of a job card', 114, 7.8);
+        $c3 = [];
+        foreach (array_slice($m['items'] ?? [], 0, 8) as $it)
+            foreach ($p->wrap($it['vehicle'] . ' back ' . date('j M', strtotime($it['day'])) . ((string)($it['what'] ?? '') !== '' ? ' (' . $it['what'] . ')' : '') . ' · ' . ($role[$it['role']] ?? $it['role']) . ' ' . (int)$it['pct'] . '% of ' . bs_inr($it['cost']) . ' = ' . bs_inr(-(int)$it['share']), 199, 7.8) as $l) $c3[] = [$l, BSP_INK];
+        foreach ($p->wrap('Counted by the system. Not a fine; never below Rs 0.', 199, 7.5) as $l) $c3[] = [$l, BSP_GREY];
+        $c4 = [[bs_inr(-(int)$m['total']), BSP_R, true]];
+        $h = max(count($c1), count($c2), count($c3), count($c4)) * 9.6 + 7;
+        if ($p->room() < $h) { $p->add(); $head(); }
+        $y = $p->y + 10.5;
+        foreach ($c1 as $j => $l) $p->text($p->x0 + 4, $y + $j * 9.6, $l, 8.3, true, BSP_INK);
+        foreach ($c2 as $j => $l) $p->text($p->x0 + 116, $y + $j * 9.6, $l, 7.8, false, BSP_INK);
+        foreach ($c3 as $j => [$l, $c]) $p->text($p->x0 + 238, $y + $j * 9.6, $l, $c === BSP_INK ? 7.8 : 7.5, false, $c);
+        foreach ($c4 as $j => [$l, $c, $b]) $p->text($p->x0 + 441, $y + $j * 9.6, $l, 8.3, $b, $c, 'R', $W - 445);
+        $p->y += $h;
+    }
     $p->line($p->x0, $p->y, $p->x1, $p->y, BSP_LINE);
     $p->y += 8;
     foreach ($r['kpis'] as $k) if (($k['key'] ?? '') === 'svc_sales' && !empty($k['svc'])) bsp_svc($p, $k['svc']);

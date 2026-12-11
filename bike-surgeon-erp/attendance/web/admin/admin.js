@@ -967,6 +967,17 @@ async function incTeams() {
   $$('[data-ts]').forEach(s => s.onchange = () => save(s, { scheme: s.value }));
   $('#tdone').onclick = () => { closeModal(); if (A.incTeamsDirty) { A.incTeamsDirty = false; incReload(); } };
 }
+// Sam 11 Dec 2026: the comebacks' minus (counted by the admin panel's system, not a fine): the advisor of the last job card, the
+// service manager, the counter person who never gave the part (the mechanic's share is inside First-time fix)
+const CB_ROLE = { advisor: 'advisor of the last job card', manager: 'service manager', counter: 'the counter never gave the part', mechanic: 'mechanic' };
+function incMinus(x) {
+  const m = x.minus; if (!m || !(m.total > 0)) return '';
+  const it = m.items || [];
+  return '<div class="ip lost"><div class="ipl"><span>Comebacks</span><b class="r">−' + inr(m.total) + '</b></div>' +
+    it.slice(0, 4).map(i => '<small>' + esc(i.vehicle) + ' back ' + esc(dL(i.day).replace(/^\w+, /, '')) + (i.what ? ' (' + esc(i.what) + ')' : '') + ' · ' + esc(CB_ROLE[i.role] || i.role) + ' ' + i.pct + '% of ' + inr(i.cost) + ' = −' + inr(i.share) + '</small>').join('') +
+    (it.length > 4 ? '<small>+ ' + (it.length - 4) + ' more</small>' : '') +
+    '<small class="mut">Counted by the system when a bike comes back for the same work within ' + (m.days || 15) + ' days. Not a fine; never below ₹0.</small></div>';
+}
 const incCtr = x => x.counter ? ' · Counter ' + x.counter.no + ' (' + esc(x.counter.brands) + ')' : '';
 function incCard(x, sh) {
   const st = x.state || {};
@@ -975,7 +986,7 @@ function incCard(x, sh) {
     '<span class="chip ' + esc(st.cls) + '">' + esc(st.text) + '</span></div>' +
     '<div class="itot"><b>' + inr(x.total) + '</b><span>of ' + inr(x.max) + (x.group === 'motolab' ? ' at ' + mlL(sh.ml_start || 600000) : '') + '</span>' +
     (x.pace_total !== null && x.pace_total !== undefined ? '<small>' + inr(x.pace_total) + ' at this pace</small>' : '') + '</div>' + incGate(x) + (x.note ? '<div class="inote">' + esc(x.note) + '</div>' : '') +
-    x.kpis.map(k => incPart(x, k)).join('') +
+    x.kpis.map(k => incPart(x, k)).join('') + incMinus(x) +
     '<div class="ift"><small>' + (sh.feed && sh.feed.built ? 'Billing read ' + t12(sh.feed.built.slice(11, 16)) : '') + '</small>' + (x.user_id > 0 ? '<button class="lk" data-det="' + x.user_id + '">Details →</button>' : '') + '</div></div>';
 }
 function incRows(sh) {
@@ -1044,7 +1055,7 @@ function incDraw(pg, r) {
           '<tr' + (x.user_id > 0 ? ' class="click" data-det="' + x.user_id + '"' : '') + '><td><b>' + esc(x.name) + '</b>' + (x.link ? '<div class="mut">billing: ' + esc(x.link.name) + '</div>' : '') + (x.note ? '<div class="mut">' + esc(x.note) + '</div>' : '') + '</td><td>' + esc(x.scheme_label) + incCtr(x) + '</td>' +
           '<td class="n bold">' + inr(x.total) + '</td><td class="n">' + inr(x.max) + '</td><td class="n">' + (x.pace_total === null || x.pace_total === undefined ? '—' : inr(x.pace_total)) + '</td>' +
           '<td><span class="chip ' + esc(x.state.cls) + '">' + esc(x.state.text) + '</span></td><td class="parts">' +
-          x.kpis.map(k => '<span class="' + (k.status === 'mgmt' ? 'b' : k.max > 0 && k.amount >= k.max ? 'g' : incBad(k.status) ? 'r' : '') + '"' + (k.paid ? ' title="' + esc(k.paid) + '"' : '') + '>' + esc(k.label) + ' ' + inr(k.amount) + (x.fit && k.reached ? ' ✓' : '') + '</span>').join(' · ') + '</td></tr>'));
+          x.kpis.map(k => '<span class="' + (k.status === 'mgmt' ? 'b' : k.max > 0 && k.amount >= k.max ? 'g' : incBad(k.status) ? 'r' : '') + '"' + (k.paid ? ' title="' + esc(k.paid) + '"' : '') + '>' + esc(k.label) + ' ' + inr(k.amount) + (x.fit && k.reached ? ' ✓' : '') + '</span>').join(' · ') + (x.minus && x.minus.total > 0 ? ' · <span class="r">Comebacks −' + inr(x.minus.total) + '</span>' : '') + '</td></tr>'));
       } else {
         ib.innerHTML = Object.keys(r.teams || {}).concat(['']).map(tk => {     // by team (Sam 2 Dec): the manager first
           const list = rows.filter(x => (x.team || '') === tk); if (!list.length) return '';
@@ -1260,7 +1271,10 @@ function incDetail(uid) {
     (x.fit ? '<div class="ip">' + incPaid(x, k) + '</div>' : '') +
     (k.cut ? '<div class="r">Cut by attendance · would be ' + inr(k.cut) + '</div>' : '') +
     (k.typed && k.typed.by ? '<div class="mut">Typed by ' + esc(k.typed.by) + (k.typed.note ? ': ' + esc(k.typed.note) : '') + '</div>' : '') + '</td>' +
-    '<td class="n ' + (x.fit && k.status === 'mgmt' ? 'b' : k.max > 0 && k.amount >= k.max ? 'g' : incBad(k.status) ? 'r' : '') + '"><b>' + inr(k.amount) + '</b>' + (k.pace_amount !== null && k.pace_amount !== undefined && k.pace_amount !== k.amount ? '<div class="mut">' + inr(k.pace_amount) + ' at pace</div>' : '') + '</td><td class="n">' + inr(k.max) + '</td></tr>').join('') + '</tbody></table></div>';
+    '<td class="n ' + (x.fit && k.status === 'mgmt' ? 'b' : k.max > 0 && k.amount >= k.max ? 'g' : incBad(k.status) ? 'r' : '') + '"><b>' + inr(k.amount) + '</b>' + (k.pace_amount !== null && k.pace_amount !== undefined && k.pace_amount !== k.amount ? '<div class="mut">' + inr(k.pace_amount) + ' at pace</div>' : '') + '</td><td class="n">' + inr(k.max) + '</td></tr>').join('') +
+    (x.minus && x.minus.total > 0 ? '<tr><td><b>Comebacks</b><div class="mut">Counted by the system: a bike back within ' + (x.minus.days || 15) + ' days for the same work. Not a fine; never below ₹0.</div></td><td>' +
+      (x.minus.items || []).map(i => esc(i.vehicle) + ' back ' + esc(dL(i.day).replace(/^\w+, /, '')) + (i.what ? ' (' + esc(i.what) + ')' : '') + ' · ' + esc(CB_ROLE[i.role] || i.role) + ' ' + i.pct + '% of ' + inr(i.cost) + ' = −' + inr(i.share)).join('<br>') +
+      '</td><td class="n r"><b>−' + inr(x.minus.total) + '</b></td><td class="n">—</td></tr>' : '') + '</tbody></table></div>';
   // Sam 2 Dec 9:50 + 10:08 IST: the Bike Pharma manager and the service manager do not mark attendance: no days, no late list
   const att = ak.free ? '<div class="dbox"><h4>Attendance</h4><p>Not needed for this role (' + esc(String(ak.text || '').replace(/^Always paid: /, '')) + '): the attendance and on-time parts are always paid in full.</p></div>' :
     '<div class="dbox2"><div class="dbox"><h4>Attendance</h4><p>' + a.attended + ' of ' + (a.working_days - a.upcoming) + ' working days' + (a.upcoming ? ' so far · ' + a.upcoming + ' to come' : '') + '<br>Absent ' + a.absent + ' · leave ' + a.leaves + ' · half days ' + a.half_days +

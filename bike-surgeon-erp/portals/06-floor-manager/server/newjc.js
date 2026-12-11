@@ -570,8 +570,8 @@ async function send(n, adv) {
 // typed (is_custom 1, the job card's CC), or a rate card line at its price of the chosen CC (is_custom 0); then the job card's
 // estimated_cost = the sum of its labour lines. The bill reads the labour lines each time it is worked out, so a bill not paid
 // yet shows the new line; a paid or dealer-credit bill of the job card stops it. A job card still in the New job card steps
-// gets its labour in step 2 there. A line is taken out here only when it was added here (newjc_addlab keeps who added it and
-// who took it out).
+// gets its labour in step 2 there. (Sam, 11 Dec 11:35 AM IST: "लेबर निकाल भी पाते हैं ... जनरल सर्विस ऐड हो गया स्टार्टिंग में"): any
+// line of the job card can be taken out here, General Service too; newjc_addlab keeps who added a line here and who took one out.
 let madeLab = false;
 function labLocal() {
   if (madeLab) return;
@@ -603,8 +603,9 @@ async function labWhy(c) {
 async function labInfo(id, rates) {
   await ready(); labLocal();
   const c = await card(id), n = num(c.id), why = await labWhy(c);
-  const added = db.all('SELECT lab, by_name, at FROM newjc_addlab WHERE jc = ? AND out_at IS NULL ORDER BY lab', n).map(r => ({ id: r.lab, by: r.by_name || '', at: r.at || '' }));
-  return { id: n, ok: !why, why, cc: ccOf(c.pkg), added, ...(rates ? { rates: await labour(), ccs: CC.map(([k, l]) => ({ k, l })) } : {}) };
+  const added = db.all('SELECT lab, by_name, at FROM newjc_addlab WHERE jc = ? AND out_at IS NULL AND at IS NOT NULL ORDER BY lab', n).map(r => ({ id: r.lab, by: r.by_name || '', at: r.at || '' }));
+  const nj = noteOf(n);
+  return { id: n, ok: !why, why, cc: ccOf(c.pkg), added, made: { by: line((nj && nj.by) || c.byn, 40), here: !!nj }, ...(rates ? { rates: await labour(), ccs: CC.map(([k, l]) => ({ k, l })) } : {}) };
 }
 const LBUSY = new Set();
 async function labChange(user, id, fn) {
@@ -641,12 +642,14 @@ const addLabour = (user, id, b) => labChange(user, id, async (c, n) => {
 });
 const removeLabour = (user, id, k) => labChange(user, id, async (c, n) => {
   k = Math.floor(Number(k));
-  const r = k > 0 ? db.one('SELECT lab, name FROM newjc_addlab WHERE lab = ? AND jc = ? AND out_at IS NULL', k, n) : null;
-  if (!r) throw fail(404, 'Only a labour line added on this page is taken out here.');
+  const r = k > 0 ? (await rows(`SELECT ${J({ id: 'id', n: sub('labour_name', 200), p: 'labour_price * 1e0' })} FROM \`job_labour_items\` WHERE id = ${k} AND job_card_id = ${n};`))[0] : null;
+  if (!r) throw fail(404, 'This labour line is not on the job card any more. Open the page again.');
   await mysql(['START TRANSACTION;', `DELETE FROM \`job_labour_items\` WHERE id = ${k} AND job_card_id = ${n};`,
     `UPDATE \`job_card\` SET estimated_cost = ${LAB_SUM(n)} WHERE id = ${n};`, 'COMMIT;'].join('\n'));
-  db.run('UPDATE newjc_addlab SET out_by = ?, out_at = ? WHERE lab = ?', line(user.name, 60), C.stamp(C.now()), k);
-  return { id: n, lab: k, name: r.name };
+  const by = line(user.name, 60), at = C.stamp(C.now());
+  if (db.one('SELECT lab FROM newjc_addlab WHERE lab = ?', k)) db.run('UPDATE newjc_addlab SET out_by = ?, out_at = ? WHERE lab = ?', by, at, k);
+  else db.run('INSERT INTO newjc_addlab (lab, jc, name, price, custom, by_name, at, out_by, out_at) VALUES (?, ?, ?, ?, NULL, NULL, NULL, ?, ?)', k, n, line(r.n, 200), num(r.p), by, at);
+  return { id: n, lab: k, name: line(r.n, 200) };
 });
 
 // ---------------- the routes (before the panel's "read only" rule) ------------------------------------------------------------
@@ -677,4 +680,4 @@ function routes(app, requireUser) {
 const canMake = u => !!u && !u.mech && !u.pick && !u.pp && ['service_advisor', 'owner'].includes(u.role);
 
 // db: the job card login's helpers, also for the mechanic manager's buttons (server/mech.js, update 19)
-module.exports = { on, routes, db: { mysql, rows, insertId, ready, q, J, sub }, POINTS, POINT_ST, _: { params, smsText, freeStatus, slotOf, fuelLabel, q, dmyA, dMYA, cut } };
+module.exports = { on, routes, canMake, db: { mysql, rows, insertId, ready, q, J, sub }, POINTS, POINT_ST, PHOTOS, _: { params, smsText, freeStatus, slotOf, fuelLabel, q, dmyA, dMYA, cut } };

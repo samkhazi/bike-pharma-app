@@ -64,10 +64,15 @@ function flag(user) {
 const isMM = u => !!u && (u.role === 'owner' || u.mech === true);
 const canPush = u => isMM(u) || (!!u && u.pp === true);
 const isAdv = u => !!u && !u.mech && !u.pp && ['owner', 'service_manager', 'service_advisor'].includes(u.role);
-const levelsOf = u => (!u ? [] : u.role === 'owner' ? [1, 2, 3] : u.mech ? [1, 2] : isAdv(u) ? [3] : []);
+// Sam 11 Dec 11:35 AM IST: the service advisors do every step too, all optional: Work done, the customer's issues (with Edit),
+// all 3 levels of the check and the 3 bike checks, Complete job card at any stage
+const levelsOf = u => (!u ? [] : u.role === 'owner' || isAdv(u) ? [1, 2, 3] : u.mech ? [1, 2] : []);
 // Service complete: the service advisors, Sultan and the owners (Sam 8 Dec 6:45 PM IST), not the mechanic manager, the parts,
 // pickup or follow-up logins
 const canSc = u => isAdv(u) && !u.pick && !u.fu;
+// Work done, Start work again and the customer's issues: the mechanic manager, the owners and (Sam 11 Dec) the advisors
+const canFloor = u => isMM(u) || canSc(u);
+function floorOnly(u) { if (!canFloor(u)) throw fail(403, 'Only the mechanic manager, the advisors or the owner can do this.'); }
 function mmOnly(u) { if (!isMM(u)) throw fail(403, 'Only the mechanic manager or the owner can do this.'); }
 
 // ---------------- a job card, read again before each change ----------------------------------------------------------------
@@ -146,25 +151,28 @@ const isMarked = st => ['done', 'not_done'].includes(String(st ?? '').trim().toL
 async function issuesOf(n) {
   return rows(`SELECT ${J({ id: 'id', t: 'item', st: sub('status', 16), why: 'reason', at: sub('updated_at', 30) })} FROM \`job_card_checklist\` WHERE job_card_id=${n} ORDER BY id ASC;`);
 }
+// what Work done writes, what Pause writes (a paused job card gets its completed_at again: the work finished now), and its note
+async function wdWrite(user, j) {
+  const mid = Math.floor(num(j.mech)), ts = ymdHis(C.now());
+  await mysql(`START TRANSACTION;\nUPDATE \`job_card\` SET \`stream_status\`='STOPPED', \`status\`='STREAM_STOPPED', \`completed_at\`=${q(ts)} WHERE id=${j.id};\n` +
+    (mid > 0 ? `UPDATE \`mechanic\` SET \`status\`='ACTIVE' WHERE id=${mid} AND (SELECT COUNT(*) FROM \`job_card\` WHERE mechanic_id=${mid} AND status IN ('ONGOING','STREAM_STOPPED') AND id!=${j.id}) = 0;\n` : '') +
+    'COMMIT;');
+  flow.workDone(j.id, mb(String(user.name || ''), 80), C.stamp(C.now()), ts);
+}
 async function workDone(user, id) {
-  mmOnly(user);
+  floorOnly(user);
   return one(id, async () => {
     const j = await jcOf(id), mid = Math.floor(num(j.mech));
     if (j.ms === 'c' || j.ms === 'n') throw fail(409, `Job card #${j.id} is already closed.`);
     if (!(mid > 0)) throw fail(409, 'Give a mechanic first.');
     if (flowOf(j)) throw fail(409, 'Work done is already saved for this job card.');
     if (j.ms !== 'o' && j.ms !== 's') throw fail(409, `Job card #${j.id} is not in work.`);
-    // what Pause writes (a paused job card gets its completed_at again: the work finished now)
-    const ts = ymdHis(C.now());
-    await mysql(`START TRANSACTION;\nUPDATE \`job_card\` SET \`stream_status\`='STOPPED', \`status\`='STREAM_STOPPED', \`completed_at\`=${q(ts)} WHERE id=${j.id};\n` +
-      `UPDATE \`mechanic\` SET \`status\`='ACTIVE' WHERE id=${mid} AND (SELECT COUNT(*) FROM \`job_card\` WHERE mechanic_id=${mid} AND status IN ('ONGOING','STREAM_STOPPED') AND id!=${j.id}) = 0;\n` +
-      'COMMIT;');
-    flow.workDone(j.id, mb(String(user.name || ''), 80), C.stamp(C.now()), ts);
-    return { ok: true, msg: 'Work done. The live view stopped and the mechanic is free. Now mark the customer\'s issues.' };
+    await wdWrite(user, j);
+    return { ok: true, msg: 'Work done. The live view stopped and the mechanic is free. The customer\'s issues can be marked now (optional).' };
   });
 }
 async function again(user, id) {
-  mmOnly(user);
+  floorOnly(user);
   return one(id, async () => {
     const j = await jcOf(id), mid = Math.floor(num(j.mech));
     if (j.ms !== 's' || !flowOf(j)) throw fail(409, 'This job card is not marked Work done.');
@@ -175,30 +183,48 @@ async function again(user, id) {
     return { ok: true, msg: 'Work started again. The marks stay.' };
   });
 }
+// Service complete's note and the customer's app message ("Service Complete"); never throws for the message
+async function scNote(user, j) {
+  const now = C.now();
+  flow.complete(j.id, mb(String(user.name || ''), 80), C.stamp(now));
+  // the customer's app (as the Service Started message): the job card's phone, its customer (else 0); the job card number in
+  // the text is how the customer app's bridge finds its booking
+  try {
+    const phone = j.ph === null || j.ph === undefined ? '' : String(j.ph);
+    let uid = 0;
+    if (!falsy(phone)) { const [u] = await rows(`SELECT JSON_OBJECT('id', id) FROM \`user\` WHERE userphone=${q(phone)} ORDER BY id LIMIT 1;`); if (u) uid = Math.floor(num(u.id)); }
+    const veh = plateOf(j);
+    await mysql('INSERT INTO a_notification (title, description, status, datetime, user_id, user_phone) VALUES (' +
+      `${q('✅ Service Complete — ' + veh)}, ${q(`Your bike ${veh} service is complete at Bike Surgeon (job card #${j.id}). Our advisor does the final check, then the bill comes.`)}, ` +
+      `'new', ${q(ymdHis(now))}, ${q(uid)}, ${q(phone)});`);
+    return '';
+  } catch (e) { console.error('Mechanic manager, app message:', e.message); return 'Service complete is saved, but the customer\'s app message could not be saved.'; }
+}
+// Sam 11 Dec 11:35 AM IST: every step is optional. Service complete no longer waits for the customer's issues (what is not
+// marked stays as it is), and a job card still in work with its mechanic gets its Work done first, in the same tap.
 async function complete(user, id) {
   if (!canSc(user)) throw fail(403, 'Service complete is marked by the service advisors.');
   return one(id, async () => {
-    const j = await jcOf(id), st = flowOf(j);
-    if (j.ms !== 's' || !st) throw fail(409, 'Mark Work done first.');
+    let j = await jcOf(id), st = flowOf(j);
+    const mid = Math.floor(num(j.mech));
+    if (!st && (j.ms === 'o' || j.ms === 's') && mid > 0) { await wdWrite(user, j); j = await jcOf(j.id); st = flowOf(j); }
+    if (j.ms !== 's' || !st) throw fail(409, j.ms === 'c' ? `Job card #${j.id} is already completed.` : j.ms === 'n' ? `The customer did not approve job card #${j.id}.`
+      : !(mid > 0) ? 'Give a mechanic first: Service complete comes after the work.' : `Job card #${j.id} is not in work.`);
     if (st.sc) throw fail(409, 'Service complete is already saved for this job card.');
-    const iss = await issuesOf(j.id), marked = iss.filter(x => isMarked(x.st)).length;
-    if (marked < iss.length) throw fail(409, `Mark every customer issue first: ${marked} of ${iss.length} marked.`);
-    // Sam 8 Dec 6:02 PM IST: the bike check (check 2, server/insp.js) and the Level 2 check are optional, nothing waits for them
-    const now = C.now();
-    flow.complete(j.id, mb(String(user.name || ''), 80), C.stamp(now));
-    // the customer's app (as the Service Started message): the job card's phone, its customer (else 0); the job card number in
-    // the text is how the customer app's bridge finds its booking
-    let warn = '';
-    try {
-      const phone = j.ph === null || j.ph === undefined ? '' : String(j.ph);
-      let uid = 0;
-      if (!falsy(phone)) { const [u] = await rows(`SELECT JSON_OBJECT('id', id) FROM \`user\` WHERE userphone=${q(phone)} ORDER BY id LIMIT 1;`); if (u) uid = Math.floor(num(u.id)); }
-      const veh = plateOf(j);
-      await mysql('INSERT INTO a_notification (title, description, status, datetime, user_id, user_phone) VALUES (' +
-        `${q('✅ Service Complete — ' + veh)}, ${q(`Your bike ${veh} service is complete at Bike Surgeon (job card #${j.id}). Our advisor does the final check, then the bill comes.`)}, ` +
-        `'new', ${q(ymdHis(now))}, ${q(uid)}, ${q(phone)});`);
-    } catch (e) { warn = 'Service complete is saved, but the customer\'s app message could not be saved.'; console.error('Mechanic manager, app message:', e.message); }
+    const warn = await scNote(user, j);
     return { ok: true, msg: 'Service complete. The customer\'s app shows it.', warn };
+  });
+}
+// Complete job card at any stage (server/wf.js, Sam 11 Dec): Work done (a bike still in work with its mechanic) and Service
+// complete are saved by themselves first; what cannot be saved (no mechanic given yet) is left out. The Service complete it
+// saved or found: { at, by }, else null
+async function autoDone(user, id) {
+  return one(id, async () => {
+    let j = await jcOf(id), st = flowOf(j);
+    if (j.ms === 'n') return null;
+    if (!st && (j.ms === 'o' || j.ms === 's') && Math.floor(num(j.mech)) > 0) { await wdWrite(user, j); j = await jcOf(j.id); st = flowOf(j); }
+    if (st && !st.sc && j.ms === 's') { await scNote(user, j); st = flowOf(j); }
+    return st && st.sc ? { at: st.sc, by: st.scBy || '' } : null;
   });
 }
 
@@ -287,19 +313,74 @@ async function giveBack(user, id, b) {
 }
 
 // ---------------- the customer's issues and the 23 bike check points ------------------------------------------------------
+// who changed each customer issue last (the billing keeps only the time): "Done · Sharath, 11:40 am" on the job card
+let ISSL = false;
+function issLocal() { if (ISSL) return; db.get().exec('CREATE TABLE IF NOT EXISTS mm_iss (item INTEGER PRIMARY KEY, jc INTEGER NOT NULL, act TEXT, by TEXT, at TEXT)'); ISSL = true; }
+function issNote(jc, item, act, user) {
+  issLocal();
+  db.run('INSERT INTO mm_iss (item, jc, act, by, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(item) DO UPDATE SET act = excluded.act, by = excluded.by, at = excluded.at',
+    item, jc, act, mb(String((user && user.name) || ''), 60), C.stamp(C.now()));
+}
+const issBy = n => { issLocal(); return new Map(db.all('SELECT item, act, by, at FROM mm_iss WHERE jc = ?', n).map(r => [Math.floor(num(r.item)), r])); };
 async function mark(user, id, b) {
-  mmOnly(user);
+  floorOnly(user);
   return one(id, async () => {
     const j = await jcOf(id), item = Math.floor(num(b.item)), st = b.status === 'done' ? 'done' : 'not_done', why = String(b.reason ?? '').trim();
     if (!(item > 0)) throw fail(422, 'Pick the issue.');
     if (st === 'not_done' && !why) throw fail(422, 'Enter reason for not done');
-    // no Done / Not done while the bike is still being worked on (a completed job card can still be marked)
-    if (!(Math.floor(num(j.mech)) > 0)) throw fail(409, 'Give a mechanic first.');
-    if (j.ms !== 'c' && !flowOf(j)) throw fail(409, 'Mark the issues after Work done: the bike is still being worked on.');
+    if (j.ms === 'n') throw fail(409, `The customer did not approve job card #${j.id}: its issues stay as they are.`);
+    // the mechanic manager: no Done / Not done while the bike is still being worked on (a completed job card can still be
+    // marked); Sam 11 Dec: the advisors mark them at any step (optional), and fix a wrong mark
+    if (isMM(user)) {
+      if (!(Math.floor(num(j.mech)) > 0)) throw fail(409, 'Give a mechanic first.');
+      if (j.ms !== 'c' && !flowOf(j)) throw fail(409, 'Mark the issues after Work done: the bike is still being worked on.');
+    }
     const [x] = await rows(`SELECT JSON_OBJECT('id', id) FROM \`job_card_checklist\` WHERE id=${item} AND job_card_id=${j.id};`);
     if (!x) throw fail(404, 'This issue is not on this job card.');
     await mysql(`UPDATE job_card_checklist SET status='${st}', reason=${q(mb(why, 500))}, updated_at=${q(ymdHis(C.now()))} WHERE id=${item} AND job_card_id=${j.id};`);
+    issNote(j.id, item, st, user);
     return { ok: true, msg: st === 'done' ? 'Marked done.' : 'Marked not done.' };
+  });
+}
+// the job card's issue text (What the customer said: "1. text — Remark: remark" a line, as New job card and the service app
+// write it) follows the list after an Edit, each remark kept with its issue; a text in any other form is left as it is
+async function issueText(n) {
+  const [r] = await rows(`SELECT ${J({ it: sub('issue_text', 2000) })} FROM \`job_card\` WHERE id = ${n};`);
+  const old = String((r && r.it) || ''), lines = old.split(/\r?\n/).filter(l => l.trim()), rem = new Map();
+  const LN = /^\s*\d+\.\s*(.*?)(?:\s+—\s+Remark:\s*(.*?))?\s*$/;
+  if (lines.some(l => !LN.test(l))) return;
+  for (const l of lines) { const m = LN.exec(l); if (m[2]) rem.set(m[1].trim().toLowerCase(), m[2].trim()); }
+  const items = await issuesOf(n);
+  const text = mb(items.map((x, i) => { const t = String(x.t ?? '').trim(), k = rem.get(t.toLowerCase()); return `${i + 1}. ${t}${k ? ' — Remark: ' + k : ''}`; }).join('\r\n'), 1000);
+  await mysql(`UPDATE \`job_card\` SET issue_text=${q(text)} WHERE id=${n};`);
+}
+// Sam 11 Dec 11:35 AM IST: Edit on the customer's issues (the advisors, the mechanic manager, the owners): change the words,
+// add an issue, take one out (a mark stays with its issue)
+async function issueEdit(user, id, b) {
+  floorOnly(user);
+  return one(id, async () => {
+    const j = await jcOf(id), act = String(b.act || ''), item = Math.floor(num(b.item)), t = mb(String(b.text ?? '').replace(/\s+/g, ' ').trim(), 300);
+    if (j.ms === 'n') throw fail(409, `The customer did not approve job card #${j.id}: its issues stay as they are.`);
+    if (!['add', 'edit', 'remove'].includes(act)) throw fail(400, 'Add, change or take out?');
+    if (act !== 'remove' && !t) throw fail(422, 'Write the issue.');
+    const cur = await issuesOf(j.id), same = x => String(x.t ?? '').trim().toLowerCase() === t.toLowerCase();
+    let k = item;
+    if (act === 'add') {
+      if (cur.length >= 40) throw fail(409, 'Up to 40 issues on one job card.');
+      if (cur.some(same)) throw fail(409, 'This issue is on the list already.');
+      const out = (await mysql(`INSERT INTO \`job_card_checklist\` (job_card_id, item, status) VALUES (${j.id}, ${q(t)}, 'pending');\nSELECT LAST_INSERT_ID();`)).trim().split('\n');
+      k = Math.floor(Number(out[out.length - 1])) || 0;
+    } else {
+      const x = cur.find(y => Math.floor(num(y.id)) === item);
+      if (!x) throw fail(404, 'This issue is not on this job card any more. Look again.');
+      if (act === 'edit') {
+        if (cur.some(y => y !== x && same(y))) throw fail(409, 'This issue is on the list already.');
+        await mysql(`UPDATE \`job_card_checklist\` SET item=${q(t)} WHERE id=${item} AND job_card_id=${j.id};`);
+      } else await mysql(`DELETE FROM \`job_card_checklist\` WHERE id=${item} AND job_card_id=${j.id};`);
+    }
+    try { await issueText(j.id); } catch (e) { console.error('Customer issues, issue text:', e.message); }
+    if (k > 0) { if (act === 'remove') { issLocal(); db.run('DELETE FROM mm_iss WHERE item = ?', k); } else issNote(j.id, k, act === 'add' ? 'added' : 'changed', user); }
+    return { ok: true, msg: act === 'add' ? 'Issue added.' : act === 'edit' ? 'Issue changed.' : 'Issue taken out.' };
   });
 }
 const pointsOf = j => { let cur = {}; try { const d = JSON.parse(j.cp || 'null'); if (d && typeof d === 'object') cur = Array.isArray(d) ? Object.assign({}, d) : d; } catch { /* not JSON */ } return cur; };
@@ -411,7 +492,9 @@ async function addMechanic(user, b) {
 async function detail(user, id) {
   await ready();
   const j = await jcOf(id), n = j.id, mm = isMM(user), adv = advisorPoints(j);
-  const [g, chk, bill, back] = await Promise.all([qcGet(n), mm ? issuesOf(n) : [], mm ? billParts(n) : [], mm ? returnsOf(n) : []]);
+  // Sam 11 Dec: the advisors' job card has Work done and the customer's issues too (fa: the floor buttons of an advisor)
+  const fa = !mm && canSc(user);
+  const [g, chk, bill, back] = await Promise.all([qcGet(n), mm || fa ? issuesOf(n) : [], mm ? billParts(n) : [], mm ? returnsOf(n) : []]);
   const fl = flowOf(j);
   const levels = levelsOf(user);
   let next = 0; for (const L of [1, 2, 3]) if (!passed(g[L])) { next = L; break; }
@@ -426,20 +509,23 @@ async function detail(user, id) {
       by: next === 1 ? (m ? m.n : '') : String(user.name || '') };
   }
   const I = require('./insp'), ik = I.applies(n) ? I.need(n) : null;
-  const out = { on: on(), mm, levels, flow: fl, canSc: canSc(user), insp: ik ? { n1: ik.n1, n2: ik.n2, N: ik.N } : null,
+  const out = { on: on(), mm, fa, floor: canFloor(user), levels, flow: fl, canSc: canSc(user), insp: ik ? { n1: ik.n1, n2: ik.n2, N: ik.N } : null,
     qc: { req: adv.length > 0, adv, recs, next, form, meta: Object.fromEntries([1, 2, 3].map(L => [L, { title: QC[L].title, who: QC[L].who, when: QC[L].when }])) } };
   // the parts login: only its part push
   if (!mm && user && user.pp) return { ...out, pp: true, j: { id: n, ms: j.ms, st: String(j.st ?? ''), ap: String(j.ap ?? '') } };
+  const by = mm || fa ? issBy(n) : new Map();
+  const issues = chk.map(x => { const w = by.get(Math.floor(num(x.id))); return { id: num(x.id), t: String(x.t ?? ''), st: String(x.st ?? '').trim().toLowerCase(), why: String(x.why ?? ''), at: String(x.at ?? ''),
+    by: w ? String(w.by || '') : '', byAt: w ? String(w.at || '') : '' }; });
+  // Service complete needs only Work done since Sam 11 Dec (the issues optional); l2 = the Level 2 check, null: no 3-level check
+  const need = { wd: !!fl, marked: chk.filter(x => isMarked(x.st)).length, issues: chk.length, l2: adv.length ? passed(g[2]) : null };
+  const jj = { id: n, ms: j.ms, st: String(j.st ?? ''), ap: String(j.ap ?? ''), mid: Math.floor(num(j.mech)), bid: Math.floor(num(j.bay)), due: String(j.due ?? ''), pe: num(j.pe),
+    stopped: String(j.ss ?? '').trim().toUpperCase() === 'STOPPED' };
+  if (fa) return { ...out, j: jj, issues, need };
   if (!mm) return out;
   // the mechanic manager's buttons: the job card, the customer's issues, the 23 points, the parts of the latest bill and their returns
   const cur = pointsOf(j);
   const waiting = new Set(); for (const r of back) if (r.st !== 'done') for (const x of r.names) waiting.add(x.trim().toLowerCase());
-  return { ...out,
-    j: { id: n, ms: j.ms, st: String(j.st ?? ''), ap: String(j.ap ?? ''), mid: Math.floor(num(j.mech)), bid: Math.floor(num(j.bay)), due: String(j.due ?? ''), pe: num(j.pe),
-      stopped: String(j.ss ?? '').trim().toUpperCase() === 'STOPPED' },
-    issues: chk.map(x => ({ id: num(x.id), t: String(x.t ?? ''), st: String(x.st ?? '').trim().toLowerCase(), why: String(x.why ?? ''), at: String(x.at ?? '') })),
-    // Service complete needs: Work done and every issue marked; l2 = the Level 2 check (optional since 8 Dec), null: no 3-level check
-    need: { wd: !!fl, marked: chk.filter(x => isMarked(x.st)).length, issues: chk.length, l2: adv.length ? passed(g[2]) : null },
+  return { ...out, j: jj, issues, need,
     points: NJ.POINTS.map(label => { const v = cur[label]; return { label, st: v && typeof v === 'object' && NJ.POINT_ST.includes(v.status) ? v.status : 'not_checked', date: v && typeof v === 'object' && v.date ? String(v.date) : '' }; }),
     parts: bill.map(p => ({ ...p, back: waiting.has(p.n.trim().toLowerCase()) })),
     returns: back,
@@ -465,6 +551,7 @@ function routes(app, requireUser) {
   P('/jc/:id/parts', parts);
   P('/jc/:id/return', giveBack);
   P('/jc/:id/issue', mark);
+  P('/jc/:id/issue-edit', issueEdit);
   P('/jc/:id/point', point);
   P('/jc/:id/qc', qc);
   P('/tray/:id/accept', (u, id) => tray(u, id, 'accept'));
@@ -472,4 +559,4 @@ function routes(app, requireUser) {
   app.post('/api/mm/mechanic', requireUser, wrap(req => addMechanic(req.user, body(req))));
 }
 
-module.exports = { on, flag, routes, _: { phpJson, advisorPoints, qcPoints, QC, falsy, partLine, isMarked } };
+module.exports = { on, flag, routes, autoDone, canFloor, _: { phpJson, advisorPoints, qcPoints, QC, falsy, partLine, isMarked } };

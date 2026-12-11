@@ -281,6 +281,8 @@ async function jcView(id, jid, calc, T, st, me) {
     labour: lab.map(l => ({ name: l.name, price: l.price, free: l.free, original: l.original, custom: l.is_custom })),
     labourTotal: calc ? calc.labour_sum.total : 0, freeSaved: calc ? calc.labour_sum.free_saved : 0,
     finalized: si != null && iv(si) > 0 ? iv(si) : 0,
+    // Sam 11 Dec: Complete job card on the Service floor (who, when, its note) shows on the invoice
+    done: (() => { try { const w = db.one('SELECT done_at, done_by, note FROM wf_jc WHERE jc = ?', jid); return w && w.done_at ? { at: String(w.done_at), by: String(w.done_by || ''), note: String(w.note || '') } : null; } catch { return null; } })(),
     flow: await prfJc(jid, me, st).catch(e => { console.error('bill: the parts requests of job card', jid, e.message); return null; }),
     request: await lastRequest(jid),
     tray: !empty(jc.bay_id) && iv(jc.bay_id) > 0 ? { no: iv(jc.bay_id), bay: bay ? String(bay.name ?? '') || String(jc.bay_id) : String(jc.bay_id) } : null,
@@ -366,6 +368,12 @@ async function createJc(me, jcId) {
   const jc = await one(`SELECT ${J(['name', 'phone'])} FROM job_card WHERE id=${jid};`);
   if (!jc) throw fail(404, 'Job card not found.');
   return newBill(me, st, 'U', jid, String(jc.name ?? ''), String(jc.phone ?? ''));
+}
+// Sam 11 Dec 11:35 AM IST: Complete job card (the Service floor) makes the job card's invoice by itself (wf.js jcInvoice), in
+// Saniya's name: she makes the service bills (her billing staff row; else reception's, else the owner's)
+async function svcStaff() {
+  const list = (await billStaff()).filter(s => s.s === 'active');
+  return list.find(s => prfKeys(s.n).some(k => PRF_SAN.includes(k))) || list.find(s => s.r === 'reception') || list.find(s => s.r === 'owner') || null;
 }
 // New invoice and Ongoing invoices (Create invoice of a job card): the counter staff open a job card's bill that is there but
 // never make one (Sam 8 Dec 10:12 IST: the counters make counter bills, Saniya makes the service bills)
@@ -2291,5 +2299,5 @@ module.exports = { isOn, ready, state, settings, saveSettings, create, view, add
   // for the tests
   gstSplit, unitOf, le0, R, ps, prPart, prTwins, dosBrand, prOnBill, prfMe, prfSteps, prfMs, prfStr,
   // for counter.js and reports.js (update 26)
-  _: { mysql, rows, one, cells, q, J, sqlMode, invRow, calcOf, need, staffOf, now, audit, cols, unitOf, PCOLS, R, ps, guard, editable, waReady, WAC, postJson, waKey, waOn,
+  _: { mysql, rows, one, cells, q, J, sqlMode, invRow, calcOf, need, staffOf, newBill, svcStaff, now, audit, cols, unitOf, PCOLS, R, ps, guard, editable, waReady, WAC, postJson, waKey, waOn,
     customerSql, isCounter, jcOf, soon, settle, TYPE, totals, removeItem, writeOff, approveReturn, prfTables, prfMe, prfCtr, prfSt, prfDoneCheck, PRF_CTR, fail, iv, ptrim, mbCut, WS } };

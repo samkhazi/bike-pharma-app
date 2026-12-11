@@ -200,6 +200,14 @@ function inspCol(d) {
   HAS.delete('wf_jc|insp');
   return !!tbl('wf_jc', 'insp');
 }
+// the admin panel on this machine (as server/mrep.js): Complete job card asks it for the job card's invoice
+const ADMIN = () => (env('ADMIN_LOCAL') || 'http://127.0.0.1:3040').replace(/\/+$/, '');
+async function jcInvoice(n) {
+  const r = await fetch(`${ADMIN()}/api/pub/jc-invoice/${n}`, { method: 'POST', signal: AbortSignal.timeout(20000) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || `the admin panel answered ${r.status}`);
+  return d;
+}
 const DONE_BUSY = new Set();
 async function complete(user, id, b) {
   if (!isAdv(user)) throw fail(403, 'Only the advisors, Sultan and the owners complete a job card.');
@@ -208,16 +216,21 @@ async function complete(user, id, b) {
   const n = int(id), v = V(), c = cardOf(v, n);
   if (!c) throw fail(404, `Job card #${n} is not in the list.`);
   if (c.at < from.slice(0, 16)) throw fail(409, 'This job card was made before the new flow: it is billed as before.');
-  const sc = scOf(c);
-  if (!sc) throw fail(409, 'Service complete first: an advisor marks it after Sameer\'s Work done.');
+  if (c.tab === 'n' || c.ms === 'n') throw fail(409, `The customer did not approve job card #${n} (zero bill): there is nothing to complete.`);
   if (DONE_BUSY.has(n)) throw fail(409, 'It is being saved just now.');
   DONE_BUSY.add(n);
   try {
     const ex = d.prepare('SELECT done_at, done_by FROM wf_jc WHERE jc = ?').get(n);
     if (ex && ex.done_at) throw fail(409, `${S(ex.done_by) || 'Someone'} completed this job card already.`);
-    // Sam 8 Dec 6:02 PM IST: check 3 of the bike check, the test ride and the Level 3 check are optional, nothing waits for
-    // them. The 3 bike checks (server/insp.js) still go to the admin panel with the job card (wf_jc.insp), as far as they got;
-    // the service report PDF shows only the 3 bike pictures
+    // Sam 11 Dec 11:35 AM IST: Complete job card at any stage. Work done and Service complete are saved by themselves first
+    // (server/mech.js autoDone; left out when they cannot be: no mechanic given yet). The customer's issues, the bike checks,
+    // the test ride and the Level 3 check stay optional (Sam 8 Dec), nothing waits for them.
+    let sc = scOf(c);
+    const M = require('./mech');
+    if (!sc && M.on()) sc = await M.autoDone(user, n);
+    if (!sc) sc = { at: stamp(), by: who(user) };
+    // the 3 bike checks (server/insp.js) still go to the admin panel with the job card (wf_jc.insp), as far as they got; the
+    // service report PDF shows only the 3 bike pictures
     const I = require('./insp'), k = I.applies(n) ? I.need(n) : null;
     let l3 = { req: false, known: false };
     try { l3 = await level3(n); } catch (e) { console.error('Workflow, level 3:', e.message); }
@@ -228,7 +241,13 @@ async function complete(user, id, b) {
       note = excluded.note, adv = excluded.adv${ic ? ', insp = excluded.insp' : ''} WHERE wf_jc.done_at IS NULL`)
       .run(n, sc.at || null, sc.by || null, t, who(user), JSON.stringify(l3), note || null, c.by || null, ...(ic ? [insp] : [])).changes;
     if (!ch) throw fail(409, 'Someone completed it just now. Look again.');
-    return { msg: `Job card #${n} completed. Bill Pay and Finalize Memo are open now. The service report goes to the customer on WhatsApp when an inspection was done (the bike check or a Level check).` };
+    live.tick();
+    // Sam 11 Dec: the job card's invoice is made by itself now, in Saniya's name (the admin panel: the job card's open invoice
+    // is used when it has one, never a second); when the admin panel does not answer, its own loop makes it within a minute
+    let inv = null;
+    try { inv = await jcInvoice(n); } catch (e) { console.error('Workflow, the invoice of job card', n, e.message); }
+    const iv = inv && inv.no ? `Its invoice ${inv.no} ${inv.existing ? 'is in' : 'is made:'} Ongoing invoices, for payment.` : 'Its invoice comes in Ongoing invoices within a minute.';
+    return { msg: `Job card #${n} completed. ${iv} The service report goes to the customer on WhatsApp when an inspection was done.`, inv: inv && inv.no ? { id: int(inv.id), no: S(inv.no) } : null };
   } finally { DONE_BUSY.delete(n); }
 }
 
@@ -275,19 +294,32 @@ async function jcInfo(user, id) {
     try { const r = d.prepare('SELECT done_at, done_by, note, rep_st, rep_why FROM wf_jc WHERE jc = ? AND done_at IS NOT NULL').get(n); if (r) out.done = { at: S(r.done_at).slice(0, 16), by: S(r.done_by), note: S(r.note), rep: S(r.rep_st), why: S(r.rep_why) }; } catch { /* older admin panel */ }
   }
   out.need = !!(d && from && c && c.at >= from.slice(0, 16) && c.tab !== 'n' && !out.done);
-  // Service complete is the advisors' (Sam 8 Dec 6:45 PM IST): after Sameer's Work done, with every customer issue marked
-  if (out.adv && c && !out.sc && !out.done) {
-    const f = flow.stateOf(c.id, c.ms, c.done);
-    if (f && f.wd) {
-      out.wd = { at: S(f.wd).slice(0, 16), by: S(f.wdBy) };
-      out.iss = null;
+  // Service complete is the advisors' (Sam 8 Dec 6:45 PM IST) after Work done; Sam 11 Dec: the advisors do every step, all
+  // optional, and Complete job card works at any stage: its popup shows what is done (Work done, the issues marked)
+  if (out.adv && c && !out.done) {
+    // read from the billing now (the floor's view of it is a few seconds behind a Work done or Service complete just saved)
+    let ms = c.ms, ca = c.done, mech = !!c.mech;
+    out.iss = null;
+    if (jcLogin()) {
       try {
-        const r = await NJ.db.rows(`SELECT ${NJ.db.J({ st: NJ.db.sub('status', 16) })} FROM \`job_card_checklist\` WHERE job_card_id = ${n};`);
-        out.iss = { n: r.length, marked: r.filter(x => ['done', 'not_done'].includes(String(x.st ?? '').trim().toLowerCase())).length };
-      } catch (e) { console.error('Workflow, issues:', e.message); }
+        const { J, sub } = NJ.db, mk = "LOWER(TRIM(IFNULL(status, ''))) IN ('done', 'not_done')";
+        const [r] = await NJ.db.rows(`SELECT ${J({ st: sub('jc.status', 24), ca: sub('jc.completed_at', 30), mech: 'IFNULL(jc.mechanic_id, 0)',
+          n: `(SELECT COUNT(*) FROM \`job_card_checklist\` WHERE job_card_id = ${n})`, m: `(SELECT COUNT(*) FROM \`job_card_checklist\` WHERE job_card_id = ${n} AND ${mk})` })} ` +
+          `FROM \`job_card\` jc WHERE jc.id = ${n};`);
+        if (r) {
+          const st = String(r.st ?? '').trim().toUpperCase();
+          ms = st === 'ONGOING' ? 'o' : st === 'STREAM_STOPPED' ? 's' : st === 'COMPLETED' ? 'c' : '';
+          ca = S(r.ca); mech = Math.floor(Number(r.mech)) > 0;
+          out.iss = { n: int(r.n), marked: int(r.m) };
+        }
+      } catch (e) { console.error('Workflow, job card now:', e.message); }
     }
+    const f = flow.stateOf(n, ms, ca);
+    if (f && f.wd) out.wd = { at: S(f.wd).slice(0, 16), by: S(f.wdBy) };
+    if (f && f.sc) out.sc = { at: f.sc, by: f.scBy || '' };
+    out.ms = ms; out.mech = mech;
   }
-  if (out.need && out.sc && out.adv) { try { out.l3 = await level3(n); } catch (e) { out.l3 = { req: false, known: false }; console.error('Workflow, level 3:', e.message); } }
+  if (out.need && out.adv) { try { out.l3 = await level3(n); } catch (e) { out.l3 = { req: false, known: false }; console.error('Workflow, level 3:', e.message); } }
   // the 3 bike checks (server/insp.js): how far each is, for Complete job card
   try { const I = require('./insp'); if (I.applies(n)) out.insp = I.need(n); } catch (e) { console.error('Workflow, bike check:', e.message); }
   if (!user.pick && !user.fu) out.next = await nextOf(c, n);

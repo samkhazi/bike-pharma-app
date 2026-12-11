@@ -1725,7 +1725,7 @@ function pBill(){const id=+UI.param||0,head=(a,b)=>topbar(a,b,['invoice-new','Ne
  const bill=`<section class="card"><div class="between"><h2 style="font-size:17px">Bill</h2><div class="row" style="gap:6px">${pill(s2[0],s2[1])}${v.locked?pill('Locked','gray'):''}</div></div><div class="list" style="gap:6px">
   ${L2(`MRP · ${m.qty||0} item${m.qty===1?'':'s'}`,R2(m.mrp||0))}${m.discount?L2(`${esc(v.typeLabel)} discount`,'− '+R2(m.discount)):''}${L2('Taxable value',R2(m.taxable||0))}${L2('GST',R2(m.gst||0))}${L2('Parts total',R2(m.parts||0))}${v.jc?L2('Labour',R2(m.labour||0)):''}
   ${m.special?L2('Special discount','− '+R2(m.special)):''}${m.coupon?L2('Coupon','− '+R2(m.coupon)):''}${m.wallet?L2('Wallet','− '+R2(m.wallet)):''}${m.round?L2('Round off',(m.round<0?'− ':'+ ')+R2(Math.abs(m.round))):''}
-  ${L2('Net payable',R2(m.net||0),1)}${bwAdvBox(v,busy)}</div>${pay}${paid}${wa}${lock}${fin}</section>`;
+  ${L2('Net payable',R2(m.net||0),1)}${bwAdvBox(v,busy)}</div>${J&&J.done?`<div style="display:flex;flex-direction:column;gap:2px"><small style="font-weight:700;color:var(--greenT)">✓ Job card completed${J.done.by?' by '+esc(J.done.by):''} · ${esc(dmyS(J.done.at)+' '+String(J.done.at).replace('T',' ').slice(11,16))}</small>${J.done.note?`<small><b>Note:</b> ${esc(J.done.note)}</small>`:''}</div>`:''}${pay}${paid}${wa}${lock}${fin}</section>`;
  const c=UI.bwc&&UI.bwc.id===v.id?UI.bwc:{ph:v.customer.phone,nm:v.customer.name,ds:bwDs0(v)};
  const cust=card('Customer',v.can.edit?`<form class="grid" data-form="bw-cust" style="gap:10px">
   <label class="field">Phone<input class="inp mono" id="bwPh" inputmode="numeric" maxlength="10" placeholder="10-digit phone" value="${esc(c.ph)}" autocomplete="off"></label>

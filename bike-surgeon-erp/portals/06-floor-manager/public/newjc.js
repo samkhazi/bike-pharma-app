@@ -367,6 +367,9 @@ function bar(sum, btn) {
   return `<div class="nj-bar">${S.err ? `<div class="nj-err" role="alert">${esc(S.err)}</div>` : ''}<div class="nj-row"><div class="nj-sum">${sum}</div><div class="nj-btns">${btn}</div></div></div>`;
 }
 const saveBtn = (act, label) => `<button class="btn pri nj-go" data-nj="${act}" ${S.busy ? 'disabled' : ''}>${S.busy === 'save' ? `${ico('spin', 'i nj-spin')}Saving…` : label}</button>`;
+// Sam 11 Dec (Figma A7): once step 1 has made the job card, every step has Delete this job card (the popup of advjc.js); before
+// that nothing is saved yet
+const delBtn = () => S.id && !S.done && B.delOn && B.delOn() && B.delOpen ? `<button class="btn nj-del" data-nj="del" ${S.busy ? 'disabled' : ''}>${ic('trash')}Delete this job card</button>` : '';
 
 function vehicleInfo() {
   const L = S.look;
@@ -420,7 +423,7 @@ function p1() {
    ${bikes}${open}
    ${field('nj-name', 'Name', inp('nj-name', f.name, 'placeholder="Customer name" maxlength="80" autocapitalize="words"'))}
   </section>
-  ${bar(S.id ? `Job card <b>#${S.id}</b>` : (BOOT && BOOT.slot ? `Slot <b>${esc(BOOT.slot.label)}</b> · ${BOOT.slot.free} of 14 free` : ''), saveBtn('save1', S.id ? 'Save and next' : 'Make the job card'))}`;
+  ${bar(S.id ? `Job card <b>#${S.id}</b>` : (BOOT && BOOT.slot ? `Slot <b>${esc(BOOT.slot.label)}</b> · ${BOOT.slot.free} of 14 free` : ''), delBtn() + saveBtn('save1', S.id ? 'Save and next' : 'Make the job card'))}`;
 }
 function p2() {
   const b = BOOT, q = S.labQ.trim().toLowerCase(), cats = [...new Set(b.labour.map(x => x.c))];
@@ -470,7 +473,7 @@ function p2() {
    <div class="nj-dl"><input id="nj-dl" type="datetime-local" value="${esc(S.delivery)}">${S.delivery ? `<b>${esc(showDT(S.delivery))}</b>` : ''}</div>
    <div class="chips">${dl.map(([k, l]) => `<button class="chip" data-nj="dl" data-v="${k}">${l}</button>`).join('')}</div>
   </section>
-  ${bar(`<span>Labour</span> <b>${inr(total())}</b> · ${S.lab.length} line${S.lab.length === 1 ? '' : 's'}`, `<button class="btn" data-nj="step" data-s="1">${ico('back')}Back</button>${saveBtn('save2', 'Save and next')}`)}`;
+  ${bar(`<span>Labour</span> <b>${inr(total())}</b> · ${S.lab.length} line${S.lab.length === 1 ? '' : 's'}`, `${delBtn()}<button class="btn" data-nj="step" data-s="1">${ico('back')}Back</button>${saveBtn('save2', 'Save and next')}`)}`;
 }
 function p3() {
   const b = BOOT, ph = b.photos.map(p => {
@@ -494,7 +497,7 @@ function p3() {
   </section>
   ${!b.wa ? '<div class="warnbox">WhatsApp is not connected on the server yet, so the job card is saved but nothing is sent. (Owner: once, <span class="mono">bash /root/bs-erp-update.sh jobcard</span>.)</div>' : ''}
   ${!b.photoDir ? '<div class="errbox">The photos cannot be saved on the server yet. (Owner: once, <span class="mono">bash /root/bs-erp-update.sh jobcard</span>.)</div>' : ''}
-  ${bar(`Photos <b>${nOk} / ${b.photos.length}</b>`, `<button class="btn" data-nj="step" data-s="2">${ico('back')}Back</button>${saveBtn('save3', `${ico('send')}Finish and send WhatsApp`)}`)}`;
+  ${bar(`Photos <b>${nOk} / ${b.photos.length}</b>`, `${delBtn()}<button class="btn" data-nj="step" data-s="2">${ico('back')}Back</button>${saveBtn('save3', `${ico('send')}Finish and send WhatsApp`)}`)}`;
 }
 function pDone() {
   const d = S.done, s = d.sent || null, c = d.card || {};
@@ -563,6 +566,8 @@ document.addEventListener('click', e => {
     case 'photo': { const f = picker(); f.dataset.k = t.dataset.k; f.click(); break; }
     case 'resend': if (S.done) B.api('POST', `/newjc/${S.done.id}/resend`).then(() => { S.done.sent = { state: 'sending' }; R(); watchSent(); }, x => toast(x.message)); break;
     case 'another': S = fresh(); B.ui.param = ''; try { history.replaceState(null, '', '#new'); } catch { /* sandboxed */ } ensureBoot().catch(() => {}); R(); window.scrollTo(0, 0); break;
+    // Sam 11 Dec: Delete this job card (its reason in the popup), then a new job card from step 1
+    case 'del': if (S.id && B.delOpen) B.delOpen(S.id, () => { S = fresh(); B.ui.param = ''; try { history.replaceState(null, '', '#new'); } catch { /* sandboxed */ } ensureBoot().catch(() => {}); R(); window.scrollTo(0, 0); }); break;
   }
 });
 function addIssue() {

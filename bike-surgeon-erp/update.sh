@@ -666,6 +666,9 @@ if [ "$MODE" = mechanic ]; then
   # same tables: give a job card its mechanic (the mechanic Busy, free again after a pause), mark a customer's issue, ask for
   # parts or give one back, accept and receive a tray, add a mechanic, save the 3-level check and the customer's app message
   # "Service started". It still cannot touch a bill, the stock, a payment or the staff. Nothing secret is printed.
+  # 11 Dec 2026 (Sam: the advisors delete a job card, on its page and in the New job card steps): it may also delete a job card
+  # with what hangs on it (parts requests, labour, issues, checks, trays, calls, reminders, WhatsApp log, the mechanic app's rows)
+  # and an empty unpaid invoice of it; the panel refuses when money was taken or parts are on its invoice, and keeps a copy 30 days.
   FLD=$(dirof 3026 "$PANEL/portals/06-floor-manager")
   [ -n "$FLD" ] && [ -f "$FLD/server/mech.js" ] && [ -f "$FLD/.env" ] || { echo "Run the update first:  bash $ME   Nothing changed."; exit 1; }
   DBN=$(getenv "$FLD/.env" OLD_DB_BS); DH=$(getenv "$FLD/.env" OLD_DB_HOST); DP=$(getenv "$FLD/.env" OLD_DB_PORT)
@@ -691,7 +694,10 @@ if [ "$MODE" = mechanic ]; then
       echo "GRANT INSERT ON \`$DBN\`.\`service_parts_request\` TO $A;"
       echo "GRANT INSERT ON \`$DBN\`.\`job_card_qc\` TO $A;"
       echo "GRANT INSERT ON \`$DBN\`.\`a_notification\` TO $A;"
-      echo "GRANT UPDATE ON \`$DBN\`.\`tray_requests\` TO $A;"; } >> "$T/sql"
+      echo "GRANT UPDATE ON \`$DBN\`.\`tray_requests\` TO $A;"
+      for t in job_card job_card_qc tray_requests service_parts_request service_parts_request_items feedback_calls next_service_reminders \
+               whatsapp_send_log np_job_events np_job_state np_push_lines invoice; do
+        grep -qx "$t" <<<"$TBL" && echo "GRANT DELETE ON \`$DBN\`.\`$t\` TO $A;"; done; } >> "$T/sql"
   done <<<"$HOSTS"
   if ! rsql < "$T/sql" >/dev/null 2>"$T/err"; then : > "$T/sql"
     echo "FAILED  the rights could not be given: $(head -c 200 "$T/err")"; echo "        Nothing changed in the panel. Send me a screenshot of this."; exit 1; fi
@@ -704,9 +710,16 @@ if [ "$MODE" = mechanic ]; then
       INSERT INTO a_notification (title) SELECT title FROM a_notification WHERE 1 = 0; ROLLBACK;' >/dev/null; then
     echo "FAILED  the job card login cannot use these tables: $(head -c 200 "$T/err" | sed "s/$JP/***/g")"; echo "        Nothing changed in the panel. Send me a screenshot of this."; exit 1; fi
   echo "OK      the job card login may also give mechanics and bays, trays, the 3-level check, parts requests and the app message (no bill, stock, payment or staff)"
+  # Delete job card (11 Dec): the same login on each table it deletes from (nothing is changed: WHERE 1 = 0, then ROLLBACK)
+  DEL='START TRANSACTION;'; for t in job_card job_labour_items job_card_checklist job_card_qc tray_requests service_parts_request service_parts_request_items \
+      feedback_calls next_service_reminders whatsapp_send_log np_job_events np_job_state np_push_lines invoice; do
+    grep -qx "$t" <<<"$TBL" && DEL="$DEL DELETE FROM \`$t\` WHERE 1 = 0;"; done
+  JCDEL=0; if jsql "$DEL ROLLBACK;" >/dev/null; then JCDEL=1; echo "OK      Delete job card: the advisors, Sultan and the owners may delete a job card (never one with a payment or parts on its invoice; a copy is kept 30 days)"
+  else echo "FAILED  Delete job card stays off: $(head -c 200 "$T/err" | sed "s/$JP/***/g")"; echo "        The rest goes on. Send me a screenshot of this."; fi
 
   echo "== 2. Switching the buttons on"
   setenv "$FLD/.env" MECH_WRITE 1
+  setenv "$FLD/.env" JC_DELETE "$JCDEL"
   [ "$(stat -c %U "$FLD/.env")" = "$PU" ] && chmod 600 "$FLD/.env"
   unset JP
   restart "$FLD" 3026 || echo "FAILED  restart of the Service floor"
@@ -2318,7 +2331,9 @@ fi
 if [ $FLM = 1 ] && [ -n "$(getenv "$FLD/.env" JC_DB_USER)" ]; then
   if [ "$(getenv "$FLD/.env" MECH_WRITE)" != 1 ]; then echo "NEXT    The mechanic manager's buttons in the Service floor (give mechanic and bay, trays, the 3-level check): once,  bash $ME mechanic"
   else MM=0; for i in $(seq 1 30); do curl -s -m 3 http://127.0.0.1:3026/healthz | grep -q '"mm":true' && { MM=1; break; }; sleep 2; done
-    if [ $MM = 1 ]; then echo "OK      The mechanic manager's buttons are on in the Service floor"; else echo "WARN    The mechanic manager's buttons are not on: once more,  bash $ME mechanic"; fi; fi
+    if [ $MM = 1 ]; then echo "OK      The mechanic manager's buttons are on in the Service floor"; else echo "WARN    The mechanic manager's buttons are not on: once more,  bash $ME mechanic"; fi
+    # Delete job card for the advisors (11 Dec): the same step, once more
+    [ "$(getenv "$FLD/.env" JC_DELETE)" = 1 ] || echo "NEXT    Delete job card for the advisors, Sultan and the owners (Service floor): once,  bash $ME mechanic"; fi
 fi
 # the pickups (update 20): on once the job card login may confirm and convert online bookings (bash $ME pickup)
 if [ $FLM = 1 ] && [ -n "$(getenv "$FLD/.env" JC_DB_USER)" ]; then

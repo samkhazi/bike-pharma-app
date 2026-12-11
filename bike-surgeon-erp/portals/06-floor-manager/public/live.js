@@ -24,6 +24,9 @@ const I = {
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   bike: '<circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-3 11.5V14l-3-3 4-3 2 3h2"/>',
   check: '<path d="M20 6 9 17l-5-5"/>', chev: '<path d="m9 18 6-6-6-6"/>',
+  // Sam 11 Dec (Figma "Advisor job card"): edit, delete, close, a ban, done
+  pen: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m14 6 4 4"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>', ban: '<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>', done: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
   receipt: '<path d="M4 2v20l3-2 3 2 2-2 2 2 3-2 3 2V2l-3 2-3-2-2 2-2-2-3 2z"/><path d="M8 9h8M8 13h6"/>',
   phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/>',
 };
@@ -131,7 +134,7 @@ function row(c) {
 const HEAD = '<div class="jhead"><span>Job card</span><span>Vehicle</span><span>Customer</span><span>Service</span><span>Mechanic · bay</span><span>Status · time left</span><span>Advisor · bill</span></div>';
 
 // ---------------- state ----------------------------------------------------------------------------------------------------------
-let ME = null, D = null, D0 = null, LINK = null, NET = '', LIST = null, JC = null, JCERR = '', VR = {}, BUSY = false, NJON = false, MMON = false, PKON = false;
+let ME = null, D = null, D0 = null, LINK = null, NET = '', LIST = null, JC = null, JCERR = '', VR = {}, BUSY = false, NJON = false, MMON = false, PKON = false, DELON = false;
 const UI = { route: 'today', param: '', authed: false, ready: false, tab: 'p', q: '', mine: false, age: '', bk: 'pending', menu: false };
 const inShell = window.top !== window;
 
@@ -143,7 +146,7 @@ async function api(method, url, body) {
   return d;
 }
 async function load() {
-  try { const st = await api('GET', '/state'); ME = st.me || null; NJON = !!st.newjc; MMON = !!st.mm; PKON = !!st.pk && !isIdle(); UI.authed = true; } catch { UI.authed = false; }
+  try { const st = await api('GET', '/state'); ME = st.me || null; NJON = !!st.newjc; MMON = !!st.mm; PKON = !!st.pk && !isIdle(); DELON = !!st.del; UI.authed = true; } catch { UI.authed = false; }
   // the mechanic manager's login opens on the mechanic floor (it has no Today, bookings or New job card), the pickup login on its
   // pickups, Misba's on the follow-ups, the parts login on its part push; a stand-in (Cover access, Sam 6 Dec) has its own pages
   // and the covered person's, or only the page that says so
@@ -193,14 +196,18 @@ async function more() {
 // check, the labour) are asked at the same time as the card, not after it; and the job cards on screen are read in the background
 // (pfCards), a few at a time while the page is in sight, so the first tap opens them at once too.
 const JCS = new Map();
+let JSEQ = 0;   // only the last read of the job card is shown (two reads close together can come back the other way round)
 async function loadJc() {
   const id = Math.floor(+UI.param); if (!(id > 0)) return;
   if (window.BSF.onJc) BSF.onJc(id);
+  const seq = ++JSEQ;
   try {
-    const d = await api('GET', '/live/jc/' + id); keepJc(id, d);
+    const d = await api('GET', '/live/jc/' + id);
+    if (seq !== JSEQ) return;
+    keepJc(id, d);
     if (UI.route === 'jc' && +UI.param === id) { JC = d; JCERR = ''; if (!hold()) render(); loadVr(d.jc.p); }
   }
-  catch (e) { JCS.delete(id); if (UI.route === 'jc' && +UI.param === id) { JC = null; JCERR = e.message; render(); } }
+  catch (e) { if (seq !== JSEQ) return; JCS.delete(id); if (UI.route === 'jc' && +UI.param === id) { JC = null; JCERR = e.message; render(); } }
 }
 function keepJc(id, d) { JCS.delete(id); JCS.set(id, d); if (JCS.size > 60) JCS.delete(JCS.keys().next().value); }
 // a weak network (data saver, 2G) reads only what is opened
@@ -466,9 +473,10 @@ function pJc() {
     ['Mechanic', j.mech ? 'ok' : '', j.mech ? `${j.mech}${j.go ? ' · ' + when(j.go) : ''}` : 'Not assigned'],
     // Work done -> Issues checked -> Service complete (the mechanic manager, Sam 1 Dec); a job card closed without them shows Done
     ['Work done', j.wd || completed(j) ? 'ok' : paused(j) ? 'pa' : '', j.wd ? `${when(j.wd)}${j.wdBy ? ' · ' + j.wdBy : ''}` : completed(j) ? when(j.done) || 'Done' : paused(j) ? 'Paused (more than one day)' : j.tab === 'o' ? `In work${j.go ? ' ' + dur(since(j.go)) : ''}` : '—'],
-    ['Issues checked', iss.n && iss.m === iss.n && (j.wd || completed(j)) ? 'ok' : '', !JC.checklist ? '—' : iss.n ? `${iss.m} of ${iss.n} marked` : 'No issue written'],
-    ['Service complete', j.sc || completed(j) ? 'ok' : '', j.sc ? `${when(j.sc)}${j.scBy ? ' · ' + j.scBy : ''}` : completed(j) ? when(j.done) || 'Yes' : 'Not yet'],
-    ['Billed', bill ? 'ok' : '', bill ? `${bill.no}${bill.st ? ' · ' + pretty(bill.st.toLowerCase()) : ''}` : 'No bill yet'],
+    // Sam 11 Dec (Figma A1): the issues and Service complete are optional; Complete job card marks Service complete and makes the bill
+    ['Issues checked', iss.n && iss.m === iss.n && (j.wd || completed(j)) ? 'ok' : '', !JC.checklist ? '—' : iss.n ? `${iss.m} of ${iss.n} marked · optional` : 'No issue written'],
+    ['Service complete', j.sc || completed(j) ? 'ok' : '', j.sc ? `${when(j.sc)}${j.scBy ? ' · ' + j.scBy : ''}` : completed(j) ? when(j.done) || 'Yes' : 'Optional · marked by Complete'],
+    ['Billed', bill ? 'ok' : '', bill ? `${bill.no}${bill.st ? ' · ' + pretty(bill.st.toLowerCase()) : ''}` : 'Made by itself on Complete'],
 
   ].filter(Boolean);
   const track = `<section class="card"><div class="track2">${st.map(([l, c, s], i) => `<div class="st2 ${c}"><span class="c">${c === 'ok' ? '✓' : c === 'no' ? '✕' : c === 'pa' ? 'II' : i + 1}</span><b>${esc(l)}</b><small>${esc(s)}</small></div>`).join('')}</div></section>`;
@@ -663,7 +671,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) poll
 // for newjc.js (New job card): the frame and the helpers of this page
 window.BSF = { api, esc, ic, pill, inr, toast, go, render: () => render(), top, card, routes: ROUTES, ui: UI, me: () => ME, jcOn: () => NJON, canMake, inShell,
   // for mech.js (the mechanic manager's pages)
-  data: () => D, jc: () => JC, mmOn: () => MMON, isMech,
+  data: () => D, jc: () => JC, mmOn: () => MMON, isMech, delOn: () => DELON,
   // for pickup.js (the pickups)
   pkOn: () => PKON, isPick, isPP, isFu, isIdle, loadMe: () => load(), njOn: () => canMake(), poll: () => poll(true), loadJc, when, dur, since, left, stat, plural, initials, waiting, warnings,
   ms, nowMs, ymdOf, todayYmd, DAYS, MONTHS };

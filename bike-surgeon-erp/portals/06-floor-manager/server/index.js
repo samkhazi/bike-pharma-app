@@ -33,6 +33,9 @@ const cover = require('./cover');
 // 8 Dec 2026 (Sam 10:41 PM IST: the old Mechanics page's export in Sameer's portal): Mechanics report today / Mechanics reports, made by
 // the admin panel on this machine (server/mrep.js)
 const mrep = require('./mrep');
+// 11 Dec 2026 (Sam 11:35 AM IST, his "haan" 12:01 PM; Figma "Advisor job card (11 Dec)" A6, A6b, A7): the advisors, Sultan and the
+// owners delete a job card, on its page and in the New job card steps; a copy is kept 30 days (server/jcdel.js)
+const jcdel = require('./jcdel');
 
 function createApp() {
   const app = express();
@@ -56,7 +59,7 @@ function createApp() {
   });
   // newjc: New job card is switched on, mm: the mechanic manager's buttons, pk: the pickups, pa: the customer's OK of a part from
 // outside, app: the customer's app linked (update.sh asks)
-  app.get('/healthz', (req, res) => res.json({ ok: true, newjc: newjc.on(), mm: mech.on(), pk: pickup.on(), pa: partask.on(), app: partask.appOn(), wf: true, insp: insp.on() }));
+  app.get('/healthz', (req, res) => res.json({ ok: true, newjc: newjc.on(), mm: mech.on(), pk: pickup.on(), pa: partask.on(), app: partask.appOn(), wf: true, insp: insp.on(), del: jcdel.on() }));
   if (live.on()) {
     // the pages read the billing (server/billing.js); the design's sample floor (its own tables) is never shown or sent
     const wrapA = fn => (req, res, next) => Promise.resolve().then(() => fn(req, res)).then(v => { if (!res.headersSent) res.json(v); }, next);
@@ -86,7 +89,7 @@ function createApp() {
       return live.list({ tab, q: String(q.q || ''), mine: q.mine === '1', age, before: Number(q.before) || 0, n: Number(q.n) || 100 }, req.user);
     }));
     app.get('/api/live/jc/:id', requireUser, wrapA(req => live.card(req.params.id)));
-    app.get('/api/state', requireUser, (req, res) => res.json({ live: true, me: req.user, newjc: newjc.on(), mm: mech.on(), pk: pickup.on() }));
+    app.get('/api/state', requireUser, (req, res) => res.json({ live: true, me: req.user, newjc: newjc.on(), mm: mech.on(), pk: pickup.on(), del: jcdel.on() && jcdel.canDel(req.user) }));
     if (newjc.on()) newjc.routes(app, requireUser);
     if (mech.on()) mech.routes(app, requireUser);
     if (pickup.on()) pickup.routes(app, requireUser);
@@ -96,6 +99,7 @@ function createApp() {
     insp.routes(app, requireUser);
     cover.routes(app, requireUser);
     mrep.routes(app, requireUser);
+    if (jcdel.on()) jcdel.routes(app, requireUser);
     // read only until switch day: approvals, bookings and mechanics are changed in the service app (the billing); a new job
     // card is made above (/api/newjc). Sign in, sign out, a PIN change and the other panels' feeds still work.
     app.use('/api', (req, res, next) => {

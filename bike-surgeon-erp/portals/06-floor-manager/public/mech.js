@@ -42,7 +42,7 @@ const recent = c => (c.go || c.at).slice(0, 10) >= yest();   // busy now: an ong
 function form(id) {
   if (!F[id]) {
     const d = MD[id], j = (d && d.j) || {};
-    F[id] = { re: false, mech: j.mid || '', bay: j.bid || '', due: dtLocal(j.due), est: j.pe ? String(j.pe) : '', parts: [], partIn: '', why: {}, open: 0, pt: {}, qc: null };
+    F[id] = { re: false, mech: j.mid || '', bay: j.bid || '', due: dtLocal(j.due), est: j.pe ? String(j.pe) : '', parts: [], partIn: '', why: {}, open: 0, pt: {}, qc: null, ie: 0, iet: '', ienew: '' };
   }
   return F[id];
 }
@@ -53,13 +53,18 @@ B.onJc = id => {
   B.api('GET', '/mm/jc/' + id).then(d => { if (seq !== SEQ) return; MD[id] = d; if (!B.hold()) R(); },
     e => { if (seq !== SEQ) return; MD[id] = { err: e.message }; R(); });
 };
+// the advisor's bar (advjc.js, Sam 11 Dec) reads the floor buttons' data of the job card
+B.mmInfo = id => MD[id] || null;
 // a job card read in the background (live.js pfCards, Sam 11 Dec): its buttons too, once, so it opens at once
 B.pfJc = id => { if (!B.mmOn() || MD[id]) return; B.api('GET', '/mm/jc/' + id).then(d => { if (!MD[id]) MD[id] = d; }, () => {}); };
 function after(id) { if (id) B.onJc(id); setTimeout(() => B.poll(), 600); setTimeout(() => B.poll(), 2500); }
-async function send(key, url, body, id) {
+// a change of the customer's issues (Sam 11 Dec): the list is drawn again as soon as it is read, also while the new-issue box
+// still has the cursor (Enter adds the issue; the box keeps its text in F, so nothing typed is lost)
+function issNow(id) { const seq = ++SEQ; B.api('GET', '/mm/jc/' + id).then(d => { if (seq !== SEQ) return; MD[id] = d; R(); }, () => {}); }
+async function send(key, url, body, id, now) {
   if (SAVING) return null;
   SAVING = key; R();
-  try { const r = await B.api('POST', url, body || {}); SAVING = ''; if (r.msg || r.warn) toast([r.msg, r.warn].filter(Boolean).join(' ')); after(id); R(); return r; }
+  try { const r = await B.api('POST', url, body || {}); SAVING = ''; if (r.msg || r.warn) toast([r.msg, r.warn].filter(Boolean).join(' ')); after(id); if (now && id) issNow(id); R(); return r; }
   catch (e) { SAVING = ''; toast(e.message); R(); return null; }
 }
 const busy = k => SAVING === k ? 'disabled' : SAVING ? 'disabled' : '';
@@ -273,6 +278,28 @@ function issuesHtml(d, f) {
     ${done || nd ? `<small class="muted">${done ? 'Done' : 'Not done'}</small>` : why ? '' : !open ? '<small class="muted">Not marked</small>' : `<span class="row"><button class="btn" data-mm="idone" data-id="${j.id}" data-k="${x.id}" ${busy('i' + x.id)}>✓ Done</button><button class="btn" data-mm="iopen" data-id="${j.id}" data-k="${x.id}">✕ Not done</button></span>`}</div>`;
   }).join('');
 }
+// Sam 11 Dec 11:35 AM IST (Figma A2): the advisors mark the customer's issues too, at any step (optional), and change them:
+// the words, a new issue, one taken out, a wrong mark fixed. Each mark and change keeps the name and the time.
+function advIssues(d, f, id) {
+  const L = d.issues, n = L.filter(x => x.st === 'done' || x.st === 'not_done').length;
+  const by = x => x.by ? ` · ${esc(x.by)}${x.byAt ? ', ' + esc(B.when(x.byAt) || x.byAt) : ''}` : '';
+  const rows = L.map(x => {
+    const done = x.st === 'done', nd = x.st === 'not_done', why = f.open === x.id;
+    if (f.ie === x.id) return `<div class="chk ai-ed"><span class="c">${ic('pen')}</span><span class="grow mmf row"><input class="inp" data-mmi="ietext" data-id="${id}" maxlength="300" value="${esc(f.iet)}" aria-label="The issue">
+      <button class="btn pri" data-mm="iesave" data-id="${id}" data-k="${x.id}" ${busy('ie')}>Save</button><button class="btn" data-mm="iecancel" data-id="${id}">Cancel</button></span></div>`;
+    const st = done ? `Done${by(x)}` : nd ? `Not done${by(x)}${x.why ? ' · ' + esc(x.why) : ''}` : 'Not marked';
+    return `<div class="chk ${done ? 'done' : nd ? 'nd' : ''}"><span class="c">${done ? '✓' : nd ? '✕' : ''}</span><span class="grow"><b>${esc(x.t)}</b><br><small class="muted">${st}</small>
+      ${why ? `<div class="mmf row" style="margin-top:8px"><input class="inp" data-mmi="why" data-id="${id}" data-k="${x.id}" maxlength="500" value="${esc(f.why[x.id] || '')}" placeholder="Reason why not done (required)">
+      <button class="btn dark" data-mm="inot" data-id="${id}" data-k="${x.id}" ${busy('i' + x.id)}>Save</button><button class="btn" data-mm="iclose" data-id="${id}">Cancel</button></div>` : ''}</span>
+      <span class="ai-acts">${why ? '' : `<button class="btn ai-m${done ? ' on' : ''}" data-mm="idone" data-id="${id}" data-k="${x.id}" ${done ? 'disabled' : busy('i' + x.id)}>${ic('check')}Done</button><button class="btn ai-m${nd ? ' nd' : ''}" data-mm="iopen" data-id="${id}" data-k="${x.id}" ${busy('i' + x.id)}>${ic('x')}Not done</button>`}
+      <button class="ai-ic" data-mm="iedit" data-id="${id}" data-k="${x.id}" title="Change the words" aria-label="Change ${esc(x.t)}">${ic('pen')}</button><button class="ai-ic del" data-mm="irm" data-id="${id}" data-k="${x.id}" title="Take this issue out" aria-label="Take out ${esc(x.t)}">${ic('trash')}</button></span></div>`;
+  }).join('');
+  const add = `<div class="mmf row ai-add"><input class="inp" id="ai-new-${id}" data-mmi="ienew" data-id="${id}" maxlength="300" value="${esc(f.ienew)}" placeholder="Type a new issue…" aria-label="A new issue"><button class="btn" data-mm="ieadd" data-id="${id}" ${busy('ie')}>${ic('plus')}Add issue</button></div>`;
+  return `<div id="ai-iss-${id}">${card("Customer's issues", `<div class="note">Sameer marks these at the bay. The advisor can mark them too, and change them. Marking is optional.</div>
+    ${rows || '<div class="empty">No customer issue written yet.</div>'}${add}
+    <p class="note">Change the words, add an issue, take one out, or fix a wrong mark. Every change keeps the name and the time. Complete job card works even when an issue is not marked.</p>`,
+    '', L.length ? pill(`${n} of ${L.length} marked · optional`, n === L.length ? 'green' : 'yel') : '')}</div>`;
+}
 function pointsHtml(d, f) {
   const j = d.j, n = d.points.filter(p => p.st !== 'not_checked').length;
   return `${B.bikePic ? B.bikePic(d.points) : ''}<p class="note"><b>${n}</b> of <b>${d.points.length}</b> checked</p><div class="pts">${d.points.map(p => {
@@ -337,6 +364,8 @@ B.jcTop = () => {
   // the parts login (Prasad): only the part push of this job card (parts.js)
   if (d.pp) return { html: card('Parts for this bike', B.ppBox ? B.ppBox(id) : '<div class="empty">Reload the page.</div>', '', B.ppTag ? B.ppTag(id) : ''), qc: true, qcHtml: '', chk: false };
   const f = form(id), qc = qcHtml(d, f, id), mine = !!d.qc.form;
+  // the advisors (Sam 11 Dec): the customer's issues with Done / Not done and Edit, then their Level check when it is theirs
+  if (!d.mm && d.fa && d.j) return { html: advIssues(d, f, id) + (mine ? qc : ''), qcHtml: mine ? '' : qc, qc: true, chk: true };
   if (!d.mm) return { html: mine ? qc : '', qcHtml: mine ? '' : qc, qc: true, chk: false };
   const nIss = d.issues.filter(x => x.st === 'done' || x.st === 'not_done').length, nAll = d.issues.length;
   const issPill = !nAll ? '' : !issuesOpen(d) ? pill('Opens after Work done', 'gray') : pill(`${nIss} of ${nAll} marked`, nIss === nAll ? 'green' : 'yel');
@@ -397,11 +426,20 @@ document.addEventListener('click', e => {
       send('ret', `/mm/jc/${id}/return`, { item: r.k, why: r.why, note: r.note.trim() }, id).then(x => { if (x) { f.ret = null; R(); } });
       break;
     }
-    case 'idone': send('i' + k, `/mm/jc/${id}/issue`, { item: +k, status: 'done', reason: '' }, id); break;
+    case 'idone': send('i' + k, `/mm/jc/${id}/issue`, { item: +k, status: 'done', reason: '' }, id, true); break;
     case 'iopen': f.open = +k; R(); { const el = document.querySelector('[data-mmi="why"]'); if (el) el.focus(); } break;
     case 'iclose': f.open = 0; R(); break;
+    // Sam 11 Dec: Edit of the customer's issues (the advisors and the mechanic manager)
+    case 'iedit': { const x = (MD[id] && MD[id].issues || []).find(y => y.id === +k); if (!x) break; f.ie = +k; f.iet = x.t; f.open = 0; R(); const el = document.querySelector('[data-mmi="ietext"]'); if (el) { el.focus(); el.select(); } break; }
+    case 'iecancel': f.ie = 0; f.iet = ''; R(); break;
+    case 'iesave': if (!f.iet.trim()) { toast('Write the issue.'); break; }
+      send('ie', `/mm/jc/${id}/issue-edit`, { act: 'edit', item: +k, text: f.iet }, id, true).then(r => { if (r) { f.ie = 0; f.iet = ''; R(); } }); break;
+    case 'irm': { const x = (MD[id] && MD[id].issues || []).find(y => y.id === +k); if (!x || !confirm(`Take out the issue "${x.t}" from job card #${id}?`)) break;
+      send('ie', `/mm/jc/${id}/issue-edit`, { act: 'remove', item: +k }, id, true); break; }
+    case 'ieadd': if (!f.ienew.trim()) { toast('Type the new issue first.'); const el = document.getElementById('ai-new-' + id); if (el) el.focus(); break; }
+      send('ie', `/mm/jc/${id}/issue-edit`, { act: 'add', text: f.ienew }, id, true).then(r => { if (r) { f.ienew = ''; R(); } }); break;
     case 'inot': if (!(f.why[k] || '').trim()) { toast('Enter reason for not done'); break; }
-      send('i' + k, `/mm/jc/${id}/issue`, { item: +k, status: 'not_done', reason: f.why[k] }, id).then(r => { if (r) { f.open = 0; R(); } });
+      send('i' + k, `/mm/jc/${id}/issue`, { item: +k, status: 'not_done', reason: f.why[k] }, id, true).then(r => { if (r) { f.open = 0; R(); } });
       break;
     case 'ptsave': { const p = f.pt[k]; if (!p || !p.date) { toast('Please select a date'); break; }
       send('pt', `/mm/jc/${id}/point`, { label: k, status: 'scheduled', date: p.date }, id).then(r => { if (r) { delete f.pt[k]; R(); } }); break; }
@@ -434,6 +472,8 @@ document.addEventListener('input', e => {
     case 'est': f.est = v; break;
     case 'part': f.partIn = v; break;
     case 'why': f.why[t.dataset.k] = v; break;
+    case 'ietext': f.iet = v; break;
+    case 'ienew': f.ienew = v; break;
     case 'ptdate': if (f.pt[t.dataset.k]) f.pt[t.dataset.k].date = v; break;
     case 'qn': if (f.qc) f.qc.ans[t.dataset.k] = { ...(f.qc.ans[t.dataset.k] || {}), n: v }; break;
     case 'qby': if (f.qc) { f.qc.by = v; f.qc.typed = true; } break;
@@ -462,6 +502,8 @@ document.addEventListener('keydown', e => {
   else if (k === 'est') { e.preventDefault(); document.querySelector(`[data-mm="est"][data-id="${id}"]`)?.click(); }
   else if (k === 'why') { e.preventDefault(); document.querySelector(`[data-mm="inot"][data-k="${CSS.escape(t.dataset.k)}"]`)?.click(); }
   else if (k === 'rnote') { e.preventDefault(); document.querySelector(`[data-mm="rsend"][data-id="${id}"]`)?.click(); }
+  else if (k === 'ietext') { e.preventDefault(); document.querySelector(`[data-mm="iesave"][data-id="${id}"]`)?.click(); }
+  else if (k === 'ienew') { e.preventDefault(); document.querySelector(`[data-mm="ieadd"][data-id="${id}"]`)?.click(); }
 });
 
 B.routes.mm = pFloor;

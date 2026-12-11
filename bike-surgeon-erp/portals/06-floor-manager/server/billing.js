@@ -378,6 +378,7 @@ async function card(id) {
   if (!(id > 0)) throw Object.assign(new Error('Job card number is not right.'), { status: 400 });
   const hit = cache.get(id);
   if (hit && Date.now() - hit.at < 3000 && hit.rev === revOf()) return hit.v;
+  const gen = GEN.get(id) || 0;
   const soft = (sql, what) => rows(sql, what).catch(e => ({ err: e.message.slice(0, 160) }));
   const [jr] = await rows(`SELECT ${J({ id: 'id', p: sub('vehicle_number', 24), mk: sub('make', 40), mo: sub('model', 60), n: sub('name', 80),
     ph: sub('phone', 20), svc: sub('service_type', 600), pkg: sub('service_package', 12), est: sub('estimated_cost', 14), pe: sub('parts_estimate', 14),
@@ -442,7 +443,8 @@ async function card(id) {
     qc: Array.isArray(qcs) ? qcs.map(x => ({ lv: num(x.lv), st: s(x.st, 16).toLowerCase(), by: s(x.by, 40), at: when(x.at), notes: s(x.notes, 300) })) : null,
     quotes: list(quotes).map(x => ({ id: num(x.id), at: when(x.at), st: up(x.st) })),
   };
-  cache.set(id, { at: Date.now(), rev: revOf(), v });
+  // a change saved while this was read (forget below) is not hidden behind the 3 s copy
+  if ((GEN.get(id) || 0) === gen) cache.set(id, { at: Date.now(), rev: revOf(), v });
   if (cache.size > 200) cache.delete(cache.keys().next().value);
   return v;
 }
@@ -450,5 +452,6 @@ async function card(id) {
 // a bay's camera link (server/cams.js), '' when it has none or the bays are not read yet
 const camUrl = id => (V && V.cams.get(Math.floor(num(id)))) || '';
 // a job card changed here (newjc.js Additional labour): read again at once, not from the 3 s copy
-const forget = id => { cache.delete(Math.floor(Number(id))); };
+const GEN = new Map();
+const forget = id => { const n = Math.floor(Number(id)); cache.delete(n); GEN.set(n, (GEN.get(n) || 0) + 1); if (GEN.size > 500) GEN.delete(GEN.keys().next().value); };
 module.exports = { on, start, live, list, card, forget, status, tick, when, view: () => V, camUrl, CARD_KEYS };

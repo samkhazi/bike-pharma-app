@@ -51,12 +51,17 @@ function tables() {
     CREATE TABLE IF NOT EXISTS wf_day (d TEXT PRIMARY KEY, closed_at TEXT, closed_by TEXT, sum TEXT, reopen_at TEXT, reopen_by TEXT, mail TEXT);`);
   // 5 Dec: the 3 bike checks as Complete job card saved them (the Service floor adds the column too, whichever runs first)
   if (!db.get().prepare('PRAGMA table_info(wf_jc)').all().some(c => c.name === 'insp')) { try { db.get().exec('ALTER TABLE wf_jc ADD COLUMN insp TEXT'); } catch { /* added just now by the Service floor */ } }
+  // 11 Dec: the invoice Complete job card made (or found) for the job card: when, which, made / open / why not
+  const wc = new Set(db.get().prepare('PRAGMA table_info(wf_jc)').all().map(c => c.name));
+  for (const [c, t] of [['inv_at', 'TEXT'], ['inv_id', 'INTEGER'], ['inv_no', 'TEXT'], ['inv_st', 'TEXT']]) if (!wc.has(c)) { try { db.get().exec(`ALTER TABLE wf_jc ADD COLUMN ${c} ${t}`); } catch { /* added just now */ } }
   T = true;
 }
 // the payment lock starts with this update: the job cards made from now on (billwrite.js wfLock)
 function lockStart() {
   const s = S(db.setting('wf_lock_from', ''));
   if (!/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(s)) db.setSetting('wf_lock_from', now().ymdHis);
+  // the invoice made by Complete job card (11 Dec): only for the job cards completed from this update on
+  if (!/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(S(db.setting('wf_inv_from', '')))) db.setSetting('wf_inv_from', now().ymdHis);
 }
 
 /* ============================== Settings > Workflow ============================== */
@@ -635,6 +640,61 @@ async function reportTick() {
   } catch (e) { console.error('Service report:', e.message); } finally { REP = false; }
 }
 
+/* ============================== the job card's invoice, made by Complete job card (Sam 11 Dec) ============================== */
+// Sam 11 Dec 11:35 AM IST ("बिल ऑटोमेटिकली बन जाना है"): Complete job card on the Service floor makes the job card's invoice by
+// itself, in Saniya's name (billwrite.js svcStaff), and it waits in Ongoing invoices for payment (its labour comes from the job
+// card, its parts are what Saniya put on it). A job card with an invoice already keeps that one: never a second invoice. The
+// Service floor asks for it at once (POST /api/pub/jc-invoice/:jc, this machine only); the minute loop makes the ones it missed.
+const INV_BUSY = new Set();
+async function jcInvoice(jcId) {
+  const jc = iv(jcId);
+  if (!(jc > 0)) throw fail(400, 'No such job card.');
+  if (!bw.isOn()) throw fail(409, 'Bills in the ERP are switched off.');
+  tables();
+  const w = db.one('SELECT done_at, done_by, inv_id, inv_no FROM wf_jc WHERE jc = ?', jc);
+  if (!w || !w.done_at) throw fail(409, `Job card #${jc} is not completed yet.`);
+  if (iv(w.inv_id) > 0) return { id: iv(w.inv_id), no: S(w.inv_no), existing: true };
+  if (INV_BUSY.has(jc)) throw fail(409, 'Its invoice is being made just now.');
+  INV_BUSY.add(jc);
+  try {
+    await X.sqlMode();
+    const t = now().ymdHis;
+    const ex = await X.one(`SELECT ${X.J(['id', 'invoice_no'])} FROM invoice WHERE job_card_id=${jc} ORDER BY id DESC LIMIT 1;`);
+    if (ex && iv(ex.id) > 0) {
+      db.run('UPDATE wf_jc SET inv_at = ?, inv_id = ?, inv_no = ?, inv_st = ? WHERE jc = ?', t, iv(ex.id), S(ex.invoice_no), 'open', jc);
+      return { id: iv(ex.id), no: S(ex.invoice_no), existing: true };
+    }
+    const j = await X.one(`SELECT ${X.J(['name', 'phone'])} FROM job_card WHERE id=${jc};`);
+    if (!j) { db.run('UPDATE wf_jc SET inv_at = ?, inv_st = ? WHERE jc = ?', t, 'no job card', jc); throw fail(404, `Job card #${jc} is not in the billing.`); }
+    const st = await X.svcStaff();
+    if (!st) { db.run('UPDATE wf_jc SET inv_at = ?, inv_st = ? WHERE jc = ?', t, 'no staff', jc); throw fail(409, 'No active billing staff name for the service bills (Saniya): the owner links it in Settings > Bills in the ERP.'); }
+    const r = await X.newBill({ id: null, name: 'Complete job card' }, st, 'U', jc, S(j.name), S(j.phone));
+    db.run('UPDATE wf_jc SET inv_at = ?, inv_id = ?, inv_no = ?, inv_st = ? WHERE jc = ?', t, r.id, r.no, 'made', jc);
+    return { id: r.id, no: r.no, existing: false };
+  } finally { INV_BUSY.delete(jc); }
+}
+// Delete job card on the Service floor (Sam 11 Dec, floor server/jcdel.js): its Complete note goes, and the invoice list is read
+// again at once (an empty unpaid invoice of the job card went with it)
+function jcGone(jcId) {
+  const jc = iv(jcId);
+  if (!(jc > 0)) throw fail(400, 'No such job card.');
+  tables();
+  db.run('DELETE FROM wf_jc WHERE jc = ?', jc);
+  X.soon();
+  return { ok: true };
+}
+let INVT = false;
+async function invoiceTick() {
+  if (INVT || !bw.isOn()) return; INVT = true;
+  try {
+    tables();
+    const from = S(db.setting('wf_inv_from', ''));
+    if (!from) return;
+    const L = db.all('SELECT jc FROM wf_jc WHERE done_at IS NOT NULL AND inv_at IS NULL AND done_at >= ? ORDER BY done_at LIMIT 10', from);
+    for (const { jc } of L) { try { await jcInvoice(jc); } catch (e) { if (!e.status) console.error('Job card invoice', jc, e.message); } }
+  } catch (e) { console.error('Job card invoice:', e.message); } finally { INVT = false; }
+}
+
 /* ============================== Customer approvals (Flow 5): Sultan or the owner writes the customer's answer ============================== */
 // The advisor (or Sultan) calls the customer; nothing goes to the customer's phone. Approved: Nagaraj arranges the part. Not
 // approved: it closes and shows on the bike's next job card (the Service floor) and in the service report.
@@ -723,6 +783,8 @@ function pub(router, localOnly) {
   router.get('/pub/range', lo((req, res) => { const r = rangeOf(); res.json({ on: r.lat !== null && r.lng !== null, ...r }); }));
   router.get('/pub/fines', lo((req, res) => res.json(fines(req.query.from, req.query.to))));
   router.get('/pub/brand-disc', lo((req, res) => res.json({ disc: bw.brandDiscAll() })));
+  router.post('/pub/jc-invoice/:jc', lo(run(req => jcInvoice(req.params.jc))));
+  router.post('/pub/jc-gone/:jc', lo(run(req => jcGone(req.params.jc))));
   router.get('/pub/report/:jc.pdf', lo(async (req, res) => {
     try { const { pdf, j } = await reportPdf(req.params.jc); res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', `inline; filename="Service report ${S(j.vehicle_number).toUpperCase().replace(/[^A-Z0-9 ]/g, '')}.pdf"`); res.end(pdf); }
     catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : 'The report could not be made.' }); }
@@ -772,7 +834,7 @@ function routes(router) {
 }
 function start() {
   setTimeout(() => { try { tables(); lockStart(); } catch (e) { console.error('workflow start', e.message); } }, 5000).unref();
-  setInterval(() => { remind(); reportTick(); }, 60000).unref();
+  setInterval(() => { remind(); reportTick(); invoiceTick(); }, 60000).unref();
 }
 
-module.exports = { pub, routes, start, settings, fines, remind, reportTick, reportPdf, pointsOf, _: { tables, POINTS, XY, PST, RET_WHY, isSaniya, isNagaraj } };
+module.exports = { pub, routes, start, settings, fines, remind, reportTick, reportPdf, pointsOf, jcInvoice, invoiceTick, _: { tables, POINTS, XY, PST, RET_WHY, isSaniya, isNagaraj } };

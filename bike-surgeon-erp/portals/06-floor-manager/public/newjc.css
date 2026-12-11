@@ -182,3 +182,8 @@
  .nj-reg input{font-size:19px!important}
 }
 @media (prefers-reduced-motion:reduce){.nj-spin,.nj-big{animation:none}.nj-pbar i{transition:none}}
+
+/* Sam 11 Dec (Figma A7): Delete this job card in the bar of each step after step 1 */
+.nj-btns .nj-del{color:var(--redT);border-color:color-mix(in srgb,var(--redT) 45%,var(--line));display:inline-flex;align-items:center;gap:6px;margin-right:auto}
+.nj-btns .nj-del .i{width:15px;height:15px}
+.nj-btns .nj-del:hover{border-color:var(--redT)}

@@ -38,7 +38,8 @@ const jcLogin = () => !!(env('JC_DB_USER') && env('JC_DB_PASS'));
 const plain = u => !!u && !u.mech && !u.pp && !u.pick && !u.fu;
 const isAdv = u => plain(u) && ['owner', 'service_manager', 'service_advisor'].includes(u.role);
 const isMM = u => !!u && (u.role === 'owner' || u.mech === true);
-const canRound = (u, r) => (r === 2 ? isMM(u) : isAdv(u));
+// Sam 11 Dec 11:35 AM IST: the advisors do check 2 (after work) too; checks 1 and 3 stay the advisors' (the owners do all)
+const canRound = (u, r) => (r === 2 ? isMM(u) || isAdv(u) : isAdv(u));
 const who = u => clean(u && u.name, 60) || 'Staff';
 
 // ---------------- this panel's tables ------------------------------------------------------------------------------------------
@@ -172,7 +173,7 @@ function open(user, id, r0) {
   const jc = int(id), r = int(r0);
   if (!(jc > 0)) throw fail(400, 'Job card number is not right.');
   if (![1, 2, 3].includes(r)) throw fail(404, 'No such check.');
-  if (!canRound(user, r)) throw fail(403, r === 2 ? 'Check 2 is done by the mechanic manager.' : `${NAME[r]} is done by the service advisors.`);
+  if (!canRound(user, r)) throw fail(403, r === 2 ? 'Check 2 is done by the mechanic manager or the advisors.' : `${NAME[r]} is done by the service advisors.`);
   if (!applies(jc)) throw fail(409, fromId() > 0 ? 'This job card was made before the 3 bike checks: they are not needed on it.' : 'The bike check starts in a few seconds. Try again.');
   const R = rowsOf(jc), w = windows(jc, R, cardOf(jc));
   if (!w.open[r]) throw fail(409, w.why[r]);

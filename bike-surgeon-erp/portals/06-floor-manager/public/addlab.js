@@ -2,7 +2,8 @@
 // every vehicle"): the job card page's Labour card, for the service advisors and the owners, saved by server/newjc.js:
 //   Additional labour   what work (optional) + the amount = "Additional Labour – <what>" (like the service app's own page)
 //   Rate card           a labour of the rate card at its price of the chosen CC (the job card's CC first)
-//   ✕                   takes out a line added here, while the bill is not paid
+//   ✕                   takes out a line, while the bill is not paid (Sam 11 Dec 11:35 AM IST: any line, General Service too;
+//                       it asks first, on the line itself: Figma "Advisor job card" A3)
 'use strict';
 (() => {
 const B = window.BSF;
@@ -10,7 +11,7 @@ if (!B) return;
 const { esc, toast, inr } = B;
 const INFO = {}, AT = {}, LOADING = {};
 let RATES = null, CCS = [];
-const U = { jc: 0, tab: 'add', note: '', amt: '', q: '', cc: '', busy: false, err: '' };
+const U = { jc: 0, tab: 'add', note: '', amt: '', q: '', cc: '', busy: false, err: '', ask: 0 };
 const allowed = () => B.canMake() && !B.isPick() && !B.isFu() && !B.isPP() && !B.isMech();
 const R = () => { if (!B.hold()) B.render(); };
 const curId = () => { const J = B.jc(); return J && J.jc ? J.jc.id : 0; };
@@ -21,7 +22,7 @@ async function load(jc, quiet) {
     const d = await B.api('GET', `/newjc/${jc}/labour${RATES ? '' : '?rates=1'}`);
     if (d.rates) { RATES = d.rates; CCS = d.ccs || []; }
     const was = JSON.stringify(INFO[jc]);
-    INFO[jc] = { ok: !!d.ok, why: d.why || '', cc: d.cc || '', added: d.added || [] };
+    INFO[jc] = { ok: !!d.ok, why: d.why || '', cc: d.cc || '', added: d.added || [], made: d.made || null };
     if (JSON.stringify(INFO[jc]) !== was) R();
   } catch (e) { if (!INFO[jc] || INFO[jc].err) { INFO[jc] = { err: e.message }; if (!quiet) R(); } }
   finally { LOADING[jc] = false; }
@@ -68,9 +69,12 @@ B.labTools = JC => {
   if (!I) { if (!LOADING[id]) load(id, true); return none; }
   if (I.err) return { ...none, form: `<div class="al-why">Labour cannot be added now: ${esc(I.err)}</div>` };
   const mine = x => (I.added || []).find(y => y.id === x.id);
+  const m = I.made || {};
   return {
-    note: x => { const a = mine(x); return a ? `<br><small class="muted">Added here${a.by ? ' by ' + esc(a.by) : ''}${a.at ? ' · ' + esc(B.when(a.at) || a.at) : ''}</small>` : ''; },
-    rm: x => (I.ok && mine(x) ? `<button class="al-x" data-al="rm" data-id="${x.id}" title="Take this line out" aria-label="Take out ${esc(x.n)}">✕</button>` : ''),
+    note: x => { const a = mine(x); return a ? `<br><small class="muted">Added${a.by ? ' by ' + esc(a.by) : ''}${a.at ? ', ' + esc(B.when(a.at) || a.at) : ''}</small>`
+      : m.by ? `<br><small class="muted">${m.here ? 'Added at New job card' : 'With the job card'} · ${esc(m.by)}</small>` : ''; },
+    rm: x => !I.ok ? '' : U.ask === x.id ? `<span class="al-ask"><b>Take this out?</b><button class="btn" data-al="keep">Keep</button><button class="btn al-out" data-al="rmgo" data-id="${x.id}" ${U.busy ? 'disabled' : ''}>${U.busy ? 'Taking out…' : 'Take out'}</button></span>`
+      : `<button class="al-x" data-al="rm" data-id="${x.id}" title="Take this line out" aria-label="Take out ${esc(x.n)}">✕</button>`,
     form: !I.ok ? `<div class="al-why">${esc(I.why)}</div>`
       : U.jc === id ? box(id, I) : `<div class="al-acts"><button class="btn pri" data-al="open" data-id="${id}">+ Add labour</button></div>`,
   };
@@ -98,11 +102,13 @@ document.addEventListener('click', e => {
   } else if (a === 'rate') {
     const r = (RATES || []).find(x => x.id === +t.dataset.id), cc = ccNow(INFO[U.jc]);
     if (r) send('/labour', { id: r.id, cc }, d => { toast(`Added: ${d.name} ${inr(d.price)}`); U.q = ''; U.jc = 0; });
-  } else if (a === 'rm') {
+  } else if (a === 'rm') { U.ask = +t.dataset.id; B.render(); }
+  else if (a === 'keep') { U.ask = 0; B.render(); }
+  else if (a === 'rmgo') {
     const J = B.jc(), x = J && (J.labour || []).find(y => y.id === +t.dataset.id);
-    if (!x || !confirm(`Take out "${x.n}" (${inr(x.a)}) from job card #${J.jc.id}?`)) return;
+    if (!x) { U.ask = 0; B.render(); return; }
     U.jc = U.jc === J.jc.id ? U.jc : 0;
-    send(`/labour/${x.id}/remove`, {}, () => toast(`Taken out: ${x.n}`));
+    send(`/labour/${x.id}/remove`, {}, () => { toast(`Taken out: ${x.n} (${inr(x.a)})`); U.ask = 0; });
   }
 });
 document.addEventListener('input', e => {
@@ -147,6 +153,10 @@ css.textContent = `.al-box{margin-top:12px;border:1px solid color-mix(in srgb,va
 .al-r .btn{padding:7px 12px}
 .al-x{margin-left:8px;border:1px solid var(--line);background:var(--card);border-radius:8px;width:26px;height:26px;font-size:12px;line-height:1;color:var(--redT);vertical-align:middle}
 .al-x:hover{border-color:var(--redT)}
+.al-ask{display:inline-flex;align-items:center;gap:6px;margin-left:8px;flex-wrap:wrap;justify-content:flex-end}
+.al-ask b{font-size:12.5px}
+.al-ask .btn{padding:5px 10px;font-size:12.5px}
+.al-ask .al-out{background:var(--red);border-color:var(--red);color:#fff}
 @media (max-width:560px){.al-grid{grid-template-columns:minmax(0,1fr)}.al-seg{margin-left:0}}`;
 document.head.appendChild(css);
 })();

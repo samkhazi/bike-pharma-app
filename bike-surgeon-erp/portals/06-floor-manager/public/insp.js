@@ -158,7 +158,7 @@ function ride(v, R, ed) {
 // the check: progress, zoom, the picture, then the part being checked (or what the check found)
 function body(v, r, o) {
   const R = round(v, r), ed = editable(R), cur = ed ? U.cur : -1, z = curView();
-  const why = !R.can && R.open ? (r === 2 ? 'Check 2 is done by the mechanic manager.' : `Check ${r} is done by the service advisors.`) : R.why;
+  const why = !R.can && R.open ? (r === 2 ? 'Check 2 is done by the mechanic manager or the service advisors.' : `Check ${r} is done by the service advisors.`) : R.why;
   let h = `<div class="ik-prog"><span><b>${R.n} of ${N} checked</b><small>Optional</small></span><span class="ik-bar${R.n === N ? ' full' : ''}"><i style="width:${Math.round(R.n / N * 100)}%"></i></span></div>`;
   if (!ed && why) h += `<div class="ik-shut">${esc(why)}</div>`;
   h += `<div class="ik-zoom" role="tablist">${ZONES.map(([k, l]) => `<button class="${k === z.z ? 'on' : ''}" data-ik="zoom" data-z="${k}" role="tab" aria-selected="${k === z.z}">${l}</button>`).join('')}</div>`;

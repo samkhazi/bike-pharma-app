@@ -81,6 +81,9 @@ async function jiLoad(id) {
     if (JSON.stringify(d) !== was && B.ui.route === 'jc' && +B.ui.param === id) R();
   } catch (e) { if (seq === JISEQ) JI[id] = { err: e.message }; }
 }
+// the advisor's bar (advjc.js, Sam 11 Dec) reads this job card info and reads it again after a change
+B.wfInfo = id => JI[id] || null;
+B.wfLoad = id => jiLoad(id);
 // the job card's own data (live.js, after each read of the job card; mech.js and parts.js after a change)
 const onJc0 = B.onJc;
 B.onJc = id => { if (onJc0) onJc0(id); if (!JIAT[id] || Date.now() - JIAT[id] > 5000) jiLoad(id); };
@@ -230,6 +233,8 @@ function doneBox(d) {
     return `<section class="wf-cj done"><div class="wf-cjh"><span class="wf-ck">✓</span><b>Job card completed</b><small>${esc(d.done.by)} · ${esc(W(d.done.at))}</small></div>
     <p class="note">Bill Pay and Finalize Memo are open. ${rep}${d.done.note ? `<br>Note: ${esc(d.done.note)}` : ''}</p></section>`;
   }
+  // Sam 11 Dec: the advisor's bar (advjc.js) has Work done, Service complete and Complete job card (its popup), all optional
+  if (d.adv && B.delOpen) return '';
   // Service complete: the advisors' since Sam's 8 Dec 6:45 PM ask, after Sameer's Work done (any job card, old or new flow)
   if (!d.sc && d.adv && d.wd) return scBox(d);
   if (!d.need) return '';

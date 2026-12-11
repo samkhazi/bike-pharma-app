@@ -67,12 +67,14 @@ html.pp-fp-on,html.pp-fp-on body{overflow:hidden}
 .pp-qty button{border:0;background:var(--card);width:26px;height:28px;font-weight:800;font-size:15px;line-height:1;color:var(--fg);cursor:pointer}
 .pp-qty b{min-width:22px;text-align:center;font-size:12.5px}
 .pp-rm{border:0;background:none;color:var(--red,#dc2626);font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;padding:4px 2px}
-.pp-bar{display:flex;align-items:center;gap:14px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--soft)}
-.pp-bar .grow{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+/* Sam 11 Dec: in the mechanic manager's half-width Parts card the text was squeezed and the Push buttons ran out of the box at
+   1280 px: the buttons now go under the text when the row is too narrow */
+.pp-bar{display:flex;align-items:center;gap:10px 14px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--soft);flex-wrap:wrap}
+.pp-bar .grow{flex:1 1 220px;min-width:0;display:flex;flex-direction:column;gap:2px}
 .pp-bar small{color:var(--muted);font-size:12px}
 .pp-bar .btn{flex:none}
 /* Sam 4 Dec: the two pushes, For invoice and For checking */
-.pp-push2{display:flex;gap:8px;flex-wrap:wrap;flex:none}
+.pp-push2{display:flex;gap:8px;flex-wrap:wrap;flex:none;margin-left:auto;justify-content:flex-end;max-width:100%}
 .btn.pp-chkb{background:#111;border-color:#111;color:var(--yel)}
 .btn.pp-chkb:disabled{background:var(--soft);border-color:var(--line);color:var(--muted)}
 .pp-two{margin:0;font-size:12.5px;color:var(--muted);line-height:1.45}.pp-two b{color:var(--fg)}

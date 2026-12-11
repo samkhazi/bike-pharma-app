@@ -27,6 +27,28 @@ export function registerCustomerRoutes(app: App, { db, config, providers, shop }
   const shopBilling = counterBillsDb(config);
   const photos = createBikePhotos(db, config, providers);
 
+  /**
+   * Sam 11 Dec: a car (or an auto, bus, truck...) must not go into the app. The RC decides: the answer kept when the customer
+   * pressed Find (no new search), else one search now. No lookup, a daily cap, an error or no answer in 8 seconds: the bike is
+   * added as before (a customer is never stuck because the RC service is down).
+   */
+  async function onlyTwoWheelers(plate: string, customerId: string) {
+    let found: Awaited<ReturnType<typeof providers.vehicleLookup.lookup>> = null;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      found = await Promise.race([
+        providers.vehicleLookup.lookup(plate, customerId),
+        new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 8_000); }),
+      ]);
+    } catch {
+      return;
+    } finally {
+      clearTimeout(timer);
+    }
+    const refusal = vehicles.notTwoWheeler(found?.wheels);
+    if (refusal) throw new AppError(422, "not_two_wheeler", refusal);
+  }
+
   // ---------------------------------------------------------------- auth
 
   app.openapi(
@@ -202,10 +224,13 @@ export function registerCustomerRoutes(app: App, { db, config, providers, shop }
   app.openapi(
     createRoute({
       method: "post", path: "/v1/vehicles", tags: ["Garage"], summary: "Add a vehicle", ...secured,
-      request: body(S.VehicleInput), responses: { 201: json(S.Vehicle, "Added"), ...errors },
+      request: body(S.VehicleInput),
+      responses: { 201: json(S.Vehicle, "Added"), 422: json(S.ErrorBody, "Not a two-wheeler by its RC (code not_two_wheeler)"), ...errors },
     }),
     async (c) => {
-      const vehicle = await vehicles.createVehicle(db, c.get("customerId"), c.req.valid("json"));
+      const input = c.req.valid("json");
+      await onlyTwoWheelers(normalizePlate(input.registrationNumber), c.get("customerId"));
+      const vehicle = await vehicles.createVehicle(db, c.get("customerId"), input);
       // its real photo for My Garage: found while the app shows the bike rolling in (the app asks for it next)
       void photos.ensure(vehicle);
       return c.json(vehicle, 201);
@@ -228,8 +253,8 @@ export function registerCustomerRoutes(app: App, { db, config, providers, shop }
       const plate = normalizePlate(c.req.valid("json").registrationNumber);
       const result = await providers.vehicleLookup.lookup(plate, c.get("customerId"));
       if (!result) throw new AppError(404, "not_found_in_registry", "We could not find that number. Enter the details yourself.");
-      // start looking for the bike's photo now, so it is ready when the customer adds it
-      if (result.make && result.model) void photos.ensure({ make: result.make, model: result.model, colourName: result.colourName, makeYear: result.makeYear });
+      // start looking for the bike's photo now, so it is ready when the customer adds it (never for a car: it can't be added)
+      if (result.make && result.model && !vehicles.notTwoWheeler(result.wheels)) void photos.ensure({ make: result.make, model: result.model, colourName: result.colourName, makeYear: result.makeYear });
       return c.json(result, 200);
     },
   );

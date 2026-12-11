@@ -27,6 +27,10 @@ export type VehicleLookupResult = {
   colourName: string | null;
   makeYear: number | null;
   chassisLast4: string | null;
+  /** From the RC: 2 = bike or scooter, 3 = auto, 4 = car, van, bus, truck or tractor; null when the RC does not say. */
+  wheels: 2 | 3 | 4 | null;
+  /** The RC's vehicle class in its own words (like "Motor Car(LMV)"), when it has one. */
+  vehicleClass: string | null;
 };
 
 async function postJson(url: string, token: string | undefined, body: unknown) {
@@ -189,6 +193,7 @@ export function createProviders(config: Config, fetcher: typeof fetch = fetch): 
           if (response.status === 429) throw new AppError(429, "too_many_lookups", "Too many vehicle numbers today. Enter the details yourself.");
           if (!response.ok) throw new AppError(502, "upstream_failed", `Vehicle lookup answered ${response.status}`);
           const data = (await response.json()) as Partial<VehicleLookupResult>;
+          const wheels = Number(data.wheels);
           return {
             registrationNumber,
             make: data.make ?? null,
@@ -197,6 +202,8 @@ export function createProviders(config: Config, fetcher: typeof fetch = fetch): 
             colourName: data.colourName ?? null,
             makeYear: data.makeYear ?? null,
             chassisLast4: data.chassisLast4 ?? null,
+            wheels: wheels === 2 || wheels === 3 || wheels === 4 ? wheels : null,
+            vehicleClass: typeof data.vehicleClass === "string" && data.vehicleClass.trim() ? data.vehicleClass.trim().slice(0, 60) : null,
           };
         },
       }

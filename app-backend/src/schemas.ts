@@ -258,6 +258,8 @@ export const VehicleLookupResult = z
     colourName: z.string().nullable(),
     makeYear: z.number().int().nullable(),
     chassisLast4: z.string().nullable(),
+    wheels: z.union([z.literal(2), z.literal(3), z.literal(4)]).nullable().openapi({ description: "From the RC: 2 bike or scooter, 3 auto, 4 car, van, bus, truck or tractor; null when the RC does not say. Only 2 (or null) can be added." }),
+    vehicleClass: z.string().nullable().openapi({ example: "M-Cycle/Scooter(2WN)" }),
   })
   .openapi("VehicleLookupResult");
 

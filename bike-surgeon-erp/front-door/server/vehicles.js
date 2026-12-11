@@ -59,6 +59,7 @@ function rcMap(j) {
     engine: g('vehicle_engine_number', 'engine_number', 'engine', 'engine_no', 'engineNumber', 'engineNo'),
     cc: g('cubic_capacity', 'vehicle_cubic_capacity', 'cc', 'cubicCapacity', 'engineCapacity'),
     category: g('vehicle_category_description', 'vehicle_category', 'vehicle_class', 'class', 'vehicleClass', 'vehicleCategory', 'vehicleClassDescription'),
+    body: g('body_type', 'body_type_desc', 'body_type_description', 'bodyType', 'vehicleBodyType'),
     insurer: g('insurance_company', 'insurer', 'insurance_company_name', 'insuranceCompany', 'insuranceCompanyName'),
     insUpto: g('insurance_upto', 'insurance_valid_upto', 'insurance_expiry', 'insuranceUpto', 'insuranceValidUpto', 'insuranceExpiryDate'),
     pucUpto: g('pucc_upto', 'puc_upto', 'puc_valid_upto', 'puccUpto', 'pucUpto', 'pucValidUpto'),
@@ -415,6 +416,31 @@ function appBike(d, staffModel) {
   const year = Number(d.year) || null, ch = String(d.chassis || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   return { make, model, colourName, makeYear: year && year >= 1950 && year <= 2100 ? year : null, chassisLast4: ch.length >= 8 ? ch.slice(-4) : null };
 }
+// Two wheels or not (Sam 11 Dec: a car number must not go into the customer app). The RC's vehicle category / class first
+// (2WN, M-Cycle/Scooter, MCWG, LMV, Motor Car(LMV), 3WT, e-Rickshaw, Goods Carrier(HGV)...), then its body type, then a maker
+// that builds only cars, trucks or tractors (not Escorts: it built Yamaha RX100s and Rajdoots). null = the RC does not say (the
+// app then adds the number as before).
+const W2 = /\b2W(N|T|IC)?\b|TWO\s?-?WHEEL|M-?\s?CYCLE|MOTOR\s?-?CYCLE|SCOOTER|MOPED|MOTORI[SZ]ED\s?CYCLE|\bMCW?O?G\b|\bSOLO\b/;
+const W3 = /\b3W(N|T|IC)?\b|THREE\s?-?WHEEL|E-?\s?RICKSHAW|E-?\s?CART\b|AUTO\s?-?RICKSHAW/;
+const W4 = new RegExp(['\\b4W(N|T|IC)?\\b', '\\bL\\s?M\\s?V\\b', '\\b[LMH][PGM]V\\b', '(LIGHT|MEDIUM|HEAVY)\\s?(MOTOR|GOODS|PASSENGER)', 'MOTOR\\s?CAR',
+  '\\bCARS?\\b', '\\bCAB\\b', 'MAXI\\s?CAB', 'JEEP', '\\bBUS\\b', 'OMNI', 'TRUCK', 'LORRY', 'GOODS', 'TRACTOR', 'AMBULANCE', '\\bVAN\\b', 'QUADRI\\s?CYCLE',
+  'SALOON', 'SEDAN', 'HATCH\\s?BACK', '\\bSUV\\b', '\\bMUV\\b', 'STATION\\s?WAGON', 'PICK\\s?-?UP', 'TIPPER', 'TANKER', 'DUMPER', 'CRANE', 'HARVESTER', 'EXCAVATOR'].join('|'));
+const CAR_MAKERS = new RegExp(['MARUTI', 'HYUNDAI', 'TATA\\s?MOTORS', 'TOYOTA', '\\bKIA\\b', '\\bMG\\s?MOTOR', '\\bSAIC\\b', 'SKODA', 'VOLKSWAGEN', 'RENAULT', 'NISSAN', 'DATSUN',
+  '\\bFORD\\b', 'MERCEDES', 'DAIMLER', 'BHARAT\\s?BENZ', '\\bAUDI\\b', 'JAGUAR', 'LAND\\s?ROVER', 'VOLVO', '\\bFIAT\\b', '\\bFCA\\b', '\\bJEEP\\b', 'CITROEN', 'STELLANTIS',
+  'HONDA\\s?CARS', 'HONDA\\s?SIEL', 'GENERAL\\s?MOTORS', 'CHEVROLET', 'ISUZU', 'FORCE\\s?MOTORS', 'ASHOK\\s?LEYLAND', 'SWARAJ\\s?MAZDA', 'HINDUSTAN\\s?MOTORS', '\\bBYD\\b',
+  'PORSCHE', 'LEXUS', 'MAHINDRA\\s?(&|AND)\\s?MAHINDRA', 'VE\\s?COMMERCIAL', 'SONALIKA', 'JOHN\\s?DEERE', 'NEW\\s?HOLLAND', '\\bTAFE\\b', 'MASSEY',
+  'KUBOTA', 'POWERTRAC', 'FARMTRAC'].join('|'));
+function wheelsOf(d) {
+  const up = s => String(s || '').toUpperCase();
+  for (const s of [up(d.category), up(d.body)]) {
+    if (!s) continue;
+    if (W2.test(s)) return 2;
+    if (W3.test(s)) return 3;
+    if (W4.test(s)) return 4;
+  }
+  const maker = up(d.maker);
+  return maker && !/ROYAL\s?ENFIELD|TWO\s?-?WHEEL|MOTOR\s?CYCLE|SCOOTER/.test(maker) && CAR_MAKERS.test(maker) ? 4 : null;
+}
 const sameKey = (a, b) => { const h = x => require('node:crypto').createHash('sha256').update(String(x)).digest(); return require('node:crypto').timingSafeEqual(h(a), h(b)); };
 async function appLookup(req, res, u, h) {
   const key = env('APP_VEHICLE_KEY'), got = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
@@ -431,9 +457,13 @@ async function appLookup(req, res, u, h) {
   } else run('INSERT INTO vr_calls (at, reg, who, kind, result, ms, note) VALUES (?,?,?,?,?,?,?)', now(), reg, who, 'app', 'saved', 0, 'saved answer, no search');
   const v = savedView(reg, false);
   if (!v || v.found !== 1) return h.json(res, 404, { error: 'Not found' });
-  const bike = appBike(v.d || {}, v.model);
+  // wheels: 2, 3 or 4 (4 = a car, van, bus, truck or tractor), null when the RC does not say; vehicleClass: the RC's own words
+  const d = v.d || {}, bike = appBike(d, v.model), wheels = wheelsOf(d);
+  const vehicleClass = String(d.category || '').replace(/\s+/g, ' ').trim().slice(0, 60) || null;
+  // a car is answered even without a readable make and model: the app must still refuse it
+  if (wheels && wheels !== 2) return h.json(res, 200, { registrationNumber: reg, ...bike, make: bike.make || null, wheels, vehicleClass });
   if (!bike.make || !bike.model) return h.json(res, 404, { error: 'Not found' });
-  return h.json(res, 200, { registrationNumber: reg, ...bike });
+  return h.json(res, 200, { registrationNumber: reg, ...bike, wheels, vehicleClass });
 }
 
 // ---------------- start -----------------------------------------------------------------------------------------------------
@@ -464,4 +494,4 @@ function start() {
 }
 function stop() { timers.forEach(t => clearTimeout(t)); timers = []; }
 
-module.exports = { init, start, stop, api, appLookup, loginTest, rcMap, clean, isReg, rcFor, mysql, _: { L, VR, queue, readCards, work, wantNew, lookup, appBike } };
+module.exports = { init, start, stop, api, appLookup, loginTest, rcMap, clean, isReg, rcFor, mysql, _: { L, VR, queue, readCards, work, wantNew, lookup, appBike, wheelsOf } };

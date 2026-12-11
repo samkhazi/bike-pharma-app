@@ -980,6 +980,39 @@
               "string",
               "null"
             ]
+          },
+          "wheels": {
+            "anyOf": [
+              {
+                "type": "number",
+                "enum": [
+                  2
+                ]
+              },
+              {
+                "type": "number",
+                "enum": [
+                  3
+                ]
+              },
+              {
+                "type": "number",
+                "enum": [
+                  4
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "From the RC: 2 bike or scooter, 3 auto, 4 car, van, bus, truck or tractor; null when the RC does not say. Only 2 (or null) can be added."
+          },
+          "vehicleClass": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "M-Cycle/Scooter(2WN)"
           }
         },
         "required": [
@@ -989,7 +1022,9 @@
           "bodyType",
           "colourName",
           "makeYear",
-          "chassisLast4"
+          "chassisLast4",
+          "wheels",
+          "vehicleClass"
         ]
       },
       "VehicleLookupRequest": {
@@ -5158,6 +5193,16 @@
           },
           "409": {
             "description": "Conflicts with the current state of the record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not a two-wheeler by its RC (code not_two_wheeler)",
             "content": {
               "application/json": {
                 "schema": {

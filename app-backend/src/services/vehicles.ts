@@ -157,6 +157,13 @@ export async function updateVehicle(db: Queryable, id: string, customerId: strin
   return vehicle;
 }
 
+/** Why a vehicle can't be added: the app is for bikes and scooters only (null = it can). Shown to the customer as it is. */
+export function notTwoWheeler(wheels: number | null | undefined): string | null {
+  if (wheels === 4) return "This is a four-wheeler number. Bike Surgeon services only bikes and scooters, so it can't be added.";
+  if (wheels === 3) return "This is a three-wheeler number. Bike Surgeon services only bikes and scooters, so it can't be added.";
+  return null;
+}
+
 export async function archiveVehicle(db: Queryable, id: string, customerId: string) {
   const open = await one<{ n: number }>(db, "SELECT count(*) AS n FROM job_cards WHERE vehicle_id = $1 AND status NOT IN ('delivered', 'cancelled')", [id]);
   if (open && open.n > 0) throw conflict("open_booking", "This vehicle has an open booking");

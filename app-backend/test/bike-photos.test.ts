@@ -33,6 +33,8 @@ const studioPhoto = () =>
   ).jpeg({ quality: 90 }).toBuffer();
 
 const asked: string[] = [];
+/** The asks that went to BikeWale (Add vehicle also asks the RC lookup first, Sam 11 Dec: no cars). */
+const bikewale = () => asked.filter((path) => path !== "/lookup").length;
 let site = "";
 let lookups: URLSearchParams[] = [];
 const fake: Server = createServer(async (req, res) => {
@@ -44,6 +46,8 @@ const fake: Server = createServer(async (req, res) => {
     lookups.push(url.searchParams);
     if (req.headers.authorization !== `Bearer ${"t".repeat(48)}`) return send(403, "{}", "application/json");
     if (url.searchParams.get("registration") === "KA01ZZ9999") return send(429, '{"error":"cap"}', "application/json");
+    if (url.searchParams.get("registration") === "KA05CA0001")
+      return send(200, JSON.stringify({ registrationNumber: "KA05CA0001", make: "Hyundai", model: "I20 Asta", colourName: "White", makeYear: 2020, chassisLast4: "0001", wheels: 4, vehicleClass: "Motor Car(LMV)" }), "application/json");
     return send(200, JSON.stringify({ registrationNumber: "KA05MN4321", make: "Royal Enfield", model: "Classic 350", colourName: "Chrome Red", makeYear: 2022, chassisLast4: "4321" }), "application/json");
   }
   if (url.pathname === "/royalenfield-bikes/")
@@ -162,12 +166,12 @@ test("a bike's photo is found once, kept, and given to the next customer with th
     status: "found", source_url: "/img/1280x720/n/gravel-lf.jpg?q=80", source_page: "royalenfield/himalayan-2015-2023", source_colour: "Gravel Grey", exact_colour: true,
   });
 
-  const seen = asked.length;
+  const seen = bikewale();
   const other = await signIn("9100000102");
   const same = await addBike(other, "KA02CD5678", "royal enfield", "HIMALAYAN ", "gravel grey", 2021);
   assert.equal(same.data.photoUrl, photo.data.photoUrl, "the saved photo, at once");
   assert.equal((await call("GET", `/v1/vehicles/${same.data.id}/photo`, other)).data.photoUrl, photo.data.photoUrl);
-  assert.equal(asked.length, seen, "BikeWale was not asked again");
+  assert.equal(bikewale(), seen, "BikeWale was not asked again");
   assert.equal((await call("GET", "/v1/bike-photos/0123456789abcdef0123456789abcdef.webp")).status, 404);
   assert.equal((await call("GET", "/v1/bike-photos/..%2Fsecret")).status, 404);
   assert.equal((await call("GET", `/v1/vehicles/${added.data.id}/photo`, other)).status, 404, "only the owner's bike");
@@ -186,10 +190,10 @@ test("no photo: remembered; BikeWale not answering: not remembered, and asked ag
   assert.equal((await call("GET", `/v1/vehicles/${activa.data.id}/photo`, token)).data.status, "none");
   assert.equal(asked.filter((path) => path === "/honda-bikes/").length, before, "waits before asking again");
 
-  const seen = asked.length;
+  const seen = bikewale();
   const odd = await addBike(token, "KA03EF3333", "Lambretta", "LI 150", null, 1965);
   assert.equal((await call("GET", `/v1/vehicles/${odd.data.id}/photo`, token)).data.status, "none");
-  assert.equal(asked.length, seen, "a brand BikeWale does not have: nothing asked");
+  assert.equal(bikewale(), seen, "a brand BikeWale does not have: nothing asked");
 });
 
 test("RC lookup: the customer goes with the number, a capped customer is told to type the details", async () => {
@@ -197,12 +201,19 @@ test("RC lookup: the customer goes with the number, a capped customer is told to
   lookups = [];
   const found = await call("POST", "/v1/vehicles/lookup", token, { registrationNumber: "ka 05 mn 4321" });
   assert.equal(found.status, 200, JSON.stringify(found.data));
-  assert.deepEqual(found.data, { registrationNumber: "KA05MN4321", make: "Royal Enfield", model: "Classic 350", bodyType: null, colourName: "Chrome Red", makeYear: 2022, chassisLast4: "4321" });
+  assert.deepEqual(found.data, { registrationNumber: "KA05MN4321", make: "Royal Enfield", model: "Classic 350", bodyType: null, colourName: "Chrome Red", makeYear: 2022, chassisLast4: "4321", wheels: null, vehicleClass: null });
   assert.equal(lookups[0].get("registration"), "KA05MN4321");
   assert.match(lookups[0].get("who") ?? "", /^[0-9a-f-]{36}$/, "the customer's id goes along");
   const capped = await call("POST", "/v1/vehicles/lookup", token, { registrationNumber: "KA01ZZ9999" });
   assert.equal(capped.status, 429);
   assert.equal(capped.data.error.code, "too_many_lookups");
+  // a car's number (Sam 11 Dec): the app is told it has 4 wheels, and Add vehicle refuses it; a capped lookup never blocks a bike
+  const car = await call("POST", "/v1/vehicles/lookup", token, { registrationNumber: "KA05CA0001" });
+  assert.deepEqual([car.status, car.data.wheels, car.data.vehicleClass], [200, 4, "Motor Car(LMV)"]);
+  const refused = await addBike(token, "KA05CA0001", "Honda", "Activa 6G", null, 2020);
+  assert.deepEqual([refused.status, refused.data.error.code], [422, "not_two_wheeler"]);
+  assert.equal((await call("GET", "/v1/vehicles", token)).data.length, 0, "nothing was added");
+  assert.equal((await addBike(token, "KA01ZZ9999", "Hero", "Splendor Plus", null, 2021)).status, 201, "the lookup was capped: added as before");
   // the lookup also started looking for the Classic 350's photo (this BikeWale has none): wait for it to finish
   for (let i = 0; i < 50 && !(await one(db, `SELECT 1 FROM ${SCHEMA}.bike_photos WHERE key = 'royal enfield|classic 350|chrome red|2022'`)); i++) await new Promise((r) => setTimeout(r, 50));
   assert.ok(await one(db, `SELECT 1 FROM ${SCHEMA}.bike_photos WHERE key = 'royal enfield|classic 350|chrome red|2022' AND status = 'none'`));

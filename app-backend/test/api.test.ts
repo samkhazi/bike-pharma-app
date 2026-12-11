@@ -15,7 +15,8 @@ import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { createPool } from "../src/db.js";
 import { BACKEND_ROOT, migrate, seed } from "../src/migrations.js";
-import { createProviders } from "../src/providers.js";
+import { AppError } from "../src/errors.js";
+import { createProviders, type VehicleLookupResult } from "../src/providers.js";
 import { deliverBookingSms, deliverBookingWhatsapp, deliverWebhooks } from "../src/worker.js";
 
 const SCHEMA = "bs_test";
@@ -583,6 +584,65 @@ test("store pages, and the reviewers' login whose bookings send nothing and stay
     [booking.data.id],
   );
   assert.equal(Number(queued.rows[0].n), 0);
+});
+
+test("a car, an auto or a truck number can't be added (the RC says so); a bike can; a lookup in trouble never blocks; a bike can be removed and added again (Sam 11 Dec)", async () => {
+  const answers: Record<string, Partial<VehicleLookupResult> | Error> = {
+    KA51CA0001: { wheels: 4, vehicleClass: "Motor Car(LMV)", make: "Hyundai", model: "I20 Asta" },
+    KA51AU0002: { wheels: 3, vehicleClass: "3WT", make: "Bajaj", model: "RE Compact 4S" },
+    KA51TR0006: { wheels: 4, vehicleClass: "Goods Carrier(HGV)", make: null, model: null },
+    KA51BK0003: { wheels: 2, vehicleClass: "M-Cycle/Scooter(2WN)", make: "Honda", model: "Activa 6G" },
+    KA51NO0004: { wheels: null, vehicleClass: null, make: "Hero", model: "Splendor Plus" },
+    KA51ER0005: new AppError(502, "upstream_failed", "Vehicle lookup answered 500"),
+  };
+  const asked: string[] = [];
+  const lookup = async (plate: string): Promise<VehicleLookupResult | null> => {
+    asked.push(plate);
+    const answer = answers[plate];
+    if (answer instanceof Error) throw answer;
+    if (!answer) return null;
+    return { registrationNumber: plate, make: null, model: null, bodyType: null, colourName: null, makeYear: null, chassisLast4: null, wheels: null, vehicleClass: null, ...answer };
+  };
+  const rcApp = createApp({ db, config, providers: { ...createProviders(config), vehicleLookup: { lookup } } });
+  const { accessToken } = await signIn("9000000061");
+  const add = async (registrationNumber: string, make = "Honda", model = "Activa 6G") => {
+    const response = await rcApp.request("/v1/vehicles", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ registrationNumber, make, model, bodyType: "scooter" }),
+    });
+    return { status: response.status, data: (await response.json()) as Json };
+  };
+
+  const car = await add("KA 51 CA 0001", "Hyundai", "I20 Asta");
+  assert.equal(car.status, 422);
+  assert.equal(car.data.error.code, "not_two_wheeler");
+  assert.match(car.data.error.message, /four-wheeler number/);
+  const typedByHand = await add("KA51CA0001", "Honda", "Activa 6G");
+  assert.equal(typedByHand.status, 422, "a bike typed by hand for a car's number is refused too: the RC decides");
+  assert.match((await add("KA51AU0002")).data.error.message, /three-wheeler number/);
+  assert.equal((await add("KA51TR0006")).status, 422, "a truck whose make and model the RC does not name");
+  const bike = await add("KA51BK0003");
+  assert.equal(bike.status, 201, JSON.stringify(bike.data));
+  assert.equal((await add("KA51NO0004", "Hero", "Splendor Plus")).status, 201, "the RC does not say: added as before");
+  assert.equal((await add("KA51ER0005")).status, 201, "the lookup failed: added as before");
+  assert.equal((await add("KA51XX0007")).status, 201, "a number the RC does not know: added as before");
+  assert.deepEqual(asked, ["KA51CA0001", "KA51CA0001", "KA51AU0002", "KA51TR0006", "KA51BK0003", "KA51NO0004", "KA51ER0005", "KA51XX0007"]);
+
+  const lookedUp = await rcApp.request("/v1/vehicles/lookup", {
+    method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${accessToken}` }, body: JSON.stringify({ registrationNumber: "KA51CA0001" }),
+  });
+  assert.equal(lookedUp.status, 200);
+  const shown = (await lookedUp.json()) as Json;
+  assert.deepEqual([shown.wheels, shown.vehicleClass], [4, "Motor Car(LMV)"], "the app is told what the RC says");
+
+  // remove a bike: it leaves the garage for good, and the same number can be added again later
+  const remove = await call("DELETE", `/v1/vehicles/${bike.data.id}`, { token: accessToken });
+  assert.equal(remove.status, 200);
+  const left = await call("GET", "/v1/vehicles", { token: accessToken });
+  assert.ok(!left.data.some((vehicle: Json) => vehicle.id === bike.data.id));
+  assert.equal((await call("DELETE", `/v1/vehicles/${bike.data.id}`, { token: accessToken })).status, 404);
+  assert.equal((await add("KA51BK0003")).status, 201, "added again");
 });
 
 test("db:check reports a missing column", async () => {

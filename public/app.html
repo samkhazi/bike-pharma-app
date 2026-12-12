@@ -9413,8 +9413,9 @@ html:not(.wv) .screen.hasnav.in-fade>:not(.nav){animation:fade .28s ease-out}
    its details on the left and its own photo, big, on the right (the photo box is the picture itself, so it gets a real size) */
 .am-split{display:flex;gap:16px;align-items:flex-start}
 .am-det{gap:8px;min-width:0}
-.fpc-pic.am-side[data-bg]{flex:0 0 300px;height:230px;padding:10px;background-origin:content-box;background-clip:content-box}
-@media (max-width:600px){.am-split{gap:10px}.fpc-pic.am-side[data-bg]{flex-basis:130px;height:120px;padding:6px}}
+/* ("photo phat raha he": the catalogues print their photos small, ~100-200 px, so the box stays near that size and never blows them up) */
+.fpc-pic.am-side[data-bg]{flex:0 0 200px;height:150px;padding:8px;background-origin:content-box;background-clip:content-box}
+@media (max-width:600px){.am-split{gap:10px}.fpc-pic.am-side[data-bg]{flex-basis:120px;height:96px;padding:5px}}
 .m3-wide{grid-column:1/-1}
 .m3-fm summary{cursor:pointer;color:var(--y-deep);font-size:13px;font-weight:700;margin-top:4px}
 .m3 .m3-list>.m3-det{border:0;border-top:1px solid var(--line);border-left:3px solid var(--y);border-radius:0;padding:14px 12px 16px 13px}

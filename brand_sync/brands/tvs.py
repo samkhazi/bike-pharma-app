@@ -1,4 +1,7 @@
-"""TVS dealer DMS (advantagetvs.in) + the dealer e-catalogue it opens (advantagetvs.com/NewPartsECatalog).
+"""TVS dealer DMS (advantagetvs.in) + the dealer e-catalogue it opens.
+28f (Dec 2026): TVS moved the e-catalogue from advantagetvs.com/NewPartsECatalog to apps.tvsmotor.com/asa/in/ecatalogue
+(code= handoff -> Setting/exchangeCode -> Setting/tokenGeneration -> JWT in sessionStorage 'authToken'), API base now
+https://apim.tvsmotor.com/asa/in/EcomEcatAPI/api/ (read from the app's assets/config/config.json, hostWebApi).
 
 Login: TVS_DEALER_ID, TVS_USER, TVS_PASS from .env, plus an OTP that TVS sends to Sam's phone.
   The OTP is never read or guessed by this tool: Sam types it himself on a small page this tool opens on the server
@@ -8,11 +11,14 @@ Login: TVS_DEALER_ID, TVS_USER, TVS_PASS from .env, plus an OTP that TVS sends t
 Data (weekly):
   NDP-MRP Master (/Parts/NewNdpMrp.aspx, "Export Excel")  every TVS part: NDP, MRP, effective from
   e-catalogue API (Bearer = the page's own sessionStorage authToken)
-    Catalouge/GetPartsearch?partid=X        series list (CModel) + price list
-    Catalouge/GetVehCoordinatesbySeries     assemblies of a series + bike photo
-    Catalouge/GetPartDetailsByAssemblyID    parts of an assembly + diagram (IMAGE_LINK)
-    CatalougeMaster/getPrKitMaster          kits with their contents
-    Catalouge/GetClusterMaster              photo-cluster parts
+    Catalouge/GetMenuCategory?dealerID=                 categories (MOTORCYCLE, SCOOTER, SCOOTY, MOPED)
+    Catalouge/GetVehicalDataByCategoryID?CATEGORY_ID=   series of a category (SERIES, DESCRIPTION)
+    Catalouge/GetVehCoordinatesbySeries                 assemblies of a series + bike photo
+    Catalouge/GetCoordinatesforSubAssembly              assemblies inside a sub-assembly group
+    Catalouge/GetPartDetailsByAssemblyID                parts of an assembly + diagram (IMAGE_LINK) + NDP/MRP
+    catalouge/getPrKitMaster                            kits (old site: CatalougeMaster/getPrKitMaster)
+    Catalouge/GetClusterMaster                          photo-cluster parts (not seen on the new site; kept from last run if it fails)
+  Old site only: Catalouge/GetPartsearch?partid=X (series list CModel); still used as a fallback.
 Only reads: no cart, order or save buttons are ever clicked.
 Server update: TVS_MRP_WEBHOOK (+ TVS_MRP_WEBHOOK_TOKEN) gets MRP changes as JSON, like HERO_MRP_WEBHOOK.
 """
@@ -41,7 +47,7 @@ SEED = env('TVS_SEED') or os.path.join(os.path.dirname(os.path.dirname(os.path.a
 JS = r"""
 window.tvGet = async (path, params) => {
   const t = (sessionStorage.getItem('authToken') || '').replace(/^"|"$/g, '');
-  const u = '/PartEcommerceAPI/api/' + path + (params ? '?' + new URLSearchParams(params) : '');
+  const u = (window.tvBase || '/PartEcommerceAPI/api/') + path + (params ? '?' + new URLSearchParams(params) : '');
   for (let k = 0; k < 3; k++) {
     try {
       const r = await fetch(u, {headers: {Authorization: 'Bearer ' + t, 'Content-Type': 'text/plain'}});
@@ -50,6 +56,7 @@ window.tvGet = async (path, params) => {
     } catch (e) { if (k === 2) throw e; await new Promise(r => setTimeout(r, 2000)); }
   }
 };
+window.tvTry = async (path, params) => { try { return await tvGet(path, params); } catch (e) { return {__error: String(e)}; } };
 window.tvMany = async (jobs, dealer) => {        // [[series, assembly], ...] -> {series:assembly: data}, 3 at a time
   const out = {}; let i = 0;
   const w = async () => { while (i < jobs.length) { const [s, a] = jobs[i++];
@@ -493,25 +500,75 @@ class TVS:
     # ---------- e-catalogue ----------
     def open_ecat(self, page):
         page.goto(BASE + '/Parts/ECatalouge.aspx', wait_until='domcontentloaded')
-        page.wait_for_url(re.compile(r'NewPartsECatalog'), timeout=120000)
+        # 28f: new site apps.tvsmotor.com/asa/in/ecatalogue (Dec 2026); the old NewPartsECatalog still accepted
+        page.wait_for_url(re.compile(r'NewPartsECatalog|tvsmotor\.com/asa/in/ecatalogue', re.I), timeout=120000)
         page.wait_for_function("() => !!sessionStorage.getItem('authToken')", timeout=120000)
         page.evaluate(JS)
-        m = re.search(r'dealerId=(\d+)', page.url)
-        return m.group(1) if m else env('TVS_DEALER_ID')
+        if 'tvsmotor.com' in page.url:
+            base = page.evaluate("""async () => {
+              try { const c = await (await fetch('/asa/in/ecatalogue/assets/config/config.json', {cache: 'no-store'})).json();
+                    if (c && c.hostWebApi) return c.hostWebApi; } catch (e) {}
+              return '';
+            }""") or env('TVS_ECAT_API', 'https://apim.tvsmotor.com/asa/in/EcomEcatAPI/')
+            base = base.rstrip('/') + '/'
+            if not base.lower().endswith('/api/'):
+                base += 'api/'
+            page.evaluate('b => { window.tvBase = b; }', base)
+            log.info('TVS e-catalogue (new site): API %s', base)
+        m = re.search(r'dealerId=(\d+)', page.url, re.I)
+        if m:
+            return m.group(1)
+        return env('TVS_DEALER_ID') or page.evaluate("() => (localStorage.getItem('dealercode') || '').replace(/^\"|\"$/g, '')")
 
-    def ecat(self, page, dealer, full):
-        meta = page.evaluate("() => tvGet('Catalouge/GetPartsearch', {partid:'X',description:'',partdesc:'',partSeries:'',modelID:'',page:1,pageSize:1,frameNumber:''})")
+    def series_list(self, page, dealer):
+        """{series id: {'name', 'cat'}}, {cat id: name}. New site: categories -> series of each; old site: GetPartsearch CModel."""
+        series, cats = {}, {}
+        menu = page.evaluate('d => tvTry("Catalouge/GetMenuCategory", {dealerID: d})', dealer)
+        if isinstance(menu, list) and menu:
+            for c in menu:
+                cid = str(c.get('CATEGORY_ID') or '')
+                if not cid:
+                    continue
+                cats[cid] = (c.get('name') or c.get('NAME') or '').strip()
+                rows = page.evaluate('([c, d]) => tvGet("Catalouge/GetVehicalDataByCategoryID", {CATEGORY_ID: c, dealerId: d})', [cid, dealer]) or []
+                for v in rows:
+                    sid = str(v.get('SERIES') or '').strip()
+                    if sid and sid not in series:
+                        series[sid] = {'name': (v.get('DESCRIPTION') or '').strip(), 'cat': cid}
+                time.sleep(0.3)
+            return series, cats
+        meta = page.evaluate("() => tvGet('Catalouge/GetPartsearch', {partid:'X',description:'',partdesc:'',partSeries:'',modelID:'',page:1,pageSize:1,frameNumber:''})") or {}
         series = {m['ID']: {'name': (m.get('name') or '').strip(), 'cat': str(m.get('CatID') or '')} for m in meta.get('CModel') or []}
         cats = {str(c.get('ID') or c.get('CatID') or ''): (c.get('name') or c.get('NAME') or '') for c in meta.get('CCategory') or []}
+        return series, cats
+
+    def ecat(self, page, dealer, full):
+        series, cats = self.series_list(page, dealer)
+        meta = None
         if len(series) < 0.8 * max(1, len(self.state['series'])):
             raise RuntimeError(f'e-catalogue gave only {len(series)} models (last time {len(self.state["series"])}) - stopping')
         veh, jobs = {}, []
         for sid in series:
             v = page.evaluate('s => tvGet("Catalouge/GetVehCoordinatesbySeries", {series: s})', sid) or {}
             veh[sid] = v
-            seen = set()
-            for c in v.get('coordinates') or []:
+            seen, groups = set(), []
+            coords = list(v.get('coordinates') or [])
+            # 28f new site: rows with IS_SUBASSEMBLY_ID true are group hotspots (…CI02 "Engine Assembly"), not diagrams; their
+            # members (…AC01-AC11 of group …CG02) come from GetCoordinatesforSubAssembly and mostly also sit in the top level.
+            is_grp = lambda c: c.get('IS_SUBASSEMBLY_ID') is True or str(c.get('IS_SUBASSEMBLY_ID')).strip().lower() in ('true', '1', 'y', 'yes')
+            for c in coords:
+                if is_grp(c) and c.get('ASSEMBLY_ID') and c['ASSEMBLY_ID'] not in groups:
+                    groups.append(c['ASSEMBLY_ID'])
+            for g in groups:
+                sub = page.evaluate('([s, a]) => tvTry("Catalouge/GetCoordinatesforSubAssembly", {series: s, ASSEMBLY_ID: a})', [sid, g])
+                if isinstance(sub, list):
+                    coords += sub
+                elif isinstance(sub, dict) and '__error' not in sub:
+                    coords += list(sub.get('coordinates') or [])
+            for c in coords:
                 a = c.get('ASSEMBLY_ID')
+                if is_grp(c):
+                    continue
                 if a and a not in seen:
                     seen.add(a); jobs.append([sid, a, (c.get('ASSEMBLY_NAME') or '').strip(), c.get('FIG_NO') or ''])
             time.sleep(0.3)
@@ -521,8 +578,14 @@ class TVS:
         bad = [k for k, v in recs.items() if not isinstance(v, dict) or 'error' in v]
         if len(bad) > 0.1 * max(1, len(jobs)):
             raise RuntimeError(f'{len(bad)} of {len(jobs)} assemblies failed - stopping')
-        kits = page.evaluate('d => tvGet("CatalougeMaster/getPrKitMaster", {dealerID: d})', dealer) or {}
-        cluster = page.evaluate('() => tvGet("Catalouge/GetClusterMaster")') or {}
+        kits = page.evaluate('d => tvTry("catalouge/getPrKitMaster", {dealerID: d})', dealer)
+        if not isinstance(kits, dict) or '__error' in kits:
+            kits = page.evaluate('d => tvTry("CatalougeMaster/getPrKitMaster", {dealerID: d})', dealer)
+        if not isinstance(kits, dict) or '__error' in kits:
+            log.warning('TVS kits: %s', kits); kits = None          # None = keep last run's kits
+        cluster = page.evaluate('() => tvTry("Catalouge/GetClusterMaster")')
+        if not isinstance(cluster, dict) or '__error' in cluster:
+            log.warning('TVS cluster: %s', cluster); cluster = None   # None = keep last run's cluster list
         return series, cats, veh, jobs, recs, kits, cluster, meta
 
     def save_image(self, page, url, path):
@@ -559,8 +622,7 @@ class TVS:
                 self.login(page); dealer = self.open_ecat(page)
                 sid = next(iter(self.state.get('series') or {}), None)
                 if not sid:
-                    meta = page.evaluate("() => tvGet('Catalouge/GetPartsearch', {partid:'X',description:'',partdesc:'',partSeries:'',modelID:'',page:1,pageSize:1,frameNumber:''})")
-                    sid = (meta.get('CModel') or [{}])[0].get('ID')
+                    sid = next(iter(self.series_list(page, dealer)[0]), None)
                 v = page.evaluate('s => tvGet("Catalouge/GetVehCoordinatesbySeries", {series: s})', sid) or {}
                 say('SERIES', sid, 'VEH KEYS', sorted(v.keys()) if isinstance(v, dict) else type(v))
                 c0 = (v.get('coordinates') or [{}])[0]; say('VEH COORD0', json.dumps(c0, ensure_ascii=False)[:600])
@@ -714,17 +776,22 @@ class TVS:
             gone = []
             rep.add('Pehli baar', f'NDP-MRP list ke {len(mrp)} parts save hue; agle hafte se MRP badlav dikhenge')
             self.compare_old(rep, mrp)
-        # kits
+        # kits (None = the e-catalogue did not give them this time: keep last run's)
+        if kits is None:
+            kits = {'kitParts': [], '__keep': True}
         dt = {}
         for d in kits.get('kPartsDtls') or []:
             dt.setdefault(str(d.get('KIT_ID')), []).append([str(d.get('PART_NO') or '').strip(), (d.get('PART_DESCRIPTION') or '').strip(), d.get('QTY')])
         newk = {}
+        no_dtls = 'kPartsDtls' not in kits     # 28f: if the new site leaves out kit contents, keep the contents saved before
         for k in kits.get('kitParts') or []:
             pn = str(k.get('KIT_PART_NO') or '').strip().upper()
             if pn:
                 newk[pn] = {'desc': (k.get('KIT_DESCRIPTION') or '').strip(), 'model': (k.get('MODEL') or '').strip(),
                             'appl': (k.get('MODEL_APPL') or '').strip(), 'ndp': k.get('NDP'), 'mrp': k.get('MRP'),
-                            'parts': sorted(dt.get(str(k.get('KIT_ID')), []))}
+                            'parts': ((self.state['kits'].get(pn) or {}).get('parts', []) if no_dtls else sorted(dt.get(str(k.get('KIT_ID')), [])))}
+        if kits.get('__keep'):
+            newk = dict(self.state['kits'])
         if self.state['kits']:
             for pn, k in newk.items():
                 o = self.state['kits'].get(pn)
@@ -732,7 +799,8 @@ class TVS:
                     rep.add('Naya kit', f"{pn} {k['desc']} ({k['model']}), {len(k['parts'])} parts")
                 elif o['parts'] != k['parts']:
                     rep.add('Kit ke andar badla', f"{pn} {k['desc']}")
-        cl = sorted({str(c.get('PART_NO') or c.get('PartNo') or '').strip().upper() for c in (cluster.get('CParts') or [])} - {''})
+        cl = (sorted({str(c.get('PART_NO') or c.get('PartNo') or '').strip().upper() for c in (cluster.get('CParts') or [])} - {''})
+              if cluster is not None else list(self.state.get('cluster') or []))
         self.state['mrp'], self.state['kits'], self.state['cluster'] = mrp, newk, cl
         self.write_files(mrp, changes, gone, newk, cl)
         self.push(changes)

@@ -498,7 +498,7 @@ class TVS:
         return list(csv.DictReader(io.StringIO(t), delimiter='\t' if '\t' in first else ','))   # tab text (TVS export, 15z+) or csv
 
     # ---------- e-catalogue ----------
-    def settle(self, page, tries=12):
+    def settle_ecat(self, page, tries=12):
         """Wait for the e-catalogue page to finish its redirects: authToken set and the same URL for ~3 s."""
         last = None
         for _ in range(tries):
@@ -522,7 +522,7 @@ class TVS:
         page.wait_for_url(re.compile(r'NewPartsECatalog|tvsmotor\.com/asa/in/ecatalogue', re.I), timeout=120000)
         # 28g: the new app swaps ?code= for a session and then navigates again (…/home), which killed the first evaluate
         # ("Execution context was destroyed"). Wait until the token is there and the URL has stopped changing.
-        self.settle(page)
+        self.settle_ecat(page)
         # a reload of the same …/home URL also wipes the injected helpers: inject, wait, and check they are still there
         for i in range(10):
             try:
@@ -535,7 +535,7 @@ class TVS:
                     raise
                 log.info('TVS e-catalogue still reloading (%d), retrying', i + 1)
                 time.sleep(3)
-                self.settle(page)
+                self.settle_ecat(page)
         else:
             raise RuntimeError('TVS e-catalogue helpers did not stay loaded - page keeps reloading')
         if 'tvsmotor.com' in page.url:

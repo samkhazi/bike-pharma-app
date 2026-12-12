@@ -128,6 +128,11 @@ class OtpPage:
         self.srv.shutdown()
 
 
+
+def img_key(url):
+    """28i: a picture's identity without the expiring access key (new site: Azure blob ?sv=…&sig=…)."""
+    return (url or '').split('?')[0] if 'blob.core.windows.net' in (url or '') else (url or '')
+
 class TVS:
     name = 'TVS'
     price_label = 'MRP from TVS DMS (NDP-MRP Master)'
@@ -636,7 +641,7 @@ class TVS:
 
     def img_path(self, url):
         ext = os.path.splitext(url.split('?')[0])[1].lower()[:5] or '.png'
-        return os.path.join(data_dir('tvs', 'img'), hashlib.sha1(url.encode()).hexdigest()[:16] + ext)
+        return os.path.join(data_dir('tvs', 'img'), hashlib.sha1(img_key(url).encode()).hexdigest()[:16] + ext)
 
     def asm_path(self, sid, aid):
         return os.path.join(data_dir('tvs', 'asm'), f'{sid}_{aid}.json')
@@ -727,7 +732,8 @@ class TVS:
             prev = (old.get(sid) or {}).get('asms', {}).get(aid)
             # 16d: TVS put a new picture on this diagram -> the app shows the downloaded one instead of the uploaded zip's
             newpic = (prev or {}).get('newpic') or ''
-            if prev and prev.get('img') and img and img != prev['img']:
+            # 28i: new-site pictures are Azure blob links whose ?sv=…&sig= access key changes; compare without it
+            if prev and prev.get('img') and img and img_key(img) != img_key(prev['img']):
                 newpic = today(); rep.add('Diagram picture badli', f"{series[sid]['name']} - {name}")
             new_series[sid]['asms'][aid] = {'name': name, 'fig': fig or rec.get('FIG_NO') or '', 'sig': sg, 'img': img, 'newpic': newpic}
             path = self.asm_path(sid, aid)

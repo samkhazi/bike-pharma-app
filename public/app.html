@@ -5366,6 +5366,7 @@ function m2Home(f){const fk=fitK();if(fk!=='s')return `<div class="fp-home fp9">
  ${m2Bar('Part name or number (e.g. clutch plate, 39166005)',S.ui.fpT!=null?S.ui.fpT:'')}
  <div class="fp9-or"><span>or pick the bike</span></div>
  <div class="fp9-card">${m2Form(f)}${VIN_ON?`<div class="fp9-reg"><b>Have the bike number?</b><div class="fp-in"><input id="fp-reg" placeholder="KA 01 AB 1234 or chassis no." aria-label="Registration or chassis number" autocomplete="off" autocapitalize="characters" spellcheck="false" onkeydown="if(event.key==='Enter')fpGoVin('fp-reg')"><button class="btn y sm" onclick="fpGoVin('fp-reg')">Find</button></div></div>`:''}</div>
+ <button class="btn line" style="width:100%;margin-top:12px" onclick="go('findpart',{v:'body'})">${ic('package','s18')} Body parts (fiber): pick bike, part, colour</button>
  ${fpRecRow()}${!CATM()&&typeof altStaff==='function'&&altStaff()?`<button class="btn line" style="width:100%;margin-top:12px" onclick="go('findpart',{v:'dem',days:7})">${ic('clipboard','s18')} Asked, not in stock${(n=>n?' ('+n+')':'')(fpDemRows(7).length)}</button>`:''}${!CATM()&&vinMgr()?`<button class="btn line" style="width:100%;margin-top:8px" onclick="go('findpart',{v:'miss',days:7})">${ic('search','s18')} Searched, nothing found${(n=>n?' ('+n+')':'')(fpMissRows(7).length)}</button>`:''}</div>`;}
 function fpGoVin(id){const i=document.getElementById(id),q=i?i.value.trim():'';if(!q){if(i)i.focus();return;}const fk=id==='fit-reg'?fitK():'';S.ui.vin={q};go('findpart',fk&&fk!=='s'?{v:'vin',fk}:{v:'vin'});setTimeout(()=>{try{const x=document.getElementById('vin-q');if(x)x.value=q;vinFind();}catch(e){console.error(e);}},60);}
 /* 23q (Sam 2026-11-18 "haan"; Figma "Yamaha scanned book (18 Nov)"): the old Yamaha model codes YPEC has only as a scanned PDF book (RX100 36L0,
@@ -5797,6 +5798,37 @@ function amRes(q){if(!q||catPk(q).length<4)return '';const X=amLoad();if(!X)retu
    ${typeof sameRow==='function'?sameRow({part:p.pn,vb:p.b,desc:p.nm,ms:p.fm.length?p.fm.map(([b,m])=>b+' '+m):[]}):''}${kitOeBox(p)}${p.same.length?`<div class="cap">Same as ${p.same.map(([b,n])=>esc(b)+' '+esc(n)).join(' · ')}</div>`:''}${allowed('addproduct')?`<button class="btn line sm" style="align-self:flex-start" onclick="amAdd('${m2Q(p.pn)}')">${ic('plus','s16')} Add to stock</button>`:''}</div>${amPic(p,'fpc-pic m3-ph am-side')}</div></div>`).join('');
  const B=ex.length?`<div class="sec"><h3 class="h2">Aftermarket part for ${esc(q)}</h3><span class="cap">${ex.length}</span></div><div class="stack g8">${ex.map(p=>{const nr=!p.oem.some(o=>catPk(o)===k)&&!ok.has(amKey(p));return amRow(p,!nr)+(nr?`<div class="cap">Number almost the same: ${esc(p.oem.join(', '))} (check the last digit)</div>`:'');}).join('')}</div><div class="cap"><span class="pill g">Exact match</span> The aftermarket catalogue prints this original number for its part, or the Admin confirmed it.</div>`:'';
  return A+B;}
+/* 28m (Sam 12 Dec, "fiber parts ko search karne ka tareeka alag hi karna he", picked "bike > part > colour"): Body parts = the aftermarket
+   body panels (SAI ABS: fender, visor, cowls, TPFC...) found by bike maker > model > kind of part > variant + colour, as photos.
+   am.json p[12] = [maker, model, variant, colour] (tools/aftermarket/sai_bikes.py). A search ("splendor visor red") goes straight to the photos. */
+let BP=null,BP_N=0;
+function bpRows(){if(!AM)return null;if(BP&&BP_N===AM.p.length)return BP;BP_N=AM.p.length;BP=[];
+ AM.p.forEach((p,i)=>{const k=p[12];if(!Array.isArray(k)||!k[1])return;BP.push({i,mk:k[0]||'Other',md:k[1],vr:k[2]||'',col:k[3]||'',ty:p[8]||'Body part',
+  h:(' '+[k[0],k[1],k[2],k[3],p[8],p[2],p[1]].join(' ')+' ').toLowerCase().replace(/[^a-z0-9]+/g,' ')});});return BP;}
+const BP_AL={mudguard:'fender',mudgard:'fender',fendor:'fender',tpfc:'side panel',visar:'visor',mask:'visor',diggi:'luggage',dikki:'luggage',splender:'splendor',pulser:'pulsar',actvia:'activa',jupitor:'jupiter',glamor:'glamour',hfdeluxe:'hf deluxe',xtech:'xtec'};
+function bpFind(){const i=document.getElementById('bp-q'),q=i?i.value.trim():'';if(!q){if(i)i.focus();return;}go('findpart',{v:'body',q});}
+const bpCnt=n=>`<span class="cap num">${n}</span>`;
+function bpTile(r,sub){const p=amP(r.i);return `<button class="bp-tile" onclick="amGo('${m2Q(p.pn)}')">${amPic(p,'bp-ph')||`<div class="bp-ph bp-none">${ic('package','s20')}<span class="micro">No photo in the catalogue</span></div>`}<div class="bp-t"><b>${esc(sub||r.col||'Colour not printed')}</b><span class="micro muted num">${esc(p.pn)}</span></div></button>`;}
+function bpGrid(L,head){const g=new Map();L.forEach(r=>{const k=head(r);(g.get(k)||g.set(k,[]).get(k)).push(r);});
+ return [...g.entries()].map(([k,a])=>`<div class="sec"><h3 class="h2">${esc(k)}</h3>${bpCnt(a.length)}</div><div class="bp-grid">${a.map(r=>bpTile(r)).join('')}</div>`).join('');}
+const bpVar=r=>r.vr?r.vr.replace(/^\(|\)$/g,''):'Standard';
+function bpV(p){const R=bpRows();if(!R){amLoad();return AM_ST===3?`<div class="cap">Could not load the body parts list. Pull down to try again.</div>`:`<div class="cap">Loading body parts…</div>`;}
+ if(!R.length)return `<div class="cap">No body parts catalogue is uploaded yet.</div>`;
+ const sb=`<div class="fp-sb">${ic('search','s20')}<input id="bp-q" autocomplete="off" enterkeyhint="search" placeholder="Bike, part or colour (e.g. splendor visor red)" aria-label="Search body parts" value="${esc(p.q||'')}" onkeydown="if(event.key==='Enter'){event.preventDefault();bpFind()}"><button class="fp-go" onclick="bpFind()" aria-label="Search">${ic('search','s20')}</button></div>`;
+ if(p.q){const W=String(p.q).toLowerCase().replace(/[^a-z0-9]+/g,' ').split(' ').filter(Boolean).map(w=>BP_AL[w]||w);
+  const L=R.filter(r=>W.every(w=>r.h.includes(' '+w)));
+  return sb+(L.length?`<p class="cap">${L.length} part${L.length>1?'s':''} for “${esc(p.q)}”. Tap a photo for the part.</p>`+bpGrid(L.slice(0,300),r=>r.mk+' '+r.md+' · '+r.ty)+(L.length>300?`<p class="cap">Showing the first 300. Add the bike or colour to narrow it.</p>`:''):`<p class="cap">Nothing found for “${esc(p.q)}”. Try fewer words, or pick the bike below.</p>`+bpMakers(R));}
+ if(!p.mk)return sb+`<p class="cap">Pick the bike, then the part. Every colour shows with its photo.</p>`+bpMakers(R);
+ const M=R.filter(r=>r.mk===p.mk);
+ if(!p.md){const c=new Map();M.forEach(r=>c.set(r.md,(c.get(r.md)||0)+1));
+  return sb+`<div class="bp-list">${[...c.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([m,n])=>`<button class="bp-row" onclick="go('findpart',{v:'body',mk:'${m2Q(p.mk)}',md:'${m2Q(m)}'})"><b>${esc(m)}</b>${bpCnt(n)}${ic('chevR','s18')}</button>`).join('')}</div>`;}
+ const B=M.filter(r=>r.md===p.md);
+ if(!p.ty){const c=new Map();B.forEach(r=>{const o=c.get(r.ty);if(o){o.n++;if(!o.r.pic&&AM.p[r.i][11])o.r=r;}else c.set(r.ty,{n:1,r});});
+  return sb+`<div class="bp-grid">${[...c.entries()].sort((a,b)=>b[1].n-a[1].n).map(([t,o])=>`<button class="bp-tile" onclick="go('findpart',{v:'body',mk:'${m2Q(p.mk)}',md:'${m2Q(p.md)}',ty:'${m2Q(t)}'})">${amPic(amP((B.find(r=>r.ty===t&&AM.p[r.i][11])||o.r).i),'bp-ph')||`<div class="bp-ph bp-none">${ic('package','s20')}</div>`}<div class="bp-t"><b>${esc(t)}</b><span class="micro muted">${o.n} colour${o.n>1?'s':''} / type${o.n>1?'s':''}</span></div></button>`).join('')}</div>`;}
+ const T=B.filter(r=>r.ty===p.ty);
+ return sb+`<p class="cap">${T.length} ${esc(p.ty.toLowerCase())}${T.length>1?'s':''} for ${esc(p.md)}, by model / year. Tap a photo for the part.</p>`+bpGrid(T,bpVar);}
+function bpMakers(R){const c=new Map();R.forEach(r=>c.set(r.mk,(c.get(r.mk)||0)+1));
+ return `<div class="bp-list">${[...c.entries()].sort((a,b)=>b[1]-a[1]).map(([m,n])=>`<button class="bp-row" onclick="go('findpart',{v:'body',mk:'${m2Q(m)}'})"><b>${esc(m)}</b>${bpCnt(n)}${ic('chevR','s18')}</button>`).join('')}</div>`;}
 function amAdd(pn){const a=S.ui.ap=invApNew();a.pn=pn;a.look=catPk(pn);S.ui.apErr=null;S.ui.apAll=false;go('addproduct');}
 /* Add product, Stock in, Paste bill: an aftermarket number is a hit like a brand catalogue's */
 const amHits=pk=>amByPn(pk).map(p=>({vb:p.b,pk,pn:p.pn,name:catNice(p.nm)||p.pn,sec:p.ty||catNice(p.g),qty:0,mrp:p.mrp,fits:p.fm.length?p.fm.map(([b,m])=>b+' '+m):p.fit&&p.fit!==p.nm&&!(/\d/.test(p.fit)&&!/\s/.test(p.fit))?[p.fit]:[],cat:(c=>c==='OEM Parts'?'OES Parts':c)(invCatOf({desc:[p.ty,p.g].join(' '),asm:p.nm})),am:1}));   /* update 10h: the list's own group decides the category (Endurance's caliper kit 'with grease' is Braking, not Lubricants); a fitment that is only the name or another code is not shown as a bike */
@@ -5871,8 +5903,8 @@ SCREENS.findpart=()=>{altListLoad();const f=S.ui.fp||(S.ui.fp=FP0());const p=cur
  /* 11v: a part opened from a link or after a reload: its catalogue, its diagram page and its bike come in first */
  const spw=v==='part'&&p.vb?(e=>{if(!e)return '';if(e.st<2){if(catRows().some(r=>r.vb===p.vb&&r.page===p.pg&&(r.pk||'')===(p.pk||'')))return '';catLoad(p.vb);return e.st===3?m2Err(p.vb):m2Wait(p.vb);}if(!e.split)return '';
   const a=[p.pg?catSplitQ(e,'pg:'+p.pg,{pg:[p.pg],pn:p.pk&&p.pk.length>=3?p.pk:''}):2,p.vm&&p.vm!=='Any'?catSplitM(e,p.vm):2];return a.includes(1)?m2Wait(p.vb):a.includes(3)&&!catRows().some(r=>r.vb===p.vb&&r.page===p.pg&&(r.pk||'')===(p.pk||''))?m2Err(p.vb):'';})(CAT_ALL.find(e=>e.vb===p.vb)):'';
- const body=spw?spw:v==='vin'?vinV(p):v==='brand'?m2Brand(p):v==='fam'?m2FamV(p):v==='year'?m2Year(p):v==='scan'?m2ScanV(p):v==='secs'?m2SecsV(p):v==='svc'?m2SvcV(p):v==='dem'?fpDemV(p):v==='miss'?fpMissV(p):v==='sec'?m2SecV(p):v==='res'?m2ResView(p):v==='part'?m2PartV(p):v==='fit'?fitV(p):v==='fitsz'?fitSzV(p):m2Home(f);
- const title=v==='vin'?'Chassis number':v==='home'?'Find Part':v==='brand'?p.vb:v==='fam'?p.fam:v==='year'||v==='secs'||v==='scan'||v==='svc'?p.vm:v==='dem'?'Asked, not in stock':v==='miss'?'Searched, nothing found':v==='sec'?'Section':v==='res'?'Results':v==='fit'?p.vb+' '+p.vm:v==='fitsz'?(p.k==='b'?'Battery':'Tyre size'):'Part';
+ const body=spw?spw:v==='vin'?vinV(p):v==='brand'?m2Brand(p):v==='fam'?m2FamV(p):v==='year'?m2Year(p):v==='scan'?m2ScanV(p):v==='secs'?m2SecsV(p):v==='svc'?m2SvcV(p):v==='dem'?fpDemV(p):v==='miss'?fpMissV(p):v==='sec'?m2SecV(p):v==='res'?m2ResView(p):v==='part'?m2PartV(p):v==='fit'?fitV(p):v==='fitsz'?fitSzV(p):v==='body'?bpV(p):m2Home(f);
+ const title=v==='vin'?'Chassis number':v==='home'?'Find Part':v==='brand'?p.vb:v==='fam'?p.fam:v==='year'||v==='secs'||v==='scan'||v==='svc'?p.vm:v==='dem'?'Asked, not in stock':v==='miss'?'Searched, nothing found':v==='sec'?'Section':v==='res'?'Results':v==='fit'?p.vb+' '+p.vm:v==='fitsz'?(p.k==='b'?'Battery':'Tyre size'):v==='body'?(p.ty?p.md+' · '+p.ty:p.md||p.mk||'Body parts'):'Part';
  return bar(esc(title),{back:S.stack.length>1,action:v==='home'?'':`<button class="iconbtn" onclick="fpClear()" aria-label="New search">${ic('search')}</button>`})+`<div class="scroll"><div class="pad m2">${(v==='secs'||v==='year')&&(p.vin||p.rcn)||String(body).startsWith('<div class="m3')?'':fpBikeBar(p,v)}${body}</div></div>`;};
 function rackEdit(id){const x=P(id);const cur=binOf(id);const [r,sh,bn]=cur==='Not set'?['A','1','01']:cur.split('-');
  const opt=(arr,v)=>arr.map(a=>`<option ${a===v?'selected':''}>${a}</option>`).join('');
@@ -9414,6 +9446,17 @@ html:not(.wv) .screen.hasnav.in-fade>:not(.nav){animation:fade .28s ease-out}
 .am-split{display:flex;gap:16px;align-items:flex-start}
 .am-det{gap:8px;min-width:0}
 /* ("photo phat raha he": the catalogues print their photos small, ~100-200 px, so the box stays near that size and never blows them up) */
+/* 28m: Body parts screen */
+.bp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-bottom:14px}
+.bp-tile{display:flex;flex-direction:column;gap:6px;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:8px;cursor:pointer}
+.bp-tile:hover{border-color:var(--ink3)}
+.bp-ph{height:120px;border-radius:10px;background-color:#fff;background-size:contain;background-position:center;background-repeat:no-repeat}
+.bp-none{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:var(--ink5);background:var(--paper)}
+.bp-t{display:flex;flex-direction:column;gap:2px;font-size:13px;line-height:1.25}
+.bp-list{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--card)}
+.bp-row{display:flex;align-items:center;gap:10px;padding:14px 16px;text-align:left;border-bottom:1px solid var(--line);background:transparent;cursor:pointer}
+.bp-row:last-child{border-bottom:0}.bp-row b{flex:1}.bp-row:hover{background:var(--paper)}
+@media (max-width:600px){.bp-grid{grid-template-columns:repeat(2,1fr)}.bp-ph{height:100px}}
 .fpc-pic.am-side[data-bg]{flex:0 0 200px;height:150px;padding:8px;background-origin:content-box;background-clip:content-box}
 @media (max-width:600px){.am-split{gap:10px}.fpc-pic.am-side[data-bg]{flex-basis:120px;height:96px;padding:5px}}
 .m3-wide{grid-column:1/-1}

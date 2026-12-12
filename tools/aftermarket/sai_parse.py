@@ -11,6 +11,8 @@ Every part gets its kind (front fender, headlight visor, side cowl...) from its 
 the bike text after "Fit For" is what Find Part matches with our model names (lib/suprajitam.mjs mergeSuprajit)."""
 import sys, os, re, json, collections
 import pdfplumber
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # sai_bikes.py sits next to this file
+from sai_bikes import bike_of
 
 sp = lambda s: re.sub(r'\s+', ' ', str(s or '')).strip()
 CODE = re.compile(r'^(SAI-[0-9]+[A-Za-z0-9-]*|S[0-9]{2,3}-[0-9]{2}[A-Z]?|S(?:RF|HC|MP|PM)-[0-9]{3}[A-Z]?(?:-[A-Z])?)$')
@@ -204,7 +206,7 @@ def main(src, out_f, v=False, photos=None):
                 nm = d + ('' if not bp or re.search(r'\((BP|Bulk Packing)\)', d, re.I) else ' (BP)')
                 n[kind] += 1
                 rows.append({'pn': code, 'nm': nm, 'ty': kind, 'sec': kind, 'mk': '', 'mrp': 0, 'oem': [], 'img': '',
-                             'fit': bike, 'veh': bike, 'hay': hay(d), 'pg': pi})
+                             'fit': bike, 'veh': bike, 'hay': hay(d), 'pg': pi, 'bk': list(bike_of(bike, d))})
     if photos:
         # stored as is (no compression), so a photo is one plain byte range of the zip
         import zipfile

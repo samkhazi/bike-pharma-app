@@ -29,3 +29,7 @@ assert.ok(M.ty.every(k => k.length === 2), 'the app gets [name, pattern] only');
 const M2 = mergeSuprajit(base, { brand: 'X', rows: [{ pn: 'X1', nm: 'Visor', sec: 'Visor', mrp: 5 }] }, xref);
 assert.deepEqual(M2.ty.slice(0, 3).map(k => k[0]), ['Head lamp', 'Chain sprocket kit', 'Drum plate']);
 console.log('saiam ok');
+// 28i: a photo inside the uploaded zip is kept; anything else that is not a web address is dropped
+const M3 = mergeSuprajit(base, { brand: 'SAI', rows: [{ pn: 'P1', nm: 'a', mrp: 0, img: 'pf:catalogues/aftermarket/sai_photos.zip:120:4000' }, { pn: 'P2', nm: 'b', mrp: 0, img: 'pf:../etc/x.zip:1:2' }] }, xref);
+assert.equal(M3.p.find(p => p[1] === 'P1')[11], 'pf:catalogues/aftermarket/sai_photos.zip:120:4000'); assert.equal(M3.p.find(p => p[1] === 'P2')[11], '');
+console.log('saiam photos ok');

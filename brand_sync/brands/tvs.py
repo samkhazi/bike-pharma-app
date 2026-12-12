@@ -131,7 +131,7 @@ class OtpPage:
 
 def img_key(url):
     """28i: a picture's identity without the expiring access key (new site: Azure blob ?sv=…&sig=…)."""
-    return (url or '').split('?')[0] if 'blob.core.windows.net' in (url or '') else (url or '')
+    return (url or '').split('?')[0] if re.search(r'blob\.core\.windows\.net|tvsmotor\.com', url or '') else (url or '')
 
 class TVS:
     name = 'TVS'
@@ -544,16 +544,20 @@ class TVS:
         else:
             raise RuntimeError('TVS e-catalogue helpers did not stay loaded - page keeps reloading')
         if 'tvsmotor.com' in page.url:
-            base = page.evaluate("""async () => {
+            cfg = page.evaluate("""async () => {
               try { const c = await (await fetch('/asa/in/ecatalogue/assets/config/config.json', {cache: 'no-store'})).json();
-                    if (c && c.hostWebApi) return c.hostWebApi; } catch (e) {}
-              return '';
-            }""") or env('TVS_ECAT_API', 'https://apim.tvsmotor.com/asa/in/EcomEcatAPI/')
+                    return {api: c.hostWebApi || '', blob: c.blobProxyPath || ''}; } catch (e) {}
+              return {api: '', blob: ''};
+            }""") or {}
+            bp = (cfg.get('blob') or '').strip()
+            if bp:   # 28i: picture proxy; may be a path on the app's own host
+                self.blob_proxy = bp if bp.startswith('http') else 'https://apps.tvsmotor.com' + ('' if bp.startswith('/') else '/asa/in/ecatalogue/') + bp
+            base = cfg.get('api') or env('TVS_ECAT_API', 'https://apim.tvsmotor.com/asa/in/EcomEcatAPI/')
             base = base.rstrip('/') + '/'
             if not base.lower().endswith('/api/'):
                 base += 'api/'
             page.evaluate('b => { window.tvBase = b; }', base)
-            log.info('TVS e-catalogue (new site): API %s', base)
+            log.info('TVS e-catalogue (new site): API %s, pictures via %s', base, getattr(self, 'blob_proxy', '') or 'default proxy')
         m = re.search(r'dealerId=(\d+)', page.url, re.I)
         if m:
             return m.group(1)
@@ -631,7 +635,13 @@ class TVS:
         if not url or os.path.exists(path):
             return
         try:
-            r = page.request.get(url, timeout=60000)
+            # 28i: the blob store refuses direct downloads (403); the TVS app loads pictures through its own proxy
+            # (config.json blobProxyPath): …blob.core.windows.net/advantagetvs/<path>?<sas> -> apps.tvsmotor.com/asa/in/ecatalogue/blob/<path>?<sas>
+            m = re.match(r'https://[^/]+\.blob\.core\.windows\.net/advantagetvs/(.*)', url)
+            if m:
+                url = getattr(self, 'blob_proxy', '') or 'https://apps.tvsmotor.com/asa/in/ecatalogue/blob/'
+                url = url.rstrip('/') + '/' + m.group(1)
+            r = page.request.get(url, timeout=60000, headers={'Referer': 'https://apps.tvsmotor.com/asa/in/ecatalogue/home'})
             if r.ok and r.body():
                 open(path, 'wb').write(r.body())          # bytes exactly as TVS serves them
             else:

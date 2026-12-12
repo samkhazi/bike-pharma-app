@@ -5790,11 +5790,11 @@ function amGo(pn){const f=S.ui.fp||(S.ui.fp=FP0());f.vb='Any';f.vm='Any';f.yr='A
 function amRes(q){if(!q||catPk(q).length<4)return '';const X=amLoad();if(!X)return '';const k=catPk(q),own=amByPn(k),pc=amPickOf(k),no=new Set(pc.no),ok=new Set(pc.ok);
  const ex=amByOem(k).filter(p=>!no.has(amKey(p))).concat(AM.p.map((_,i)=>i).filter(i=>ok.has(AM.b[AM.p[i][0]]+'|'+catPk(AM.p[i][1]))).map(amP)).concat(amNear(k).filter(p=>!no.has(amKey(p))&&!ok.has(amKey(p)))).filter((p,i,L)=>L.findIndex(q=>amKey(q)===amKey(p))===i);
  if(!own.length&&!ex.length)return '';
- const A=own.map(p=>`<div class="card" style="gap:8px"><div class="row wrap" style="gap:6px"><span class="pill n">Aftermarket</span><span class="pill g">${esc(p.b)} catalogue</span></div>${amPic(p,'fpc-pic m3-ph')}<div class="h3">${esc(catNice(p.nm))}</div><div class="cap"><span class="num">${esc(p.pn)}</span>${p.mrp?' · MRP <b>'+inr(p.mrp)+'</b>':''}${p.ty?' · '+esc(p.ty):''}</div><div class="cap">Fits ${esc(amFits(p))}</div>
+ const A=own.map(p=>`<div class="card" style="gap:8px"><div class="row wrap" style="gap:6px"><span class="pill n">Aftermarket</span><span class="pill g">${esc(p.b)} catalogue</span></div><div class="am-split"><div class="stack grow am-det"><div class="h3">${esc(catNice(p.nm))}</div><div class="cap"><span class="num">${esc(p.pn)}</span>${p.mrp?' · MRP <b>'+inr(p.mrp)+'</b>':''}${p.ty?' · '+esc(p.ty):''}</div><div class="cap">Fits ${esc(amFits(p))}</div>
    ${p.oem.length?`<div class="micro muted">Original part number${p.oem.length>1?'s':''} (printed in the ${esc(p.b)} catalogue)</div><div class="row wrap" style="gap:6px">${p.oem.map(o=>`<button class="chip" onclick="amGo('${m2Q(o)}')">${esc(o)}</button>`).join('')}</div>`:`<div class="cap muted">The ${esc(p.b)} catalogue prints no original number for it.</div>`}
    ${p.near.length?`<div class="micro muted">In our books with a different ending (check the last digit)</div><div class="row wrap" style="gap:6px">${p.near.map(o=>`<button class="chip" onclick="amGo('${m2Q(o)}')">${esc(o)}</button>`).join('')}</div>`:''}
    ${amOkOrig(p).length?`<div class="micro muted">Confirmed by Admin for</div><div class="row wrap" style="gap:6px">${amOkOrig(p).map(o=>`<button class="chip" onclick="amGo('${m2Q(o)}')">${esc(o)}</button>`).join('')}</div>`:''}
-   ${typeof sameRow==='function'?sameRow({part:p.pn,vb:p.b,desc:p.nm,ms:p.fm.length?p.fm.map(([b,m])=>b+' '+m):[]}):''}${kitOeBox(p)}${p.same.length?`<div class="cap">Same as ${p.same.map(([b,n])=>esc(b)+' '+esc(n)).join(' · ')}</div>`:''}${allowed('addproduct')?`<button class="btn line sm" style="align-self:flex-start" onclick="amAdd('${m2Q(p.pn)}')">${ic('plus','s16')} Add to stock</button>`:''}</div>`).join('');
+   ${typeof sameRow==='function'?sameRow({part:p.pn,vb:p.b,desc:p.nm,ms:p.fm.length?p.fm.map(([b,m])=>b+' '+m):[]}):''}${kitOeBox(p)}${p.same.length?`<div class="cap">Same as ${p.same.map(([b,n])=>esc(b)+' '+esc(n)).join(' · ')}</div>`:''}${allowed('addproduct')?`<button class="btn line sm" style="align-self:flex-start" onclick="amAdd('${m2Q(p.pn)}')">${ic('plus','s16')} Add to stock</button>`:''}</div>${amPic(p,'fpc-pic m3-ph am-side')}</div></div>`).join('');
  const B=ex.length?`<div class="sec"><h3 class="h2">Aftermarket part for ${esc(q)}</h3><span class="cap">${ex.length}</span></div><div class="stack g8">${ex.map(p=>{const nr=!p.oem.some(o=>catPk(o)===k)&&!ok.has(amKey(p));return amRow(p,!nr)+(nr?`<div class="cap">Number almost the same: ${esc(p.oem.join(', '))} (check the last digit)</div>`:'');}).join('')}</div><div class="cap"><span class="pill g">Exact match</span> The aftermarket catalogue prints this original number for its part, or the Admin confirmed it.</div>`:'';
  return A+B;}
 function amAdd(pn){const a=S.ui.ap=invApNew();a.pn=pn;a.look=catPk(pn);S.ui.apErr=null;S.ui.apAll=false;go('addproduct');}
@@ -9409,6 +9409,12 @@ html:not(.wv) .screen.hasnav.in-fade>:not(.nav){animation:fade .28s ease-out}
 .m3-pnr .btn{padding-inline:12px}
 .m3-ph{padding:10px}
 .m3-ph .fpc-photo{max-height:200px}
+/* 28k (Sam 12 Dec, SAI-63: "itna chhota photo", "parts ke details ke right side me photo rakho"): an aftermarket part's result card has
+   its details on the left and its own photo, big, on the right (the photo box is the picture itself, so it gets a real size) */
+.am-split{display:flex;gap:16px;align-items:flex-start}
+.am-det{gap:8px;min-width:0}
+.fpc-pic.am-side[data-bg]{flex:0 0 300px;height:230px;padding:10px;background-origin:content-box;background-clip:content-box}
+@media (max-width:600px){.am-split{gap:10px}.fpc-pic.am-side[data-bg]{flex-basis:130px;height:120px;padding:6px}}
 .m3-wide{grid-column:1/-1}
 .m3-fm summary{cursor:pointer;color:var(--y-deep);font-size:13px;font-weight:700;margin-top:4px}
 .m3 .m3-list>.m3-det{border:0;border-top:1px solid var(--line);border-left:3px solid var(--y);border-radius:0;padding:14px 12px 16px 13px}

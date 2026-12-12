@@ -523,7 +523,21 @@ class TVS:
         # 28g: the new app swaps ?code= for a session and then navigates again (…/home), which killed the first evaluate
         # ("Execution context was destroyed"). Wait until the token is there and the URL has stopped changing.
         self.settle(page)
-        page.evaluate(JS)
+        # a reload of the same …/home URL also wipes the injected helpers: inject, wait, and check they are still there
+        for i in range(10):
+            try:
+                page.evaluate(JS)
+                time.sleep(3)
+                if page.evaluate("() => typeof tvGet === 'function' && !!sessionStorage.getItem('authToken')"):
+                    break
+            except Exception as e:
+                if 'context was destroyed' not in str(e) and 'navigat' not in str(e).lower():
+                    raise
+                log.info('TVS e-catalogue still reloading (%d), retrying', i + 1)
+                time.sleep(3)
+                self.settle(page)
+        else:
+            raise RuntimeError('TVS e-catalogue helpers did not stay loaded - page keeps reloading')
         if 'tvsmotor.com' in page.url:
             base = page.evaluate("""async () => {
               try { const c = await (await fetch('/asa/in/ecatalogue/assets/config/config.json', {cache: 'no-store'})).json();

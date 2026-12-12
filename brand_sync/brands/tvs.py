@@ -498,11 +498,31 @@ class TVS:
         return list(csv.DictReader(io.StringIO(t), delimiter='\t' if '\t' in first else ','))   # tab text (TVS export, 15z+) or csv
 
     # ---------- e-catalogue ----------
+    def settle(self, page, tries=12):
+        """Wait for the e-catalogue page to finish its redirects: authToken set and the same URL for ~3 s."""
+        last = None
+        for _ in range(tries):
+            try:
+                page.wait_for_load_state('load', timeout=60000)
+                page.wait_for_function("() => !!sessionStorage.getItem('authToken')", timeout=120000)
+                time.sleep(3)
+                if page.url == last and page.evaluate("() => !!sessionStorage.getItem('authToken')"):
+                    return
+                last = page.url
+            except Exception as e:
+                if 'context was destroyed' not in str(e) and 'navigat' not in str(e).lower():
+                    raise
+                last = None
+                time.sleep(2)
+        raise RuntimeError('TVS e-catalogue page kept navigating - gave up waiting for it to settle')
+
     def open_ecat(self, page):
         page.goto(BASE + '/Parts/ECatalouge.aspx', wait_until='domcontentloaded')
         # 28f: new site apps.tvsmotor.com/asa/in/ecatalogue (Dec 2026); the old NewPartsECatalog still accepted
         page.wait_for_url(re.compile(r'NewPartsECatalog|tvsmotor\.com/asa/in/ecatalogue', re.I), timeout=120000)
-        page.wait_for_function("() => !!sessionStorage.getItem('authToken')", timeout=120000)
+        # 28g: the new app swaps ?code= for a session and then navigates again (…/home), which killed the first evaluate
+        # ("Execution context was destroyed"). Wait until the token is there and the URL has stopped changing.
+        self.settle(page)
         page.evaluate(JS)
         if 'tvsmotor.com' in page.url:
             base = page.evaluate("""async () => {

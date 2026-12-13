@@ -47,4 +47,13 @@ fs.writeFileSync(path.join(D, '_state.json'), '{broken'); const l2 = new Date(Da
 assert.equal(rolonAmFile({ baseFile: path.join(T, 'b.json'), outFile: o, dir: D }), null, 'half-written data = list as before');
 const half = JSON.parse(JSON.stringify(st)); delete half.master['3|CAM CHAIN']; fs.writeFileSync(path.join(D, '_state.json'), JSON.stringify(half)); const l3 = new Date(Date.now() + 12000); fs.utimesSync(path.join(D, '_state.json'), l3, l3);
 assert.equal(rolonAmFile({ baseFile: path.join(T, 'b.json'), outFile: o, dir: D }), o, 'a read in progress keeps the last full list'); assert.equal(JSON.parse(fs.readFileSync(o)).p.length, 6);
+// 28o: rolon_oe.json fills a Rolon line's OE list; the list is made again when that file changes
+const MO = mergeAm(base, st, kits, xref, { map: { KIT3657HT01083914: ['36JC0002', ' '] } });
+assert.deepEqual(MO.p.find(p => p[1] === 'KIT3657HT01083914')[6], ['36JC0002']);
+assert.deepEqual(MO.p.find(p => p[1] === 'L01BCC00736')[6], []);
+assert.match(MO.src, /OE no\./);
+fs.writeFileSync(path.join(D, '_state.json'), JSON.stringify(st)); const l4 = new Date(Date.now() + 15000); fs.utimesSync(path.join(D, '_state.json'), l4, l4);
+fs.writeFileSync(path.join(T, 'oe.json'), JSON.stringify({ map: { KIT3657HY01124314: ['90133015000'] } }));
+const o2 = rolonAmFile({ baseFile: path.join(T, 'b.json'), outFile: o, dir: D, oeFile: path.join(T, 'oe.json') });
+assert.deepEqual(JSON.parse(fs.readFileSync(o2)).p.find(p => p[1] === 'KIT3657HY01124314')[6], ['90133015000'], 'OE file read');
 fs.rmSync(T, { recursive: true }); console.log('rolonam: all ok');

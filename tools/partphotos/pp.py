@@ -73,7 +73,8 @@ def shop_match(dom):
 def match(name):
     pre, lister, _ = SRC[name]; mine = ours(pre); L = lister(); hit = {}
     for k, u in L:
-        if k in mine and k not in hit: hit[k] = u
+        for kk in (k, k[:-1] if k.endswith('S') else None):   # Hero shop adds S to the part number (14430KST940S = 14430-KST-940)
+            if kk and kk in mine and kk not in hit: hit[kk] = u
     json.dump(hit, open(f'{HOME}/{name}_match.json', 'w'))
     print(f'{name}: site products {len(L)}, our parts without photo {len(mine)}, matched {len(hit)}')
     for k in list(hit)[:5]: print('  e.g.', mine[k], hit[k])

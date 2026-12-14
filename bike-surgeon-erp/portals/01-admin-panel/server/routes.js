@@ -518,6 +518,8 @@ const repSet = () => { try { const l = JSON.parse(db.setting('report_view', '[]'
 const REP_OK = [/^\/me$/, /^\/me\/pin$/, /^\/state$/, /^\/rev$/, /^\/billing\/sales$/,
   // + All invoices and Ongoing invoices to look at and print (Sam 30 Nov: "also show in manager"); nothing is made or changed
   /^\/billing\/invoices$/, /^\/billing\/print\/(bill|invoice|service|thermal)$/, /^\/bill\/(state|pending|pending-parts|svc-search)$/,
+  // Sam 14 Dec: a job card's estimate to print (server/estimate.js)
+  /^\/bill\/est\/\d+\/pdf$/,
   // Sam 3 Dec: the Customer advances, the report PDFs and the invoices ZIP of the Sales report; the pre-orders to look at; Ganesh
   // checks the mechanics (Mechanic wallets)
   /^\/advances$/, /^\/reports\/[a-z-]+\.pdf$/, /^\/export\/invoices(\.zip)?$/, /^\/po$/, /^\/po\/\d+(\/receipt)?$/, /^\/mech(\/|$)/, /^\/ctr\/counts$/];
@@ -868,6 +870,22 @@ const bwRun = fn => async (req, res) => {
 const ownerOnly = req => { if (req.me.role !== 'owner') throw Object.assign(new Error('Only the owner can change this.'), { status: 403 }); };
 const billId = v => { const n = Number(v); if (!Number.isInteger(n) || n <= 0) throw Object.assign(new Error('No such bill.'), { status: 404 }); return n; };
 router.get('/bill/state', bwRun(() => bw.state()));
+// Sam 14 Dec 2026 1:23 PM IST, 1:32 PM ("at least give estimate print to cashier", Figma "Estimate (14 Dec)" E3-E5): a job card's
+// estimate (its labour and parts now, worked out like the bill) as an A4 PDF to print, from Ongoing invoices, its search and the
+// bill page; each one is written down (who, when, the total) and shows on the bill page
+const est = require('./estimate');
+router.get('/bill/est/:jc/pdf', async (req, res) => {
+  try {
+    if (req.me.business === 'ml') return res.status(403).type('text/plain').send('Your login is for The Moto Lab. Bike Surgeon estimates are made by the Bike Surgeon logins.');
+    const { pdf, name } = await est.print(req.me, req.params.jc);
+    res.setHeader('Cache-Control', 'no-store'); res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${name.replace(/[^A-Za-z0-9 ._-]/g, '')}"`);
+    res.send(pdf);
+  } catch (e) {
+    if (!e.status) console.error('estimate:', e.message);
+    res.status(e.status || 502).type('text/plain').send(e.status ? e.message : 'The estimate could not be made: ' + String(e.message).slice(0, 160));
+  }
+});
 router.get('/bill/settings', bwRun(req => { ownerOnly(req); return bw.settings(); }));
 router.post('/bill/settings', bwRun((req, b) => { ownerOnly(req); return bw.saveSettings(req.me, b); }));
 router.get('/bill/today', bwRun(req => bw.today(req.me)));
@@ -920,7 +938,8 @@ router.post('/bill/parts/:act', bwRun(async (req, b) => {
 // Sam 1 Dec (Saniya): Add to invoice: a request's parts go on its job card's bill (made when it has none), then the bill opens
 router.post('/bill/parts-bill', bwRun((req, b) => bw.toBill(req.me, b)));
 router.get('/bill/:id/tray', bwRun(req => bw.trayHistory(req.me, billId(req.params.id))));
-router.get('/bill/:id', bwRun(req => bw.view(billId(req.params.id), req.me)));
+// Sam 14 Dec: the job card's last estimate shows on its bill page
+router.get('/bill/:id', bwRun(async req => { const v = await bw.view(billId(req.params.id), req.me); if (v.jc && !v.jc.missing) v.jc.est = est.last(v.jc.id); return v; }));
 const BILL_ACTS = {
   // update 26 (Sam 3 Dec): the advance on the bill, a pre-order on the bill, the mechanic's wallet on the mechanic's own bill
   advance: (me, id, b) => ctr.takeAdvance(me, id, b), 'advance-remove': (me, id, b) => ctr.removeAdvance(me, id, b), preorder: (me, id, b) => ctr.poLink(me, id, b),

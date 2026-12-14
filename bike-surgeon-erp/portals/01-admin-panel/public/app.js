@@ -797,7 +797,7 @@ document.addEventListener('keydown',e=>{
  if(/^pin\d$/.test(e.target.id)&&e.key==='Backspace'&&!e.target.value){const i=+e.target.id[3];if(i>0)document.getElementById('pin'+(i-1)).focus();}});
 // ---------------- 9 new features: closing, credit, expenses, WhatsApp, approvals, history, vendor orders, commission, branch
 document.head.insertAdjacentHTML('beforeend',`<style>
-a.btn{text-decoration:none;color:var(--fg)}a.btn.pri{color:var(--onYel)}a.link{text-decoration:none}
+a.btn{text-decoration:none;color:var(--fg)}a.btn.pri{color:var(--onYel)}a.link{text-decoration:none}.btn.est{border:2px solid var(--yel)}.btn.sm{padding:6px 10px;font-size:12.5px}
 :root{--bzSvc:#6a4ce2;--bzPh:#f47230;--bzMl:#00b894}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bzSvc:#9887ef;--bzPh:#e76624;--bzMl:#00a888}}
 :root[data-theme="dark"]{--bzSvc:#9887ef;--bzPh:#e76624;--bzMl:#00a888}
@@ -1646,6 +1646,18 @@ function bwOn(){return !!(LIVE&&ME.business!=='ml'&&(jget('/api/bill/state').dat
 const BWT={U:'Customer',W:'Wholeseller',M:'Mechanic'},BWST={PAID:['Paid','green'],PENDING:['Pending','orange'],CREDIT:['Dealer credit','violet']};
 const bwPrint=id=>`<a class="btn" href="/api/billing/print/thermal?id=${id}" target="_blank" rel="noopener">${ic('printer')} Thermal print</a><a class="btn" href="/api/billing/print/invoice?id=${id}" target="_blank" rel="noopener">${ic('printer')} A4 invoice</a>`;
 const bwBill=id=>(JG['/api/bill/'+id]||{}).data||null;
+// Sam 14 Dec 2026 (1:23 PM, 1:32 PM "at least give estimate print to cashier"; Figma "Estimate (14 Dec)" E3-E5): a job card's
+// estimate = its labour and parts now, worked out like the bill, as an A4 PDF to print (ESTIMATE, not a tax invoice, valid 7 days)
+const estA=(jc,sm)=>`<a class="btn est${sm?' sm':''}" href="/api/bill/est/${jc}/pdf" target="_blank" rel="noopener" data-act="est-print" data-jc="${jc}">${ic('printer')} ${sm?'Estimate':'Print estimate'}</a>`;
+// E4: on a job card bill not paid yet, the estimate on top: its total as this bill has it now, Print estimate, the last one made
+function bwEst(v,J,m){if(!J||['PAID','CREDIT'].includes(v.status))return '';const e=J.est,lab=(J.labour||[]).length,q=m.qty||0;
+ return `<section class="card" style="background:color-mix(in srgb,var(--yel) 14%,var(--card));border:1px solid var(--yel);gap:10px">
+  <div class="between" style="gap:10px;flex-wrap:wrap"><b style="font-size:15px;display:flex;align-items:center;gap:8px">${ic('receipt')} Estimate for the customer</b><b class="mono" style="font-size:20px">${R2(m.net||0)}</b></div>
+  <small class="muted">Labour ${R2(m.labour||0)} (${lab} line${lab===1?'':'s'}) · Parts ${R2(m.parts||0)} (${q} item${q===1?'':'s'}) · worked out like this bill. Valid 7 days, not a tax invoice.</small>
+  <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center">${estA(J.id)}${e?`<small style="font-weight:700;color:var(--greenT);margin-left:auto">Last estimate ${esc(e.no)} · ${esc(bwDT(e.at))} by ${esc(e.by||'—')} · ${R2(e.total)}</small>`:''}</div></section>`;}
+// a printed estimate is written down on the server: the bill page reads it again a moment later
+document.addEventListener('click',e=>{const a=e.target.closest('[data-act="est-print"]');if(!a)return;
+ setTimeout(()=>{for(const k of Object.keys(JG))if(/^\/api\/bill\/\d+$/.test(k))delete JG[k];if(UI.route==='bill')render();},2500);});
 const bwDs0=v=>v.customer.special>0?String(v.customer.specialRaw):'';
 const bwCust=v=>document.getElementById('bwPh')?{ph:val('bwPh'),nm:val('bwNm'),ds:val('bwDs')}:UI.bwc&&UI.bwc.id===v.id?UI.bwc:{ph:v.customer.phone,nm:v.customer.name,ds:bwDs0(v)};
 const bwCustOk=c=>{if(!/^[0-9]{10}$/.test(c.ph)){toast('Enter a valid 10-digit phone number');return false;}if(!c.nm){toast('Enter the customer name');return false;}return true;};
@@ -1746,7 +1758,7 @@ function pBill(){const id=+UI.param||0,head=(a,b)=>topbar(a,b,['invoice-new','Ne
  if(PB.length&&(!UI.bwPoB||UI.bwPoB.id!==v.id||UI.bwPoB.ph!==pph))UI.bwPoB={id:v.id,ph:pph,ids:bwPoDef(PB)};
  const poTop=PB.length?`<section class="card" style="background:color-mix(in srgb,var(--yel) 14%,var(--card));border:1px solid var(--yel);gap:12px"><div class="row" style="gap:12px;align-items:center"><span style="flex:none;width:34px;height:34px;border-radius:10px;background:var(--yel);color:var(--onYel);display:grid;place-items:center;font-weight:800;font-size:12px">PO</span><div class="cell2"><b style="font-size:16px">${esc(PB[0].cust)} has ${PB.length===1?'a pre-order':PB.length+' pre-orders'}</b><small>Found by the mobile on this bill. Its parts go on the bill and its advance comes off: only the balance is collected.</small></div></div>${PB.map(p=>bwPoPick(p,UI.bwPoB.ids.includes(p.id),busy,'bill')).join('')}<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn pri" data-act="bpo-add" ${busy}>${ic('plus')} Add to this bill</button><button class="btn" data-act="bpo-no" ${busy}>Not now</button></div></section>`:'';
  const poDone=UI.bwNote&&UI.bwNote.id===v.id&&Date.now()-UI.bwNote.at<120000?`<section class="card" style="background:color-mix(in srgb,var(--green) 12%,var(--card));padding:12px 18px"><b style="color:var(--greenT)">✓ ${esc(UI.bwNote.text)}</b></section>`:'';
- return head(title,subT)+warn+poDone+poTop+bwFlow(v,J,busy)+`<div class="grid g21"><div class="grid">${J?bwJcCard(J)+items+bwLabour(J,L2)+bwParts(J,busy)+bwTray(J,v.id,busy):items}</div><div class="grid">${bill}${bwMechCard(v,busy)}${cust}${billTo}</div></div>`;}
+ return head(title,subT)+warn+poDone+bwEst(v,J,m)+poTop+bwFlow(v,J,busy)+`<div class="grid g21"><div class="grid">${J?bwJcCard(J)+items+bwLabour(J,L2)+bwParts(J,busy)+bwTray(J,v.id,busy):items}</div><div class="grid">${bill}${bwMechCard(v,busy)}${cust}${billTo}</div></div>`;}
 
 // ---- the job card parts of a service bill (update 17, bill-details.php): the bike, the labour, the parts asked for, the tray
 const ORD={1:'1st',2:'2nd',3:'3rd'};
@@ -2069,10 +2081,10 @@ function pOngoingLive(){const head=topbar('Ongoing invoices','Bills not paid yet
  const L=D.list.filter(r=>!q||[r.no,String(r.id),r.cust,r.ph,r.plate,r.plate.replace(/[^A-Z0-9]/g,'')].join(' ').toLowerCase().includes(q));
  const P=UI.ogP||(UI.ogP={});
  const rows=L.map(r=>{const p=P[r.id],dur=ogDur(r.start,r.out);
-  const jcCell=r.jc?`<div class="cell2" style="gap:1px;min-width:170px"><b><span style="color:var(--violet)">JC #${r.jc}</span> · <span class="mono">${esc(r.plate||'—')}</span></b><small>${esc(r.model)}</small>${sm(r.si?'✓ Finalized':'Work in progress',r.si?'color:var(--greenT)':'color:var(--orangeT)')}${sm(`In <b style="color:var(--greenT)">${esc(ogDt(r.in))}</b>`,'font-family:var(--mono)')}${sm(`Out <b style="color:var(--orangeT)">${esc(ogDt(r.out))}</b>${dur?` · <b style="color:var(--blueT)">${esc(dur)}</b>`:''}`,'font-family:var(--mono)')}</div>`:'<span class="muted">—</span>';
+  const jcCell=r.jc?`<div class="cell2" style="gap:1px;min-width:170px"><b><span style="color:var(--violet)">JC #${r.jc}</span> · ${ME.rep?`<a class="mono" href="/api/billing/print/bill?id=${r.id}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">${esc(r.plate||'—')}</a>`:`<button class="link mono" data-go="bill" data-param="${r.id}" title="Open this bill" style="font:inherit;font-weight:800;color:inherit;text-decoration:underline">${esc(r.plate||'—')}</button>`}</b><small>${esc(r.model)}</small>${sm(r.si?'✓ Finalized':'Work in progress',r.si?'color:var(--greenT)':'color:var(--orangeT)')}${sm(`In <b style="color:var(--greenT)">${esc(ogDt(r.in))}</b>`,'font-family:var(--mono)')}${sm(`Out <b style="color:var(--orangeT)">${esc(ogDt(r.out))}</b>${dur?` · <b style="color:var(--blueT)">${esc(dur)}</b>`:''}`,'font-family:var(--mono)')}</div>`:'<span class="muted">—</span>';
   const parts=r.parts>0?`<b class="mono">${R2(r.parts)}</b>${sm(`${r.n} part${r.n===1?'':'s'}${r.by?' · by '+esc(r.by):''}`)}<button class="link" data-act="og-parts" data-id="${r.id}" style="font-size:12px;margin-top:2px">${p&&p.open?'Hide parts':'View parts'}</button>`:'<span class="muted">No parts yet</span>';
   const row=`<tr><td class="mono" style="white-space:nowrap">${esc(r.date)}</td><td><b class="mono" style="white-space:nowrap">${esc(r.no)}</b></td><td>${jcCell}</td><td><div class="cell2"><b>${r.cust?esc(r.cust):'<span class="muted">Not set</span>'}</b><small class="mono">${r.ph?esc(r.ph):'—'}</small></div></td>
-   <td style="text-align:right;white-space:nowrap">${parts}</td><td>${pill('Pending','orange')}</td><td>${ogView(r.id,'',1)}</td></tr>`;
+   <td style="text-align:right;white-space:nowrap">${parts}</td><td>${pill('Pending','orange')}</td><td><div class="row" style="flex-wrap:wrap;gap:6px">${ogView(r.id,'',1)}${r.jc?estA(r.jc,1):''}</div></td></tr>`;
   if(!p||!p.open)return row;
   const inner=p.err?`<b style="color:var(--redT)">${esc(p.err)}</b>`:!p.list?'<small class="muted">Reading the parts…</small>':p.list.length?`<div class="tablewrap"><table style="min-width:560px"><thead><tr><th>#</th><th>Product</th><th>Brand</th><th>Part no.</th><th>Qty</th><th style="text-align:right">MRP</th><th style="text-align:right">Selling</th><th>Added by</th></tr></thead><tbody>${p.list.map((x,i)=>`<tr><td>${i+1}</td><td>${esc(x.name)}</td><td>${esc(x.brand||'—')}</td><td class="mono">${esc(x.serial||'—')}</td><td>${x.qty}</td><td class="mono" style="text-align:right">${R2(x.mrp)}</td><td class="mono" style="text-align:right"><b>${R2(x.sp)}</b></td><td><small>${esc(x.by||'—')}</small></td></tr>`).join('')}</tbody></table></div>`:'<small class="muted">No parts on this bill.</small>';
   return row+`<tr><td colspan="7" style="background:var(--soft)">${inner}</td></tr>`;});
@@ -2080,9 +2092,11 @@ function pOngoingLive(){const head=topbar('Ongoing invoices','Bills not paid yet
  const S2=UI.ogS,res=S2?S2.err?`<b style="color:var(--redT)">${esc(S2.err)}</b>`:!S2.list?'<small class="muted">Searching…</small>':S2.list.length?`<div class="list" style="gap:8px">${S2.list.map(j=>{const b=j.bill;
    const act=!b?(ME.rep?'<small class="muted">No bill yet</small>':`<button class="btn pri" data-act="bw-jcnew" data-jc="${j.jc}" ${busy}>${ic('plus')} Create invoice</button>`)
     :b.st==='PAID'?`<span class="row" style="gap:6px;flex-wrap:wrap">${pill('Paid '+b.no,'green')}<a class="btn" href="/api/billing/print/bill?id=${b.id}" target="_blank" rel="noopener">${ic('printer')} Print</a></span>`:ogView(b.id,b.no);
+   // Sam 14 Dec (E3): the estimate of a job card not paid yet, with a bill or not (then it has only the labour)
+   const act2=!b||!['PAID','CREDIT'].includes(b.st)?`<span class="row" style="gap:6px;flex-wrap:wrap">${act}${estA(j.jc,1)}</span>`:act;
    return `<div class="between" style="gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:8px"><div class="cell2"><b><span style="color:var(--violet)">JC #${j.jc}</span> · ${esc(j.model||'')} <span class="plate">${esc(j.plate||'—')}</span></b>
     <small class="muted">${esc(j.name||'—')} · <span class="mono">${j.phone?esc(j.phone):'—'}</span> · ${esc(j.service||'—')}${b&&b.amt>0?' · <b class="mono">'+R2(b.amt)+'</b>':''} · ${jcPill(j.status)}</small>
-    <small class="mono muted">In ${esc(ogDt(j.in))} · Out ${esc(ogDt(j.out))}</small></div>${act}</div>`;}).join('')}</div>`:`<small class="muted">No job card found for “${esc(S2.q)}”.</small>`:'';
+    <small class="mono muted">In ${esc(ogDt(j.in))} · Out ${esc(ogDt(j.out))}</small></div>${act2}</div>`;}).join('')}</div>`:`<small class="muted">No job card found for “${esc(S2.q)}”.</small>`:'';
  const search=D.search?`<section class="card" style="gap:10px"><small class="muted" style="font-weight:700">Find any bike or customer (all job cards, any day)</small>
   <form class="row" data-form="og-s" style="flex-wrap:wrap;gap:8px"><input class="inp mono" id="ogS" placeholder="Bike no. or phone, last 4 digits are enough" value="${esc(UI.q.ogS||'')}" autocomplete="off" style="flex:1;min-width:200px"><button class="btn pri" type="submit">${ic('search')} Search</button>${S2?`<button type="button" class="btn" data-act="og-sclear">${ic('x')}</button>`:''}</form>${res}
   <small class="muted" style="font-weight:700;margin-top:4px">Filter the pending list below</small><div class="row" style="flex-wrap:wrap;gap:8px"><input class="inp" id="ogq" placeholder="Bill no. / customer / phone / bike no." value="${esc(UI.q.ogq||'')}" autocomplete="off" style="flex:1;min-width:200px"><button class="btn" data-act="og-clear">${ic('x')} Clear</button></div></section>`:'';

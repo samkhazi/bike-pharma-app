@@ -2216,7 +2216,7 @@ const BP_LOGO='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 491 125" rol
 /* 28o: the signature on printed tax invoices. Admin uploads it once in GST reports; it is kept on the shop's server (never in the app's code) and only staff see it on bills */
 let SIG=null,SIGASK=0;
 const sigStaff=()=>!!S.user&&!['customer','mechanic'].includes(S.user.role);
-const sigOk=v=>/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(String(v||''))&&String(v).length<=400000;
+const sigOk=v=>/^data:image\/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/]+=*$/.test(String(v||''))&&String(v).length<=400000;
 function sigLoad(){if(!sigStaff()||SIGASK)return;SIGASK=1;Promise.resolve(api('GET','/api/invsign')).then(j=>{if(!j||j.error){SIGASK=0;return;}const v=sigOk(j.img)?j.img:'';const ch=v!==(SIG||'');SIG=v;const c=cur();if(ch&&c&&(c.s==='invdoc'||c.s==='agst'))refresh();}).catch(()=>{SIGASK=0;});}
 function sigPick(inp){const f=inp&&inp.files&&inp.files[0];if(inp)inp.value='';if(!f||S.user.role!=='admin')return;if(!/^image\/(png|jpeg|webp)$/.test(f.type)){toast('Pick a PNG or JPG picture');return;}const fr=new FileReader();
  fr.onload=()=>{const im=new Image();im.onload=()=>{const k=Math.min(1,600/im.width,300/im.height),c=document.createElement('canvas');c.width=Math.max(1,Math.round(im.width*k));c.height=Math.max(1,Math.round(im.height*k));c.getContext('2d').drawImage(im,0,0,c.width,c.height);const u=c.toDataURL('image/png');if(!sigOk(u)){toast('Picture too big · crop it to the signature');return;}

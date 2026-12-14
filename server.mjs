@@ -67,6 +67,19 @@ const REVIEW = /^[6-9]\d{9}$/.test(env.REVIEW_PHONE || '') && /^\d{6}$/.test(env
 // 21p: pages anyone can open without logging in (Google Play asks for a privacy policy and an account deletion page)
 const PAGES = { 'privacy': 'privacy.html', 'privacy-policy': 'privacy.html', 'delete-account': 'delete-account.html' };
 const store = openStore(DATA_DIR);
+// 28p: Sam's signature with no upload: a file data/invsign.svg (or .png), put on the server once by one command, becomes the
+// tax invoice signature. Each new file is taken once (its hash is kept), so a later Change or Remove in the app stays. Never in git.
+(function invSignFile() { try {
+  for (const dir of [...new Set([DATA_DIR, path.join(ROOT, 'data')])]) for (const [f, t] of [['invsign.svg', 'svg+xml'], ['invsign.png', 'png']]) {
+    let b; try { b = fs.readFileSync(path.join(dir, f)); } catch { continue; }
+    if (!b.length || b.length > 290000) continue;
+    if (t === 'svg+xml') { const s = b.toString('utf8'); if (!/^\s*<svg[\s>]/.test(s) || /<script|<foreignobject|<image|\son\w+\s*=|href\s*=/i.test(s)) continue; }
+    const h = crypto.createHash('sha256').update(b).digest('hex');
+    if (store.kvGet('invsign', 'file') === h) return;
+    store.kvSet('invsign', 'img', { img: `data:image/${t};base64,` + b.toString('base64'), at: new Date().toISOString(), by: 'file ' + f });
+    store.kvSet('invsign', 'file', h); console.log('invsign: tax invoice signature taken from ' + path.join(dir, f)); return;
+  }
+} catch (e) { console.error('invsign file: ' + e.message); } })();
 const SYNC_SEEN = new Map();   // 13f: each login's last push ids and their answers
 const MIRROR = startMirror(store, process.env);   // MySQL copy for phpMyAdmin (10m), off unless MYSQL_* are in .env
 const SAMEREP = sameReport({ file: path.join(DATA_DIR, 'xref-pairs.json'), store });

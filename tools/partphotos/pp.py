@@ -41,6 +41,35 @@ def hero_photos(page, pn):
         if x not in seen: seen.append(x)
     return seen
 SRC = {'hero': ('oe hero', hero_list, hero_photos)}
+# Shopify part shops: the whole catalogue comes from /products.json (title, SKU, handle, photos) in a few hundred calls.
+# A product matches when one of its words/SKUs is one of our part numbers (any brand). Photos come straight from the list.
+SHOPS = ['underthehood.co.in', 'arovehic.com']
+def shop_match(dom):
+    mine = {}
+    for r in csv.DictReader(gzip.open(os.path.expanduser('~/parts_photo_list.csv.gz'), 'rt')):
+        if r['photo']: continue
+        for x in r['pn'].split(','):
+            k = up(x)
+            if len(k) >= 5 and re.search(r'\d', k): mine.setdefault(k, (r['brand'], x.strip()))
+    hit = {}; n = 0
+    for pg in range(1, 400):
+        try: L = json.loads(get(f'https://{dom}/products.json?limit=250&page={pg}'))['products']
+        except Exception as e: print('stop at page', pg, e); break
+        if not L: break
+        for pr in L:
+            n += 1; imgs = [i['src'] for i in pr.get('images', [])][:3]
+            if not imgs: continue
+            toks = set(re.findall(r'[A-Za-z0-9][A-Za-z0-9./-]{3,}', pr.get('title', '') + ' ' + pr.get('handle', '').replace('-', ' ')))
+            toks |= {v.get('sku') or '' for v in pr.get('variants', [])}
+            for t in toks:
+                k = up(t)
+                if k in mine and k not in hit: hit[k] = {'brand': mine[k][0], 'pn': mine[k][1], 'title': pr.get('title'), 'page': f"https://{dom}/products/{pr.get('handle')}", 'img': imgs}
+        time.sleep(1)
+    json.dump(hit, open(f"{HOME}/shop_{dom}.json", 'w'))
+    by = {}
+    for v in hit.values(): by[v['brand']] = by.get(v['brand'], 0) + 1
+    print(f'{dom}: products {n}, matched our parts {len(hit)}', by)
+    for v in list(hit.values())[:5]: print('  e.g.', v['brand'], v['pn'], '|', v['title'])
 def match(name):
     pre, lister, _ = SRC[name]; mine = ours(pre); L = lister(); hit = {}
     for k, u in L:
@@ -68,4 +97,5 @@ def fetch(name, n):
     json.dump(idx, open(idxf, 'w')); print('done', len(todo), 'with photo', ok, '| total saved', sum(1 for v in idx.values() if v['files']))
 if __name__ == '__main__':
     c, name = sys.argv[1], sys.argv[2]
+    if c == 'shop': [shop_match(d) for d in (SHOPS if name == 'all' else [name])]; sys.exit()
     match(name) if c == 'match' else fetch(name, int(sys.argv[3]) if len(sys.argv) > 3 else 10**9)

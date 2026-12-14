@@ -386,6 +386,17 @@ async function api(req, res, url, user) {
   const cfg = () => ({ otpHint: OTP.mode === 'fixed' ? OTP.fixed : null, otpMode: OTP.mode, version: VERSION, cat: catList() });
   const full = u => ({ user: u ? u : null, db: viewOf(store.stateAll().map(r => r.key), reader(), u, true), rev: store.rev(), ep: EPOCH, cfg: cfg() });
 
+  if (p === '/api/invsign') {   // 28o: the shop's signature on printed tax invoices; kept here (kv), never in git; Admin sets it, staff read it
+    if (roleClass(user) !== 'staff') return json(res, user ? 403 : 401, { error: user ? 'Staff login needed' : 'Please log in again' });
+    if (m === 'GET') { const v = store.kvGet('invsign', 'img'); return json(res, 200, { img: (v && v.img) || '', at: (v && v.at) || '' }); }
+    if (m !== 'POST') return json(res, 405, { error: 'GET or POST' });
+    if (user.role !== 'admin') return json(res, 403, { error: 'Only Admin can change the signature' });
+    const img = String((body && body.img) || '');
+    if (!img) { store.kvDel('invsign', 'img'); return json(res, 200, { ok: true }); }
+    if (img.length > 400000 || !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(img)) return json(res, 400, { error: 'Send a PNG or JPG picture under 300 KB' });
+    store.kvSet('invsign', 'img', { img, at: new Date().toISOString(), by: user.id });
+    return json(res, 200, { ok: true });
+  }
   if (p === '/api/cat/rows' && m === 'POST') {   // 11v: the part lines of a split catalogue the phone needs now (staff only, counted like cat/ files)
     if (roleClass(user) !== 'staff') return json(res, user ? 403 : 401, { error: user ? 'Staff login needed' : 'Please log in again' });
     const e = CATG.check(user); if (e) return json(res, 429, { error: e });

@@ -261,6 +261,25 @@ def publish():
     for slug, m in ix.items():
         t = f'{out}/{slug}.json.tmp'; json.dump(m, open(t, 'w')); os.replace(t, f'{out}/{slug}.json')
         print('%-16s %6d photos' % (slug, len(m)))
+    # our own product photos (Admin > Add product) by part number, any brand: part-photos/shop/
+    import sqlite3; sh = {}
+    try:
+        db = sqlite3.connect(f'file:{APP}/data/bikepharma.sqlite?mode=ro', uri=True)
+        r = db.execute("SELECT json FROM state WHERE key='newProducts'").fetchone()
+        for p in (json.loads(r[0]) if r else []):
+            m = re.match(r'^/photos/([a-f0-9]{32})', str((p.get('photos') or [''])[0]))
+            k = up(p.get('pn'))
+            if not m or len(k) < 4 or k in sh: continue
+            f = next((x for x in [f'{APP}/data/photos/{m.group(1)}-c.jpg'] + [f'{APP}/data/photos/{m.group(1)}.{e}' for e in ('jpg', 'png', 'webp')] if os.path.exists(x)), None)
+            if not f: continue
+            b = open(f, 'rb').read(); w, h = imsize(b)
+            if not w: continue
+            d = f'{out}/shop'; os.makedirs(d, exist_ok=True); fn = os.path.basename(f)
+            if not os.path.exists(f'{d}/{fn}'): shutil.copyfile(f, f'{d}/{fn}')
+            sh[k] = [fn, len(b), w, h, 'o', '']
+    except Exception as e: print('shop photos not read:', e)
+    if sh:
+        t = f'{out}/shop.json.tmp'; json.dump(sh, open(t, 'w')); os.replace(t, f'{out}/shop.json'); print('%-16s %6d photos' % ('our shop', len(sh)))
     os.system(f'chown -R --reference={APP}/data/project-files {out} 2>/dev/null')
 if __name__ == '__main__' and sys.argv[1] == 'publish':
     publish(); sys.exit()

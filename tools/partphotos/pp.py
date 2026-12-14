@@ -17,7 +17,8 @@ def get(u, t=40):
 def ours(prefix):
     f = os.path.expanduser('~/parts_photo_list.csv.gz'); d = {}
     for r in csv.DictReader(gzip.open(f, 'rt')):
-        if r['brand'].lower().startswith(prefix) and not r['photo']: d[up(r['pn'])] = r['pn']
+        if r['brand'].lower().startswith(prefix) and not r['photo']:
+            for x in r['pn'].split(','): d.setdefault(up(x), x.strip())
     return d
 def locs(xml): return re.findall(r'<loc>\s*([^<\s]+)\s*</loc>', xml)
 # ---- sources: each gives brand prefix, list of (pn_key, page_url), and photo urls from a page ----

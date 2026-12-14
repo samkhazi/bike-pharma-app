@@ -1,0 +1,176 @@
+'use strict';
+// Sam 14 Dec 2026 2:04 PM IST: "a photo for every part, fetch it from anywhere, fast; no time to take photos".
+// Each active part with no photo (Bike Surgeon and The Moto Lab) is searched once on Brave Search's image API
+// ("<brand> <part no.> <name> bike part"); the first picture that downloads is kept as the part's photo, marked as an
+// internet photo (photos.web = 1) until a staff member presses Right (web = 2) or Wrong (the next picture of the same search
+// comes, no new search). Rows with the same part number share one search. Nothing else of the part changes.
+//
+//   node --env-file=.env server/webphoto.js run      search every part without a photo (resumes where it stopped)
+//   node --env-file=.env server/webphoto.js status   how far it is (one line)
+//
+// .env: BRAVE_KEY (the Brave Search API key, written by `bash /root/bs-erp-update.sh photos`), WEBPHOTO_MAX (most searches in
+// one run, default 20000), WEBPHOTO_RATE (searches a second, default 3).
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const db = require('./db');
+
+const API = 'https://api.search.brave.com/res/v1/images/search';
+const MIME = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+const FULL_MAX = 700 * 1024;          // a bigger picture: its search thumbnail is kept instead (disk stays small)
+const HARD_MAX = 8 * 1024 * 1024;
+const MIN_FREE = 2 * 1024 * 1024 * 1024;   // stop when the disk has less than 2 GB free
+const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36';
+
+const photoDir = () => process.env.PHOTO_DIR || path.join(path.dirname(process.env.DB_FILE && process.env.DB_FILE !== ':memory:' ? process.env.DB_FILE : path.join(__dirname, '..', 'data', 'x')), 'photos');
+const stamp = () => new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true });
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function ensure() {
+  db.run(`CREATE TABLE IF NOT EXISTS web_photo (
+    pkey  TEXT PRIMARY KEY,               -- the part number key (rows with the same number share one search)
+    q     TEXT NOT NULL,
+    cands TEXT NOT NULL DEFAULT '[]',     -- [{img, thumb, page}] of the search, best first
+    state TEXT NOT NULL DEFAULT '',       -- got | none (nothing found) | err
+    err   TEXT NOT NULL DEFAULT '',
+    at    TEXT NOT NULL DEFAULT ''
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS web_photo_try (part INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (part, n))`);   // pictures already shown for a part
+}
+
+// The words of the search: brand, part number, a clean name, "bike part"
+function queryOf(p) {
+  const name = String(p.name || '').replace(/[#*_"|]+/g, ' ').replace(/\b(rs\.?|mrp)\s*[\d.,]+/ig, ' ').replace(/\s+/g, ' ').trim();
+  const brand = String(p.brand || '').trim();
+  const words = [brand, String(p.pno || '').trim(), name.toLowerCase().includes(brand.toLowerCase()) ? name.replace(new RegExp(brand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), '').trim() : name, 'bike part'];
+  return words.filter(Boolean).join(' ').replace(/\s+/g, ' ').slice(0, 140);
+}
+
+async function search(q, key) {
+  const u = `${API}?${new URLSearchParams({ q, count: '8', safesearch: 'strict', country: 'IN', spellcheck: '0' })}`;
+  for (let i = 0; ; i++) {
+    const r = await fetch(u, { headers: { Accept: 'application/json', 'X-Subscription-Token': key }, signal: AbortSignal.timeout(20000) });
+    if (r.status === 429 && i < 5) { await sleep(2000 * (i + 1)); continue; }
+    if (!r.ok) { const e = new Error(`Brave answered ${r.status}: ${(await r.text()).slice(0, 160)}`); e.status = r.status; throw e; }
+    const j = await r.json();
+    return (j.results || []).map(x => ({ img: (x.properties || {}).url || '', thumb: (x.thumbnail || {}).src || '', page: x.url || '' }))
+      .filter(x => x.img || x.thumb).slice(0, 8);
+  }
+}
+
+// One picture: JPG, PNG or WEBP by its first bytes, at least 2 KB. null = not usable.
+async function download(url, max) {
+  if (!/^https?:\/\//i.test(url)) return null;
+  try {
+    const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'image/webp,image/jpeg,image/png,image/*;q=0.8' }, redirect: 'follow', signal: AbortSignal.timeout(15000) });
+    if (!r.ok) return null;
+    const len = Number(r.headers.get('content-length') || 0);
+    if (len > max) return null;
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length < 2048 || buf.length > max) return null;
+    const sig = buf.subarray(0, 12).toString('latin1');
+    const ext = sig.startsWith('\xff\xd8') ? 'jpg' : sig.startsWith('\x89PNG') ? 'png' : sig.startsWith('RIFF') && sig.slice(8) === 'WEBP' ? 'webp' : '';
+    return ext ? { buf, ext } : null;
+  } catch { return null; }
+}
+// The candidate's own picture when it is small enough, else Brave's thumbnail of it
+async function fetchCand(c) {
+  return (c.img && await download(c.img, FULL_MAX)) || (c.thumb && await download(c.thumb, HARD_MAX)) || null;
+}
+
+function savePhoto(partId, pic) {
+  const dir = photoDir();
+  fs.mkdirSync(dir, { recursive: true });
+  const file = `w${partId}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${pic.ext}`;
+  fs.writeFileSync(path.join(dir, file), pic.buf);
+  db.tx(() => {
+    db.run("INSERT INTO photos (part, file, at, who, web) VALUES (?,?,?,'Internet photo',1)", partId, file, stamp());
+    db.run('UPDATE parts SET upd = ? WHERE id = ?', Date.now(), partId);
+  });
+  return file;
+}
+
+// The next picture of the part's search that it has not shown yet. true = a photo was put on the part.
+async function nextFor(partId) {
+  ensure();
+  const p = db.one('SELECT id, pkey FROM parts WHERE id = ?', Number(partId));
+  if (!p) return false;
+  const w = db.one('SELECT * FROM web_photo WHERE pkey = ?', p.pkey);
+  if (!w) return false;
+  const cands = JSON.parse(w.cands || '[]');
+  for (let n = 0; n < cands.length; n++) {
+    if (db.one('SELECT 1 FROM web_photo_try WHERE part = ? AND n = ?', p.id, n)) continue;
+    db.run('INSERT OR IGNORE INTO web_photo_try (part, n) VALUES (?,?)', p.id, n);
+    const pic = await fetchCand(cands[n]);
+    if (pic) { savePhoto(p.id, pic); return true; }
+  }
+  return false;
+}
+
+function status() {
+  ensure();
+  const todo = db.one(`SELECT count(DISTINCT p.pkey) n FROM parts p WHERE p.active = 1 AND p.store IN ('BS','ML')
+    AND NOT EXISTS (SELECT 1 FROM photos x WHERE x.part = p.id) AND NOT EXISTS (SELECT 1 FROM web_photo w WHERE w.pkey = p.pkey)`).n;
+  const s = db.one("SELECT count(*) n, sum(state = 'got') got, sum(state = 'none') none, sum(state = 'err') err FROM web_photo");
+  const ph = db.one('SELECT sum(web = 1) chk, sum(web = 2) ok FROM photos');
+  const st = JSON.parse(db.setting('webphoto_run', '{}'));
+  return { searched: s.n || 0, got: s.got || 0, none: s.none || 0, err: s.err || 0, left: todo, toCheck: ph.chk || 0, right: ph.ok || 0, run: st };
+}
+
+async function run() {
+  ensure();
+  const key = String(process.env.BRAVE_KEY || '').trim();
+  const setRun = o => db.setSetting('webphoto_run', JSON.stringify({ ...JSON.parse(db.setting('webphoto_run', '{}')), ...o, at: stamp() }));
+  if (!key) { setRun({ on: 0, why: 'no BRAVE_KEY' }); console.log('No BRAVE_KEY in .env'); return; }
+  const max = Number(process.env.WEBPHOTO_MAX) || 20000, gap = 1000 / Math.max(0.2, Math.min(20, Number(process.env.WEBPHOTO_RATE) || 3));
+  setRun({ on: 1, pid: process.pid, why: '' });
+  // parts in stock first, then the rest; one search per part number
+  const rows = db.all(`SELECT p.pkey, min(p.id) id, max(p.stock > 0) instock FROM parts p WHERE p.active = 1 AND p.store IN ('BS','ML') AND p.pkey != ''
+    AND NOT EXISTS (SELECT 1 FROM photos x WHERE x.part = p.id) AND NOT EXISTS (SELECT 1 FROM web_photo w WHERE w.pkey = p.pkey)
+    GROUP BY p.pkey ORDER BY instock DESC, min(p.id)`);
+  console.log(`${stamp()}: ${rows.length} part numbers to search`);
+  let done = 0, stop = '', last = 0;
+  const one = async r => {
+    const p = db.one('SELECT * FROM parts WHERE id = ?', r.id);
+    const q = queryOf(p);
+    let cands = [], state = 'none', err = '';
+    try { cands = await search(q, key); } catch (e) {
+      if ([401, 402, 403].includes(e.status)) { stop = e.message; return; }   // key wrong, or the plan's money/limit is over
+      state = 'err'; err = e.message.slice(0, 200);
+    }
+    db.run('INSERT OR REPLACE INTO web_photo (pkey, q, cands, state, err, at) VALUES (?,?,?,?,?,?)', r.pkey, q, JSON.stringify(cands), cands.length ? 'got' : state, err, stamp());
+    if (!cands.length) return;
+    let got = false;
+    for (const part of db.all('SELECT p.id FROM parts p WHERE p.pkey = ? AND p.active = 1 AND NOT EXISTS (SELECT 1 FROM photos x WHERE x.part = p.id)', r.pkey))
+      if (await nextFor(part.id)) got = true;
+    if (!got) db.run("UPDATE web_photo SET state = 'none' WHERE pkey = ?", r.pkey);
+  };
+  const busy = new Set();
+  for (const r of rows) {
+    if (stop || done >= max) break;
+    if (done % 200 === 0) {
+      try { const f = fs.statfsSync(photoDir()); if (f.bavail * f.bsize < MIN_FREE) { stop = 'the disk has less than 2 GB free'; break; } } catch {}
+    }
+    const wait = last + gap - Date.now(); if (wait > 0) await sleep(wait);
+    last = Date.now(); done++;
+    const t = one(r).catch(e => console.log('part', r.pkey, e.message)).finally(() => busy.delete(t));
+    busy.add(t);
+    while (busy.size >= 6) await Promise.race(busy);
+    if (done % 100 === 0) { const s = status(); setRun({ on: 1, ...s, run: undefined }); console.log(`${stamp()}: ${done} searched, ${s.toCheck} photos to check, ${s.left} left`); }
+  }
+  await Promise.all(busy);
+  const s = status();
+  setRun({ on: 0, why: stop, done });
+  console.log(`${stamp()}: ${stop ? 'STOPPED: ' + stop : 'done'}. ${s.searched} searched, ${s.got} with a photo, ${s.none} nothing found, ${s.left} left, ${s.toCheck} to check`);
+}
+
+module.exports = { nextFor, status, queryOf, ensure, run };
+
+if (require.main === module) {
+  process.env.TZ ||= 'Asia/Kolkata';
+  db.open();
+  const cmd = process.argv[2];
+  if (cmd === 'run') run().catch(e => { console.log('FAILED', e.message); process.exit(1); });
+  else if (cmd === 'status') { const s = status(); console.log(JSON.stringify(s)); }
+  else console.log('use: run | status');
+}

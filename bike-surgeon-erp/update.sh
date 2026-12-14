@@ -66,6 +66,12 @@
 #               bash /root/bs-erp-update.sh aikey      (the AI bill reader of Upload vendor bill: says if its key is there and tests
 #                                                       it with one small call; a new key can be pasted, nothing shows on the
 #                                                       screen, it goes only into Inventory 2.0's .env; the key is never printed)
+#               bash /root/bs-erp-update.sh photos     (Sam 14 Dec: a photo from the internet for every part without one, by
+#                                                       part number, on Brave Search's image API: paste the Brave key once
+#                                                       (nothing shows on the screen, it goes only into Inventory 2.0's .env),
+#                                                       then it runs in the background, 2-3 hours; again any time = how far it is,
+#                                                       and it goes on where it stopped. Staff check them in Inventory >
+#                                                       Internet photos: Right or Wrong)
 #               bash /root/bs-erp-update.sh mailbox    (the panel's mailbox for the directors' emails: Return orders that wait
 #                                                       24 hours for the manager, and the day close; asks the mail server, the
 #                                                       address and its password (nothing shows on the screen while you type
@@ -311,7 +317,7 @@ if [ "${BS_ERP_FRESH:-}" != 1 ]; then
   fi
 fi
 # the word is checked after the download: a word this copy does not know yet may be one the newest copy (which took over above) knows
-case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|order|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|vehiclefree|orderdelete|billdelete|attpull|stock|aikey|mailbox|report|review) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, order, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete, vehiclefree, orderdelete, billdelete, attpull, stock, aikey, mailbox, report or review). Nothing changed."; exit 1;; esac
+case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|order|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|vehiclefree|orderdelete|billdelete|attpull|stock|aikey|photos|mailbox|report|review) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, order, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete, vehiclefree, orderdelete, billdelete, attpull, stock, aikey, photos, mailbox, report or review). Nothing changed."; exit 1;; esac
 CODE=$SRC/bike-surgeon-erp
 case "$MODE" in ""|names) echo "Code from GitHub: $(TZ=Asia/Kolkata git -C "$SRC" log -1 --format='%h, %cd' --date=format-local:'%d %b %H:%M IST' 2>/dev/null)";; esac
 
@@ -1565,6 +1571,57 @@ if [ "$MODE" = aikey ]; then
   [ $UP = 1 ] || { echo "FAILED  Inventory 2.0 did not come back after its restart. Send me a screenshot of this."; exit 1; }
   echo "Key saved (only in Inventory 2.0). Testing the new key..."; aitest
   echo "All done."; exit 0
+fi
+if [ "$MODE" = photos ]; then
+  # Sam 14 Dec 2:04 PM IST: a photo for every part without one, from the internet, fast (server/webphoto.js of Inventory 2.0).
+  # Its Brave Search key goes only into Inventory 2.0's .env (BRAVE_KEY; never printed). The search runs in the background as
+  # the inventory's own user (log: webphoto.log next to its database); this word again shows how far it is, and starts it
+  # again where it stopped (a part number is never searched twice).
+  echo "== Internet photos for parts without a photo (Inventory 2.0)"
+  INVD=$(dirof 3021 "$INV"); IU=bikesurgeon-inventory; IB=$(ls -d /home/$IU/.nvm/versions/node/v22*/bin 2>/dev/null | sort -V | tail -1)
+  [ -n "$INVD" ] && [ -f "$INVD/.env" ] && [ -n "$IB" ] && [ -f "$INVD/server/webphoto.js" ] \
+    || { echo "Run the update first:  bash $ME   then this line again. Nothing changed."; exit 1; }
+  IE=$INVD/.env
+  IDB=$(getenv "$IE" DB_FILE); case "$IDB" in "") IDB=$INVD/data/inventory.db;; /*) ;; *) IDB=$INVD/$IDB;; esac
+  WLOG=$(dirname "$IDB")/webphoto.log
+  wst() { su - "$IU" -c "export PATH=$IB:\$PATH; cd $INVD && node --env-file=.env --disable-warning=ExperimentalWarning server/webphoto.js status" 2>/dev/null | tail -1; }
+  wnum() { printf '%s' "$1" | "$IB/node" -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s),r=j.run||{};console.log([j.searched,j.got,j.none,j.left,j.toCheck,j.right,r.on?r.pid||0:0,(r.why||"").replace(/\s+/g,"_")||"-"].join(" "))}catch{console.log("0 0 0 0 0 0 0 -")}})'; }
+  read -r WS WG WN WL WC WR WP WY <<<"$(wnum "$(wst)")"
+  RUN=0; [ "$WP" != 0 ] && kill -0 "$WP" 2>/dev/null && RUN=1
+  echo "So far: $WS part numbers searched, $WG with a photo, $WN nothing found, $WL still to search."
+  echo "        $WC photos waiting for staff to check (Inventory > Internet photos), $WR checked right."
+  [ "$WY" != - ] && echo "        It stopped last time because: ${WY//_/ }"
+  if [ $RUN = 1 ]; then echo "OK      it is running now (log: $WLOG). Run this line again later to see how far it is."; exit 0; fi
+  if grep -q '^BRAVE_KEY=.' "$IE"; then echo "Brave key: there (not shown)."; else echo "Brave key: not there yet."; fi
+  if [ -t 0 ]; then
+    printf 'Paste a new Brave Search API key and press Enter (nothing shows on the screen), or just press Enter to keep it: '
+    read -rs NK; echo
+    NK=$(printf '%s' "$NK" | tr -d '[:space:]')
+    if [ -n "$NK" ]; then
+      case "$NK" in *[!A-Za-z0-9_-]*) unset NK; echo "The key has a sign a key never has. Copy it again. Nothing changed."; exit 1;; esac
+      [ ${#NK} -ge 16 ] || { unset NK; echo "That is too short for a key. Copy it again. Nothing changed."; exit 1; }
+      VT=$(mktemp); chmod 600 "$VT"
+      { grep -v '^BRAVE_KEY=' "$IE" || true; echo "BRAVE_KEY=$NK"; } > "$VT" && cat "$VT" > "$IE"
+      : > "$VT"; unlink "$VT"; unset NK
+      [ "$(stat -c %U "$IE")" = "$IU" ] && chmod 600 "$IE"
+      echo "OK      key saved (only in Inventory 2.0's .env)"
+    fi
+  fi
+  grep -q '^BRAVE_KEY=.' "$IE" || { echo "No key, so nothing started. Make the key at api-dashboard.search.brave.com, then this line again."; exit 1; }
+  # one test search before the long run (1 search, about 40 paise)
+  T1=$(su - "$IU" -c "export PATH=$IB:\$PATH; cd $INVD && node --env-file=.env -e 'fetch(\"https://api.search.brave.com/res/v1/images/search?q=hero+clutch+cable&count=1\",{headers:{Accept:\"application/json\",\"X-Subscription-Token\":process.env.BRAVE_KEY}}).then(r=>console.log(r.status)).catch(e=>console.log(\"net \"+e.message))'" 2>&1 | tail -1)
+  case "$T1" in 200) echo "OK      the key works";;
+    401|403|422) echo "FAILED  Brave says the key is wrong ($T1). Run this line again and paste the key again. Nothing started."; exit 1;;
+    402) echo "FAILED  Brave says the plan has no money left or no card (402). Add the card in the Brave dashboard, then this line again."; exit 1;;
+    *) echo "FAILED  Brave did not answer ($T1). Send me a screenshot of this. Nothing started."; exit 1;; esac
+  su - "$IU" -c "export PATH=$IB:\$PATH; cd $INVD && nohup node --env-file=.env --disable-warning=ExperimentalWarning server/webphoto.js run >> '$WLOG' 2>&1 < /dev/null &" \
+    || { echo "FAILED  could not start it. Send me a screenshot of this."; exit 1; }
+  sleep 8; read -r WS WG WN WL WC WR WP WY <<<"$(wnum "$(wst)")"
+  if [ "$WP" != 0 ] && kill -0 "$WP" 2>/dev/null; then
+    echo "OK      started: $WL part numbers to search (in-stock parts first), about 3 a second. Leave it; it runs by itself."
+    echo "        Photos show in Inventory > Internet photos as they come. Run this line again any time to see how far it is."
+  else echo "        Last lines of its log:"; tail -3 "$WLOG" | cut -c1-200; echo "        If it says done, every part is searched. Else send me a screenshot of this."; fi
+  exit 0
 fi
 if [ "$MODE" = mailbox ]; then
   # The panel's mailbox (Sam 4 Dec, the workflow: Return orders that wait 24 hours for the manager, again every day, and the

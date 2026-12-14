@@ -368,11 +368,13 @@ function saveCookie(s, portal, c) {
   if (c) cur[portal] = c; else delete cur[portal];
   run('UPDATE sessions SET cookies = ? WHERE token = ?', JSON.stringify(cur), s.token);
 }
-// right after sign in: sign in to the login's panels one by one while the browser loads the screen (first panel first)
+// right after sign in: sign in to the login's panels while the browser loads the screen. Sam 14 Dec 4:48 PM IST ("login karta
+// hoon to itna time kyun"): all at once (each panel is its own server), not one by one, so one stuck panel (15 s) does not
+// hold up the sign-in of the others
 function preLogin(raw) {
   const s = one('SELECT token, login_id FROM sessions WHERE token = ?', sha(raw)); if (!s) return;
   const ses = { ...s, cookies: {} };
-  (async () => { for (const p of panelsOf(s.login_id)) await panelLogin(ses, p.portal).catch(() => {}); })();
+  for (const p of panelsOf(s.login_id)) panelLogin(ses, p.portal).catch(() => {});
 }
 async function panelLogin1(s, portal) {
   const p = PORTALS[portal], row = one('SELECT * FROM panels WHERE login_id = ? AND portal = ?', s.login_id, portal);
@@ -390,8 +392,8 @@ async function panelLogin1(s, portal) {
         resolve(c);
       });
     });
-    r.on('timeout', () => r.destroy(new Error('timeout')));
-    r.on('error', () => reject(err(503, `${p.name} is not running right now.`)));
+    r.on('timeout', () => r.destroy(Object.assign(new Error('timeout'), { slow: true })));
+    r.on('error', e => reject(err(503, e && e.slow ? `${p.name} is not answering just now (no answer in 15 seconds). Try again in a minute.` : `${p.name} is not running right now.`)));
     r.end(body);
   });
 }
@@ -436,7 +438,12 @@ function forward(req, res, s, portal, retry, url = req.url, pre = '') {
   headers.cookie = s.cookies[portal];
   headers['x-forwarded-for'] = req.socket.remoteAddress || '';
   headers['x-forwarded-proto'] = req.headers['x-forwarded-proto'] || 'http';
+  // Sam 14 Dec 4:48 PM IST: a panel that does not answer its page at all (its server stuck) gave an endless "Loading…": a
+  // page (not its data or downloads) with no answer in 25 s gets a clear message instead
+  let slow = req.method === 'GET' && /text\/html/.test(req.headers.accept || '')
+    ? setTimeout(() => { slow = null; up.destroy(Object.assign(new Error('slow'), { slow: true })); }, 25000) : null;
   const up = http.request({ host: '127.0.0.1', port: p.port, path: url, method: req.method, headers }, r => {
+    if (slow) { clearTimeout(slow); slow = null; }
     // the panel's own session ran out: sign in again and try once more (only reads, a write is never sent twice)
     if (r.statusCode === 401 && retry && req.method === 'GET') {
       r.resume();
@@ -477,7 +484,8 @@ function forward(req, res, s, portal, retry, url = req.url, pre = '') {
       speed.sendOut(req, res, 200, out, t);
     });
   });
-  up.on('error', () => fail(req, res, err(503, `${p.name} is not running right now.`)));
+  up.on('error', e => { if (slow) { clearTimeout(slow); slow = null; }
+    fail(req, res, err(503, e && e.slow ? `${p.name} is not answering just now (no answer in 25 seconds). Try again in a minute.` : `${p.name} is not running right now.`)); });
   if (req.method === 'GET' || req.method === 'HEAD') up.end(); else req.pipe(up);
 }
 

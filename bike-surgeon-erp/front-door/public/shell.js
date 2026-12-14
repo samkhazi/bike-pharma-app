@@ -75,6 +75,13 @@
     f.addEventListener('load', () => watch(g));
     g.frame = f; $('frames').append(f);
     if (g.key === cur) f.classList.add('show');
+    arm(g);
+  }
+  // Sam 14 Dec 4:48 PM IST ("admin panel not open ... sab slow"): a panel whose page does not come at all (its server stuck)
+  // said "Loading…" for ever; after 25 s it says so, with Try again (the page still opens by itself if it comes later)
+  function arm(g) {
+    clearTimeout(g.nl);
+    g.nl = setTimeout(() => { if (g.state === 'wait' && !g.items.length) { g.state = 'bad'; g.msg = `${g.name} is not answering just now.`; draw(); } }, 25000);
   }
   function watch(g) {
     const d = docOf(g);
@@ -312,7 +319,7 @@
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.tool) { const t = toolOf(b.dataset.tool); if (!t) return; show(t.key); try { localStorage.setItem(LAST, JSON.stringify({ key: t.key, label: t.name })); } catch { /* private window */ } closeMenu(); return; }
     if (b.dataset.sh != null) { const g = G[+b.dataset.sh]; g.shut = !g.shut; makeFrame(g); draw(); return; }
-    if (b.dataset.re != null) { const g = G[+b.dataset.re]; g.state = 'wait'; g.items = []; g.sig = ''; if (g.frame) g.frame.src = g.src || `/p/${g.key}/`; draw(); return; }
+    if (b.dataset.re != null) { const g = G[+b.dataset.re]; g.state = 'wait'; g.items = []; g.sig = ''; if (g.frame) { g.frame.src = g.src || `/p/${g.key}/`; arm(g); } else makeFrame(g); draw(); return; }
     if (b.dataset.g != null) { const g = G[+b.dataset.g]; open(g, g.items[+b.dataset.i]); }
   });
 
@@ -364,12 +371,19 @@
   // panel that is not on screen rests (inshell.js): it asks the server once in 30 s instead of every 3-4 s.
   // Sam 11 Dec: the others start only once the open page has drawn its data (its menu is read), not at the frame's first
   // load, so the page on screen is not slowed by the others' data; and each next panel when the one before has drawn its own
+  // Sam 14 Dec 4:48 PM IST ("login karta hoon to itna time kyun ... fatafat open hona chahiye"): one stuck panel (the Admin
+  // panel did not answer) held up every panel after it for 12 s each, and the screen waited 20 s when it was the open one. Now
+  // two panels load at a time on a computer, a panel whose page has not even started coming after 5 s no longer holds up the
+  // next, and the others start at most 4 s after the open page asked for its own
   const queue = PHONE || SLOW ? [] : G.filter(g => g !== first);
   const drawn = (g, fn, max) => { const t0 = Date.now(); const ck = () => { if (g.state === 'ok' || g.state === 'bad' || Date.now() - t0 > max) fn(); else setTimeout(ck, 250); }; ck(); };
   const next = () => { const g = queue.shift(); if (!g) return; if (g.frame) return next();
     makeFrame(g); let done = false; const go = () => { if (!done) { done = true; next(); } };
-    g.frame.addEventListener('load', () => drawn(g, () => setTimeout(go, 300), 10000), { once: true }); setTimeout(go, 12000); };
-  if (first && first.frame) { let started = false; const begin = () => { if (!started) { started = true; next(); } };
-    first.frame.addEventListener('load', () => drawn(first, () => setTimeout(begin, 1500), 15000), { once: true }); setTimeout(begin, 20000); }
-  else next();
+    g.frame.addEventListener('load', () => drawn(g, () => setTimeout(go, 300), 10000), { once: true });
+    setTimeout(() => { if (g.state === 'wait') go(); }, 5000); setTimeout(go, 12000); };
+  const lanes = () => { next(); setTimeout(next, 400); };
+  if (first && first.frame) { let started = false; const begin = () => { if (!started) { started = true; lanes(); } };
+    first.frame.addEventListener('load', () => drawn(first, () => setTimeout(begin, 1500), 15000), { once: true });
+    setTimeout(() => { if (first.state === 'wait' || first.state === 'bad') begin(); }, 4000); setTimeout(begin, 15000); }
+  else lanes();
 })();

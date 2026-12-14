@@ -71,7 +71,8 @@
 #                                                       (nothing shows on the screen, it goes only into Inventory 2.0's .env),
 #                                                       then it runs in the background, 2-3 hours; again any time = how far it is,
 #                                                       and it goes on where it stopped. Staff check them in Inventory >
-#                                                       Internet photos: Right or Wrong)
+#                                                       Internet photos: Right or Wrong. 3 photos a part are kept as files by
+#                                                       part number; when all are searched it makes one zip with the list)
 #               bash /root/bs-erp-update.sh mailbox    (the panel's mailbox for the directors' emails: Return orders that wait
 #                                                       24 hours for the manager, and the day close; asks the mail server, the
 #                                                       address and its password (nothing shows on the screen while you type
@@ -1592,6 +1593,17 @@ if [ "$MODE" = photos ]; then
   echo "        $WC photos waiting for staff to check (Inventory > Internet photos), $WR checked right."
   [ "$WY" != - ] && echo "        It stopped last time because: ${WY//_/ }"
   if [ $RUN = 1 ]; then echo "OK      it is running now (log: $WLOG). Run this line again later to see how far it is."; exit 0; fi
+  if [ "$WS" != 0 ] && [ "$WL" = 0 ]; then   # every part searched: the list + every photo in one zip to download
+    su - "$IU" -c "export PATH=$IB:\$PATH; cd $INVD && node --env-file=.env --disable-warning=ExperimentalWarning server/webphoto.js export" >/dev/null 2>&1
+    PD=$(dirname "$IDB")/part-photos; ZF=/home/$IU/part-photos-$(date +%d%b).zip
+    if [ -f "$PD/photos-list.csv" ]; then
+      rm -f "$ZF"; if command -v zip >/dev/null; then (cd "$PD" && zip -qr -0 "$ZF" .); else ZF=${ZF%.zip}.tar; tar -C "$PD" -cf "$ZF" .; fi
+      chown "$IU:" "$ZF" 2>/dev/null
+      echo "OK      all parts searched. Photos + list (photos-list.csv: Brand, Part Number, Part Name, Photo 1-3) in one file:"
+      echo "        $ZF  ($(du -h "$ZF" | cut -f1)). Download it: CloudPanel > the inventory site > File Manager, top folder."
+      exit 0
+    fi
+  fi
   if grep -q '^BRAVE_KEY=.' "$IE"; then echo "Brave key: there (not shown)."; else echo "Brave key: not there yet."; fi
   if [ -t 0 ]; then
     printf 'Paste a new Brave Search API key and press Enter (nothing shows on the screen), or just press Enter to keep it: '

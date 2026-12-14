@@ -22,6 +22,11 @@ const HARD_MAX = 8 * 1024 * 1024;
 const MIN_FREE = 2 * 1024 * 1024 * 1024;   // stop when the disk has less than 2 GB free
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36';
 
+// Sam 14 Dec 2:24 PM IST (Saddam's way): 3 photos of every part saved as files named by the part number, plus a list
+// (Brand, Part Number, Part Name, Photo 1-3) = <database folder>/part-photos/<BRAND>/<part no>_1.jpg and photos-list.csv
+const EXPORT_N = 3;
+const exportDir = () => path.join(path.dirname(process.env.DB_FILE && process.env.DB_FILE !== ':memory:' ? process.env.DB_FILE : path.join(__dirname, '..', 'data', 'x')), 'part-photos');
+const safe = v => String(v || '').trim().replace(/[^A-Za-z0-9-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'X';
 const photoDir = () => process.env.PHOTO_DIR || path.join(path.dirname(process.env.DB_FILE && process.env.DB_FILE !== ':memory:' ? process.env.DB_FILE : path.join(__dirname, '..', 'data', 'x')), 'photos');
 const stamp = () => new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -35,6 +40,7 @@ function ensure() {
     err   TEXT NOT NULL DEFAULT '',
     at    TEXT NOT NULL DEFAULT ''
   )`);
+  if (!db.all('PRAGMA table_info(web_photo)').some(c => c.name === 'files')) db.run("ALTER TABLE web_photo ADD COLUMN files TEXT NOT NULL DEFAULT '[]'");
   db.run(`CREATE TABLE IF NOT EXISTS web_photo_try (part INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (part, n))`);   // pictures already shown for a part
 }
 
@@ -140,10 +146,18 @@ async function run() {
     }
     db.run('INSERT OR REPLACE INTO web_photo (pkey, q, cands, state, err, at) VALUES (?,?,?,?,?,?)', r.pkey, q, JSON.stringify(cands), cands.length ? 'got' : state, err, stamp());
     if (!cands.length) return;
-    let got = false;
-    for (const part of db.all('SELECT p.id FROM parts p WHERE p.pkey = ? AND p.active = 1 AND NOT EXISTS (SELECT 1 FROM photos x WHERE x.part = p.id)', r.pkey))
-      if (await nextFor(part.id)) got = true;
-    if (!got) db.run("UPDATE web_photo SET state = 'none' WHERE pkey = ?", r.pkey);
+    // up to 3 pictures, saved by part number for the list; the first one also goes on each row of this number in Inventory
+    const pics = [];
+    for (let n = 0; n < cands.length && pics.length < EXPORT_N; n++) { const pic = await fetchCand(cands[n]); if (pic) pics.push({ n, pic }); }
+    if (!pics.length) { db.run("UPDATE web_photo SET state = 'none' WHERE pkey = ?", r.pkey); return; }
+    const dir = path.join(exportDir(), safe(p.brand || 'NO-BRAND'));
+    fs.mkdirSync(dir, { recursive: true });
+    const files = pics.map((x, i) => { const f = `${safe(p.pno)}_${i + 1}.${x.pic.ext}`; fs.writeFileSync(path.join(dir, f), x.pic.buf); return `${safe(p.brand || 'NO-BRAND')}/${f}`; });
+    db.run('UPDATE web_photo SET files = ? WHERE pkey = ?', JSON.stringify(files), r.pkey);
+    for (const part of db.all('SELECT p.id FROM parts p WHERE p.pkey = ? AND p.active = 1 AND NOT EXISTS (SELECT 1 FROM photos x WHERE x.part = p.id)', r.pkey)) {
+      for (let n = 0; n <= pics[0].n; n++) db.run('INSERT OR IGNORE INTO web_photo_try (part, n) VALUES (?,?)', part.id, n);
+      savePhoto(part.id, pics[0].pic);
+    }
   };
   const busy = new Set();
   for (const r of rows) {
@@ -159,12 +173,26 @@ async function run() {
     if (done % 100 === 0) { const s = status(); setRun({ on: 1, ...s, run: undefined }); console.log(`${stamp()}: ${done} searched, ${s.toCheck} photos to check, ${s.left} left`); }
   }
   await Promise.all(busy);
+  exportList();
   const s = status();
   setRun({ on: 0, why: stop, done });
   console.log(`${stamp()}: ${stop ? 'STOPPED: ' + stop : 'done'}. ${s.searched} searched, ${s.got} with a photo, ${s.none} nothing found, ${s.left} left, ${s.toCheck} to check`);
 }
 
-module.exports = { nextFor, status, queryOf, ensure, run };
+// photos-list.csv (opens in Excel): every part number searched, its brand, name and the 3 photo files
+function exportList() {
+  ensure();
+  const q = v => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+  const rows = db.all(`SELECT w.files, w.state, p.brand, p.pno, p.name FROM web_photo w JOIN parts p ON p.id = (SELECT min(id) FROM parts x WHERE x.pkey = w.pkey)
+    ORDER BY p.brand, p.pno`);
+  const lines = ['Brand,Part Number,Part Name,Photo 1,Photo 2,Photo 3,Found'];
+  for (const r of rows) { const f = JSON.parse(r.files || '[]'); lines.push([r.brand, r.pno, r.name, f[0], f[1], f[2], f.length ? 'yes' : 'no'].map(q).join(',')); }
+  fs.mkdirSync(exportDir(), { recursive: true });
+  fs.writeFileSync(path.join(exportDir(), 'photos-list.csv'), '\ufeff' + lines.join('\r\n') + '\r\n');
+  return { rows: rows.length, dir: exportDir() };
+}
+
+module.exports = { nextFor, status, queryOf, ensure, run, exportList, exportDir };
 
 if (require.main === module) {
   process.env.TZ ||= 'Asia/Kolkata';
@@ -172,5 +200,6 @@ if (require.main === module) {
   const cmd = process.argv[2];
   if (cmd === 'run') run().catch(e => { console.log('FAILED', e.message); process.exit(1); });
   else if (cmd === 'status') { const s = status(); console.log(JSON.stringify(s)); }
-  else console.log('use: run | status');
+  else if (cmd === 'export') { const x = exportList(); console.log(JSON.stringify(x)); }
+  else console.log('use: run | status | export');
 }

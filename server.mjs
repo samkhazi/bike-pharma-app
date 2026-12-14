@@ -105,11 +105,11 @@ let heroBusy = false;
 const HERO_SYNC_DIR = path.join(FILES_DIR, 'catalogues', 'hero-sync');
 const HERO_SYNC_SRC = ['hero/state.json', 'hero/old_new.json', 'output/Hero DMS/Hero_DMS_Parts.csv'].map(f => path.join(HERO_SYNC_DIR, f));
 const mtime = f => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } };
-const ppIx = slug => path.join(FILES_DIR, 'catalogues', 'part-photos', slug + '.json');   // 28r: a new photo list rebuilds its brand
+const ppIx = slug => path.join(FILES_DIR, 'catalogues', 'part-photos', slug + '.json');   // 28t: a new photo list rebuilds its brand
 function heroBuild(why) {
   if (!HERO_RAW.every(f => fs.existsSync(path.join(HERO_RAW_DIR, f)))) return false;
   const src = [...HERO_RAW.map(f => path.join(HERO_RAW_DIR, f)), ...HERO_OPT.map(f => path.join(HERO_RAW_DIR, f)), ...HERO_XL.map(f => path.join(HERO_XL_DIR, f)), ...['cat/hero.json', 'cat/hero-dg.json', 'app.html'].map(f => path.join(PUBLIC_DIR, f)), path.join(ROOT, 'lib', 'herobuild.mjs'), path.join(HERO_PDF_DIR, 'hero_pdf_index.json')];
-  src.push(ppIx('hero'), ppIx('shop'));   // 28r: photos found on the web (lib/partphotos.mjs)
+  src.push(ppIx('hero'));   // 28t: photos found on the web (lib/partphotos.mjs)
   if (why === 'sync' && catQ.some(q => q[0] === 'hero')) return false;
   src.push(...HERO_SYNC_SRC); const needHave = fs.existsSync(HERO_SYNC_DIR) && !fs.existsSync(path.join(HERO_SYNC_DIR, 'hero', 'hero_have.json'));
   if ((why === 'start' || why === 'sync') && !needHave && mtime(path.join(HERO_OUT, 'hero.json')) > Math.max(...src.map(mtime))) return false;
@@ -119,7 +119,7 @@ function heroBuild(why) {
 function hondaBuild(why) {
   if (!HONDA_RAW.every(f => fs.existsSync(path.join(HONDA_DIR, f)))) return false;
   const src = [...HONDA_RAW.map(f => path.join(HONDA_DIR, f)), path.join(PUBLIC_DIR, 'app.html'), path.join(ROOT, 'lib', 'hondabuild.mjs'), path.join(ROOT, 'lib', 'herobuild.mjs'), path.join(HERO_SYNC_DIR, 'honda', 'state.json')];
-  src.push(ppIx('honda'), ppIx('shop'));   // 28r: photos found on the web (lib/partphotos.mjs)
+  src.push(ppIx('honda'));   // 28t: photos found on the web (lib/partphotos.mjs)
   if (why === 'sync' && catQ.some(q => q[0] === 'honda')) return false;
   if ((why === 'start' || why === 'sync') && mtime(path.join(HERO_OUT, 'honda.json')) > Math.max(...src.map(mtime))) return false;
   catBuild('honda', why, [path.join(ROOT, 'lib', 'hondabuild.mjs'), PUBLIC_DIR, HONDA_DIR, HERO_OUT, HERO_SYNC_DIR]);
@@ -128,7 +128,7 @@ function hondaBuild(why) {
 function bajajBuild(why) {
   if (!BAJAJ_RAW.every(f => fs.existsSync(path.join(BAJAJ_DIR, f)))) return false;
   const src = [...[...BAJAJ_RAW, BAJAJ_ALT].map(f => path.join(BAJAJ_DIR, f)), path.join(PUBLIC_DIR, 'app.html'), path.join(ROOT, 'lib', 'bajajbuild.mjs'), path.join(ROOT, 'lib', 'herobuild.mjs'), path.join(HERO_SYNC_DIR, 'bajaj', 'state.json'), path.join(BAJAJ_DIR, BAJAJ_SPC), ...bajajDmsFiles(BAJAJ_DIR).filter(Boolean).map(f => path.join(BAJAJ_DIR, f[0]))];   // 18y: + the DMS Excel lists
-  src.push(ppIx('bajaj'), ppIx('shop'));   // 28r: photos found on the web (lib/partphotos.mjs)
+  src.push(ppIx('bajaj'));   // 28t: photos found on the web (lib/partphotos.mjs)
   if (why === 'sync' && catQ.some(q => q[0] === 'bajaj')) return false;
   if ((why === 'start' || why === 'sync') && mtime(path.join(HERO_OUT, 'bajaj.json')) > Math.max(...src.map(mtime))) return false;
   catBuild('bajaj', why, [path.join(ROOT, 'lib', 'bajajbuild.mjs'), PUBLIC_DIR, BAJAJ_DIR, HERO_OUT, HERO_SYNC_DIR]);   // 16k: + the weekly Bajaj EPC sync
@@ -137,7 +137,7 @@ function bajajBuild(why) {
 function yamahaBuild(why) {
   if (!YAMAHA_RAW.every(f => fs.existsSync(path.join(YAMAHA_DIR, f)))) return false;
   const src = [...[...YAMAHA_RAW, ...extraFiles(YAMAHA_DIR), ...extraDgFiles(YAMAHA_DIR)].map(f => path.join(YAMAHA_DIR, f)), path.join(PUBLIC_DIR, 'app.html'), path.join(ROOT, 'lib', 'yamahabuild.mjs'), path.join(ROOT, 'lib', 'herobuild.mjs'), path.join(HERO_SYNC_DIR, 'yamaha', 'state.json'), path.join(HERO_SYNC_DIR, 'yamaha', 'ypec', 'done.json')];   // 19l: + YPEC's number places
-  src.push(ppIx('yamaha'), ppIx('shop'));   // 28r: photos found on the web (lib/partphotos.mjs)
+  src.push(ppIx('yamaha'));   // 28t: photos found on the web (lib/partphotos.mjs)
   if (why === 'sync' && catQ.some(q => q[0] === 'yamaha')) return false;
   if ((why === 'start' || why === 'sync') && mtime(path.join(HERO_OUT, 'yamaha.json')) > Math.max(...src.map(mtime))) return false;
   catBuild('yamaha', why, [path.join(ROOT, 'lib', 'yamahabuild.mjs'), PUBLIC_DIR, YAMAHA_DIR, HERO_OUT, HERO_SYNC_DIR]);
@@ -146,7 +146,7 @@ function yamahaBuild(why) {
 function reBuild(why) {
   if (!RE_RAW.every(f => fs.existsSync(path.join(RE_DIR, f)))) return false;
   const src = [...RE_RAW.map(f => path.join(RE_DIR, f)), path.join(PUBLIC_DIR, 'app.html'), path.join(ROOT, 'lib', 'rebuild.mjs'), path.join(ROOT, 'lib', 'herobuild.mjs'), path.join(HERO_SYNC_DIR, 'royal_enfield', 'state.json'), path.join(HERO_SYNC_DIR, 're_spares', 'state.json')];
-  src.push(ppIx('royal-enfield'), ppIx('shop'));   // 28r: photos found on the web (lib/partphotos.mjs)
+  src.push(ppIx('royal-enfield'));   // 28t: photos found on the web (lib/partphotos.mjs)
   if (why === 'sync' && catQ.some(q => q[0] === 'royal-enfield')) return false;
   if ((why === 'start' || why === 'sync') && mtime(path.join(HERO_OUT, 'royal-enfield.json')) > Math.max(...src.map(mtime))) return false;
   catBuild('royal-enfield', why, [path.join(ROOT, 'lib', 'rebuild.mjs'), PUBLIC_DIR, RE_DIR, HERO_OUT, HERO_SYNC_DIR]);   // 16j: + the weekly RE EPC sync
@@ -155,7 +155,7 @@ function reBuild(why) {
 function tvsBuild(why) {
   if (!TVS_RAW.every(f => fs.existsSync(path.join(TVS_DIR, f)))) return false;
   const src = [...TVS_RAW.map(f => path.join(TVS_DIR, f)), path.join(TVS_DIR, TVS_ZIP), ...TVS_MORE.map(f => path.join(TVS_DIR, f)), path.join(PUBLIC_DIR, 'app.html'), path.join(ROOT, 'lib', 'tvsbuild.mjs'), path.join(ROOT, 'lib', 'herobuild.mjs'), path.join(HERO_SYNC_DIR, 'tvs', 'state.json')];
-  src.push(ppIx('tvs'), ppIx('shop'));   // 28r: photos found on the web (lib/partphotos.mjs)
+  src.push(ppIx('tvs'));   // 28t: photos found on the web (lib/partphotos.mjs)
   if (why === 'sync' && catQ.some(q => q[0] === 'tvs')) return false;
   if ((why === 'start' || why === 'sync') && mtime(path.join(HERO_OUT, 'tvs.json')) > Math.max(...src.map(mtime))) return false;
   catBuild('tvs', why, [path.join(ROOT, 'lib', 'tvsbuild.mjs'), PUBLIC_DIR, TVS_DIR, HERO_OUT, HERO_SYNC_DIR]);
@@ -164,7 +164,7 @@ function tvsBuild(why) {
 function ktmBuild(why) {
   if (!KTM_RAW.every(f => fs.existsSync(path.join(KTM_DIR, f)))) return false;
   const src = [...[...KTM_RAW, KTM_MRP].map(f => path.join(KTM_DIR, f)), path.join(BAJAJ_DIR, BAJAJ_ALT), path.join(PUBLIC_DIR, 'app.html'), path.join(ROOT, 'lib', 'ktmbuild.mjs'), path.join(ROOT, 'lib', 'herobuild.mjs'), path.join(HERO_SYNC_DIR, 'ktm', 'editions.json')];
-  src.push(ppIx('ktm'), ppIx('husqvarna'), ppIx('shop'));   // 28r: photos found on the web (lib/partphotos.mjs)
+  src.push(ppIx('ktm'), ppIx('husqvarna'));   // 28t: photos found on the web (lib/partphotos.mjs)
   if (why === 'sync' && catQ.some(q => q[0] === 'ktm')) return false;
   if ((why === 'start' || why === 'sync') && mtime(path.join(HERO_OUT, 'ktm.json')) > Math.max(...src.map(mtime))) return false;
   catBuild('ktm', why, [path.join(ROOT, 'lib', 'ktmbuild.mjs'), PUBLIC_DIR, KTM_DIR, HERO_OUT, path.join(BAJAJ_DIR, BAJAJ_ALT), HERO_SYNC_DIR]);   // 18d: + the weekly KTM portal sync

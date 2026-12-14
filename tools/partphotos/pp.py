@@ -50,14 +50,14 @@ def shop_match(dom):
         if r['photo']: continue
         for x in r['pn'].split(','):
             k = up(x)
-            if len(k) >= 5 and re.search(r'\d', k): mine.setdefault(k, (r['brand'], x.strip()))
+            if r['brand'].startswith('OE') and len(k) >= 6 and re.search(r'\d', k): mine.setdefault(k, (r['brand'], x.strip()))   # OE numbers only: short aftermarket codes like CD-110 hit model names
     hit = {}; n = 0
     for pg in range(1, 400):
         try: L = json.loads(get(f'https://{dom}/products.json?limit=250&page={pg}'))['products']
         except Exception as e: print('stop at page', pg, e); break
         if not L: break
         for pr in L:
-            n += 1; imgs = [i['src'] for i in pr.get('images', [])][:3]
+            n += 1; imgs = [i['src'] for i in pr.get('images', [])][:2]
             if not imgs: continue
             toks = set(re.findall(r'[A-Za-z0-9][A-Za-z0-9./-]{3,}', pr.get('title', '') + ' ' + pr.get('handle', '').replace('-', ' ')))
             toks |= {v.get('sku') or '' for v in pr.get('variants', [])}
@@ -78,6 +78,20 @@ def match(name):
     json.dump(hit, open(f'{HOME}/{name}_match.json', 'w'))
     print(f'{name}: site products {len(L)}, our parts without photo {len(mine)}, matched {len(hit)}')
     for k in list(hit)[:5]: print('  e.g.', mine[k], hit[k])
+def shopfetch(dom):
+    hit = json.load(open(f"{HOME}/shop_{dom}.json")); dn = f'{HOME}/{dom}'; os.makedirs(dn, exist_ok=True); ok = 0
+    for i, (k, v) in enumerate(hit.items()):
+        if v.get('files'): ok += 1; continue
+        files = []
+        for j, u in enumerate(v['img']):
+            u = ('https:' + u if u.startswith('//') else u); u += ('&' if '?' in u else '?') + 'width=800'
+            f = f'{k}-{j}.jpg'
+            try: open(f'{dn}/{f}', 'wb').write(get(u)); files.append(f)
+            except Exception as e: v['err'] = str(e)[:100]
+            time.sleep(0.5)
+        v['files'] = files; ok += 1 if files else 0
+        if i % 100 == 0: json.dump(hit, open(f"{HOME}/shop_{dom}.json", 'w')); print(time.strftime('%H:%M:%S'), dom, i, '/', len(hit), 'ok', ok, flush=True)
+    json.dump(hit, open(f"{HOME}/shop_{dom}.json", 'w')); print(dom, 'done, with photo', ok, 'of', len(hit))
 def fetch(name, n):
     _, _, ph = SRC[name]; hit = json.load(open(f'{HOME}/{name}_match.json'))
     dn = f'{HOME}/{name}'; os.makedirs(dn, exist_ok=True)
@@ -98,5 +112,6 @@ def fetch(name, n):
     json.dump(idx, open(idxf, 'w')); print('done', len(todo), 'with photo', ok, '| total saved', sum(1 for v in idx.values() if v['files']))
 if __name__ == '__main__':
     c, name = sys.argv[1], sys.argv[2]
+    if c == 'shopfetch': [shopfetch(d) for d in (SHOPS if name == 'all' else [name])]; sys.exit()
     if c == 'shop': [shop_match(d) for d in (SHOPS if name == 'all' else [name])]; sys.exit()
     match(name) if c == 'match' else fetch(name, int(sys.argv[3]) if len(sys.argv) > 3 else 10**9)

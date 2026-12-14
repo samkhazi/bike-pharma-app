@@ -105,7 +105,7 @@ async function settings(me) {
   // its strip (number, 2 logos, people) on top of every page of a counter's login (Sam 4 Dec 13:38 IST)
   let st = null; try { st = await X.staffOf(me); } catch { st = null; }
   const w = X.prfMe(me, st); out.mine = w.owner ? 0 : w.ctr;
-  if (isOwner(me)) Object.assign(out, { brandDisc: bw.brandDiscAll(), directors: directors(), tpl: S(db.setting('wf_tpl_report', '')), tplBuilt: REP_TPL, mail: { ready: mail.ready(), from: mail.ready() ? (env('MAIL_FROM') || env('MAIL_USER')).replace(/^(.).*(@.*)$/, '$1…$2') : '' } });
+  if (isOwner(me)) Object.assign(out, { brandDisc: bw.brandDiscAll(), directors: directors(), tpl: S(db.setting('wf_tpl_report', '')), tplBuilt: REP_TPL, tplEst: S(db.setting('wf_tpl_est', '')), tplEstBuilt: require('./estimate').EST_TPL, mail: { ready: mail.ready(), from: mail.ready() ? (env('MAIL_FROM') || env('MAIL_USER')).replace(/^(.).*(@.*)$/, '$1…$2') : '' } });
   return out;
 }
 const pct = v => { const n = Number(String(v ?? '').replace(/[%\s]/g, '')); if (!(Number.isFinite(n) && n >= 0 && n <= 90)) throw fail(400, 'A discount is 0 to 90 %.'); return Math.round(n * 100) / 100; };
@@ -140,6 +140,11 @@ function saveSettings(me, b) {
   if (typeof b.tpl === 'string') {
     const v = b.tpl.trim(); if (v && !/^[A-Za-z0-9_ .-]{2,60}$/.test(v)) throw fail(400, 'A template name: letters, numbers and _ only.');
     db.setSetting('wf_tpl_report', v); X.audit(me, 'service report template', v || '(none)');
+  }
+  // Sam 14 Dec: the estimate's template (server/estimate.js, built in job_estimate; "off" stops Send estimate on WhatsApp)
+  if (typeof b.tplEst === 'string') {
+    const v = b.tplEst.trim(); if (v && !/^[A-Za-z0-9_ .-]{2,60}$/.test(v)) throw fail(400, 'A template name: letters, numbers and _ only.');
+    db.setSetting('wf_tpl_est', v); X.audit(me, 'estimate template', v || '(none)');
   }
   db.setSetting('revision', Number(db.setting('revision', '0')) + 1);
   return settings(me);

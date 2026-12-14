@@ -463,6 +463,9 @@ wf.pub(router, localOnly);
 // Sam 11 Dec 2026: comebacks (server/comeback.js): the Service floor's New job card asks the last service and the repeat check here
 const comeback = require('./comeback');
 comeback.pub(router, localOnly);
+// Sam 14 Dec 2026: the job card's estimate (server/estimate.js): the Service floor's advisor asks its lines, the PDF and Send here
+const est = require('./estimate');
+est.pub(router, localOnly);
 // Mechanic onboarding from the Bike Pharma app (Sam 4 Dec 18:52 IST): the front door checks Bike Pharma's signature and hands the
 // mechanic over here, on this server only. 4xx = the app shows the sentence and stops; 5xx = the app tries again later.
 router.post('/pub/mech-onboard', (req, res) => {
@@ -873,7 +876,6 @@ router.get('/bill/state', bwRun(() => bw.state()));
 // Sam 14 Dec 2026 1:23 PM IST, 1:32 PM ("at least give estimate print to cashier", Figma "Estimate (14 Dec)" E3-E5): a job card's
 // estimate (its labour and parts now, worked out like the bill) as an A4 PDF to print, from Ongoing invoices, its search and the
 // bill page; each one is written down (who, when, the total) and shows on the bill page
-const est = require('./estimate');
 router.get('/bill/est/:jc/pdf', async (req, res) => {
   try {
     if (req.me.business === 'ml') return res.status(403).type('text/plain').send('Your login is for The Moto Lab. Bike Surgeon estimates are made by the Bike Surgeon logins.');
@@ -884,6 +886,17 @@ router.get('/bill/est/:jc/pdf', async (req, res) => {
   } catch (e) {
     if (!e.status) console.error('estimate:', e.message);
     res.status(e.status || 502).type('text/plain').send(e.status ? e.message : 'The estimate could not be made: ' + String(e.message).slice(0, 160));
+  }
+});
+// Send estimate on WhatsApp (the bill page's box, Figma E4): the same PDF from the server to the job card's mobile (SmartPing)
+router.post('/bill/est/:jc/send', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    if (req.me.business === 'ml') return res.status(403).json({ error: 'Your login is for The Moto Lab. Bike Surgeon estimates are sent by the Bike Surgeon logins.' });
+    res.json(await est.sendMe(req.me, req.params.jc));
+  } catch (e) {
+    if (!e.status) console.error('estimate WhatsApp:', e.message);
+    res.status(e.status || 502).json({ error: e.status ? e.message : 'Not sent: ' + String(e.message).slice(0, 160) });
   }
 });
 router.get('/bill/settings', bwRun(req => { ownerOnly(req); return bw.settings(); }));
@@ -939,7 +952,7 @@ router.post('/bill/parts/:act', bwRun(async (req, b) => {
 router.post('/bill/parts-bill', bwRun((req, b) => bw.toBill(req.me, b)));
 router.get('/bill/:id/tray', bwRun(req => bw.trayHistory(req.me, billId(req.params.id))));
 // Sam 14 Dec: the job card's last estimate shows on its bill page
-router.get('/bill/:id', bwRun(async req => { const v = await bw.view(billId(req.params.id), req.me); if (v.jc && !v.jc.missing) v.jc.est = est.last(v.jc.id); return v; }));
+router.get('/bill/:id', bwRun(async req => { const v = await bw.view(billId(req.params.id), req.me); if (v.jc && !v.jc.missing) { v.jc.est = est.last(v.jc.id); v.jc.estWa = est.waState(); } return v; }));
 const BILL_ACTS = {
   // update 26 (Sam 3 Dec): the advance on the bill, a pre-order on the bill, the mechanic's wallet on the mechanic's own bill
   advance: (me, id, b) => ctr.takeAdvance(me, id, b), 'advance-remove': (me, id, b) => ctr.removeAdvance(me, id, b), preorder: (me, id, b) => ctr.poLink(me, id, b),

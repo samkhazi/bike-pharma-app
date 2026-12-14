@@ -49,6 +49,7 @@ const I_admin={
 const I={...I_admin,...I_portal};
 const GST_OK=[0,5,18,40];
 I.target='<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>';
+I.send='<path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4z"/>';
 const ic=(n,cls='i')=>`<svg class="${cls}" viewBox="0 0 24 24">${I[n]||I.doc}</svg>`;
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const inr=(n,d=0)=>(n<0?'−₹':'₹')+Math.abs(Number(n||0)).toLocaleString('en-IN',{minimumFractionDigits:d,maximumFractionDigits:d});
@@ -1649,12 +1650,27 @@ const bwBill=id=>(JG['/api/bill/'+id]||{}).data||null;
 // Sam 14 Dec 2026 (1:23 PM, 1:32 PM "at least give estimate print to cashier"; Figma "Estimate (14 Dec)" E3-E5): a job card's
 // estimate = its labour and parts now, worked out like the bill, as an A4 PDF to print (ESTIMATE, not a tax invoice, valid 7 days)
 const estA=(jc,sm)=>`<a class="btn est${sm?' sm':''}" href="/api/bill/est/${jc}/pdf" target="_blank" rel="noopener" data-act="est-print" data-jc="${jc}">${ic('printer')} ${sm?'Estimate':'Print estimate'}</a>`;
-// E4: on a job card bill not paid yet, the estimate on top: its total as this bill has it now, Print estimate, the last one made
-function bwEst(v,J,m){if(!J||['PAID','CREDIT'].includes(v.status))return '';const e=J.est,lab=(J.labour||[]).length,q=m.qty||0;
+// E4: on a job card bill not paid yet, the estimate on top: its total as this bill has it now, Print estimate, Send estimate on
+// WhatsApp (the server sends the PDF from SmartPing to the job card's mobile), the last one sent (else the last one made)
+const estPh=p=>{const x=String(p||'');return x.length===10?x.slice(0,5)+' '+x.slice(5):x;};
+const estT=s=>{const x=String(s||'');if(x.length<16)return x;const h=+x.slice(11,13),d=x.slice(0,10)===new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'})?'':`, ${x.slice(8,10)}-${x.slice(5,7)}`;return `${h%12||12}:${x.slice(14,16)} ${h<12?'am':'pm'}${d}`;};
+function estLast(e){const w=e&&e.wa;
+ if(w&&w.st==='sent')return `<small style="font-weight:700;color:var(--greenT)">Last sent ${esc(estT(w.at))} by ${esc(w.by||'—')} to ${esc(estPh(w.phone))}</small>`;
+ if(w&&w.st==='not sent'&&(!e||e.kind==='wa'))return `<small style="font-weight:700;color:var(--orangeT)">Not sent ${esc(estT(w.at))}: ${esc(w.why||'try again')}</small>`;
+ return e?`<small style="font-weight:700;color:var(--greenT)">Last estimate ${esc(e.no)} · ${esc(estT(e.at))} by ${esc(e.by||'—')} · ${R2(e.total)}</small>`:'';}
+const estSendB=(jc,W,sm)=>{const busy=UI.estBusy===jc,off=W&&!W.on;
+ return `<button class="btn pri${sm?' sm':''}" data-act="est-send" data-jc="${jc}" ${busy||off||UI.estBusy?'disabled':''} ${off?`title="${esc(W.why)}"`:''}>${ic('send')} ${busy?'Sending…':sm?'Send on WhatsApp':'Send estimate on WhatsApp'}</button>`;};
+function bwEst(v,J,m){if(!J||['PAID','CREDIT'].includes(v.status))return '';const e=J.est,W=J.estWa,lab=(J.labour||[]).length,q=m.qty||0,send=!ME.rep&&!ME.svc&&ME.business!=='ml';
  return `<section class="card" style="background:color-mix(in srgb,var(--yel) 14%,var(--card));border:1px solid var(--yel);gap:10px">
   <div class="between" style="gap:10px;flex-wrap:wrap"><b style="font-size:15px;display:flex;align-items:center;gap:8px">${ic('receipt')} Estimate for the customer</b><b class="mono" style="font-size:20px">${R2(m.net||0)}</b></div>
   <small class="muted">Labour ${R2(m.labour||0)} (${lab} line${lab===1?'':'s'}) · Parts ${R2(m.parts||0)} (${q} item${q===1?'':'s'}) · worked out like this bill. Valid 7 days, not a tax invoice.</small>
-  <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center">${estA(J.id)}${e?`<small style="font-weight:700;color:var(--greenT);margin-left:auto">Last estimate ${esc(e.no)} · ${esc(bwDT(e.at))} by ${esc(e.by||'—')} · ${R2(e.total)}</small>`:''}</div></section>`;}
+  <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center">${estA(J.id)}${send?estSendB(J.id,W):''}<span style="margin-left:auto;text-align:right">${estLast(e)}</span></div>
+  ${send&&W&&!W.on?`<small style="color:var(--orangeT);font-weight:700">WhatsApp: ${esc(W.why)}</small>`:''}</section>`;}
+// Send estimate on WhatsApp: one tap = one message (the button waits for the answer; the server refuses the same one within a minute)
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-act="est-send"]');if(!b)return;e.preventDefault();
+ const jc=+b.dataset.jc;if(!jc||UI.estBusy)return;UI.estBusy=jc;render();
+ try{const r=await api(`/api/bill/est/${jc}/send`,{});toast(r.msg||'Estimate sent');}catch(x){toast(x.message);}
+ UI.estBusy=0;for(const k of Object.keys(JG))if(/^\/api\/bill\/\d+$/.test(k))delete JG[k];render();});
 // a printed estimate is written down on the server: the bill page reads it again a moment later
 document.addEventListener('click',e=>{const a=e.target.closest('[data-act="est-print"]');if(!a)return;
  setTimeout(()=>{for(const k of Object.keys(JG))if(/^\/api\/bill\/\d+$/.test(k))delete JG[k];if(UI.route==='bill')render();},2500);});
@@ -3012,7 +3028,9 @@ function pWfSettings(){const head=topbar('Workflow','Brand discounts, the counte
   ${s.mail&&s.mail.ready?`<small style="color:var(--greenT);font-weight:700">✓ The mailbox is set (${esc(s.mail.from)})</small>`:`<small style="color:var(--orangeT);font-weight:700">The sending mailbox is not set: run <span class="mono">bash /root/bs-erp-update.sh mailbox</span> once on the server (the password is typed hidden).</small>`}`);
  const tpl=card('Service report on WhatsApp',`<small class="muted">Each completed job card’s report goes to the customer with the SmartPing template <b class="mono">${esc(s.tplBuilt||'service_report')}</b> (built in: a PDF document with 3 values, the customer’s name, the vehicle number, the job card number). Type a name here only if SmartPing has it under another name; type <b class="mono">off</b> to stop it.</small>
   <form data-form="wf-tpl" class="row" style="gap:8px;flex-wrap:wrap"><input class="inp mono" id="wfTpl" value="${esc(s.tpl||'')}" placeholder="${esc(s.tplBuilt||'service_report')} (built in)" maxlength="60" style="flex:1;min-width:200px" autocomplete="off"><button class="btn pri" type="submit" ${busy}>${ic('check')} Save</button></form>`);
- return head+wfErr(st)+disc+ctr+rng+dirs+tpl+`<small class="muted">The payment lock (Complete the job card first) counts for the job cards made from ${esc(wfD(s.lockFrom))}: older bills are never blocked.</small>`;}
+ const tple=card('Estimate on WhatsApp',`<small class="muted">Send estimate on WhatsApp (the advisor’s job card and the bill page) sends a picture of the estimate (labour, parts, total). Empty: it goes with the approved bill template <b class="mono">bill_receipt_live</b> (the bill message’s words, with the estimate number and total). When your own template <b class="mono">${esc(s.tplEstBuilt||'job_estimate')}</b> is Live in SmartPing (Template Type Image, 4 values: the customer’s name, the vehicle number, the job card number, the total), type its name here and Save. Type <b class="mono">off</b> to stop it.</small>
+  <form data-form="wf-tple" class="row" style="gap:8px;flex-wrap:wrap"><input class="inp mono" id="wfTplE" value="${esc(s.tplEst||'')}" placeholder="Empty = bill_receipt_live" maxlength="60" style="flex:1;min-width:200px" autocomplete="off"><button class="btn pri" type="submit" ${busy}>${ic('check')} Save</button></form>`);
+ return head+wfErr(st)+disc+ctr+rng+dirs+tpl+tple+`<small class="muted">The payment lock (Complete the job card first) counts for the job cards made from ${esc(wfD(s.lockFrom))}: older bills are never blocked.</small>`;}
 async function wfSave(body,ok){if(UI.wfBusy)return;UI.wfBusy=true;render();try{const r=await api('/api/wf/settings',body);JG['/api/wf/settings']={rev:REV,data:r,err:''};UI.wfBusy=false;render();toast(ok);}catch(e){UI.wfBusy=false;render();toast(e.message);}}
 function wfFileUrl(f,max,cb){if(!f)return;if(f.size>(max||1048576)){toast('The file can be up to '+Math.round((max||1048576)/1048576)+' MB.');return;}const r=new FileReader();r.onload=()=>cb(String(r.result||''));r.onerror=()=>toast('The file could not be read.');r.readAsDataURL(f);}
 // a phone photo made small (the long side 1280 px, JPEG) before it is sent
@@ -3026,6 +3044,7 @@ document.addEventListener('submit',async e=>{const f=e.target.dataset.form;if(!/
  if(f==='wf-range'){await wfSave({range:{link:val('wfRl'),lat:val('wfRla'),lng:val('wfRln'),km:val('wfRkm')}},'Booking range saved');return;}
  if(f==='wf-dir'){await wfSave({directors:[0,1,2,3].map(i=>val('wfDr'+i)).filter(Boolean)},'Directors’ emails saved');return;}
  if(f==='wf-tpl'){await wfSave({tpl:val('wfTpl')},'Template name saved');return;}
+ if(f==='wf-tple'){await wfSave({tplEst:val('wfTplE')},'Template name saved');return;}
  if(f==='wf-dmg'){const d=UI.wfRet;if(!d)return;if(!d.photo){toast('Take a photo of the damaged part');return;}if(await wfRetAct(d.id,'damaged',{photo:d.photo,note:val('wfRetNote')}))UI.wfRet=null;render();return;}
  if(f==='wf-fine'){const d=UI.wfFine;if(!d)return;if(await wfRetAct(d.id,'fine',{amt:val('wfFineAmt'),why:val('wfFineWhy')}))UI.wfFine=null;render();return;}
  if(f==='wf-note'){const ph=e.target.dataset.ph,text=val('wfNoteIn');if(!text){toast('Write the note');return;}try{const r=await api('/api/wf/notes',{ph,text});JG['/api/wf/notes?ph='+ph]={rev:REV,data:r,err:''};render();toast('Note added');}catch(x){toast(x.message);}return;}});

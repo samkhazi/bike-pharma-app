@@ -5,6 +5,10 @@ import sys, os, re, json, gzip, csv, time, urllib.request, html
 HOME = os.path.expanduser('~/pp'); os.makedirs(HOME, exist_ok=True)
 UA = {'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/124 Safari/537.36'}
 up = lambda s: re.sub(r'[^A-Z0-9]', '', str(s or '').upper())
+def disk_ok(min_gb=8):   # never fill the server: stop downloading below 8 GB free (Dec 2026: disk 85% full)
+    st = os.statvfs(HOME); free = st.f_bavail * st.f_frsize / 1e9
+    if free < min_gb: print(f'STOP: only {free:.1f} GB free on the disk'); return False
+    return True
 def get(u, t=40):
     for i in range(3):
         try:
@@ -82,6 +86,7 @@ def shopfetch(dom):
     hit = json.load(open(f"{HOME}/shop_{dom}.json")); dn = f'{HOME}/{dom}'; os.makedirs(dn, exist_ok=True); ok = 0
     for i, (k, v) in enumerate(hit.items()):
         if v.get('files'): ok += 1; continue
+        if i % 50 == 0 and not disk_ok(): break
         files = []
         for j, u in enumerate(v['img']):
             u = ('https:' + u if u.startswith('//') else u); u += ('&' if '?' in u else '?') + 'width=800'
@@ -98,6 +103,7 @@ def fetch(name, n):
     idxf = f'{HOME}/{name}_photos.json'; idx = json.load(open(idxf)) if os.path.exists(idxf) else {}
     todo = [k for k in hit if k not in idx][:n]; ok = 0
     for i, k in enumerate(todo):
+        if i % 50 == 0 and not disk_ok(): break
         try:
             urls = ph(get(hit[k]).decode('utf8', 'replace'), k); files = []
             for j, u in enumerate(urls[:3]):
@@ -182,6 +188,7 @@ def gget():
     while True:
         j = dfs('GET', 'tasks_ready'); ids = [x['id'] for t in j.get('tasks', []) for x in (t.get('result') or [])]
         if not ids: break
+        if not disk_ok(): break
         for tid in ids:
             try: t = dfs('GET', 'task_get/advanced/' + tid)['tasks'][0]
             except Exception as e: print('task', tid, e); continue
@@ -230,6 +237,7 @@ def imsize(b):
     except Exception: pass
     return (0, 0)
 def publish():
+    if not disk_ok(10): return
     out = f'{APP}/data/project-files/catalogues/part-photos'; os.makedirs(out, exist_ok=True)
     pick = {}   # (slug, key) -> (path, src, page); first source wins: maker shop, then parts shops, then Google
     def put(brand, k, f, src, page):

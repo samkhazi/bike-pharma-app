@@ -110,6 +110,104 @@ def fetch(name, n):
             json.dump(idx, open(idxf, 'w')); print(time.strftime('%H:%M:%S'), i, '/', len(todo), 'with photo', ok, flush=True)
         time.sleep(1)
     json.dump(idx, open(idxf, 'w')); print('done', len(todo), 'with photo', ok, '| total saved', sum(1 for v in idx.values() if v['files']))
+# ---------------- Google Images (DataForSEO, Sam 2026-12-14 chose "Google image search bhi") ----------------
+#   python3 pp.py need                 -> ~/pp/need.csv: every part (OE + aftermarket) with no photo anywhere yet
+#   python3 pp.py gpost <brand|all> N  -> asks Google Images for N parts (standard queue, ~$0.60 per 1,000)
+#   python3 pp.py gget                 -> collects finished searches, keeps a photo only when the exact part number is on it
+# Login: ~/.dfs (line 1 login, line 2 password), never printed.
+import base64, glob as _glob
+APP = '/home/bikepharma/htdocs/bikepharma.com'
+BRAND = {'bajaj': 'Bajaj', 'hero': 'Hero', 'honda': 'Honda', 'yamaha': 'Yamaha', 'tvs': 'TVS', 'royal-enfield': 'Royal Enfield', 'ktm': 'KTM', 'husqvarna': 'Husqvarna', 'suzuki': 'Suzuki'}
+def found_keys():
+    k = set()
+    for f in _glob.glob(f'{HOME}/*_photos.json'):
+        k |= {x for x, v in json.load(open(f)).items() if v.get('files')}
+    for f in _glob.glob(f'{HOME}/shop_*.json'):
+        k |= {x for x, v in json.load(open(f)).items() if v.get('files')}
+    gf = f'{HOME}/google_photos.json'
+    if os.path.exists(gf): k |= {x for x, v in json.load(open(gf)).items() if v.get('files')}
+    return k
+def need():
+    have = found_keys(); out = []; seen = set()
+    for f in sorted(_glob.glob(f'{APP}/data/cat/*.json') + _glob.glob(f'{APP}/public/cat/*.json')):
+        if re.search(r'-(dg|app|build|hot)\.json$|/(xref|am|more-files)\.json$', f): continue
+        try: c = json.load(open(f))
+        except Exception: continue
+        if not isinstance(c, dict) or not isinstance(c.get('d'), list): continue
+        b = os.path.basename(f)[:-5]; desc = c.get('desc') or []
+        ph = set(c.get('phf') or {}) | {k for k, v in (c.get('ph') or {}).items() if not isinstance(v, int)}
+        for x in c['d']:
+            if len(x) < 7 or not x[5] or x[5] in ph: continue
+            for pn in str(x[5]).split(','):
+                k = up(pn)
+                if len(k) < 5 or k in have or (b, k) in seen: continue
+                seen.add((b, k)); nm = desc[x[6]] if isinstance(x[6], int) and x[6] < len(desc) else str(x[6])
+                out.append(['OE ' + b, pn.strip(), nm])
+    amf = next((f for f in [f'{APP}/data/am-rolon.json', f'{APP}/public/cat/am.json'] if os.path.exists(f)), None)
+    if amf:
+        a = json.load(open(amf))
+        for p in a.get('p', []):
+            if len(p) > 11 and p[11]: continue
+            k = up(p[1])
+            if len(k) < 4 or k in have or ('am', k) in seen: continue
+            seen.add(('am', k)); out.append(['AM ' + a['b'][p[0]], p[1], p[2]])
+    with open(f'{HOME}/need.csv', 'w', newline='') as g:
+        w = csv.writer(g); w.writerow(['brand', 'pn', 'name']); w.writerows(out)
+    by = {}
+    for r in out: by[r[0]] = by.get(r[0], 0) + 1
+    print('parts with no photo:', len(out)); [print('  %-28s %7d' % (b, n)) for b, n in sorted(by.items(), key=lambda x: -x[1])]
+def dfs(method, path, body=None):
+    lg, pw = open(os.path.expanduser('~/.dfs')).read().split()[:2]
+    h = {'Authorization': 'Basic ' + base64.b64encode(f'{lg}:{pw}'.encode()).decode(), 'Content-Type': 'application/json'}
+    rq = urllib.request.Request('https://api.dataforseo.com/v3/serp/google/images/' + path, data=json.dumps(body).encode() if body is not None else None, headers=h, method=method)
+    return json.loads(urllib.request.urlopen(rq, timeout=120).read())
+def gpost(which, n):
+    asked_f = f'{HOME}/google_asked.json'; asked = json.load(open(asked_f)) if os.path.exists(asked_f) else {}
+    rows = [r for r in csv.DictReader(open(f'{HOME}/need.csv')) if (which == 'all' or r['brand'].lower().endswith(which.lower())) and (r['brand'] + '|' + up(r['pn'])) not in asked][:n]
+    sent = 0
+    for i in range(0, len(rows), 100):
+        tasks = []
+        for r in rows[i:i + 100]:
+            bn = BRAND.get(r['brand'][3:], r['brand'][3:]) if r['brand'].startswith('OE') else r['brand'][3:]
+            tasks.append({'keyword': f'{bn} {r["pn"]}', 'location_code': 2356, 'language_code': 'en', 'depth': 20, 'tag': r['brand'] + '|' + r['pn']})
+        j = dfs('POST', 'task_post', tasks)
+        if j.get('status_code') != 20000: print('stopped:', j.get('status_code'), j.get('status_message')); break
+        for t in j.get('tasks', []):
+            if t.get('status_code') == 20100: asked[t['data']['tag'].split('|')[0] + '|' + up(t['data']['tag'].split('|', 1)[1])] = t['id']; sent += 1
+        json.dump(asked, open(asked_f, 'w'))
+    print('asked Google for', sent, 'parts; cost about $%.2f' % (sent * 0.0006), '| total asked', len(asked))
+def gget():
+    gf = f'{HOME}/google_photos.json'; got = json.load(open(gf)) if os.path.exists(gf) else {}
+    dn = f'{HOME}/google'; os.makedirs(dn, exist_ok=True); n = ok = 0
+    while True:
+        j = dfs('GET', 'tasks_ready'); ids = [x['id'] for t in j.get('tasks', []) for x in (t.get('result') or [])]
+        if not ids: break
+        for tid in ids:
+            try: t = dfs('GET', 'task_get/advanced/' + tid)['tasks'][0]
+            except Exception as e: print('task', tid, e); continue
+            tag = (t.get('data') or {}).get('tag', '|'); brand, pn = tag.split('|', 1); k = up(pn); n += 1
+            items = [x for r in (t.get('result') or []) for x in (r.get('items') or []) if x.get('type') == 'images_search']
+            best = None
+            for x in items:   # the exact part number must be written on the picture's own title, alt text or page/picture link
+                hay = up(' '.join(str(x.get(f) or '') for f in ('title', 'alt', 'url', 'source_url')))
+                if k in hay and (x.get('source_url') or x.get('encoded_url')): best = x; break
+            rec = {'brand': brand, 'pn': pn, 'files': [], 'hits': len(items)}
+            if best:
+                u = best.get('source_url') or best.get('encoded_url'); rec.update(page=best.get('url'), img=u, title=best.get('title'))
+                try:
+                    b = get(u, 30)
+                    if len(b) > 2000 and (b[:3] == b'\xff\xd8\xff' or b[:4] == b'\x89PNG' or b[8:12] == b'WEBP'):
+                        ext = '.jpg' if b[:3] == b'\xff\xd8\xff' else '.png' if b[:4] == b'\x89PNG' else '.webp'
+                        f = f'{k}{ext}'; open(f'{dn}/{f}', 'wb').write(b); rec['files'] = [f]; ok += 1
+                except Exception as e: rec['err'] = str(e)[:100]
+            got[brand + '|' + k] = rec
+            if n % 100 == 0: json.dump(got, open(gf, 'w')); print(time.strftime('%H:%M:%S'), 'read', n, 'photo', ok, flush=True)
+    json.dump(got, open(gf, 'w')); print('read', n, 'searches, photo found for', ok, '| total google photos', sum(1 for v in got.values() if v['files']))
+if __name__ == '__main__' and sys.argv[1] in ('need', 'gpost', 'gget'):
+    c = sys.argv[1]
+    need() if c == 'need' else gpost(sys.argv[2], int(sys.argv[3])) if c == 'gpost' else gget()
+    sys.exit()
+
 if __name__ == '__main__':
     c, name = sys.argv[1], sys.argv[2]
     if c == 'shopfetch': [shopfetch(d) for d in (SHOPS if name == 'all' else [name])]; sys.exit()

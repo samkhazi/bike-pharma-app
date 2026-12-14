@@ -163,18 +163,19 @@ async function run() {
     AND NOT EXISTS (SELECT 1 FROM photos x WHERE x.part = p.id) AND NOT EXISTS (SELECT 1 FROM web_photo w WHERE w.pkey = p.pkey)
     GROUP BY p.pkey ORDER BY instock DESC, min(p.id)`);
   console.log(`${stamp()}: ${rows.length} part numbers to search`);
-  let done = 0, stop = '', last = 0, empties = [];
+  let done = 0, stop = '', last = 0, empties = [], pause = false, pauses = 0;
   const one = async r => {
     const p = db.one('SELECT * FROM parts WHERE id = ?', r.id);
     const q = queryOf(p);
     let cands = [], state = 'none', err = '';
     try { cands = await search(q, key); } catch (e) {
+      if (e.status === 'blocked' && pauses < 24) { pause = true; return; }   // Bing refuses for a while: wait, then the same part again
       if ([401, 402, 403, 'blocked'].includes(e.status)) { stop = e.message; return; }   // key wrong, or the plan's money/limit is over
       state = 'err'; err = e.message.slice(0, 200);
     }
     db.run('INSERT OR REPLACE INTO web_photo (pkey, q, cands, state, err, at) VALUES (?,?,?,?,?,?)', r.pkey, q, JSON.stringify(cands), cands.length ? 'got' : state, err, stamp());
     // many empty answers in a row = the search is quietly refusing, not "nothing found": stop, and search those again next time
-    if (!cands.length) { empties.push(r.pkey); if (!key && empties.length >= 15) { for (const k of empties) db.run('DELETE FROM web_photo WHERE pkey = ?', k); stop = 'Bing gave no pictures 15 times in a row (it may be refusing for a while). Run the line again in an hour: it goes on where it stopped.'; } return; }
+    if (!cands.length) { empties.push(r.pkey); if (!key && empties.length >= 15) { for (const k of empties) db.run('DELETE FROM web_photo WHERE pkey = ?', k); empties = []; if (pauses < 24) pause = true; else stop = 'Bing gave no pictures 15 times in a row (it may be refusing for a while). Run the line again in an hour: it goes on where it stopped.'; } return; }
     empties = [];
     // up to 3 pictures, saved by part number for the list; the first one also goes on each row of this number in Inventory
     const pics = [];
@@ -190,7 +191,17 @@ async function run() {
     }
   };
   const busy = new Set();
-  for (const r of rows) {
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (pause) {   // Bing refused: 30 minutes, then go on from the parts not searched yet
+      await Promise.all(busy); pause = false; pauses++;
+      setRun({ on: 1, why: `Bing refused for a while: waiting 30 minutes (pause ${pauses})` });
+      console.log(`${stamp()}: Bing refused, waiting 30 minutes (pause ${pauses})`);
+      await sleep(30 * 60000);
+      setRun({ on: 1, why: '' });
+      i = Math.max(-1, i - 8); continue;   // the last few may have been refused: their rows are not saved, so look again
+    }
+    if (db.one('SELECT 1 FROM web_photo WHERE pkey = ?', r.pkey)) continue;
     if (stop || done >= max) break;
     if (done % 200 === 0) {
       try { const f = fs.statfsSync(photoDir()); if (f.bavail * f.bsize < MIN_FREE) { stop = 'the disk has less than 2 GB free'; break; } } catch {}

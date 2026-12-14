@@ -351,6 +351,14 @@ function namesOf(brand, q) {
     return new Set(l.map(ascii));
   }, 300).catch(() => new Set());
 }
+// the same for every brand at once (Find Part's start, no bike picked): brand name -> the names of this search
+function namesAll(q) {
+  return cached(NAMES, 'Any|' + q.toLowerCase(), 10 * 60000, async () => {
+    const r = await bp('GET', `/api/fpname?q=${encodeURIComponent(q.slice(0, 80))}`), m = new Map();
+    for (const [b, l] of Object.entries((r && r.names) || {})) if (Array.isArray(l)) m.set(b, new Set(l.map(ascii)));
+    return m;
+  }, 300).catch(() => new Map());
+}
 // a year either side: the RC's year of making and the maker's model year differ by one (Yamaha's model year runs ahead)
 const fitOf = (sp, year) => (!year || !sp.length ? null : sp.some(x => !x || (year >= x[0] - 1 && year <= x[1] + 1)));
 async function partsFor(bike, q) {
@@ -428,5 +436,5 @@ async function api(req, res, u, s, h) {
   throw h.err(404, 'Not found.');
 }
 
-module.exports = { init, api, _: { namesOf, toks, score, scoreAlts, same, sure, decide, candidates, bikeOf, yearsOf, brandOf, fits, head, partsFor, answer, HEAD, MODEL, OURS, NAMES,
+module.exports = { init, api, _: { namesOf, namesAll, toks, score, scoreAlts, same, sure, decide, candidates, bikeOf, yearsOf, brandOf, fits, head, partsFor, answer, HEAD, MODEL, OURS, NAMES,
   bp, bpFile, cached, stale, ours, jcOf, pickKey, twinOf, BRAND_LIST, SLUGS, ORDER, OTHER_MAKERS, BRAND_WORDS } };   // the second line: Find Part (findpart.js)

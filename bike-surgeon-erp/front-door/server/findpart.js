@@ -24,6 +24,8 @@
 //   GET  /__gate/api/fp/models?vb=                  the models of a brand
 //   GET  /__gate/api/fp/reg?no=<vehicle number>     the bike of a vehicle number (RC: vehicles.js) and its book
 //   GET  /__gate/api/fp/pn?q=<part number>          a part number in every catalogue, with our stock
+//   GET  /__gate/api/fp/any?q=<part name>           Find Part's start: our stock items with that name, for any bike
+//   GET  /__gate/api/fp/anycat?q=<part name>&n=     Find Part's start: that name in every catalogue (first n lines, with our stock)
 //   POST /__gate/api/fp/pick {jc, vb, vm}           the model of the job card's vehicle (as the part push's pick)
 //   POST /__gate/api/fp/ed {jc|reg, vb, vm, v}      the book of that vehicle (kept for its next job cards)
 //   GET  /__gate/fp/img/<brand>/<diagram>?v=[&t=1|2]  a diagram (t=1: the small copy, t=2: the screen copy)
@@ -692,6 +694,124 @@ async function anyAnswer(text) {
   }
   return { q, spell, total: hit.length, shop: hit.slice(0, ANY_MAX).map(x => ({ id: x.id, n: x.n, pn: x.sn || x.bc, st: x.st, rack: x.rack, mrp: x.mrp, md: x.md })) };
 }
+// Sam 14 Dec 2026 6:09 PM IST ("catlogs ko read nahi kar raha hai", his screenshot: the start page showed our stock only): with no
+// bike picked, Bike Pharma's Find Part searches every brand's catalogue (its brand "Any": m2AllLoad, catSearch, catSplitFind). The
+// same here:
+//  - in each brand, the part names that have every word of the search (or of a mechanics' name for it, or a close spelling) and the
+//    sections that have one of them (Bike Pharma's catSplitFind); their lines, a split brand's from Bike Pharma (/api/cat/rows);
+//  - Bike Pharma's search over the lines of all the brands at once: its ranking, its spelling help, Sam's garage names;
+//  - one line per part number of a brand (its catDedupe), with the bikes it is in, its MRP and our stock; lines on no bike last.
+// The search reads a line's name, section and number only, so the same part in the same section on many bikes is one line for it
+// (a common word like "bracket" stays quick). The answer is kept 10 minutes; the stock is read each time.
+const ALL_N = 40, ALL_MAX = 200;
+const yieldNow = () => new Promise(r => setImmediate(r));
+const HW = new WeakMap();   // a brand's head -> its part names and sections, as the search reads them
+function headWords(h) {
+  let x = HW.get(h);
+  if (!x) {
+    const E = FPS._.E, desc = (h.desc || []).map(d => nice(d)), asm = (h.asm || []).map(d => nice(d));
+    const dw = desc.map(d => E.catNorm(d).split(' ').filter(Boolean)), aw = asm.map(d => E.catNorm(d).split(' ').filter(Boolean));
+    const own = new Set(dw.flat());
+    x = { desc, asm, dw, aw, own, near: [...own].filter(w => w.length >= 4 && !/\d/.test(w)), models: new Set(h.models.map(m => m.vm)) };
+    HW.set(h, x);
+  }
+  return x;
+}
+let AW = { key: '', vocab: null, rows: null };   // every brand's part-name words (the search's word groups) and one line per name (spelling)
+async function allWords(hs) {
+  const key = hs.map(h => h.vb + ':' + h.tag).join('|');
+  if (AW.key === key) return AW;
+  const vocab = new Set(), rows = [], seen = new Set();
+  for (const h of hs) {
+    await yieldNow();
+    const x = headWords(h);
+    for (const w of x.own) vocab.add(w);
+    x.dw.forEach((ws, i) => { const k = x.desc[i]; if (ws.length && !seen.has(k)) { seen.add(k); rows.push({ vb: 'All', dw: ws }); } });
+  }
+  return (AW = { key, vocab, rows });
+}
+const ALLQ = new Map();
+async function catAll(text) {
+  const E = FPS._.E, q = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (q.length < 2) return { q, total: 0, lines: [], fail: [], cut: [] };
+  const fail = [], got = await Promise.all(V.ORDER.map(vb => V.head(vb).catch(() => { fail.push((V.BRAND_LIST.find(b => b.vb === vb) || { brand: vb }).brand); return null; })));
+  const hs = got.filter(Boolean), A = await allWords(hs);
+  return V.cached(ALLQ, A.key + '|' + E.catNorm(q), 10 * 60000, () => catAll0(q, hs, A, fail), 60);
+}
+// "v bracket": no catalogue writes a one-letter word, so with nothing found the search goes again without it (the stock box's rule)
+async function catAll0(q, hs, A, fail) {
+  const a = await catAllQ(q, hs, A, fail), ws = q.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  const one = ws.filter(w => /^[A-Za-z]$/.test(w)), rest = ws.filter(w => !/^[A-Za-z]$/.test(w));
+  if (a.total || !one.length || !rest.some(w => /[A-Za-z]{3}/.test(w))) return { ...a, fail: [...new Set(a.fail)] };
+  const b = await catAllQ(rest.join(' '), hs, A, fail);
+  return b.total ? { ...b, q, drop: one.map(w => w.toUpperCase()), left: rest.join(' '), fuzzy: 1, partial: 1, fail: [...new Set(b.fail)] } : { ...a, fail: [...new Set(a.fail)] };
+}
+async function catAllQ(q, hs, A, fail) {
+  const E = FPS._.E, names = await within(V.namesAll(q), 1500, null), cut = [];
+  // the words looked for: the search's own word groups and those of the spellings the catalogues know ("clucth cabel" = CLUTCH CABLE)
+  E.bsRows(A.rows, 'All');
+  const sp = E.catSpell(q, 'All'), al = new Set();
+  for (const x of [q, ...(sp.fix.length ? sp.alts.slice(0, 4) : [])]) for (const a of E.catGroups(x, A.vocab).flat()) { const b = String(a).replace(/^[\^=~@]+/, ''); if (b) al.add(b); }
+  const nk = new Map(), keys = new Set();   // Sam's garage names of this search: per brand, and all of them for the search
+  if (names) for (const [b, l] of names) { const k = FPS.nameKeys(l); nk.set(b, k); for (const x of k) keys.add(x); }
+  const R = [], by = new Map();
+  for (const h of hs) {
+    await yieldNow();
+    const x = headWords(h), al2 = new Set(al);
+    for (const a of al) {   // a close spelling of a word this brand writes another way (Bike Pharma's catSplitFind)
+      if (a.includes(' ') || a.length < 4 || /\d/.test(a) || x.own.has(a)) continue;
+      const m = a.length > 6 ? 2 : 1;
+      for (const v of x.near) if (v !== a && E.dlev(a, v.slice(0, Math.min(v.length, a.length + 1)), m) <= m) al2.add(v);
+    }
+    const P = [...al2].map(a => a.split(' ')), di = [], ai = [], bn = nk.get(h.brand);
+    x.dw.forEach((ws, i) => { if (ws.length && (P.some(p => p.every(w => E.catW(ws, w))) || bn && bn.has(ws.join('')))) di.push(i); });
+    x.aw.forEach((ws, i) => { if (ws.length && P.some(p => p.some(w => E.catW(ws, w)))) ai.push(i); });
+    if (!di.length && !ai.length) continue;
+    let lines, mrp;
+    try {
+      if (h.d) { const D = new Set(di), S = new Set(ai); lines = h.d.d.filter(r => Array.isArray(r) && (D.has(r[6]) || S.has(r[3]))); mrp = h.d.mrp || {}; }
+      else { const r = await V.bp('POST', '/api/cat/rows', { b: h.vb, di, ai }); lines = Array.isArray(r && r.d) ? r.d : []; mrp = (r && r.mrp) || {}; if (r && r.more) cut.push(h.brand); }
+    } catch (e) { console.log('findpart: every catalogue,', h.vb, String((e && e.message) || e).slice(0, 160)); fail.push(h.brand); continue; }
+    const mk = new Map();
+    for (const k in mrp) { const v = Number(mrp[k]) || 0, kk = C.pk(k); if (v > 0 && kk && !mk.has(kk)) mk.set(kk, v); }
+    for (const r of lines) {
+      if (!Array.isArray(r)) continue;
+      const part = String(r[5] == null ? '' : r[5]).trim(), pk = /\s/.test(part) && !/\d/.test(part) ? '' : E.catPk(part);
+      const key = h.vb + '|' + (pk || '~') + '|' + r[6] + '|' + r[3];
+      let row = by.get(key);
+      if (!row) {
+        const desc = x.desc[r[6]] || part || '(no name in the catalogue)', asm = x.asm[r[3]] || 'Section', n = E.catNorm(desc);
+        row = { vb: h.vb, kind: 'd', desc, asm, part, pk, opk: '', spk: '', alt: E.catAlt(txt(r[8] || '')), dhay: ' ' + n + ' ', dw: n.split(' '),
+          hw: E.catNorm(desc + ' ' + asm).split(' '), i: R.length, nk: n.replace(/ /g, ''), h, vs: new Set(), mrp: Number(mrp[part]) || mrpOf(mk, C.pk(part)) };
+        by.set(key, row); R.push(row);
+      }
+      for (const v of r[11] || []) row.vs.add(v);
+    }
+  }
+  if (!R.length) return { q, total: 0, spell: null, lines: [], fail, cut };
+  await yieldNow();
+  const { c, spell } = FPS.run(R, A.vocab, q, keys.size ? keys : null, A.rows, 'All');
+  // the bikes of a part: every line of its number in the brand (catalogue order); a line on no bike of the list goes last
+  const vsOf = new Map();
+  for (const r of R) if (r.pk) { const k = r.vb + '|' + r.pk; let s = vsOf.get(k); if (!s) vsOf.set(k, s = new Set()); for (const v of r.vs) s.add(v); }
+  const out = (c.list || []).map(r => {
+    const h = r.h, x = headWords(h), on = new Set();
+    for (const v of (r.pk ? vsOf.get(r.vb + '|' + r.pk) : r.vs) || []) { const m = h.vmod[h.vars[v]]; if (m && x.models.has(m)) on.add(m); }
+    const models = h.models.map(m => m.vm).filter(m => on.has(m));
+    return { vb: r.vb, brand: h.brand, pn: r.part, pk: r.pk, n: r.desc, sec: r.asm, mrp: r.mrp || 0, models: models.slice(0, 40), nm: models.length };
+  });
+  const lines = out.filter(l => l.nm).concat(out.filter(l => !l.nm));
+  return { q, total: lines.length, spell: spell ? { q: spell.q } : null, fuzzy: c.fuzzy ? 1 : 0, partial: c.partial ? 1 : 0, kit: c.kit || 0,
+    drum: c.drum || '', lines: lines.slice(0, ALL_MAX), fail, cut };
+}
+async function catAllAnswer(text, n) {
+  const [a, o] = await Promise.all([catAll(text), V.ours().catch(() => null)]);
+  const k = Math.min(ALL_MAX, Math.max(ALL_N, Number(n) || ALL_N));
+  return { ...a, stk: o ? 1 : 0, lines: a.lines.slice(0, k).map(l => {
+    const hit = o && l.pk.length >= 4 ? C.stockOf(o.byKey, l.pk) : null;
+    return { ...l, pk: undefined, mrp: l.mrp || (hit ? (hit.find(y => y.mrp) || {}).mrp || 0 : 0), st: hit ? hit.reduce((t, y) => t + y.st, 0) : null, rack: hit ? (hit.find(y => y.rack) || {}).rack || '' : '' };
+  }) };
+}
 async function api(req, res, u, s, h) {
   const p = u.pathname, m = req.method, q = k => String(u.searchParams.get(k) || '');
   if (m === 'GET' && p === '/__gate/api/fp/jc') { await need(s, h, 'jc'); return send(req, res, 200, await jcAnswer(q('jc'))); }
@@ -701,8 +821,10 @@ async function api(req, res, u, s, h) {
     if (!catalogue.on()) return send(req, res, 200, { off: true, msg: OFF_MSG });
     const vb = q('vb'), vm = q('vm'), v = Number(q('v'));
     if (!V.SLUGS.includes(vb)) throw fail(400, 'Pick a brand.');
-    const md = await modelData(vb, vm);
-    return send(req, res, 200, await book(vb, vm, md.eds.some(x => x.v === v) ? v : edPick(md, '', 0).v));
+    const md = await modelData(vb, vm), k = C.pk(q('pn'));
+    // a bike button of a found part (pn): the newest book of the model that has that part, else the newest book
+    const has = k.length >= 4 ? md.eds.find(e => md.pages.some(pg => pg.rows.some(r => r.k === k && r.vs.includes(e.v)))) : null;
+    return send(req, res, 200, await book(vb, vm, md.eds.some(x => x.v === v) ? v : has ? has.v : edPick(md, '', 0).v));
   }
   if (m === 'GET' && p === '/__gate/api/fp/find') {   // a bike's search (Sam 14 Dec 2026: the same as Bike Pharma's)
     await need(s, h, 'any');
@@ -716,6 +838,11 @@ async function api(req, res, u, s, h) {
     await need(s, h, 'any');
     if (!catalogue.on()) return send(req, res, 200, { off: true, msg: OFF_MSG });
     return send(req, res, 200, await anyAnswer(q('q')));
+  }
+  if (m === 'GET' && p === '/__gate/api/fp/anycat') {   // the same, in every brand's catalogue (Bike Pharma's brand "Any")
+    await need(s, h, 'any');
+    if (!catalogue.on()) return send(req, res, 200, { off: true, msg: OFF_MSG });
+    return send(req, res, 200, await catAllAnswer(q('q'), q('n')));
   }
   if (m === 'GET' && p === '/__gate/api/fp/models') {
     await need(s, h, 'any');

@@ -281,4 +281,4 @@ let BS_ROWS=[];const BS_SPD=new WeakMap();
 const catRows=()=>BS_ROWS,catSplitE=()=>[],catSplitW=()=>({dw:[],aw:[]}),catVocab=()=>new Set(catRows().flatMap(r=>r.dw));
 function bsRows(rows,vb){if(BS_ROWS===rows)return;if(CAT_SPD&&BS_ROWS.length)BS_SPD.set(BS_ROWS,CAT_SPD);BS_ROWS=rows;const d=BS_SPD.get(rows);CAT_SPD=d||null;CAT_SPK=d?vb+'|'+rows.length:'';}
 module.exports={bsRows,catPk,catNorm,catAlt,catGroups,catFind,catPartial,catDedupe,catPadReal,catKitQ,catKitRow,catKitRank,catKitParts,catBelt,catDrum,catDisc,
-  catSpell,catSpTypo,dlev,fpIsPn,CAT_PAD,CAT_SHOE,CAT_ENGW,CAT_PNX,CAT_WORDS,FP_SYN};
+  catSpell,catSpTypo,catW,dlev,fpIsPn,CAT_PAD,CAT_SHOE,CAT_ENGW,CAT_PNX,CAT_WORDS,FP_SYN};

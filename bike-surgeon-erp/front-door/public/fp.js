@@ -32,6 +32,7 @@ const S = {
   have: new Set(),   // the part numbers in the job card's list
   st: null,          // the view: { v: home | pick | bike | sec | pn, b: {vb, vm, v}, id, hl }
   brands: null, vb: '', mf: '', models: {}, look: '', pn: null, msg: '', busy: '', err: '',
+  any: null, anyc: null, anyAll: false, anyMore: new Set(), anycBusy: false,   // Find Part's start: a part name in our stock and in every catalogue
   sel: null,         // the picked part of the section on screen (its row's index)
   hs: null,          // the numbers on its diagram: { L: [{t, b: [x0, y0, x1, y1]}], by: Ref -> row indexes, found: rows with a number }
   secKey: '', tok: 0, hlPending: false,
@@ -80,7 +81,7 @@ async function show(st) {
   S.st = st;
   if ((st.v === 'bike' || st.v === 'sec') && st.b && !same(bkOf(S.book || {}), st.b)) {
     app.innerHTML = wait('Opening the book…');
-    try { S.book = await ask(`/__gate/api/fp/book?vb=${encodeURIComponent(st.b.vb)}&vm=${encodeURIComponent(st.b.vm)}&v=${st.b.v}`); }
+    try { S.book = await ask(`/__gate/api/fp/book?vb=${encodeURIComponent(st.b.vb)}&vm=${encodeURIComponent(st.b.vm)}&v=${st.b.v}${st.b.pn ? '&pn=' + encodeURIComponent(st.b.pn) : ''}`); }
     catch (e) { if (S.st === st) app.innerHTML = errHtml(e, 'reload'); return; }
     if (S.st !== st) return;
     if (S.book.off) { app.innerHTML = `<p class="note">${esc(S.book.msg)}</p>`; S.book = null; return; }
@@ -481,7 +482,7 @@ function pickHtml() {
     ${S.err ? errHtml(S.err) : ''}
   </section>`;
 }
-async function pickModel(vb, vm, q) {
+async function pickModel(vb, vm, q, pn) {
   S.err = '';
   if (S.jc) {
     app.innerHTML = wait('Opening the book…');
@@ -490,7 +491,7 @@ async function pickModel(vb, vm, q) {
     return jcShow();
   }
   S.q = q || '';
-  go({ v: 'bike', b: { vb, vm, v: -1 } });
+  go({ v: 'bike', b: pn ? { vb, vm, v: -1, pn } : { vb, vm, v: -1 } });   // pn: the newest book that has this part
 }
 
 // ---------------- the menu's start: a vehicle number, a part number, or the brand and the model ---------------------------
@@ -505,7 +506,7 @@ function homeHtml() {
   </section>`;
 }
 async function look(text) {
-  const t = pk(text); S.look = String(text || '').trim(); S.err = ''; S.msg = ''; S.any = null;
+  const t = pk(text); S.look = String(text || '').trim(); S.err = ''; S.msg = ''; S.any = null; S.anyc = null; S.anyAll = false; S.anyMore = new Set(); anySeq++;
   if (t.length < 4) { S.msg = 'Type a vehicle number (KA17AB1234) or at least 4 letters or numbers of a part number.'; return render(); }
   if (REG.test(t)) {
     S.busy = 'Reading the vehicle…'; render();
@@ -531,23 +532,64 @@ async function pnLook(t) {
   catch (e) { S.busy = ''; S.err = e; render(); }
 }
 // pn: the words had a number too; found nothing by name, they are tried as a part number
+// Sam 14 Dec 6:09 PM IST ("catlogs ko read nahi kar raha hai"): every brand's catalogue too, as Bike Pharma's Find Part with no bike;
+// our stock shows first (it is quick), the catalogues' lines when they are in
+let anySeq = 0;
 async function anyLook(text, pn) {
+  const seq = anySeq;
   S.busy = 'Looking in our stock…'; render();
+  const cat = ask(`/__gate/api/fp/anycat?q=${encodeURIComponent(text)}`, null, 60000).then(c => c, e => ({ err: e }));
   try {
     const r = await ask(`/__gate/api/fp/any?q=${encodeURIComponent(text)}`); S.busy = '';
+    if (seq !== anySeq) return;
     if (r.off) { S.msg = r.msg; return render(); }
-    if (!r.shop.length && pn) return pnLook(pn);
     S.any = r; render();
-  } catch (e) { S.busy = ''; S.err = e; render(); }
+  } catch (e) { S.busy = ''; if (seq === anySeq) { S.err = e; render(); } return; }
+  const c = await cat;
+  if (seq !== anySeq || !S.any) return;
+  // the words had a number too and nothing has that name: they are tried as a part number
+  if (pn && !S.any.shop.length && (c.err || !c.lines || !c.lines.length)) return pnLook(pn);
+  S.anyc = c; render();
+}
+async function anyCatMore() {
+  const c = S.anyc, seq = anySeq;
+  if (!c || !c.lines) return;
+  S.anycBusy = true; render();
+  try { const r = await ask(`/__gate/api/fp/anycat?q=${encodeURIComponent(S.any.q)}&n=${c.lines.length + 40}`, null, 60000); if (seq === anySeq) S.anyc = r; }
+  catch (e) { if (seq === anySeq) S.anyc = { ...c, moreErr: e.message }; }
+  S.anycBusy = false; render();
 }
 function anyHtml() {
-  const r = S.any, shown = r.spell ? r.spell.q : r.q;
-  const rows = r.shop.map(x => `<div class="pr o"><span class="pm"><b>${esc(x.n)}</b><small>${[x.pn ? `<span class="mono">${esc(x.pn)}</span>` : '', x.md ? 'For ' + esc(x.md) : '', x.rack ? 'rack ' + esc(x.rack) : ''].filter(Boolean).join(' · ')}</small></span>
+  const r = S.any, c = S.anyc, shown = (c && c.spell ? c.spell.q : '') || (r.spell ? r.spell.q : r.q);
+  const sh = S.anyAll ? r.shop : r.shop.slice(0, 6);
+  const rows = sh.map(x => `<div class="pr o"><span class="pm"><b>${esc(x.n)}</b><small>${[x.pn ? `<span class="mono">${esc(x.pn)}</span>` : '', x.md ? 'For ' + esc(x.md) : '', x.rack ? 'rack ' + esc(x.rack) : ''].filter(Boolean).join(' · ')}</small></span>
     <span class="ps">${stockHtml(x.st, '', 1)}${x.mrp ? `<small>MRP ${inr(x.mrp)}</small>` : ''}</span></div>`).join('');
-  return `${r.spell ? `<p class="note">Showing results for “${esc(r.spell.q)}” (you typed “${esc(r.q)}”).</p>` : ''}
-    ${r.shop.length ? `<div class="sres-h"><b>In our stock list</b><small class="muted">${r.total > r.shop.length ? `first ${r.shop.length} of ${r.total}` : r.total}</small></div><div class="plist">${rows}</div>`
-      : `<div class="empty">“${esc(r.q)}” is not in our stock list by that name.</div>`}
-    <p class="muted" style="margin:8px 0 0">To see “${esc(shown)}” in the catalogue, pick the brand and the model below: the bike opens with this search.</p>`;
+  const stock = r.shop.length ? `<div class="sres-h"><b>In our stock list</b><small class="muted">${r.total > sh.length ? `${sh.length} of ${r.total}` : r.total}</small></div><div class="plist">${rows}</div>
+      ${r.shop.length > 6 ? `<div class="row" style="margin:6px 0 0"><button class="btn sm" data-a="anyall">${S.anyAll ? 'Show fewer' : `Show all ${r.shop.length}`}</button></div>` : ''}`
+    : `<div class="empty">“${esc(r.q)}” is not in our stock list by that name.</div>`;
+  let cat;
+  if (!c) cat = `<div class="sres-h" style="margin-top:14px"><b>In the catalogues</b></div>${wait('Looking in every brand’s catalogue…')}`;
+  else if (c.err) cat = `<div class="sres-h" style="margin-top:14px"><b>In the catalogues</b></div>${errHtml(c.err, 'anycat')}`;
+  else if (c.off) cat = `<p class="note">${esc(c.msg || '')}</p>`;
+  else {
+    const lines = c.lines.map((x, i) => {
+      const open = S.anyMore.has(i), ms = open ? x.models : x.models.slice(0, 8);
+      return `<div class="pr"><span class="ref">${esc(x.brand.slice(0, 3).toUpperCase())}</span><span class="pm"><b>${esc(x.n)}</b>
+        <small>${x.pn ? `<span class="mono">${esc(x.pn)}</span> · ` : ''}${esc(x.brand)}${x.sec ? ' · ' + esc(x.sec) : ''}</small>
+        ${ms.length ? `<span class="row" style="margin-top:4px">${ms.map(m => `<button class="btn sm" data-a="model" data-vb="${esc(x.vb)}" data-vm="${esc(m)}" data-pq="${esc(x.pn || shown)}" data-pn="${esc(x.pn || '')}">${esc(m)}</button>`).join('')}${x.nm > ms.length ? (open ? `<small class="muted">+${x.nm - ms.length} more: pick the bike below</small>` : `<button class="btn sm" data-a="anymods" data-i="${i}">+${x.nm - ms.length} more</button>`) : ''}</span>` : '<small class="muted">On no bike of the list</small>'}</span>
+        <span class="ps">${stockHtml(x.st, x.rack, c.stk)}${x.mrp ? `<small>MRP ${inr(x.mrp)}</small>` : ''}</span></div>`;
+    }).join('');
+    cat = `<div class="sres-h" style="margin-top:14px"><b>In the catalogues</b><small class="muted">${c.total > c.lines.length ? `first ${c.lines.length} of ${c.total}` : c.total}</small></div>
+      ${c.spell && c.spell.q !== String(r.q).toUpperCase() ? `<p class="note">Showing the catalogues’ “${esc(c.spell.q)}” (you typed “${esc(r.q)}”).</p>` : ''}
+      ${c.drop ? `<p class="note">No catalogue writes “${esc(c.drop.join(', '))}” as a word. Showing the lines for “${esc(c.left)}”.</p>`
+        : c.kit ? '<p class="note">No chain sprocket kit here: the catalogues list the drive chain and the sprockets as separate parts. Showing those.</p>'
+        : c.partial ? `<p class="note">Not every word of “${esc(shown)}” matched. Showing the closest parts.</p>` : ''}
+      ${c.fail && c.fail.length ? `<p class="note">${esc(c.fail.join(', '))}: the catalogue did not answer just now. <button class="btn sm" data-a="anycat">Try again</button></p>` : ''}
+      ${c.lines.length ? `<p class="muted" style="margin:0">Tap a bike to open its diagram with this part.</p><div class="plist">${lines}</div>` : `<div class="empty">“${esc(r.q)}” is in no catalogue by that name. Try another word, or the part number.</div>`}
+      ${c.total > c.lines.length ? `<div class="row" style="margin:6px 0 0">${S.anycBusy ? wait('Reading more…') : `<button class="btn sm" data-a="anycatmore">Show ${Math.min(40, c.total - c.lines.length)} more</button>`}${c.moreErr ? `<small class="muted">${esc(c.moreErr)}</small>` : ''}</div>` : ''}`;
+  }
+  return `${r.spell ? `<p class="note">Showing results for “${esc(r.spell.q)}” (you typed “${esc(r.q)}”).</p>` : ''}${stock}${cat}
+    <p class="muted" style="margin:10px 0 0">Or pick the brand and the model below: the bike opens with “${esc(shown)}”.</p>`;
 }
 function pnHtml() {
   const r = S.pn || { q: '', lines: [] };
@@ -555,7 +597,7 @@ function pnHtml() {
     const ms = x.vb ? x.models.slice(0, 8) : [];
     return `<div class="pr"><span class="ref">${esc((x.brand || x.vb).slice(0, 3).toUpperCase())}</span><span class="pm"><b>${esc(x.n || x.pn)}</b>
       <small><span class="mono">${esc(x.pn)}</span> · ${esc(x.brand || x.vb)}${x.sec ? ' · ' + esc(x.sec) : ''}${x.q ? ' · Qty ' + esc(x.q) : ''}</small>
-      ${ms.length ? `<span class="row" style="margin-top:4px">${ms.map(m => `<button class="btn sm" data-a="model" data-vb="${esc(x.vb)}" data-vm="${esc(m)}" data-pq="${esc(x.pn)}">${esc(m)}</button>`).join('')}${x.models.length > ms.length ? `<small class="muted">+${x.models.length - ms.length} more</small>` : ''}</span>` : ''}</span>
+      ${ms.length ? `<span class="row" style="margin-top:4px">${ms.map(m => `<button class="btn sm" data-a="model" data-vb="${esc(x.vb)}" data-vm="${esc(m)}" data-pq="${esc(x.pn)}" data-pn="${esc(x.pn)}">${esc(m)}</button>`).join('')}${x.models.length > ms.length ? `<small class="muted">+${x.models.length - ms.length} more</small>` : ''}</span>` : ''}</span>
       <span class="ps">${stockHtml(x.st, x.rack, r.stk)}${x.mrp ? `<small>MRP ${inr(x.mrp)}</small>` : ''}</span></div>`;
   });
   return `<section class="home"><nav class="crumb"><button data-a="home">${ic('back')}Find Part</button><span>›</span><span class="mono">${esc(r.q)}</span></nav>
@@ -680,9 +722,13 @@ document.addEventListener('click', e => {
   if (a === 'clearq') { S.q = ''; const q = $('#q'); if (q) { q.value = ''; q.focus(); } return paintSearch(); }
   if (a === 'reload') { app.innerHTML = wait('Opening…'); return S.jc ? jcLoad() : show(S.st || { v: 'home' }); }
   if (a === 'look') return look(S.look);
+  if (a === 'anyall') { S.anyAll = !S.anyAll; return render(); }
+  if (a === 'anymods') { S.anyMore.add(Number(t.dataset.i)); return render(); }
+  if (a === 'anycatmore') return anyCatMore();
+  if (a === 'anycat') return look(S.look);
   if (a === 'home') { S.d = null; S.err = ''; S.msg = ''; return go({ v: 'home' }); }
   if (a === 'brand') { S.vb = S.vb === t.dataset.vb ? '' : t.dataset.vb; S.mf = ''; render(); if (S.vb) models(S.vb).then(render, err => { S.err = err; render(); }); return; }
-  if (a === 'model') return pickModel(t.dataset.vb, t.dataset.vm, t.dataset.pq || (S.any && !S.jc ? S.any.q : ''));
+  if (a === 'model') return pickModel(t.dataset.vb, t.dataset.vm, t.dataset.pq || (S.any && !S.jc ? S.any.q : ''), t.dataset.pn || '');
   if (a === 'change') { S.vb = (S.d && S.d.bike && S.d.bike.vb) || ''; S.mf = ''; go({ v: 'pick' }); brands().then(render, () => {}); if (S.vb) models(S.vb).then(render, () => {}); return; }
   if (a === 'unchange') return history.back();
   if (a === 'auto') { app.innerHTML = wait('Finding the bike from the job card…'); return ask('/__gate/api/fp/pick', { jc: S.jc, vb: '', vm: '' }).then(d => { S.d = d; jcShow(); }, e2 => { app.innerHTML = errHtml(e2, 'reload'); }); }

@@ -94,11 +94,22 @@ function search(b, q, names) {
   q = String(q || '').replace(/\s+/g, ' ').trim().slice(0, 80);
   const { rows, vocab } = rowsOf(b);
   if (!q || !rows.length) return { q, total: 0, hits: [] };
-  E.bsRows(rows, b.vb);
+  const { c, spell } = run(rows, vocab, q, names, rows, b.vb);
+  const list = c.list || [];
+  // a part number: the stock box looks for it, and for the old, new and alternate numbers of the first parts found (Bike Pharma's pnQ)
+  const isPn = E.fpIsPn(q), keys = [];
+  if (isPn) for (const r of list.slice(0, 5)) for (const v of [r.pk, r.opk, r.spk, ...(r.alt || [])]) if (v && v.length >= 5) keys.push(v);
+  return { q, total: list.length, hits: list.slice(0, 150).map(r => [r.si, r.j]), pn: c.pn ? 1 : 0, fuzzy: c.fuzzy ? 1 : 0, partial: c.partial ? 1 : 0,
+    kit: c.kit || 0, alias: c.alias ? 1 : 0, drum: c.drum || '', spell, isPn, keys };
+}
+// Bike Pharma's catSearch on these lines (one bike's, or every catalogue's lines a search can match: server/findpart.js catAll);
+// spRows + vb: the lines whose words make the spelling list (the bike's own lines, or every part name of every catalogue)
+function run(rows, vocab, q, names, spRows, vb) {
+  E.bsRows(spRows, vb);
   let c = once(rows, vocab, q, names), spell = null;
   // nothing, or only a guess: the words spelt as the catalogue spells them ("clucth cabel" = clutch cable)
-  if (!c.pn && (!c.list.length || c.fuzzy || E.catSpTypo(q, b.vb))) {
-    const sp = E.catSpell(q, b.vb);
+  if (!c.pn && (!c.list.length || c.fuzzy || E.catSpTypo(q, vb))) {
+    const sp = E.catSpell(q, vb);
     if (sp.fix.length) {
       let fb = null;
       for (const q2 of sp.alts) {
@@ -113,12 +124,7 @@ function search(b, q, names) {
       if (fb) { c = fb.R; spell = fb.spell; }
     }
   }
-  const list = c.list || [];
-  // a part number: the stock box looks for it, and for the old, new and alternate numbers of the first parts found (Bike Pharma's pnQ)
-  const isPn = E.fpIsPn(q), keys = [];
-  if (isPn) for (const r of list.slice(0, 5)) for (const v of [r.pk, r.opk, r.spk, ...(r.alt || [])]) if (v && v.length >= 5) keys.push(v);
-  return { q, total: list.length, hits: list.slice(0, 150).map(r => [r.si, r.j]), pn: c.pn ? 1 : 0, fuzzy: c.fuzzy ? 1 : 0, partial: c.partial ? 1 : 0,
-    kit: c.kit || 0, alias: c.alias ? 1 : 0, drum: c.drum || '', spell, isPn, keys };
+  return { c, spell };
 }
 // the part-names list's answer (names of one search, per brand) -> the keys the lines are matched by
 const nameKeys = l => new Set([...(l || [])].map(n => E.catNorm(n).replace(/ /g, '')).filter(Boolean));
@@ -165,4 +171,4 @@ function shopAll(items, q, isPn, keys) {
   return hit.sort((a, b) => b.fit - a.fit || (b.st > 0) - (a.st > 0) || a.n.localeCompare(b.n));
 }
 
-module.exports = { search, nameKeys, shop, shopAll, _: { rowsOf, pnSearch, nameSearch, once, E } };
+module.exports = { search, run, nameKeys, shop, shopAll, _: { rowsOf, pnSearch, nameSearch, once, E } };

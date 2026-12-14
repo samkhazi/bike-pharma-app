@@ -72,6 +72,9 @@ function migrate() {
     CREATE INDEX IF NOT EXISTS bill_files_bill ON bill_files(bill);
     CREATE INDEX IF NOT EXISTS vbl_part ON vendor_bill_lines(part);`);
   db.exec('CREATE INDEX IF NOT EXISTS vbills_stage ON vendor_bills(flow, stage)');
+  // Sam 14 Dec: photos found on the internet (server/webphoto.js): web 1 = still to check, 2 = a staff member said Right
+  add('photos', [['web', 'INTEGER NOT NULL DEFAULT 0']]);
+  db.exec('CREATE INDEX IF NOT EXISTS photos_web ON photos(web) WHERE web = 1');
   // Sam 6 Nov: bills with no due date (old imported bills) get bill date + the vendor's credit days
   db.exec(`UPDATE vendor_bills SET due = date(inv_date, '+' || coalesce((SELECT days FROM vendors v WHERE v.id = vendor_bills.vendor), 0) || ' days')
     WHERE coalesce(due, '') = '' AND inv_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'`);

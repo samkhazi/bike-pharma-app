@@ -150,6 +150,9 @@ router.post('/parts/:id/reduce', change(BOSS, (m, b, req) => inv.reduce(m, req.p
 router.post('/parts/:id/return', change(STAFF, (m, b, req) => inv.returnIn(m, req.params.id, b)));
 router.post('/parts/:id/photos', express.json({ limit: '30mb' }), change(STAFF, (m, b, req) => inv.addPhoto(m, req.params.id, b)));
 router.delete('/parts/:id/photos/:pid', change(STAFF, (m, b, req) => inv.delPhoto(m, req.params.id, req.params.pid)));
+// Sam 14 Dec: internet photos (server/webphoto.js): Right (one or many), Wrong (the next picture of the search comes)
+router.post('/webphotos/right', change(STAFF, (m, b) => inv.webRight(m, b.ids)));
+router.post('/parts/:id/photos/:pid/wrong', can(STAFF, async (m, req) => ({ ok: true, ...(await inv.webWrong(m, req.params.id, req.params.pid)) })));
 router.post('/import/parts-csv', express.json({ limit: '30mb' }), change(BOSS, (m, b) => csv.importParts(m, b)));
 
 // ---- vendors, stock in, payments -----------------------------------------------------------------------------------

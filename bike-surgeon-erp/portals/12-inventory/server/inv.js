@@ -64,7 +64,7 @@ function partOut(p, me, { photos } = {}) {
     sell: p.sell || 0,
     stock: p.stock, alert: p.alert, rack: p.rack, batch: p.batch, bar: p.bar, wty: p.wty, active: !!p.active,
     lastSale: p.last_sale, addedBy: p.added_by, addedAt: p.added_at, v: p.v,
-    low: p.alert > 0 && p.stock <= p.alert, photos: ph.map(x => ({ id: x.id, url: photoUrl(x), old: !!x.old })).filter(x => x.url),
+    low: p.alert > 0 && p.stock <= p.alert, photos: ph.map(x => ({ id: x.id, url: photoUrl(x), old: !!x.old, ...(x.web ? { web: x.web } : {}) })).filter(x => x.url),
     photoCount: ph.length,
   };
 }
@@ -89,6 +89,7 @@ function partFilter({ q, store, brand, f, rack, days, ids } = {}) {
   if (f === 'neg') where.push('p.stock < 0');
   if (f === 'instock') where.push('p.stock > 0');
   if (f === 'nophoto') where.push('NOT EXISTS (SELECT 1 FROM photos x WHERE x.part = p.id)');
+  if (f === 'webcheck') where.push('EXISTS (SELECT 1 FROM photos x WHERE x.part = p.id AND x.web = 1)');   // Sam 14 Dec: internet photos to check
   if (f === 'norack') where.push("p.rack = ''");
   if (f === 'noprice') where.push('p.mrp <= 0');
   if (f === 'dead') { where.push("p.stock > 0 AND (p.last_sale IS NULL OR p.last_sale < ?) AND substr(p.added_at, 1, 10) < ?"); args.push(dead, dead); }
@@ -737,6 +738,23 @@ function addPhoto(me, id, b) {
   });
   return { msg: 'Photo added.' };
 }
+// Sam 14 Dec: an internet photo (server/webphoto.js) checked by staff. Right: it stays as the part's photo. Wrong: it goes,
+// and the next picture of the same search comes (no new search, nothing to pay). ids: many at once, all Right.
+function webRight(me, ids) {
+  const list = (Array.isArray(ids) ? ids : [ids]).map(Number).filter(n => n > 0).slice(0, 200);
+  let n = 0;
+  db.tx(() => { for (const pid of list) n += Number(db.run('UPDATE photos SET web = 2 WHERE id = ? AND web = 1' + (me.only ? ' AND part IN (SELECT id FROM parts WHERE store = ?)' : ''), pid, ...(me.only ? [me.only] : [])).changes); });
+  if (n) audit(me, 'internet photo right', `${n} photo${n > 1 ? 's' : ''}`);
+  return { msg: n > 1 ? `${n} photos kept.` : 'Photo kept.', n };
+}
+async function webWrong(me, id, photoId) {
+  const ph = db.one('SELECT * FROM photos WHERE id = ? AND part = ? AND web > 0', Number(photoId), Number(id)) || fail(404, 'Photo not found.');
+  const p = partRow(id);
+  db.tx(() => { db.run('DELETE FROM photos WHERE id = ?', ph.id); audit(me, 'internet photo wrong', `${p.pno} ${ph.file}`); });
+  try { fs.unlinkSync(path.join(PHOTO_DIR(), ph.file)); } catch (e) { /* already gone */ }
+  const next = await require('./webphoto').nextFor(p.id).catch(() => false);
+  return { msg: next ? 'Removed. The next internet photo is there: check it.' : 'Removed. No other internet photo found for this part.', next: !!next };
+}
 function delPhoto(me, id, photoId) {
   const ph = db.one('SELECT * FROM photos WHERE id = ? AND part = ?', Number(photoId), Number(id)) || fail(404, 'Photo not found.');
   db.tx(() => { db.run('DELETE FROM photos WHERE id = ?', ph.id); audit(me, 'photo removed', ph.file); });
@@ -812,6 +830,7 @@ function kpis(me) {
       FROM parts WHERE active = 1 AND store = ?`, s);
     k[s] = { parts: r.parts, pcs: r.pcs, mrpValue: Math.round(r.mrpv), ...(seesCost(me) ? { costValue: Math.round(r.costv) } : {}), low: r.low || 0, out: r.out || 0, neg: r.neg || 0, alertLow: r.alow || 0,
       noPhoto: db.one('SELECT count(*) n FROM parts p WHERE active = 1 AND store = ? AND NOT EXISTS (SELECT 1 FROM photos x WHERE x.part = p.id)', s).n,
+      webCheck: db.one('SELECT count(*) n FROM parts p WHERE active = 1 AND store = ? AND EXISTS (SELECT 1 FROM photos x WHERE x.part = p.id AND x.web = 1)', s).n,
       dead: db.one(`SELECT count(*) n FROM parts p ${partFilter({ store: s, f: 'dead' }).sql}`, ...partFilter({ store: s, f: 'dead' }).args).n };
   }
   const v = db.one(`SELECT coalesce(sum(amount - paid),0) due, coalesce(sum(CASE WHEN due < ? THEN amount - paid END),0) late, sum(due < ?) nlate FROM vendor_bills WHERE status = 'PENDING'${oS}`, today(), today(), ...oA);
@@ -930,6 +949,6 @@ module.exports = { vendorSeen, ownStores,
   reorderCount, STORES, ML_CATS, REDUCE_WHY, PAY_MODES, httpError, fail, pkeyOf, seesCost, gstSlabs, partOut, partRow, listParts, getPart, findByCode, addPart, editPart, setActive, bulkEdit,
   move, reduce, returnIn, vendorsList, saveVendor, vendorPage, billPage, listBills, stockIn, cancelBill, pay, vendorReturn, vendorReturnDone,
   transfer, listTransfers, addOrder, editOrder, carryOrders, orderSheet, reorder, startCount, listCounts, countPage, applyCount,
-  importSales, dataCheck, mergeParts, dropGstCheck, addPhoto, delPhoto, PHOTO_DIR, addAlert, alertsFor, seeAlerts, dailyAlerts, alertPhones, kpis, byBrand, movers, movesLog, gstStock, dues, queue, audit, partFilter, today, stamp,
+  importSales, dataCheck, mergeParts, dropGstCheck, addPhoto, delPhoto, webRight, webWrong, PHOTO_DIR, addAlert, alertsFor, seeAlerts, dailyAlerts, alertPhones, kpis, byBrand, movers, movesLog, gstStock, dues, queue, audit, partFilter, today, stamp,
   liveCheck, stockCheck,
 };

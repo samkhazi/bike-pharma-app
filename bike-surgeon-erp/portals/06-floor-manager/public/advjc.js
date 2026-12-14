@@ -180,7 +180,7 @@ function draw() {
   }
   el.innerHTML = `<form class="modal wf-modal aj-pop ${POP.k}" role="dialog" aria-modal="true" aria-labelledby="ajT" data-aj-form="1">
    <div class="between"><h2 id="ajT">${title}</h2><button type="button" class="btn" data-aj="close" aria-label="Close">✕</button></div>
-   ${body}${POP.err ? `<div class="errbox">${esc(POP.err)}</div>` : ''}<div class="row aj-pb">${btns}</div></form>`;
+   <div class="aj-scroll">${body}${POP.err ? `<div class="errbox">${esc(POP.err)}</div>` : ''}</div><div class="row aj-pb">${btns}</div></form>`;
   const f = fid ? document.getElementById(fid) : null;
   if (f) { f.focus(); try { if (pos != null) f.setSelectionRange(pos, pos); } catch { /* not a text box */ } }
 }
@@ -296,7 +296,10 @@ css.textContent = `.aj-bar{background:color-mix(in srgb,var(--yel) 16%,var(--car
 .ae-wa small{color:var(--muted);font-size:12px}
 .ae-wa.off{border-color:var(--line);background:var(--card)}
 .aj-pb a.btn{text-decoration:none;color:inherit}
-.aj-pop{width:540px}
+.aj-pop{width:540px;max-height:calc(100vh - 96px);max-height:calc(100dvh - 96px);overflow:hidden}
+/* a long popup (an estimate with 25 parts) scrolls inside; its title and buttons stay in sight (Sam 14 Dec 2:15 PM) */
+.aj-scroll{display:flex;flex-direction:column;gap:14px;overflow-y:auto;min-height:0;flex:1 1 auto;overscroll-behavior:contain;margin:0 -6px;padding:0 6px 2px}
+.aj-pop>.between,.aj-pop>.aj-pb{flex:none}
 .aj-pop h2{display:flex;align-items:center;gap:8px}
 .aj-pop h2 .i{width:20px;height:20px}
 .aj-pop.del h2 .i{color:var(--redT)}

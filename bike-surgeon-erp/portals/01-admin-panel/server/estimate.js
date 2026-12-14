@@ -249,7 +249,8 @@ async function send(jcId, byName) {
     try {
       let png;
       try { png = IMG.render(imgOf(e, m.o)); } catch (er) { console.error('estimate picture:', er.message); throw new Error('the estimate picture was not made'); }
-      try { fs.writeFileSync(path.join(c.dir, file), png, { mode: 0o644 }); }
+      // readable by the web server that gives it to SmartPing, whatever this process's umask (as the counter's pictures)
+      try { fs.writeFileSync(path.join(c.dir, file), png, { mode: 0o644 }); fs.chmodSync(path.join(c.dir, file), 0o644); }
       catch (er) { console.error('estimate WhatsApp:', er.message); throw new Error('the estimate picture could not be saved on the server (the bills folder)'); }
       const name = e.name || 'Customer';
       const r = await X.postJson(c.url, { apiKey: X.waKey(), campaignName: w.tpl, destination: '+91' + e.phone, userName: name, source: 'erp-estimate',

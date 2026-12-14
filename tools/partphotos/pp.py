@@ -1,0 +1,70 @@
+# Part photos finder (Bike Pharma). Python 3 stdlib only. Runs on the server.
+#   python3 pp.py match hero        -> reads the source's sitemaps, matches our part numbers, saves ~/pp/hero_match.json, prints counts
+#   python3 pp.py fetch hero [N]    -> for matched parts, opens each product page, downloads the photo (max N parts), resumable
+import sys, os, re, json, gzip, csv, time, urllib.request, html
+HOME = os.path.expanduser('~/pp'); os.makedirs(HOME, exist_ok=True)
+UA = {'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/124 Safari/537.36'}
+up = lambda s: re.sub(r'[^A-Z0-9]', '', str(s or '').upper())
+def get(u, t=40):
+    for i in range(3):
+        try:
+            r = urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=t); b = r.read()
+            if u.endswith('.gz') or b[:2] == b'\x1f\x8b': b = gzip.decompress(b)
+            return b
+        except Exception as e:
+            err = e; time.sleep(3 * (i + 1))
+    raise err
+def ours(prefix):
+    f = os.path.expanduser('~/parts_photo_list.csv.gz'); d = {}
+    for r in csv.DictReader(gzip.open(f, 'rt')):
+        if r['brand'].lower().startswith(prefix) and not r['photo']: d[up(r['pn'])] = r['pn']
+    return d
+def locs(xml): return re.findall(r'<loc>\s*([^<\s]+)\s*</loc>', xml)
+# ---- sources: each gives brand prefix, list of (pn_key, page_url), and photo urls from a page ----
+def hero_list():
+    out = []
+    for sm in locs(get('https://shop.heromotocorp.com/sitemap.xml').decode()):
+        if 'sitemap-products' not in sm: continue
+        for u in locs(get(sm).decode()):
+            m = re.search(r'-([a-z0-9]+)/?$', u)
+            if m: out.append((up(m.group(1)), u))
+        time.sleep(1)
+    return out
+def hero_photos(page, pn):
+    p = html.unescape(page)
+    a = re.findall(r'https://shop\.heromotocorp\.com/s/[0-9a-f]+/g/[0-9a-f]+/[^"\'\s?]+?-800x800\.(?:jpe?g|png|webp)', p)
+    if not a:
+        a = re.findall(r'<meta[^>]+property="og:image"[^>]+content="([^"]+)"', p)
+    seen = []
+    for x in a:
+        if x not in seen: seen.append(x)
+    return seen
+SRC = {'hero': ('oe hero', hero_list, hero_photos)}
+def match(name):
+    pre, lister, _ = SRC[name]; mine = ours(pre); L = lister(); hit = {}
+    for k, u in L:
+        if k in mine and k not in hit: hit[k] = u
+    json.dump(hit, open(f'{HOME}/{name}_match.json', 'w'))
+    print(f'{name}: site products {len(L)}, our parts without photo {len(mine)}, matched {len(hit)}')
+    for k in list(hit)[:5]: print('  e.g.', mine[k], hit[k])
+def fetch(name, n):
+    _, _, ph = SRC[name]; hit = json.load(open(f'{HOME}/{name}_match.json'))
+    dn = f'{HOME}/{name}'; os.makedirs(dn, exist_ok=True)
+    idxf = f'{HOME}/{name}_photos.json'; idx = json.load(open(idxf)) if os.path.exists(idxf) else {}
+    todo = [k for k in hit if k not in idx][:n]; ok = 0
+    for i, k in enumerate(todo):
+        try:
+            urls = ph(get(hit[k]).decode('utf8', 'replace'), k); files = []
+            for j, u in enumerate(urls[:3]):
+                ext = os.path.splitext(u.split('?')[0])[1] or '.jpg'; f = f'{k}-{j}{ext}'
+                b = get(u); open(f'{dn}/{f}', 'wb').write(b); files.append(f)
+            idx[k] = {'page': hit[k], 'files': files}; ok += 1 if files else 0
+        except Exception as e:
+            idx[k] = {'page': hit[k], 'files': [], 'err': str(e)[:100]}
+        if i % 50 == 0:
+            json.dump(idx, open(idxf, 'w')); print(time.strftime('%H:%M:%S'), i, '/', len(todo), 'with photo', ok, flush=True)
+        time.sleep(1)
+    json.dump(idx, open(idxf, 'w')); print('done', len(todo), 'with photo', ok, '| total saved', sum(1 for v in idx.values() if v['files']))
+if __name__ == '__main__':
+    c, name = sys.argv[1], sys.argv[2]
+    match(name) if c == 'match' else fetch(name, int(sys.argv[3]) if len(sys.argv) > 3 else 10**9)

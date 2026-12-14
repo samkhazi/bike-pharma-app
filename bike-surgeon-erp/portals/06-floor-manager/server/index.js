@@ -36,6 +36,9 @@ const mrep = require('./mrep');
 // 11 Dec 2026 (Sam 11:35 AM IST, his "haan" 12:01 PM; Figma "Advisor job card (11 Dec)" A6, A6b, A7): the advisors, Sultan and the
 // owners delete a job card, on its page and in the New job card steps; a copy is kept 30 days (server/jcdel.js)
 const jcdel = require('./jcdel');
+// 14 Dec 2026 (Sam 1:23 PM IST; Figma "Estimate (14 Dec)" E1, E2): the job card's estimate for the advisors, Sultan and the
+// owners: its lines and total, Print / PDF and Send on WhatsApp, made and sent by the admin panel (server/est.js)
+const est = require('./est');
 
 function createApp() {
   const app = express();
@@ -99,6 +102,7 @@ function createApp() {
     insp.routes(app, requireUser);
     cover.routes(app, requireUser);
     mrep.routes(app, requireUser);
+    est.routes(app, requireUser);
     if (jcdel.on()) jcdel.routes(app, requireUser);
     // read only until switch day: approvals, bookings and mechanics are changed in the service app (the billing); a new job
     // card is made above (/api/newjc). Sign in, sign out, a PIN change and the other panels' feeds still work.

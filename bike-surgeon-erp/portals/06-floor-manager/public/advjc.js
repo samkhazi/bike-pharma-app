@@ -5,7 +5,10 @@
 //   A5  Complete job card: what is done and what is left (all optional), and the invoice it makes now (labour + parts used)
 //   A6  Delete job card: what goes with it and the reason (a copy is kept 30 days); A6b why it can't be deleted
 //   A7  New job card: the steps after step 1 have Delete this job card (newjc.js calls B.delOpen)
-// Saved by the floor server: mech.js (Work done, Service complete), wf.js (Complete job card + the invoice), jcdel.js (Delete).
+//   E1, E2 (Sam 14 Dec 2026 1:23 PM IST, Figma "Estimate (14 Dec)"): Estimate on the bar opens the job card's labour, parts and
+//       total worked out like the bill, Print / PDF and Send on WhatsApp; the bar says when it was sent last
+// Saved by the floor server: mech.js (Work done, Service complete), wf.js (Complete job card + the invoice), jcdel.js (Delete),
+// est.js (the estimate: made and sent by the admin panel).
 'use strict';
 (() => {
 const B = window.BSF;
@@ -15,7 +18,11 @@ const R = () => B.render();
 const mine = () => { const me = B.me(); return !!me && !me.mech && !me.pp && !me.pick && !me.fu && ['owner', 'service_manager', 'service_advisor'].includes(me.role); };
 const W = v => (v ? B.when(String(v).replace('T', ' ')) || String(v) : '');
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
-let SAVING = '', POP = null;   // POP: { k: 'done' | 'del', id, ... }
+let SAVING = '', POP = null;   // POP: { k: 'done' | 'del' | 'est', id, ... }
+const svg = d => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const IC_PRINT = svg('<path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>');
+const IC_SEND = svg('<path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4z"/>');
+const ph = p => { const x = String(p || ''); return x.length === 10 ? `${x.slice(0, 5)} ${x.slice(5)}` : x; };
 const dis = k => (SAVING ? 'disabled' : '') + (SAVING === k ? ' aria-busy="true"' : '');
 
 // ---------------- A1: the bar ----------------------------------------------------------------------------------------------------
@@ -31,13 +38,15 @@ function bar(id) {
   if (work && !I.sc) b.push(`<button class="btn${b.length ? '' : ' pri'}" data-aj="sc" data-id="${id}" ${dis('sc')}>${ic('done')}${SAVING === 'sc' ? 'Saving…' : 'Service complete'}</button>`);
   if (I.need) b.push(`<button class="btn aj-dark" data-aj="done" data-id="${id}" ${dis('done')}>Complete job card${ic('chev')}</button>`);
   if (!no && M && M.fa) b.push(`<button class="btn" data-aj="edit" data-id="${id}">${ic('pen')}Edit job card</button>`);
+  if (!no) b.push(`<button class="btn aj-est" data-aj="est" data-id="${id}">${ic('receipt')}Estimate</button>`);
   if (B.delOn()) b.push(`<button class="btn aj-del" data-aj="del" data-id="${id}" ${dis('del')}>${ic('trash')}Delete job card</button>`);
   if (!b.length) return '';
   const st = done ? `Completed by ${esc(I.done.by)} · ${esc(W(I.done.at))}` : no ? 'Not approved by the customer (zero bill).'
     : I.wd ? `Work done${I.wd.by ? ' · ' + esc(I.wd.by) : ''}, ${esc(W(I.wd.at))}` : work ? 'The bike is in work.' : I.mech ? '' : 'No mechanic given yet.';
   const tip = done || no ? '' : I.need ? 'Every step is optional: Complete job card marks what is left and makes the invoice.'
     : 'This job card was made before the new flow: it is billed as before.';
-  return `<section class="aj-bar"><div class="aj-btns">${b.join('')}</div>${st || tip ? `<p class="aj-st">${st}${st && tip ? ' · ' : ''}${tip}</p>` : ''}</section>`;
+  const line = [st, esc(tip), no ? '' : estLine(id)].filter(Boolean).join(' · ');
+  return `<section class="aj-bar"><div class="aj-btns">${b.join('')}</div>${line ? `<p class="aj-st">${line}</p>` : ''}</section>`;
 }
 const wf0 = B.wfJc;
 B.wfJc = id => bar(id) + (wf0 ? wf0(id) : '');
@@ -86,6 +95,67 @@ function delBody() {
   ${POP.why ? `<label class="field">${other ? 'The reason (needed)' : 'Note (optional)'}<input class="inp" id="aj-dnote" data-aji="dnote" maxlength="160" value="${esc(POP.note || '')}" placeholder="${other ? 'Why is it deleted?' : 'e.g. Customer took the bike back before work'}" autocomplete="off"></label>` : ''}`;
 }
 
+// ---------------- E1, E2: the estimate ------------------------------------------------------------------------------------------
+// EL: the last one made and sent of each job card (a quick read for the bar); EP: the estimate itself, read when the button is
+// pointed at or tapped (kept 20 seconds), so the popup opens with its numbers
+const EL = {}, EP = {};
+function loadLast(id, force) {
+  const x = EL[id];
+  if (x && (x.busy || (!force && Date.now() - x.t < 120000))) return;
+  EL[id] = { ...(x || {}), busy: true, t: Date.now() };
+  B.api('GET', `/est/${id}/last`).then(d => { const was = JSON.stringify((x || {}).last || null); EL[id] = { t: Date.now(), last: d.last || null }; if (JSON.stringify(EL[id].last) !== was) R(); },
+    () => { EL[id] = { t: Date.now(), last: (x || {}).last || null }; });
+}
+function estLine(id) {
+  loadLast(id);
+  const l = EL[id] && EL[id].last, w = l && l.wa;
+  if (w && w.st === 'sent') return `Estimate sent ${esc(W(w.at))} by ${esc(w.by || 'staff')} · ${esc(inr(w.total))} to ${esc(ph(w.phone))}`;
+  if (w && w.st === 'not sent' && l.kind === 'wa') return `<span class="aj-bad">Estimate not sent ${esc(W(w.at))}: ${esc(w.why || 'try again')}</span>`;
+  return l ? `Estimate ${esc(l.no)} made ${esc(W(l.at))} by ${esc(l.by || 'staff')} · ${esc(inr(l.total))}` : '';
+}
+function estGet(id, fresh) {
+  const x = EP[id];
+  if (x && !fresh && Date.now() - x.t < 20000) return x.p;
+  const p = B.api('GET', `/est/${id}`);
+  EP[id] = { t: Date.now(), p };
+  p.catch(() => { if (EP[id] && EP[id].p === p) delete EP[id]; });
+  return p;
+}
+async function estOpen(id) {
+  POP = { k: 'est', id, info: null, loadErr: '', err: '' };
+  draw();
+  try { const d = await estGet(id); if (POP && POP.k === 'est' && POP.id === id) POP.info = d; }
+  catch (e) { if (POP && POP.k === 'est' && POP.id === id) POP.loadErr = e.message; }
+  draw();
+}
+function estBody(id) {
+  if (POP.loadErr) return `<div class="errbox">${esc(POP.loadErr)}</div>`;
+  const d = POP.info;
+  if (!d) return '<div class="empty">Working out the estimate…</div>';
+  if (d.paid) return `<p class="note">Job card #${id} is paid already: its bill is the final one.</p>`;
+  const ln = (t, v, q, cls = '') => `<div class="ae-l ${cls}"><span>${esc(t)}${q ? ` <small>×${esc(q)}</small>` : ''}</span><b>${v}</b></div>`;
+  const lab = d.labour || [], parts = d.parts || [], n = Number(d.partsQty) || parts.reduce((a, x) => a + (Number(x.qty) || 1), 0);
+  const off = [['Special discount', d.special], ['Coupon', d.coupon], ['Wallet', d.wallet]].filter(x => Number(x[1]) > 0);
+  const W0 = d.wa || {}, l = d.last, w = l && l.wa, okPh = /^[6-9]\d{9}$/.test(String(d.phone || ''));
+  const was = w ? (w.st === 'sent' ? ` Last sent ${esc(W(w.at))} by ${esc(w.by || 'staff')}, ${esc(inr(w.total))} · sent.` : w.st === 'not sent' ? ` Last try ${esc(W(w.at))}: not sent (${esc(w.why || 'try again')}).` : '') : '';
+  const wa = !W0.on ? `<b>${IC_SEND}WhatsApp is off</b><small>${esc(W0.why || 'It cannot be sent now.')} Print / PDF works.</small>`
+    : !okPh ? `<b>${IC_SEND}No mobile number on this job card</b><small>Print the estimate and give it to the customer.</small>`
+    : `<b>${IC_SEND}Goes to ${esc(ph(d.phone))} on WhatsApp</b><small>As a PDF from our SmartPing number, template ${esc(W0.tpl || 'job_estimate')}.${was}</small>`;
+  return `<p class="ae-sub">${esc([d.plate, d.model, d.name, ph(d.phone)].filter(Boolean).join(' · '))}</p>
+  <div class="ae-box">
+   <div class="ae-h">Labour · ${plural(lab.length, 'line')}</div>
+   ${lab.length ? lab.map(x => ln(x.name, x.free ? 'Free' : esc(inr(x.price)))).join('') : '<div class="ae-l none"><span>No labour on it yet</span></div>'}
+   <div class="ae-h">Parts on the invoice · ${plural(n, 'item')}</div>
+   ${parts.length ? parts.map(x => ln(x.name, esc(inr(x.total)), x.qty)).join('') : '<div class="ae-l none"><span>None on its invoice yet</span></div>'}
+   ${off.map(x => ln(x[0], '−' + esc(inr(x[1])), '', 'minus')).join('')}${Math.abs(Number(d.round) || 0) >= 0.01 ? ln('Round off', (d.round < 0 ? '−' : '') + esc(inr(Math.abs(d.round)))) : ''}
+   <div class="ae-l ae-t"><span>Estimated total</span><b>${esc(inr(d.total))}</b></div>
+   ${Number(d.advance) > 0 ? ln('Advance paid', '−' + esc(inr(d.advance)), '', 'minus') + ln('Balance', esc(inr(d.balance))) : ''}
+  </div>
+  <small class="ae-note">Worked out like the bill (free service, discounts). Parts not on the invoice yet are not in it. The final bill can change.</small>
+  <div class="ae-wa ${W0.on && okPh ? '' : 'off'}">${wa}</div>`;
+}
+const estCan = d => !!d && !d.paid && !!(d.wa && d.wa.on) && /^[6-9]\d{9}$/.test(String(d.phone || ''));
+
 // ---------------- the popup ----------------------------------------------------------------------------------------------------------
 function draw() {
   let el = document.getElementById('ajpop');
@@ -94,7 +164,11 @@ function draw() {
   if (!el) { el = document.createElement('div'); el.id = 'ajpop'; el.className = 'scrim'; document.body.appendChild(el); }
   const id = POP.id, d = POP.info;
   let title, body, btns;
-  if (POP.k === 'done') {
+  if (POP.k === 'est') {
+    title = `${ic('receipt')}Estimate · Job card #${id}`; body = estBody(id);
+    btns = !d || d.paid || POP.loadErr ? '<button type="button" class="btn pri" data-aj="close">OK</button>'
+      : `<a class="btn" href="/api/est/${id}/pdf" target="_blank" rel="noopener" data-aj="estpdf" data-id="${id}">${IC_PRINT}Print / PDF</a><button type="submit" class="btn pri" ${estCan(d) && !SAVING ? '' : 'disabled'}>${IC_SEND}${SAVING === 'est' ? 'Sending…' : 'Send on WhatsApp'}</button>`;
+  } else if (POP.k === 'done') {
     title = `${ic('check')}Complete job card #${id}?`; body = doneBody(id);
     btns = `<button type="button" class="btn" data-aj="close">Cancel</button><button type="submit" class="btn pri" ${dis('done')}>${ic('check')}${SAVING === 'done' ? 'Completing…' : 'Complete + make invoice'}</button>`;
   } else {
@@ -135,6 +209,16 @@ const again = id => { if (B.wfLoad) B.wfLoad(id); if (B.onJc) B.onJc(id); B.load
 async function submit() {
   if (!POP || SAVING) return;
   const id = POP.id;
+  if (POP.k === 'est') {
+    if (!estCan(POP.info)) return;
+    const r = await post('est', `/est/${id}/send`, {});
+    if (r) {
+      toast(r.msg || 'Estimate sent.');
+      if (POP && POP.k === 'est' && POP.id === id && POP.info) { POP.info.last = r.last || POP.info.last; draw(); }
+      EL[id] = { t: Date.now(), last: r.last || null }; R();
+    } else loadLast(id, true);
+    return;
+  }
   if (POP.k === 'done') {
     const r = await post('done', `/wf/jc/${id}/complete`, { note: POP.note || '' });
     if (r) { POP = null; draw(); toast(r.msg || 'Completed.'); again(id); }
@@ -174,7 +258,11 @@ document.addEventListener('click', async e => {
     const el = document.getElementById('ai-iss-' + id);
     if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); setTimeout(() => { const f = document.getElementById('ai-new-' + id); if (f) f.focus({ preventScroll: true }); }, 350); }
   } else if (a === 'del') B.delOpen(id);
+  else if (a === 'est') estOpen(id);
+  else if (a === 'estpdf') setTimeout(() => loadLast(id, true), 2500);   // the PDF opens in its tab; the bar shows it a moment later
 });
+// pointing at Estimate reads it already, so the popup opens with its numbers
+document.addEventListener('pointerover', e => { const t = e.target.closest && e.target.closest('[data-aj="est"]'); if (t) estGet(Math.floor(+t.dataset.id || 0)).catch(() => {}); });
 
 const css = document.createElement('style');
 css.textContent = `.aj-bar{background:color-mix(in srgb,var(--yel) 16%,var(--card));border:1px solid color-mix(in srgb,var(--yel) 60%,var(--line));border-radius:16px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
@@ -185,6 +273,29 @@ css.textContent = `.aj-bar{background:color-mix(in srgb,var(--yel) 16%,var(--car
 .aj-del{color:var(--redT);border-color:color-mix(in srgb,var(--redT) 45%,var(--line));margin-left:auto}
 .aj-del:hover{border-color:var(--redT)}
 .aj-st{margin:0;font-size:12.5px;color:var(--muted)}
+.aj-st .aj-bad{color:var(--orangeT,#b45309);font-weight:600}
+.aj-btns .btn.aj-est{border:2px solid var(--yel)}
+.aj-pop.est h2 .i{color:var(--fg)}
+.ae-sub{margin:-4px 0 0;font-size:12.5px;color:var(--muted)}
+.ae-box{background:var(--soft);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+.ae-h{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin-top:4px}
+.ae-h:first-child{margin-top:0}
+.ae-l{display:flex;justify-content:space-between;gap:12px;font-size:13.5px}
+.ae-l span{min-width:0}
+.ae-l small{color:var(--muted);font-size:12px}
+.ae-l b{white-space:nowrap}
+.ae-l.none span{color:var(--muted)}
+.ae-l.minus b{color:var(--greenT)}
+.ae-t{border-top:1px solid var(--line);padding-top:8px;margin-top:4px;font-size:16px}
+.ae-t span{font-weight:800}
+.ae-t b{font-size:18px}
+.ae-note{color:var(--muted);font-size:12px}
+.ae-wa{border:1px solid color-mix(in srgb,var(--yel) 70%,var(--line));background:color-mix(in srgb,var(--yel) 16%,var(--card));border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;gap:4px}
+.ae-wa b{display:flex;align-items:center;gap:8px;font-size:13.5px}
+.ae-wa b .i{width:16px;height:16px}
+.ae-wa small{color:var(--muted);font-size:12px}
+.ae-wa.off{border-color:var(--line);background:var(--card)}
+.aj-pb a.btn{text-decoration:none;color:inherit}
 .aj-pop{width:540px}
 .aj-pop h2{display:flex;align-items:center;gap:8px}
 .aj-pop h2 .i{width:20px;height:20px}

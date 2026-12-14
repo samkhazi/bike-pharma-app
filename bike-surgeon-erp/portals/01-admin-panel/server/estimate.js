@@ -5,7 +5,12 @@
 // billing's quotation-print.php). A job card without a bill yet has only its labour.
 // Every PDF made is written down here (est_log, the panel's own database): who, when, the total. Its number EST-<job card>-<n>
 // goes up only when the total changes, so the same estimate printed twice keeps its number.
+// The same PDF goes to the customer on WhatsApp from the server (SmartPing, the template job_estimate), from the counter's bill
+// page and the advisor's job card on the Service floor (it asks here, this machine only: pub below).
 'use strict';
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 const db = require('./db');
 const C = require('./clock');
 const bw = require('./billwrite');
@@ -31,12 +36,15 @@ function revOf(jc, total) {
   const l = db.one('SELECT rev, total FROM est_log WHERE jc = ? ORDER BY id DESC LIMIT 1', jc);
   return !l ? 1 : Math.abs(Number(l.total) - total) < 0.005 ? iv(l.rev) : iv(l.rev) + 1;
 }
-// the last estimate of a job card (the bill page and the job card show it)
+// the last estimate of a job card (the bill page and the job card show it), and the last one sent on WhatsApp (wa)
 function last(jc) {
   try {
     tables();
-    const l = db.one('SELECT rev, total, kind, by, at, st FROM est_log WHERE jc = ? ORDER BY id DESC LIMIT 1', iv(jc));
-    return l ? { no: `EST-${iv(jc)}-${iv(l.rev)}`, total: Number(l.total) || 0, kind: S(l.kind), by: S(l.by), at: S(l.at), st: S(l.st) } : null;
+    const n = iv(jc), l = db.one('SELECT rev, total, kind, by, at, st FROM est_log WHERE jc = ? ORDER BY id DESC LIMIT 1', n);
+    if (!l) return null;
+    const w = db.one("SELECT rev, total, by, at, phone, st, why FROM est_log WHERE jc = ? AND kind = 'wa' ORDER BY id DESC LIMIT 1", n);
+    return { no: `EST-${n}-${iv(l.rev)}`, total: Number(l.total) || 0, kind: S(l.kind), by: S(l.by), at: S(l.at), st: S(l.st),
+      wa: w ? { no: `EST-${n}-${iv(w.rev)}`, total: Number(w.total) || 0, by: S(w.by), at: S(w.at), phone: S(w.phone), st: S(w.st), why: S(w.why) } : null };
   } catch { return null; }
 }
 
@@ -153,22 +161,97 @@ function pdfOf(e, o) {
 const pad = n => String(n).padStart(2, '0');
 const clockOf = d => { const h = d.getHours(); return `${pad(((h + 11) % 12) + 1)}:${pad(d.getMinutes())} ${h < 12 ? 'am' : 'pm'}`; };
 // an estimate's PDF, written down in the log: kind 'print' (the counter or the job card) or 'wa' (sent on WhatsApp)
-async function make(jcId, byName, kind) {
-  const e = await of(jcId);
+async function make(jcId, byName, kind, e0) {
+  const e = e0 || await of(jcId);
   if (e.paid) throw fail(409, `Job card #${e.jc} is paid already: print its bill instead.`);
   const rev = revOf(e.jc, e.total), no = `EST-${e.jc}-${rev}`;
   const d = C.now(), until = new Date(d.getTime()); until.setDate(until.getDate() + VALID_DAYS);
   const pdf = pdfOf(e, { no, when: `${C.dmy(d)}, ${clockOf(d)}`, until: C.dmy(until), by: S(byName).trim() });
   tables();
-  db.run('INSERT INTO est_log (jc, inv, rev, total, kind, by, at, phone, st) VALUES (?,?,?,?,?,?,?,?,?)', e.jc, e.inv || null, rev, e.total, kind, S(byName).trim() || null,
+  const row = db.run('INSERT INTO est_log (jc, inv, rev, total, kind, by, at, phone, st) VALUES (?,?,?,?,?,?,?,?,?)', e.jc, e.inv || null, rev, e.total, kind, S(byName).trim() || null,
     X.now().ymdHis, e.phone || null, kind === 'print' ? 'made' : 'sending');
-  return { pdf, e, no, name: `Estimate ${e.plate.replace(/\s+/g, '') || 'JC' + e.jc}.pdf` };
+  return { pdf, e, no, id: Number(row && row.lastInsertRowid) || 0, name: `Estimate ${e.plate.replace(/\s+/g, '') || 'JC' + e.jc}.pdf` };
 }
-// the counter's Print estimate (the bill page, Ongoing invoices and its search): the logged-in name, else the billing's name of it
-async function print(me, jc) {
+// the counter's Print estimate and Send (the bill page, Ongoing invoices and its search): the billing's name of the login, else its own
+async function byOf(me) {
   let by = S(me && me.name).trim();
   try { const st = await X.staffOf(me); if (st && st.n) by = st.n; } catch { /* the login's own name */ }
-  return make(jc, by, 'print');
+  return by;
+}
+async function print(me, jc) { return make(jc, await byOf(me), 'print'); }
+
+/* ============================== WhatsApp (SmartPing) ============================== */
+// Sam 14 Dec 1:23 PM IST ("it will go to the WhatsApp through the backend ... from the smart ping"): the estimate's PDF goes from
+// our SmartPing number to the job card's mobile with the template (API campaign) job_estimate: a Document and 4 values, the
+// customer's name, the vehicle number, the job card number and the total ("... is ready: Rs. {{4}}", the text Sam was given at
+// 1:30 PM). A name typed in Settings > Workflow wins; "off" stops it. Until SmartPing has it, Send says so (Print works).
+const EST_TPL = 'job_estimate';
+const tplOf = () => { const v = S(db.setting('wf_tpl_est', '')).trim(); return /^off$/i.test(v) ? '' : v || EST_TPL; };
+const show = p => (p.length === 10 ? `${p.slice(0, 5)} ${p.slice(5)}` : p);
+// SmartPing's own words when it says no (long codes hidden); a template or campaign it does not have = not ready yet
+function spWhy(r, tpl) {
+  const t = S(r.text).replace(/[A-Za-z0-9_-]{24,}/g, '…').replace(/\s+/g, ' ').trim().slice(0, 140);
+  if (r.code >= 400 && r.code < 500 && /campaign|template/i.test(t)) return `the WhatsApp template ${tpl} is not ready on SmartPing yet (it needs a Live API campaign of the same name). Print the estimate meanwhile`;
+  return `SmartPing answered ${r.code}${t ? ': ' + t : ''}`;
+}
+// can it be sent now (the job card and the bill page show the button with this)
+function waState() {
+  const tpl = tplOf();
+  if (!tpl) return { on: false, tpl: '', why: 'The estimate on WhatsApp is switched off (Settings > Workflow).' };
+  if (!X.waOn()) return { on: false, tpl, why: 'WhatsApp is switched off (Settings > Bills).' };
+  if (X.waKey().length < 16) return { on: false, tpl, why: 'The SmartPing key is not in the panel .env yet.' };
+  return { on: true, tpl, why: '' };
+}
+// one tap = one message: the same estimate (same total) of a job card again within a minute is refused
+const SENT = new Map();
+const BUSY = new Set();
+async function send(jcId, byName) {
+  const w = waState();
+  if (!w.on) throw fail(409, w.why);
+  const e = await of(jcId);
+  if (e.paid) throw fail(409, `Job card #${e.jc} is paid already: its bill went to the customer.`);
+  if (!/^[6-9]\d{9}$/.test(e.phone)) throw fail(409, `Job card #${e.jc} has no customer mobile number: print the estimate instead.`);
+  const k = SENT.get(e.jc);
+  if (BUSY.has(e.jc) || (k && Date.now() - k.t < 60000 && Math.abs(k.total - e.total) < 0.005)) throw fail(409, 'This estimate was sent just now: wait a minute to send it again.');
+  BUSY.add(e.jc);
+  try {
+    const m = await make(e.jc, byName, 'wa', e), c = X.WAC(), file = `estimate_${e.jc}_${crypto.randomBytes(6).toString('hex')}.pdf`;
+    let why = '';
+    try {
+      try { fs.writeFileSync(path.join(c.dir, file), m.pdf, { mode: 0o644 }); }
+      catch (er) { console.error('estimate WhatsApp:', er.message); throw new Error('the estimate file could not be saved on the server (the bills folder)'); }
+      const r = await X.postJson(c.url, { apiKey: X.waKey(), campaignName: w.tpl, destination: '+91' + e.phone, userName: e.name || 'Customer', source: 'erp-estimate',
+        templateParams: [e.name || 'Customer', e.plate || '-', String(e.jc), ind(e.total)], media: { url: `${c.pub}/${file}`, filename: m.name } });
+      if (!(r.code >= 200 && r.code < 300)) throw new Error(spWhy(r, w.tpl));
+    } catch (er) { why = S(er.message).slice(0, 220) || 'it could not be sent'; }
+    db.run('UPDATE est_log SET st = ?, why = ? WHERE id = ?', why ? 'not sent' : 'sent', why || null, m.id);
+    X.audit(null, why ? 'estimate not sent' : 'estimate sent', `${m.no} job card #${e.jc} to ••••••${e.phone.slice(-4)} by ${S(byName).trim() || '?'}${why ? ': ' + why : ''}`);
+    if (why) throw fail(502, `Not sent: ${why}.`);
+    SENT.set(e.jc, { t: Date.now(), total: e.total });
+    return { ok: true, msg: `Estimate ${m.no} (Rs. ${ind(e.total)}) sent to ${show(e.phone)} on WhatsApp.`, last: last(e.jc) };
+  } finally { BUSY.delete(e.jc); }
+}
+async function sendMe(me, jc) { return send(jc, await byOf(me)); }
+
+/* ============================== the Service floor's advisor (this machine only) ============================== */
+// The job card's Estimate popup (Figma E1, E2): the lines and the total, Print / PDF and Send on WhatsApp. The floor checks its
+// login (advisors, Sultan, owners) and sends the name for "Prepared by" and the log.
+const byQ = v => S(v).replace(/[^\p{L}\p{N} .'-]/gu, '').trim().slice(0, 60);
+function pub(router, localOnly) {
+  const lo = fn => async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!localOnly(req)) return res.status(404).json({ error: 'Not found.' });
+    try { await fn(req, res); }
+    catch (e) { if (!e.status) console.error('estimate (floor):', e.message); res.status(e.status || 502).json({ error: e.status ? e.message : 'The estimate could not be made: ' + S(e.message).slice(0, 160) }); }
+  };
+  router.get('/pub/est/:jc', lo(async (req, res) => { const e = await of(req.params.jc); res.json({ ...e, last: last(e.jc), wa: waState() }); }));
+  // only the last one made and sent (the job card's bar shows it: no bill read)
+  router.get('/pub/est/:jc/last', lo(async (req, res) => { const n = iv(req.params.jc); if (!(n > 0)) throw fail(404, 'No such job card.'); res.json({ last: last(n) }); }));
+  router.get('/pub/est/:jc/pdf', lo(async (req, res) => {
+    const { pdf, name } = await make(req.params.jc, byQ(req.query.by), 'print');
+    res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', `inline; filename="${name.replace(/[^A-Za-z0-9 ._-]/g, '')}"`); res.end(pdf);
+  }));
+  router.post('/pub/est/:jc/send', lo(async (req, res) => res.json(await send(req.params.jc, byQ((req.body || {}).by)))));
 }
 
-module.exports = { of, last, make, print, _: { pdfOf, revOf, tables } };
+module.exports = { of, last, make, print, send, sendMe, waState, pub, EST_TPL, _: { pdfOf, revOf, tables, spWhy } };

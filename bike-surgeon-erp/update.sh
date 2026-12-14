@@ -67,9 +67,8 @@
 #                                                       it with one small call; a new key can be pasted, nothing shows on the
 #                                                       screen, it goes only into Inventory 2.0's .env; the key is never printed)
 #               bash /root/bs-erp-update.sh photos     (Sam 14 Dec: a photo from the internet for every part without one, by
-#                                                       part number, on Brave Search's image API: paste the Brave key once
-#                                                       (nothing shows on the screen, it goes only into Inventory 2.0's .env),
-#                                                       then it runs in the background, 2-3 hours; again any time = how far it is,
+#                                                       part number, free from Bing Images (no key, no cost); it runs in the
+#                                                       background, 12-15 hours; again any time = how far it is,
 #                                                       and it goes on where it stopped. Staff check them in Inventory >
 #                                                       Internet photos: Right or Wrong. 3 photos a part are kept as files by
 #                                                       part number; when all are searched it makes one zip with the list)
@@ -1604,33 +1603,18 @@ if [ "$MODE" = photos ]; then
       exit 0
     fi
   fi
-  if grep -q '^BRAVE_KEY=.' "$IE"; then echo "Brave key: there (not shown)."; else echo "Brave key: not there yet."; fi
-  if [ -t 0 ]; then
-    printf 'Paste a new Brave Search API key and press Enter (nothing shows on the screen), or just press Enter to keep it: '
-    read -rs NK; echo
-    NK=$(printf '%s' "$NK" | tr -d '[:space:]')
-    if [ -n "$NK" ]; then
-      case "$NK" in *[!A-Za-z0-9_-]*) unset NK; echo "The key has a sign a key never has. Copy it again. Nothing changed."; exit 1;; esac
-      [ ${#NK} -ge 16 ] || { unset NK; echo "That is too short for a key. Copy it again. Nothing changed."; exit 1; }
-      VT=$(mktemp); chmod 600 "$VT"
-      { grep -v '^BRAVE_KEY=' "$IE" || true; echo "BRAVE_KEY=$NK"; } > "$VT" && cat "$VT" > "$IE"
-      : > "$VT"; unlink "$VT"; unset NK
-      [ "$(stat -c %U "$IE")" = "$IU" ] && chmod 600 "$IE"
-      echo "OK      key saved (only in Inventory 2.0's .env)"
-    fi
-  fi
-  grep -q '^BRAVE_KEY=.' "$IE" || { echo "No key, so nothing started. Make the key at api-dashboard.search.brave.com, then this line again."; exit 1; }
-  # one test search before the long run (1 search, about 40 paise)
-  T1=$(su - "$IU" -c "export PATH=$IB:\$PATH; cd $INVD && node --env-file=.env -e 'fetch(\"https://api.search.brave.com/res/v1/images/search?q=hero+clutch+cable&count=1\",{headers:{Accept:\"application/json\",\"X-Subscription-Token\":process.env.BRAVE_KEY}}).then(r=>console.log(r.status)).catch(e=>console.log(\"net \"+e.message))'" 2>&1 | tail -1)
-  case "$T1" in 200) echo "OK      the key works";;
-    401|403|422) echo "FAILED  Brave says the key is wrong ($T1). Run this line again and paste the key again. Nothing started."; exit 1;;
-    402) echo "FAILED  Brave says the plan has no money left or no card (402). Add the card in the Brave dashboard, then this line again."; exit 1;;
-    *) echo "FAILED  Brave did not answer ($T1). Send me a screenshot of this. Nothing started."; exit 1;; esac
+  # Sam 14 Dec 3:13 PM IST "free": no key = Bing Images read for free, slowly (12-15 hours for every part). A paid Brave key
+  # (BRAVE_KEY in Inventory 2.0's .env) is used only if one was put there; it is tested first.
+  if grep -q '^BRAVE_KEY=.' "$IE"; then
+    T1=$(su - "$IU" -c "export PATH=$IB:\$PATH; cd $INVD && node --env-file=.env -e 'fetch(\"https://api.search.brave.com/res/v1/images/search?q=hero+clutch+cable&count=1\",{headers:{Accept:\"application/json\",\"X-Subscription-Token\":process.env.BRAVE_KEY}}).then(r=>console.log(r.status)).catch(e=>console.log(\"net \"+e.message))'" 2>&1 | tail -1)
+    [ "$T1" = 200 ] || { echo "FAILED  the Brave key in Inventory 2.0's .env does not work ($T1). Remove its BRAVE_KEY line to use the free search. Nothing started."; exit 1; }
+    echo "OK      paid Brave search (its key works)"; HRS="2-3 hours"
+  else echo "OK      free search (Bing Images, no key, no cost), about 2.5 seconds a part"; HRS="12-15 hours: leave it running overnight"; fi
   su - "$IU" -c "export PATH=$IB:\$PATH; cd $INVD && nohup node --env-file=.env --disable-warning=ExperimentalWarning server/webphoto.js run >> '$WLOG' 2>&1 < /dev/null &" \
     || { echo "FAILED  could not start it. Send me a screenshot of this."; exit 1; }
   sleep 8; read -r WS WG WN WL WC WR WP WY <<<"$(wnum "$(wst)")"
   if [ "$WP" != 0 ] && kill -0 "$WP" 2>/dev/null; then
-    echo "OK      started: $WL part numbers to search (in-stock parts first), about 3 a second. Leave it; it runs by itself."
+    echo "OK      started: $WL part numbers to search (in-stock parts first), $HRS. Leave it; it runs by itself."
     echo "        Photos show in Inventory > Internet photos as they come. Run this line again any time to see how far it is."
   else echo "        Last lines of its log:"; tail -3 "$WLOG" | cut -c1-200; echo "        If it says done, every part is searched. Else send me a screenshot of this."; fi
   exit 0

@@ -8,7 +8,7 @@
 //   node --env-file=.env server/webphoto.js run      search every part without a photo (resumes where it stopped)
 //   node --env-file=.env server/webphoto.js status   how far it is (one line)
 //
-// .env: BRAVE_KEY (the Brave Search API key, written by `bash /root/bs-erp-update.sh photos`), WEBPHOTO_MAX (most searches in
+// .env: BRAVE_KEY (optional, paid Brave Search API; without it Bing Images is read for free), WEBPHOTO_MAX (most searches in
 // one run, default 20000), WEBPHOTO_RATE (searches a second, default 3).
 const fs = require('node:fs');
 const path = require('node:path');
@@ -52,7 +52,36 @@ function queryOf(p) {
   return words.filter(Boolean).join(' ').replace(/\s+/g, ' ').slice(0, 140);
 }
 
+// Sam 14 Dec 3:13 PM IST: "free, no cost": with no BRAVE_KEY the search is Bing Images' own page, read like a browser does,
+// slowly (WEBPHOTO_RATE default 0.4 a second). Each result is an <a class="iusc" m="{murl, turl, purl}">.
+const unesc = t => t.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+function bingParse(html) {
+  const out = [];
+  for (const m of html.matchAll(/\sm="([^"]*murl[^"]*)"/g)) {
+    try { const j = JSON.parse(unesc(m[1])); if (j.murl || j.turl) out.push({ img: j.murl || '', thumb: j.turl || '', page: j.purl || '' }); } catch { /* next */ }
+  }
+  if (!out.length) for (const m of unesc(html).matchAll(/"murl":"(https?:[^"]+)"[^}]*?"turl":"(https?:[^"]+)"/g)) out.push({ img: m[1], thumb: m[2], page: '' });
+  return out.slice(0, 8);
+}
+async function bing(q) {
+  const u = `https://www.bing.com/images/search?${new URLSearchParams({ q, form: 'HDRSC2', first: '1', adlt: 'strict', cc: 'IN', setlang: 'en' })}`;
+  for (let i = 0; ; i++) {
+    let r, html = '';
+    try {
+      r = await fetch(u, { headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'en-IN,en;q=0.9' }, signal: AbortSignal.timeout(25000) });
+      html = await r.text();
+    } catch (e) { r = { status: 0 }; }
+    const found = bingParse(html);
+    if (found.length) return found;
+    const blocked = !r.status || r.status === 429 || r.status >= 500 || /captcha|challenge|unusual traffic/i.test(html);
+    if (!blocked) return [];   // the page answered with no picture: nothing found for this part
+    if (i >= 3) { const e = new Error(`Bing stopped answering (${r.status || 'no answer'}). Run the line again later: it goes on where it stopped.`); e.status = 'blocked'; throw e; }
+    await sleep(60000 * (i + 1) * 2);   // wait 2, 4, 6 minutes and try again
+  }
+}
+
 async function search(q, key) {
+  if (!key) return bing(q);
   const u = `${API}?${new URLSearchParams({ q, count: '8', safesearch: 'strict', country: 'IN', spellcheck: '0' })}`;
   for (let i = 0; ; i++) {
     const r = await fetch(u, { headers: { Accept: 'application/json', 'X-Subscription-Token': key }, signal: AbortSignal.timeout(20000) });
@@ -127,25 +156,26 @@ async function run() {
   ensure();
   const key = String(process.env.BRAVE_KEY || '').trim();
   const setRun = o => db.setSetting('webphoto_run', JSON.stringify({ ...JSON.parse(db.setting('webphoto_run', '{}')), ...o, at: stamp() }));
-  if (!key) { setRun({ on: 0, why: 'no BRAVE_KEY' }); console.log('No BRAVE_KEY in .env'); return; }
-  const max = Number(process.env.WEBPHOTO_MAX) || 20000, gap = 1000 / Math.max(0.2, Math.min(20, Number(process.env.WEBPHOTO_RATE) || 3));
+  const max = Number(process.env.WEBPHOTO_MAX) || 20000, gap = 1000 / Math.max(0.05, Math.min(20, Number(process.env.WEBPHOTO_RATE) || (key ? 3 : 0.4)));
   setRun({ on: 1, pid: process.pid, why: '' });
   // parts in stock first, then the rest; one search per part number
   const rows = db.all(`SELECT p.pkey, min(p.id) id, max(p.stock > 0) instock FROM parts p WHERE p.active = 1 AND p.store IN ('BS','ML') AND p.pkey != ''
     AND NOT EXISTS (SELECT 1 FROM photos x WHERE x.part = p.id) AND NOT EXISTS (SELECT 1 FROM web_photo w WHERE w.pkey = p.pkey)
     GROUP BY p.pkey ORDER BY instock DESC, min(p.id)`);
   console.log(`${stamp()}: ${rows.length} part numbers to search`);
-  let done = 0, stop = '', last = 0;
+  let done = 0, stop = '', last = 0, empties = [];
   const one = async r => {
     const p = db.one('SELECT * FROM parts WHERE id = ?', r.id);
     const q = queryOf(p);
     let cands = [], state = 'none', err = '';
     try { cands = await search(q, key); } catch (e) {
-      if ([401, 402, 403].includes(e.status)) { stop = e.message; return; }   // key wrong, or the plan's money/limit is over
+      if ([401, 402, 403, 'blocked'].includes(e.status)) { stop = e.message; return; }   // key wrong, or the plan's money/limit is over
       state = 'err'; err = e.message.slice(0, 200);
     }
     db.run('INSERT OR REPLACE INTO web_photo (pkey, q, cands, state, err, at) VALUES (?,?,?,?,?,?)', r.pkey, q, JSON.stringify(cands), cands.length ? 'got' : state, err, stamp());
-    if (!cands.length) return;
+    // many empty answers in a row = the search is quietly refusing, not "nothing found": stop, and search those again next time
+    if (!cands.length) { empties.push(r.pkey); if (!key && empties.length >= 15) { for (const k of empties) db.run('DELETE FROM web_photo WHERE pkey = ?', k); stop = 'Bing gave no pictures 15 times in a row (it may be refusing for a while). Run the line again in an hour: it goes on where it stopped.'; } return; }
+    empties = [];
     // up to 3 pictures, saved by part number for the list; the first one also goes on each row of this number in Inventory
     const pics = [];
     for (let n = 0; n < cands.length && pics.length < EXPORT_N; n++) { const pic = await fetchCand(cands[n]); if (pic) pics.push({ n, pic }); }
@@ -165,11 +195,11 @@ async function run() {
     if (done % 200 === 0) {
       try { const f = fs.statfsSync(photoDir()); if (f.bavail * f.bsize < MIN_FREE) { stop = 'the disk has less than 2 GB free'; break; } } catch {}
     }
-    const wait = last + gap - Date.now(); if (wait > 0) await sleep(wait);
+    const wait = last + gap * (key ? 1 : 0.7 + Math.random() * 0.6) - Date.now(); if (wait > 0) await sleep(wait);
     last = Date.now(); done++;
     const t = one(r).catch(e => console.log('part', r.pkey, e.message)).finally(() => busy.delete(t));
     busy.add(t);
-    while (busy.size >= 6) await Promise.race(busy);
+    while (busy.size >= (key ? 6 : 2)) await Promise.race(busy);
     if (done % 100 === 0) { const s = status(); setRun({ on: 1, ...s, run: undefined }); console.log(`${stamp()}: ${done} searched, ${s.toCheck} photos to check, ${s.left} left`); }
   }
   await Promise.all(busy);

@@ -37,6 +37,7 @@ const S = {
   secKey: '', tok: 0, hlPending: false,
   tab: 'dg',         // a job card's tab: dg (this bike's diagrams) | ours (our stock)
   oq: '', ours: null, oerr: null, oseq: 0,   // Our stock: the search, its answer
+  ferr: null, fLast: '',   // the bike's search: its error, the last results shown (kept on screen while the next search is asked)
 };
 const inFrame = window.parent !== window;
 const calm = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -95,7 +96,7 @@ function render() {
     if (s) return renderSec(S.book, s, st);
   }
   S.secKey = '';
-  if ((st.v === 'bike' || st.v === 'sec') && S.book) { app.innerHTML = tabsHtml() + bikeHtml(S.book); if (st.y != null) window.scrollTo(0, st.y); return; }
+  if ((st.v === 'bike' || st.v === 'sec') && S.book) { app.innerHTML = tabsHtml() + bikeHtml(S.book); if (st.y != null) window.scrollTo(0, st.y); if (S.q.trim() && !FOUND.has(fKey(S.book, S.q))) findGo(); return; }
   if (st.v === 'pick') { app.innerHTML = tabsHtml() + pickHtml(); return; }
   if (st.v === 'off') { app.innerHTML = tabsHtml() + `<p class="note">${esc(S.d && S.d.msg ? S.d.msg : 'Find Part is not switched on here yet.')}</p>`; return; }
   if (st.v === 'pn') { app.innerHTML = pnHtml(); return; }
@@ -132,8 +133,8 @@ function bikeHtml(b) {
     ${eds}
     <div class="srch">${ic('search')}<input id="q" data-i="q" value="${esc(S.q)}" placeholder="Search this bike: part name or number" autocomplete="off" enterkeyhint="search" spellcheck="false">
       <button class="x" data-a="clearq" aria-label="Clear the search"${S.q ? '' : ' hidden'}>×</button></div>
-    <div id="res">${S.q ? resHtml(b, S.q) : ''}</div>
-    <div class="grid" id="grid"${S.q ? ' hidden' : ''}>${b.secs.length ? b.secs.map(s => tileHtml(b, s)).join('') : '<div class="empty">This book has no parts in the catalogue.</div>'}</div>
+    <div id="res">${S.q.trim() ? resHtml(b, S.q) : ''}</div>
+    <div class="grid" id="grid"${S.q.trim() ? ' hidden' : ''}>${b.secs.length ? b.secs.map(s => tileHtml(b, s)).join('') : '<div class="empty">This book has no parts in the catalogue.</div>'}</div>
   </section>`;
 }
 function tileHtml(b, s) {
@@ -141,32 +142,74 @@ function tileHtml(b, s) {
   return `<button class="tile" data-a="sec" data-id="${esc(s.id)}"><span class="th"><span class="ph">${ic('img')}</span>${pic}<span class="tag">${esc(s.tag)}</span></span>
     <span class="tn"><b>${esc(s.n)}</b><small>${plural(s.np, 'part')}</small></span></button>`;
 }
-// the search in a bike: the part number, or every word at the start of a word of the name
-function find(b, q) {
-  const qk = pk(q), num = qk.length >= 3 && /\d/.test(qk), words = q.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  const sing = w => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w);
-  const out = [];
-  for (const s of b.secs) {
-    const sn = s.n.toLowerCase();
-    for (const r of s.p) {
-      const n = String(r[2]).toLowerCase(), nw = n.split(/[^a-z0-9]+/);
-      let sc = 0;
-      if (num && pk(r[1]).includes(qk)) sc = pk(r[1]) === qk ? 4 : 3;
-      else if (words.length && words.every(w => nw.some(x => x.startsWith(sing(w))))) sc = 2;
-      else if (words.length && words.every(w => (n + ' ' + sn).includes(sing(w)))) sc = 1;
-      if (sc) out.push([sc, s, r]);
-    }
-  }
-  out.sort((x, y) => y[0] - x[0] || (y[2][5] > 0) - (x[2][5] > 0));
-  const seen = new Set(), list = [];
-  for (const x of out) { const k = pk(x[2][1]) || '~' + x[2][2]; if (!seen.has(k)) { seen.add(k); list.push(x); } }
-  return list;
+// the search in a bike (Sam 14 Dec 2026: "same chahiye tha" as Bike Pharma's Find Part): Bike Pharma's own search runs on the server
+// (server/fpsearch.js): mechanics' and shop names (brake liner, bendix, shocker, T bracket, Hinglish names), any word order, the
+// books' short forms (BKT), the part before its bolts and brackets, close words, spelling help, Sam's garage names; and our own
+// items for this bike or every bike on top ("In our stock list", as on Bike Pharma's). The answers of the last searches are kept.
+const FOUND = new Map();
+const fKey = (b, q) => `${b.vb}|${b.vm}|${b.v}|${q.replace(/\s+/g, ' ').trim().toLowerCase()}`;
+let fSeq = 0;
+async function findGo() {
+  const b = S.book, q = S.q.replace(/\s+/g, ' ').trim();
+  if (!b || !q) return;
+  const k = fKey(b, q);
+  if (FOUND.has(k)) return paintRes();
+  const seq = ++fSeq;
+  S.ferr = null;
+  paintRes();
+  try {
+    const r = await ask(`/__gate/api/fp/find?vb=${encodeURIComponent(b.vb)}&vm=${encodeURIComponent(b.vm)}&v=${b.v}&q=${encodeURIComponent(q)}`);
+    if (r.off) throw new Error(r.msg || 'Find Part is not switched on here yet.');
+    FOUND.set(k, r);
+    if (FOUND.size > 40) FOUND.delete(FOUND.keys().next().value);
+  } catch (e) { if (seq === fSeq) S.ferr = e; }
+  if (seq === fSeq) paintRes();
+}
+function paintRes() { const res = $('#res'); if (res && S.book) res.innerHTML = S.q.trim() ? resHtml(S.book, S.q) : ''; }
+// why the bike's catalogue has none of it (Bike Pharma's words)
+function drumTxt(r, b) {
+  const L = `${b.brand} ${b.vm}`;
+  if (r.drum === 'belt') return `The ${L} has a belt drive (CVT), so its catalogue has no drive chain or sprockets. For it, search “drive belt”.`;
+  if (r.drum === 'disc') return `The ${L} catalogue has disc brakes only: no brake shoes are listed for it. For its brakes, search “brake pad”.`;
+  if (r.drum === 'drum') return `The ${L} catalogue has drum brakes only: no disc pads are listed for it. For its brakes, search “brake shoe”.`;
+  if (r.drum === 'pn') return `“${r.q}” is not a part number in the ${L} catalogue. Check the number on the old part or its box.`;
+  return '';
+}
+const shopFit = f => (f === 2 ? 'Made for this bike' : f === 1 ? 'Many bikes: check it fits' : '');
+function shopRow(b, x, i) {
+  const k = oKey(x), on = S.have.has(k);
+  const add = !S.jc ? '' : on ? `<button class="btn sm add done" disabled>${ic('check')}Added</button>` : `<button class="btn sm pri add" data-a="sadd" data-i="${i}">${ic('plus')}Add</button>`;
+  return `<div class="pr o"><span class="pm"><b>${esc(x.n)}</b><small>${[x.pn ? `<span class="mono">${esc(x.pn)}</span>` : '', esc(shopFit(x.fit)), x.rack ? 'rack ' + esc(x.rack) : ''].filter(Boolean).join(' · ')}</small></span>
+    <span class="ps">${stockHtml(x.st, '', 1)}${x.mrp ? `<small>MRP ${inr(x.mrp)}</small>` : ''}</span>${add}</div>`;
 }
 function resHtml(b, q) {
-  const list = find(b, q), MAX = 150;
-  if (!list.length) return `<div class="empty">No part of this bike has "${esc(q)}" in its name or number. Try another word.</div>`;
-  return `<div class="sres-h"><b>${plural(list.length, 'part')} found</b>${list.length > MAX ? `<small class="muted">the first ${MAX} shown: type more</small>` : ''}</div>
-    <div class="plist">${list.slice(0, MAX).map(([, s, r]) => rowHtml(b, s, r, { link: true })).join('')}</div>`;
+  const r = FOUND.get(fKey(b, q));
+  if (!r) return S.ferr ? errHtml(S.ferr) : (S.fLast ? `<div class="wait"><span class="spin"></span>Searching…</div><div class="stale">${S.fLast}</div>` : wait('Searching…'));
+  const shown = r.spell ? r.spell.q : r.q;
+  const shop = r.shop && r.shop.length ? `<div class="sres-h"><b>In our stock list</b><small class="muted">${r.shop.length}</small></div><div class="plist">${r.shop.map((x, i) => shopRow(b, x, i)).join('')}</div>` : '';
+  const spell = r.spell ? `<p class="note">Showing results for “${esc(r.spell.q)}” (you typed “${esc(r.q)}”).</p>` : '';
+  const near = r.fuzzy ? `<p class="note">${r.kit ? 'No chain sprocket kit in this catalogue: it lists the drive chain and the sprockets as separate parts. Showing those.'
+    : r.partial ? `Not every word of “${esc(shown)}” matched. Showing the closest parts.` : `No exact match for “${esc(shown)}”. Showing close matches.`}</p>` : '';
+  let html;
+  if (!r.hits.length) {
+    const why = drumTxt(r, b);
+    html = shop + spell + `<div class="empty">${why ? esc(why) : `No part of the ${esc(b.brand)} ${esc(b.vm)} catalogue matched “${esc(shown)}”. Try another word or the part number.`}</div>`;
+  } else {
+    const by = new Map(b.secs.map(s => [s.id, s]));
+    html = shop + spell + near + `<div class="sres-h"><b>${plural(r.total, 'part')} in the catalogue</b>${r.total > r.hits.length ? `<small class="muted">the best ${r.hits.length} shown: type more</small>` : ''}</div>
+    <div class="plist">${r.hits.map(([id, n, row]) => rowHtml(b, by.get(id) || { id, n, p: [] }, row, { link: true })).join('')}</div>`;
+  }
+  S.fLast = html;
+  return html;
+}
+function sAdd(i) {
+  const r = S.book && FOUND.get(fKey(S.book, S.q)), x = r && r.shop && r.shop[i];
+  if (!x || !S.jc || !inFrame) return;
+  const k = oKey(x);
+  if (k.length < 3 || S.have.has(k)) return;
+  parent.postMessage({ bsJcAdd: { pn: String(x.pn || '').slice(0, 40), n: String(x.n || '').slice(0, 200), mrp: Number(x.mrp) || 0, src: 'ours', sec: 'Our stock',
+    st: typeof x.st === 'number' ? x.st : null, rack: String(x.rack || '').slice(0, 20) } }, location.origin);
+  S.have.add(k); paintRes();
 }
 
 // ---------------- a section: its diagram and its parts -----------------------------------------------------------------------
@@ -597,6 +640,7 @@ document.addEventListener('click', e => {
   if (a === 'add') return add(t);
   if (a === 'tab') { const v = t.dataset.t === 'ours' ? 'ours' : 'dg'; if (v === S.tab) return; S.tab = v; render(); window.scrollTo(0, 0); if (v === 'ours') { const i = $('#oq'); if (i && !matchMedia('(pointer: coarse)').matches) i.focus(); } return; }
   if (a === 'oadd') { const x = S.ours && S.ours.lines[Number(t.dataset.i)]; if (x) oAdd(x, false); return; }
+  if (a === 'sadd') return sAdd(Number(t.dataset.i));
   if (a === 'otyped') { const q = S.oq.replace(/\s+/g, ' ').trim(); if (q.length >= 2) oAdd({ n: q }, true); return; }
   if (a === 'clearoq') { S.oq = ''; S.ours = null; const i = $('#oq'); if (i) { i.value = ''; i.focus(); } return oursLoad(); }
   if (a === 'ours') return oursLoad();
@@ -627,9 +671,10 @@ let qT = 0;
 function paintSearch() {
   const res = $('#res'), grid = $('#grid'), x = app.querySelector('.srch .x');
   if (!res || !S.book) return;
-  res.innerHTML = S.q ? resHtml(S.book, S.q) : '';
-  if (grid) grid.hidden = !!S.q;
+  if (!S.q.trim()) { S.fLast = ''; S.ferr = null; fSeq++; }
+  if (grid) grid.hidden = !!S.q.trim();
   if (x) x.hidden = !S.q;
+  if (S.q.trim()) findGo(); else res.innerHTML = '';
 }
 document.addEventListener('input', e => {
   const t = e.target, k = t.dataset && t.dataset.i;
@@ -666,7 +711,7 @@ document.addEventListener('error', e => {
 // the floor page (the job card's list) and the menu (a vehicle from the Vehicle number page)
 window.addEventListener('message', e => {
   if (e.source !== window.parent || e.origin !== location.origin || !e.data) return;
-  if (Array.isArray(e.data.bsJcHave)) { S.have = new Set(e.data.bsJcHave.slice(0, 100).map(pk)); paintAdds(); paintOurs(); }
+  if (Array.isArray(e.data.bsJcHave)) { S.have = new Set(e.data.bsJcHave.slice(0, 100).map(pk)); paintAdds(); paintOurs(); if (S.q.trim() && $('#res') && $('#res .pr.o')) paintRes(); }
   if (typeof e.data.bsCat === 'string' && !S.jc) fromHash(e.data.bsCat);
 });
 function fromHash(h) {

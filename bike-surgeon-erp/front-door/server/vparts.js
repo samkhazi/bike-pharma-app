@@ -428,5 +428,5 @@ async function api(req, res, u, s, h) {
   throw h.err(404, 'Not found.');
 }
 
-module.exports = { init, api, _: { toks, score, scoreAlts, same, sure, decide, candidates, bikeOf, yearsOf, brandOf, fits, head, partsFor, answer, HEAD, MODEL, OURS, NAMES,
+module.exports = { init, api, _: { namesOf, toks, score, scoreAlts, same, sure, decide, candidates, bikeOf, yearsOf, brandOf, fits, head, partsFor, answer, HEAD, MODEL, OURS, NAMES,
   bp, bpFile, cached, stale, ours, jcOf, pickKey, twinOf, BRAND_LIST, SLUGS, ORDER, OTHER_MAKERS, BRAND_WORDS } };   // the second line: Find Part (findpart.js)

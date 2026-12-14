@@ -38,6 +38,7 @@ const { execFile } = require('node:child_process');
 const catalogue = require('./catalogue');
 const vparts = require('./vparts');
 const vehicles = require('./vehicles');
+const FPS = require('./fpsearch');
 
 const C = catalogue._, V = vparts._;
 const env = k => String(process.env[k] || '').trim();
@@ -605,6 +606,65 @@ async function oursAnswer(id, q) {
   return { jc: j.id, q: query, n: found.length, more: found.length > 60,
     lines: found.slice(0, 60).map(([, p]) => ({ id: p.id, n: p.n || '(no name)', pn: p.sn || p.bc, st: p.st, rack: p.rack, mrp: p.mrp })) };
 }
+// a bike's search, the same as Bike Pharma's Find Part (Sam 14 Dec 2026; server/fpsearch.js): the lines found, with the garage and
+// company names of Sam's part-names list (asked from Bike Pharma, waited for at most 1.5 s), and our own items for this bike or
+// for every bike, as Bike Pharma's "In our stock list" box. The lines come with their section, so the page needs no index.
+const within = (p, ms, dflt) => Promise.race([Promise.resolve(p).catch(() => dflt), new Promise(r => setTimeout(() => r(dflt), ms))]);
+const SHOP = new WeakMap();   // our items for one bike, per stock list read (V.ours keeps one for 2 minutes)
+// fit 2: the item's model column names this bike; 1: it says many bikes (MULTI, ALL, UNIVERSAL, COMMON; a bike maker's own part only
+// for that maker's bikes) or only this bike's maker (HERO); 0: another bike, or not known (empty: left out, as Bike Pharma does)
+const MANY = new Set(['multi', 'multiple', 'all', 'universal', 'common', 'model', 'models', 'bike', 'bikes', 'vehicle', 'vehicles', 'type', 'types']);
+function fitOf(p, vb, alts) {
+  if (alts.length && V.fits(p, vb, alts)) return 2;
+  if (p.segs.length) return p.segs.every(seg => seg.every(t => MANY.has(t))) && (!p.vb || p.vb === vb) ? 1 : 0;
+  return p.vb && p.vb === vb ? 1 : 0;
+}
+const shopOf = (p, fit) => ({ id: p.id, n: p.n || '(no name)', sn: p.sn, bc: p.bc, b: p.vb || '', st: p.st, rack: p.rack, mrp: p.mrp, fit });
+// an item for many bikes whose name names another bike ("ENDU SHOCKER RR ACCESS", "D.YUGA") or another maker is left out: a bike
+// model word that this bike's model has not (the model words people write in our stock list, misspelt ones too, and the model
+// words of the catalogues read so far; the plain words among those do not count)
+const MODEL_WORDS = new Set(('access activa pulsar pulser shine burgman duke splendor splender bullet passion dio discover rtr unicorn apache apachi ' +
+  'platina gixxer xpulse himalayan jupiter jupitor wego glamour glamar ntorq entorq dream avenger thunderbird saluto meteor maestro mestro pleasure ' +
+  'plesure raider yuga aviator electra cbf pep hornet xtreme xtream hayate boxer duet fzs fascino facino fasino phoenix crux avenis destini streak ' +
+  'fazer karizma livo ybr cbz twister swish stunner dominar dominor interceptor hunk grazia scooty yzf aerox dsvr xcd radeon dazzler intruder rxz ' +
+  'nxg gladiator achiever fiero zeus slingshot ybx xsr zmr libero bargman starcity ignitor xoom guerrilla cbr').split(' '));
+const PLAIN = new Set(('adventure alpha bear blade blue boxer city classic cng continental deluxe dirt disc drum edge enduro flame flea flex flying ' +
+  'freedom gen goan hybrid impulse interceptor jive lets list lubricants max models naked navi neo oils other parts plus price prime pro race rally ' +
+  'rave ray scram shotgun sport star streak street super swish tft trials trigger twin victor xtec ismart zest hunter vida kristal').split(' '));
+function otherWords(alts) {
+  const mine = alts.flat(), out = new Set();
+  const isMine = w => mine.includes(w) || (w.length >= 4 && mine.some(m => m.length >= 4 && /^[a-z]+$/.test(m) && m.slice(0, 4) === w.slice(0, 4)));
+  for (const w of MODEL_WORDS) if (!isMine(w)) out.add(w);
+  for (const e of V.HEAD.values()) {
+    const h = e && e.v;
+    if (!h || !Array.isArray(h.models)) continue;
+    for (const md of h.models) for (const a of md.alts || []) for (const t of a) if (/^[a-z]{3,}$/.test(t) && !PLAIN.has(t) && !isMine(t)) out.add(t);
+  }
+  return out;
+}
+function shopItems(o, hd, vb, vm) {
+  let m = SHOP.get(o); if (!m) { m = new Map(); SHOP.set(o, m); }
+  const k = vb + '|' + vm;
+  if (!m.has(k)) {
+    const alts = hd ? (hd.models.find(x => x.vm === vm) || { alts: [] }).alts || [] : [];
+    const bike = [], other = otherWords(alts);
+    const elsewhere = p => { const mk = V.brandOf(p.n); return (!!mk && mk !== vb) || p.n.toLowerCase().split(/[^a-z0-9]+/).some(w => other.has(w)); };
+    for (const p of o.list) { const fit = fitOf(p, vb, alts); if (fit === 2 || (fit === 1 && !elsewhere(p))) bike.push(shopOf(p, fit)); }
+    m.set(k, { bike, byKey: o.byKey, fit: p => shopOf(p, fitOf(p, vb, alts)) });
+  }
+  return m.get(k);
+}
+async function findAnswer(b, text) {
+  if (!text) return { v: b.v, q: '', total: 0, hits: [], shop: [] };
+  const [names, o, hd] = await Promise.all([text.length >= 2 ? within(V.namesOf(b.brand, text), 1500, null) : null,
+    V.ours().catch(() => null), V.head(b.vb).catch(() => null)]);
+  const r = FPS.search(b, text, names && names.size ? FPS.nameKeys(names) : null);
+  const hits = r.hits.map(([si, j]) => { const s = b.secs[si]; return [s.id, s.n, s.p[j]]; });
+  // the stock box reads the words as the catalogue search spelt them ("clucth cabel" = clutch cable)
+  const shop = o ? FPS.shop(shopItems(o, hd, b.vb, b.vm), r.spell && !r.isPn ? r.spell.q : text, r.isPn, r.keys).map(x => ({ id: x.id, n: x.n, pn: x.sn || x.bc, st: x.st, rack: x.rack, mrp: x.mrp, fit: x.fit })) : [];
+  delete r.keys;
+  return { v: b.v, ...r, hits, shop };
+}
 async function api(req, res, u, s, h) {
   const p = u.pathname, m = req.method, q = k => String(u.searchParams.get(k) || '');
   if (m === 'GET' && p === '/__gate/api/fp/jc') { await need(s, h, 'jc'); return send(req, res, 200, await jcAnswer(q('jc'))); }
@@ -616,6 +676,14 @@ async function api(req, res, u, s, h) {
     if (!V.SLUGS.includes(vb)) throw fail(400, 'Pick a brand.');
     const md = await modelData(vb, vm);
     return send(req, res, 200, await book(vb, vm, md.eds.some(x => x.v === v) ? v : edPick(md, '', 0).v));
+  }
+  if (m === 'GET' && p === '/__gate/api/fp/find') {   // a bike's search (Sam 14 Dec 2026: the same as Bike Pharma's)
+    await need(s, h, 'any');
+    if (!catalogue.on()) return send(req, res, 200, { off: true, msg: OFF_MSG });
+    const vb = q('vb'), vm = q('vm'), v = Number(q('v')), text = q('q').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!V.SLUGS.includes(vb)) throw fail(400, 'Pick a brand.');
+    const md = await modelData(vb, vm);
+    return send(req, res, 200, await findAnswer(await book(vb, vm, md.eds.some(x => x.v === v) ? v : edPick(md, '', 0).v), text));
   }
   if (m === 'GET' && p === '/__gate/api/fp/models') {
     await need(s, h, 'any');

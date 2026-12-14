@@ -32,7 +32,8 @@ assert.equal(M.b.filter(b => b === 'Rolon').length, 1);
 const ns = rol.find(p => p[1] === 'KIT3657HT01083914'); assert.equal(ns[8], 'Chain sprocket kit'); assert.equal(ns[4], 1565);
 assert.equal(rol.find(p => p[1] === 'L01BCC00736')[8], 'Drive belt');
 const duke = rol.find(p => p[1] === 'KIT3657HY01124314'); assert.deepEqual(duke[9].map(([b, m]) => M.ob[b] + ' ' + m), ['KTM Duke 200']);
-assert.ok(rol.every(p => p.length === 12 && Array.isArray(p[6]) && Array.isArray(p[9])));
+assert.ok(rol.every(p => (p.length === 12 || (p.length === 14 && p[12] === 0 && p[13])) && Array.isArray(p[6]) && Array.isArray(p[9])));
+assert.equal(ns[13], 'KIT BSOR 183', '28r: the code on the box (old code) rides along as p[13]');
 // no uploaded list at all: Rolon alone still loads
 const M0 = mergeAm(null, st, kits, null); assert.equal(M0.p.length, 5); assert.ok(M0.ty.length); assert.equal(M0.p[0][8], 'Chain sprocket kit');
 // the file: made once, not again until a source changes; no Rolon folder = null

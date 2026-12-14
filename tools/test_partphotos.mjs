@@ -10,3 +10,9 @@ assert.equal(cat.phs.DJ191061, 'g'); assert.ok(!cat.phf.ZZ1);
 const c2 = { d: [[0,0,0,0,'1','DJ191061',0]], ph: {} }; addFound(c2, 'bajaj', dir); assert.ok(!c2.phf);
 const c3 = { d: [[0,0,0,0,'1','DJ191061',0]] }; addFound(c3, 'honda', dir); assert.deepEqual(c3.phf, undefined);
 console.log('ok');
+// our own shop photo wins over a web one, from part-photos/shop/
+fs.writeFileSync(path.join(dir, 'part-photos', 'shop.json'), JSON.stringify({ DJ191061: ['abc-c.jpg', 555, 800, 800, 'o'] }));
+const c4 = { d: [[0,0,0,0,'1','DJ191061',0]] }; addFound(c4, 'bajaj', dir);
+assert.deepEqual(c4.phf.DJ191061, [0, 0, 555, 800, 800]); assert.equal(c4.phz[0], 'catalogues/part-photos/shop/abc-c.jpg'); assert.equal(c4.phs.DJ191061, 'o');
+const c5 = { d: [[0,0,0,0,'1','DJ191061',0]] }; addFound(c5, 'honda', dir); assert.equal(c5.phs.DJ191061, 'o');
+console.log('ok 2');

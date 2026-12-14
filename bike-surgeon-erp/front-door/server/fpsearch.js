@@ -139,7 +139,8 @@ function shopWordOk(w, hay, toks) {   // Bike Pharma's fpWordOk
   const m = w.length > 6 ? 2 : 1;
   return toks.some(t => E.dlev(w, t.slice(0, Math.max(w.length, Math.min(t.length, w.length + 1))), m) <= m || front(w, t, toks));
 }
-function shop(items, q, isPn, keys) {
+function shop(items, q, isPn, keys) { return shopAll(items, q, isPn, keys).slice(0, 6); }
+function shopAll(items, q, isPn, keys) {
   q = String(q || '').replace(/\s+/g, ' ').trim();
   let hit;
   if (isPn) {
@@ -161,7 +162,7 @@ function shop(items, q, isPn, keys) {
     });
   }
   // the item made for this bike first, then what is in stock (Bike Pharma lists its products in their own order)
-  return hit.sort((a, b) => b.fit - a.fit || (b.st > 0) - (a.st > 0) || a.n.localeCompare(b.n)).slice(0, 6);
+  return hit.sort((a, b) => b.fit - a.fit || (b.st > 0) - (a.st > 0) || a.n.localeCompare(b.n));
 }
 
-module.exports = { search, nameKeys, shop, _: { rowsOf, pnSearch, nameSearch, once, E } };
+module.exports = { search, nameKeys, shop, shopAll, _: { rowsOf, pnSearch, nameSearch, once, E } };

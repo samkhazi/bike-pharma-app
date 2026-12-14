@@ -286,7 +286,7 @@ function ours() {
       const vb = segs.length ? brandOf(segs[0].match(BRAND_WORDS) ? segs[0].match(BRAND_WORDS)[0] : '') || brandOf(r.b) : '';
       const p = { id, n: String(r.n || '').replace(/\s+/g, ' ').trim(), sn: String(r.sn || '').trim(), bc: String(r.bc || '').trim(),
         st: Math.trunc(fl(r.st)), rack: String(r.rk || '').replace(/\s+/g, ' ').trim().toUpperCase().slice(0, 20), mrp: fl(r.mrp),
-        vb, segs: segs.map(x => toks(x.replace(BRAND_WORDS, ' ')).t).filter(t => t.length) };
+        vb, segs: segs.map(x => toks(x.replace(BRAND_WORDS, ' ')).t).filter(t => t.length), md: m.slice(0, 80) };
       list.push(p);
       for (const k of new Set([C.pk(p.sn), C.pk(p.bc)])) { if (k.length < 4) continue; if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(p); }
     }

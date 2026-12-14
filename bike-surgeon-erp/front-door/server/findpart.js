@@ -665,6 +665,33 @@ async function findAnswer(b, text) {
   delete r.keys;
   return { v: b.v, ...r, hits, shop };
 }
+// Sam 14 Dec 2026 4:47 PM IST (his screenshot: "v bracket" on Find Part's start said only "Pick the brand below"): a part name or
+// a mechanic's word with no bike picked = Bike Pharma's search with no bike (its stock box for every bike): our stock list items
+// that have a model text (Bike Pharma leaves out the ones without), each with that text, in stock first; a word spelt another
+// way is read as our list spells it ("clucth" = CLUTCH). The brand and the model then open the catalogue with the same words.
+const ANY = new WeakMap(), ANY_MAX = 40;
+function anyItems(o) {
+  let x = ANY.get(o);
+  if (!x) {
+    const out = p => ({ ...shopOf(p, 0), md: p.md || '' });
+    const bike = o.list.filter(p => p.segs.length).map(out);
+    x = { bike, byKey: o.byKey, fit: out, rows: bike.map(p => ({ vb: 'Any', dw: FPS._.E.catNorm(p.n).split(' ').filter(Boolean) })) };
+    ANY.set(o, x);
+  }
+  return x;
+}
+async function anyAnswer(text) {
+  const q = text.replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (q.length < 2) return { q, total: 0, shop: [] };
+  const it = anyItems(await V.ours()), E = FPS._.E;
+  let hit = FPS.shopAll(it, q, false, null), spell = null;
+  if (!hit.length) {
+    E.bsRows(it.rows, 'Any');
+    const sp = E.catSpell(q, 'Any');
+    if (sp.fix.length) for (const q2 of sp.alts) { const h2 = FPS.shopAll(it, q2, false, null); if (h2.length) { hit = h2; spell = { q: q2 }; break; } }
+  }
+  return { q, spell, total: hit.length, shop: hit.slice(0, ANY_MAX).map(x => ({ id: x.id, n: x.n, pn: x.sn || x.bc, st: x.st, rack: x.rack, mrp: x.mrp, md: x.md })) };
+}
 async function api(req, res, u, s, h) {
   const p = u.pathname, m = req.method, q = k => String(u.searchParams.get(k) || '');
   if (m === 'GET' && p === '/__gate/api/fp/jc') { await need(s, h, 'jc'); return send(req, res, 200, await jcAnswer(q('jc'))); }
@@ -684,6 +711,11 @@ async function api(req, res, u, s, h) {
     if (!V.SLUGS.includes(vb)) throw fail(400, 'Pick a brand.');
     const md = await modelData(vb, vm);
     return send(req, res, 200, await findAnswer(await book(vb, vm, md.eds.some(x => x.v === v) ? v : edPick(md, '', 0).v), text));
+  }
+  if (m === 'GET' && p === '/__gate/api/fp/any') {   // a part name with no bike picked (Find Part's start)
+    await need(s, h, 'any');
+    if (!catalogue.on()) return send(req, res, 200, { off: true, msg: OFF_MSG });
+    return send(req, res, 200, await anyAnswer(q('q')));
   }
   if (m === 'GET' && p === '/__gate/api/fp/models') {
     await need(s, h, 'any');
@@ -758,7 +790,10 @@ async function img(req, res, u, s, h) {
     await fh.read(b, 0, b.length, 0);
     const type = kind(b) || 'application/octet-stream';
     res.writeHead(200, { ...head, 'content-type': type, 'content-length': st.size });
-    await new Promise((ok, no) => { const r = fh.createReadStream({ start: 0, autoClose: false }); r.on('error', no); r.on('end', ok); r.pipe(res); });
+    // Sam 14 Dec (the server's log: "Closing file descriptor on garbage collection"): a browser that went away mid-picture (a
+    // quick scroll, another page) left this promise waiting and the file open until the memory clean-up; now it closes at once
+    await new Promise((ok, no) => { const r = fh.createReadStream({ start: 0, autoClose: false }); r.on('error', no); r.on('end', ok);
+      res.on('close', () => { r.destroy(); ok(); }); r.pipe(res); });
   } finally { await fh.close().catch(() => {}); }
 }
 

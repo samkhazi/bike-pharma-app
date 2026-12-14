@@ -500,12 +500,12 @@ function homeHtml() {
     <div><h1>Find Part</h1><p class="muted" style="margin:4px 0 0">A vehicle number or a part number, or pick the brand and the model.</p></div>
     <form class="look" id="look" autocomplete="off"><input id="lk" data-i="look" value="${esc(S.look)}" placeholder="KA17AB1234 or a part number" autocapitalize="characters" spellcheck="false" enterkeyhint="search" maxlength="40">
       <button class="btn pri" type="submit">${ic('search')}Search</button></form>
-    <div id="lkout">${S.busy ? wait(S.busy) : S.err ? errHtml(S.err, 'look') : S.msg ? `<p class="note">${esc(S.msg)}</p>` : ''}</div>
+    <div id="lkout">${S.busy ? wait(S.busy) : S.err ? errHtml(S.err, 'look') : S.msg ? `<p class="note">${esc(S.msg)}</p>` : S.any ? anyHtml() : ''}</div>
     ${S.d && S.d.pick && !S.jc ? pickHtml() : `${brandsHtml()}${modelsHtml()}`}
   </section>`;
 }
 async function look(text) {
-  const t = pk(text); S.look = String(text || '').trim(); S.err = ''; S.msg = '';
+  const t = pk(text); S.look = String(text || '').trim(); S.err = ''; S.msg = ''; S.any = null;
   if (t.length < 4) { S.msg = 'Type a vehicle number (KA17AB1234) or at least 4 letters or numbers of a part number.'; return render(); }
   if (REG.test(t)) {
     S.busy = 'Reading the vehicle…'; render();
@@ -519,10 +519,35 @@ async function look(text) {
       return render();
     } catch (e) { S.busy = ''; S.err = e; return render(); }
   }
-  if (!/\d/.test(t)) { S.msg = 'Pick the brand below and type the model in its list.'; return render(); }
+  // Sam 14 Dec 4:47 PM IST ("v bracket" here gave only "Pick the brand below"): a part name or a mechanic's word, also with a
+  // size ("clutch plate 150"), is looked for in our stock for every bike, as Bike Pharma's search with no bike; a number as before
+  const words = S.look.split(/\s+/);
+  if (!/\d/.test(t) || (words.length > 1 && words.some(w => /^[a-z]{3,}$/i.test(w)))) return anyLook(S.look, /\d/.test(t) ? t : '');
+  return pnLook(t);
+}
+async function pnLook(t) {
   S.busy = 'Looking for the part number…'; render();
   try { const r = await ask(`/__gate/api/fp/pn?q=${encodeURIComponent(t)}`); S.busy = ''; if (r.off) { S.msg = r.msg; return render(); } S.pn = r; go({ v: 'pn' }); }
   catch (e) { S.busy = ''; S.err = e; render(); }
+}
+// pn: the words had a number too; found nothing by name, they are tried as a part number
+async function anyLook(text, pn) {
+  S.busy = 'Looking in our stock…'; render();
+  try {
+    const r = await ask(`/__gate/api/fp/any?q=${encodeURIComponent(text)}`); S.busy = '';
+    if (r.off) { S.msg = r.msg; return render(); }
+    if (!r.shop.length && pn) return pnLook(pn);
+    S.any = r; render();
+  } catch (e) { S.busy = ''; S.err = e; render(); }
+}
+function anyHtml() {
+  const r = S.any, shown = r.spell ? r.spell.q : r.q;
+  const rows = r.shop.map(x => `<div class="pr o"><span class="pm"><b>${esc(x.n)}</b><small>${[x.pn ? `<span class="mono">${esc(x.pn)}</span>` : '', x.md ? 'For ' + esc(x.md) : '', x.rack ? 'rack ' + esc(x.rack) : ''].filter(Boolean).join(' · ')}</small></span>
+    <span class="ps">${stockHtml(x.st, '', 1)}${x.mrp ? `<small>MRP ${inr(x.mrp)}</small>` : ''}</span></div>`).join('');
+  return `${r.spell ? `<p class="note">Showing results for “${esc(r.spell.q)}” (you typed “${esc(r.q)}”).</p>` : ''}
+    ${r.shop.length ? `<div class="sres-h"><b>In our stock list</b><small class="muted">${r.total > r.shop.length ? `first ${r.shop.length} of ${r.total}` : r.total}</small></div><div class="plist">${rows}</div>`
+      : `<div class="empty">“${esc(r.q)}” is not in our stock list by that name.</div>`}
+    <p class="muted" style="margin:8px 0 0">To see “${esc(shown)}” in the catalogue, pick the brand and the model below: the bike opens with this search.</p>`;
 }
 function pnHtml() {
   const r = S.pn || { q: '', lines: [] };
@@ -657,7 +682,7 @@ document.addEventListener('click', e => {
   if (a === 'look') return look(S.look);
   if (a === 'home') { S.d = null; S.err = ''; S.msg = ''; return go({ v: 'home' }); }
   if (a === 'brand') { S.vb = S.vb === t.dataset.vb ? '' : t.dataset.vb; S.mf = ''; render(); if (S.vb) models(S.vb).then(render, err => { S.err = err; render(); }); return; }
-  if (a === 'model') return pickModel(t.dataset.vb, t.dataset.vm, t.dataset.pq || '');
+  if (a === 'model') return pickModel(t.dataset.vb, t.dataset.vm, t.dataset.pq || (S.any && !S.jc ? S.any.q : ''));
   if (a === 'change') { S.vb = (S.d && S.d.bike && S.d.bike.vb) || ''; S.mf = ''; go({ v: 'pick' }); brands().then(render, () => {}); if (S.vb) models(S.vb).then(render, () => {}); return; }
   if (a === 'unchange') return history.back();
   if (a === 'auto') { app.innerHTML = wait('Finding the bike from the job card…'); return ask('/__gate/api/fp/pick', { jc: S.jc, vb: '', vm: '' }).then(d => { S.d = d; jcShow(); }, e2 => { app.innerHTML = errHtml(e2, 'reload'); }); }

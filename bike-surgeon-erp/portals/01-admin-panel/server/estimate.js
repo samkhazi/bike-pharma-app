@@ -15,6 +15,7 @@ const db = require('./db');
 const C = require('./clock');
 const bw = require('./billwrite');
 const { Pdf, wrap, fit, ind } = require('./reports')._;
+const IMG = require('./rcptimg');
 
 const X = bw._;
 const { fail, iv } = X;
@@ -170,7 +171,8 @@ async function make(jcId, byName, kind, e0) {
   tables();
   const row = db.run('INSERT INTO est_log (jc, inv, rev, total, kind, by, at, phone, st) VALUES (?,?,?,?,?,?,?,?,?)', e.jc, e.inv || null, rev, e.total, kind, S(byName).trim() || null,
     X.now().ymdHis, e.phone || null, kind === 'print' ? 'made' : 'sending');
-  return { pdf, e, no, id: Number(row && row.lastInsertRowid) || 0, name: `Estimate ${e.plate.replace(/\s+/g, '') || 'JC' + e.jc}.pdf` };
+  return { pdf, e, no, o: { no, when: `${C.dmy(d)}, ${clockOf(d)}`, until: C.dmy(until), by: S(byName).trim() }, id: Number(row && row.lastInsertRowid) || 0,
+    name: `Estimate ${e.plate.replace(/\s+/g, '') || 'JC' + e.jc}.pdf` };
 }
 // the counter's Print estimate and Send (the bill page, Ongoing invoices and its search): the billing's name of the login, else its own
 async function byOf(me) {
@@ -180,13 +182,40 @@ async function byOf(me) {
 }
 async function print(me, jc) { return make(jc, await byOf(me), 'print'); }
 
+/* ============================== the picture (WhatsApp) ============================== */
+const rsI = v => '\u20b9' + ind(v);
+function imgOf(e, o) {
+  const sub = t => ({ k: 'c', t, v: 'sub', c: '#333333' }), row = (l, r, big) => ({ k: 'row', l, r, ...(big ? { big: 1 } : {}) });
+  const out = [{ k: 'c', t: 'BIKE SURGEON', v: 'shop', ls: 1 }, sub('SDRM AUTOMOTIVE PRIVATE LIMITED'), sub('432 1ST MAIN RD, PB ROAD, DAVANAGERE-577006'), sub('GSTIN: 29ABPCS9793M1ZW'),
+    { k: 'hr' }, { k: 'c', t: 'SERVICE ESTIMATE', v: 't' }, sub(`Not a tax invoice · valid till ${o.until}`), { k: 'hr' },
+    row('Estimate', o.no), row('Date', o.when), row('Job card', '#' + e.jc), ...(e.plate ? [row('Vehicle', e.plate)] : []), ...(e.model ? [row('Model', e.model)] : []),
+    ...(e.name ? [row('Customer', e.name)] : []), ...(e.phone ? [row('Mobile', show(e.phone))] : []), { k: 'hr' }];
+  if (e.labour.length) out.push({ k: 'table', cols: [{ h: 'Labour' }, { h: 'Amount', w: 160, r: 1 }],
+    rows: e.labour.map(l => [l.name, l.free ? (l.original ? `Free (${rsI(l.original)})` : 'Free') : rsI(l.price)]) });
+  if (e.parts.length) out.push({ k: 'table', cols: [{ h: 'Parts' }, { h: 'Qty', w: 64, r: 1 }, { h: 'Amount', w: 160, r: 1 }],
+    rows: e.parts.map(p => [p.no ? [p.name, p.no] : p.name, String(p.qty), rsI(p.total)]) });
+  if (!e.labour.length && !e.parts.length) out.push({ k: 'p', runs: [{ t: 'No labour or parts on this job card yet.' }] });
+  out.push({ k: 'hr' }, row(`Labour (${e.labour.length} line${e.labour.length === 1 ? '' : 's'})`, rsI(e.labourTotal)), row(`Parts (${e.partsQty || 0} item${e.partsQty === 1 ? '' : 's'})`, rsI(e.partsTotal)));
+  if (e.special) out.push(row('Special discount', '- ' + rsI(e.special)));
+  if (e.coupon) out.push(row('Coupon', '- ' + rsI(e.coupon)));
+  if (e.wallet) out.push(row('Wallet', '- ' + rsI(e.wallet)));
+  if (e.round) out.push(row('Round off', (e.round < 0 ? '- ' : '') + rsI(Math.abs(e.round))));
+  out.push(row('Estimated total', rsI(e.total), 1));
+  if (e.advance) out.push(row('Advance paid', rsI(e.advance)), row('Balance', rsI(e.balance)));
+  out.push({ k: 'yel', runs: [{ t: 'This is an estimate.', b: 1 }, { t: ' The final bill can change if more work or parts are needed.' }] });
+  if (o.by) out.push({ k: 'p', runs: [{ t: `Made by ${o.by}` }] });
+  return out;
+}
+
 /* ============================== WhatsApp (SmartPing) ============================== */
-// Sam 14 Dec 1:23 PM IST ("it will go to the WhatsApp through the backend ... from the smart ping"): the estimate's PDF goes from
-// our SmartPing number to the job card's mobile with the template (API campaign) job_estimate: a Document and 4 values, the
-// customer's name, the vehicle number, the job card number and the total ("... is ready: Rs. {{4}}", the text Sam was given at
-// 1:30 PM). A name typed in Settings > Workflow wins; "off" stops it. Until SmartPing has it, Send says so (Print works).
-const EST_TPL = 'job_estimate';
-const tplOf = () => { const v = S(db.setting('wf_tpl_est', '')).trim(); return /^off$/i.test(v) ? '' : v || EST_TPL; };
+// Sam 14 Dec 1:23 PM IST ("it will go to the WhatsApp through the backend ... from the smart ping"), and 2:07 PM ("do it fast,
+// make it an image ... the estimate with the labour and everything should go"): the estimate goes as a PICTURE (drawn here like
+// the counter's receipt pictures, rcptimg.js) from our SmartPing number to the job card's mobile. Until Sam's own template is
+// Live, the approved bill template bill_receipt_live carries it (the picture + name, amount, number = the estimate number), as
+// the pre-orders did. When his template job_estimate (Template Type Image; 4 values: name, vehicle number, job card number,
+// total) is Live, its name typed in Settings > Workflow is used; "off" stops it.
+const STANDIN = 'bill_receipt_live', EST_TPL = 'job_estimate';
+const tplOf = () => { const v = S(db.setting('wf_tpl_est', '')).trim(); return /^off$/i.test(v) ? '' : v || STANDIN; };
 const show = p => (p.length === 10 ? `${p.slice(0, 5)} ${p.slice(5)}` : p);
 // SmartPing's own words when it says no (long codes hidden); a template or campaign it does not have = not ready yet
 function spWhy(r, tpl) {
@@ -215,13 +244,16 @@ async function send(jcId, byName) {
   if (BUSY.has(e.jc) || (k && Date.now() - k.t < 60000 && Math.abs(k.total - e.total) < 0.005)) throw fail(409, 'This estimate was sent just now: wait a minute to send it again.');
   BUSY.add(e.jc);
   try {
-    const m = await make(e.jc, byName, 'wa', e), c = X.WAC(), file = `estimate_${e.jc}_${crypto.randomBytes(6).toString('hex')}.pdf`;
+    const m = await make(e.jc, byName, 'wa', e), c = X.WAC(), file = `estimate_${e.jc}_${crypto.randomBytes(6).toString('hex')}.png`;
     let why = '';
     try {
-      try { fs.writeFileSync(path.join(c.dir, file), m.pdf, { mode: 0o644 }); }
-      catch (er) { console.error('estimate WhatsApp:', er.message); throw new Error('the estimate file could not be saved on the server (the bills folder)'); }
-      const r = await X.postJson(c.url, { apiKey: X.waKey(), campaignName: w.tpl, destination: '+91' + e.phone, userName: e.name || 'Customer', source: 'erp-estimate',
-        templateParams: [e.name || 'Customer', e.plate || '-', String(e.jc), ind(e.total)], media: { url: `${c.pub}/${file}`, filename: m.name } });
+      let png;
+      try { png = IMG.render(imgOf(e, m.o)); } catch (er) { console.error('estimate picture:', er.message); throw new Error('the estimate picture was not made'); }
+      try { fs.writeFileSync(path.join(c.dir, file), png, { mode: 0o644 }); }
+      catch (er) { console.error('estimate WhatsApp:', er.message); throw new Error('the estimate picture could not be saved on the server (the bills folder)'); }
+      const name = e.name || 'Customer';
+      const r = await X.postJson(c.url, { apiKey: X.waKey(), campaignName: w.tpl, destination: '+91' + e.phone, userName: name, source: 'erp-estimate',
+        templateParams: w.tpl === STANDIN ? [name, ind(e.total), m.no] : [name, e.plate || '-', String(e.jc), ind(e.total)], media: { url: `${c.pub}/${file}`, filename: file } });
       if (!(r.code >= 200 && r.code < 300)) throw new Error(spWhy(r, w.tpl));
     } catch (er) { why = S(er.message).slice(0, 220) || 'it could not be sent'; }
     db.run('UPDATE est_log SET st = ?, why = ? WHERE id = ?', why ? 'not sent' : 'sent', why || null, m.id);
@@ -254,4 +286,4 @@ function pub(router, localOnly) {
   router.post('/pub/est/:jc/send', lo(async (req, res) => res.json(await send(req.params.jc, byQ((req.body || {}).by)))));
 }
 
-module.exports = { of, last, make, print, send, sendMe, waState, pub, EST_TPL, _: { pdfOf, revOf, tables, spWhy } };
+module.exports = { of, last, make, print, send, sendMe, waState, pub, EST_TPL, STANDIN, _: { pdfOf, imgOf, revOf, tables, spWhy } };

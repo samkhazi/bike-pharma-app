@@ -140,7 +140,7 @@ function estBody(id) {
   const was = w ? (w.st === 'sent' ? ` Last sent ${esc(W(w.at))} by ${esc(w.by || 'staff')}, ${esc(inr(w.total))} · sent.` : w.st === 'not sent' ? ` Last try ${esc(W(w.at))}: not sent (${esc(w.why || 'try again')}).` : '') : '';
   const wa = !W0.on ? `<b>${IC_SEND}WhatsApp is off</b><small>${esc(W0.why || 'It cannot be sent now.')} Print / PDF works.</small>`
     : !okPh ? `<b>${IC_SEND}No mobile number on this job card</b><small>Print the estimate and give it to the customer.</small>`
-    : `<b>${IC_SEND}Goes to ${esc(ph(d.phone))} on WhatsApp</b><small>As a PDF from our SmartPing number, template ${esc(W0.tpl || 'job_estimate')}.${was}</small>`;
+    : `<b>${IC_SEND}Goes to ${esc(ph(d.phone))} on WhatsApp</b><small>As a picture of this estimate (labour, parts, total) from our SmartPing number, template ${esc(W0.tpl || 'bill_receipt_live')}.${was}</small>`;
   return `<p class="ae-sub">${esc([d.plate, d.model, d.name, ph(d.phone)].filter(Boolean).join(' · '))}</p>
   <div class="ae-box">
    <div class="ae-h">Labour · ${plural(lab.length, 'line')}</div>

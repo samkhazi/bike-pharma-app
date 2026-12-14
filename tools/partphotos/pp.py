@@ -208,6 +208,63 @@ if __name__ == '__main__' and sys.argv[1] in ('need', 'gpost', 'gget'):
     need() if c == 'need' else gpost(sys.argv[2], int(sys.argv[3])) if c == 'gpost' else gget()
     sys.exit()
 
+# ---------------- publish: found photos -> the app (FILES_DIR/catalogues/part-photos/<brand>/ + <brand>.json) ----------------
+#   python3 pp.py publish   (then the brand builds add them: Admin rebuild / next weekly sync)
+import shutil, struct
+def imsize(b):
+    try:
+        if b[:4] == b'\x89PNG': return struct.unpack('>II', b[16:24])
+        if b[8:12] == b'WEBP':
+            if b[12:16] == b'VP8X': return (int.from_bytes(b[24:27], 'little') + 1, int.from_bytes(b[27:30], 'little') + 1)
+            if b[12:16] == b'VP8 ': w, h = struct.unpack('<HH', b[26:30]); return (w & 0x3fff, h & 0x3fff)
+            if b[12:16] == b'VP8L': v = int.from_bytes(b[21:25], 'little'); return ((v & 0x3fff) + 1, ((v >> 14) & 0x3fff) + 1)
+        if b[:2] == b'\xff\xd8':
+            i = 2
+            while i < len(b) - 9:
+                if b[i] != 0xFF: i += 1; continue
+                m = b[i + 1]
+                if m in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                    h, w = struct.unpack('>HH', b[i + 5:i + 9]); return (w, h)
+                if m in (0xD8, 0x01) or 0xD0 <= m <= 0xD7: i += 2; continue
+                i += 2 + struct.unpack('>H', b[i + 2:i + 4])[0]
+    except Exception: pass
+    return (0, 0)
+def publish():
+    out = f'{APP}/data/project-files/catalogues/part-photos'; os.makedirs(out, exist_ok=True)
+    pick = {}   # (slug, key) -> (path, src, page); first source wins: maker shop, then parts shops, then Google
+    def put(brand, k, f, src, page):
+        if not brand.startswith('OE '): return
+        slug = brand[3:]
+        if (slug, k) not in pick and os.path.exists(f): pick[(slug, k)] = (f, src, page)
+    for name in SRC:
+        jf = f'{HOME}/{name}_photos.json'
+        if os.path.exists(jf):
+            for k, v in json.load(open(jf)).items():
+                if v.get('files'): put('OE ' + name, k, f'{HOME}/{name}/{v["files"][0]}', 'm', v.get('page', ''))
+    for dom in SHOPS:
+        jf = f'{HOME}/shop_{dom}.json'
+        if os.path.exists(jf):
+            for k, v in json.load(open(jf)).items():
+                if v.get('files'): put(v['brand'], k, f'{HOME}/{dom}/{v["files"][0]}', 's', v.get('page', ''))
+    gf = f'{HOME}/google_photos.json'
+    if os.path.exists(gf):
+        for v in json.load(open(gf)).values():
+            if v.get('files'): put(v['brand'], up(v['pn']), f'{HOME}/google/{v["files"][0]}', 'g', v.get('page', ''))
+    ix = {}
+    for (slug, k), (f, src, page) in pick.items():
+        b = open(f, 'rb').read(); w, h = imsize(b)
+        if not w or not h or len(b) < 2000: continue
+        ext = '.png' if b[:4] == b'\x89PNG' else '.webp' if b[8:12] == b'WEBP' else '.jpg'
+        d = f'{out}/{slug}'; os.makedirs(d, exist_ok=True); fn = k + ext
+        if not os.path.exists(f'{d}/{fn}') or os.path.getsize(f'{d}/{fn}') != len(b): shutil.copyfile(f, f'{d}/{fn}')
+        ix.setdefault(slug, {})[k] = [fn, len(b), w, h, src, page]
+    for slug, m in ix.items():
+        t = f'{out}/{slug}.json.tmp'; json.dump(m, open(t, 'w')); os.replace(t, f'{out}/{slug}.json')
+        print('%-16s %6d photos' % (slug, len(m)))
+    os.system(f'chown -R --reference={APP}/data/project-files {out} 2>/dev/null')
+if __name__ == '__main__' and sys.argv[1] == 'publish':
+    publish(); sys.exit()
+
 if __name__ == '__main__':
     c, name = sys.argv[1], sys.argv[2]
     if c == 'shopfetch': [shopfetch(d) for d in (SHOPS if name == 'all' else [name])]; sys.exit()

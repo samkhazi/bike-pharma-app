@@ -385,6 +385,12 @@ tr.grp td{background:var(--soft);padding-top:9px;padding-bottom:9px}
 .asg-bar{flex-wrap:wrap;padding-top:6px}
 .pgrp{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0 0;padding:10px 12px;background:var(--soft);border-radius:12px}
 .pgrp:first-child{margin-top:0}.pgrp .cell2{min-width:0}
+/* Sam 16 Dec 3:59 PM IST: Ganesh's Bulk set bar under a bill on Waiting for price */
+.pbulk{display:flex;flex-direction:column;gap:12px;margin:8px 0 4px;padding:12px 14px;border:1.5px solid var(--yel);border-radius:12px;background:var(--card)}
+.pbulk .pball{gap:8px;align-items:center;font-size:13px;flex-wrap:wrap}.pbulk .pball input{width:18px;height:18px}
+.pbulk .pbrow{flex-wrap:wrap;gap:10px;align-items:flex-end}.pbulk .pbrow>small{flex:1 1 220px;align-self:center}
+.pbulk .fcell{flex:0 1 130px}
+.pgrp .btn.on{background:var(--yel);color:var(--onYel);border-color:var(--yel)}
 .bfbox{gap:12px}.modal.wide.bfbox{width:1180px}
 .bf-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px;align-items:start}.bf-grid.one{grid-template-columns:minmax(0,1fr)}
 .bf-view{display:flex;flex-direction:column;gap:6px;min-width:0}

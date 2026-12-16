@@ -489,7 +489,9 @@ function fuBad(l){const b={};for(const k of (l.unsure||[]))b[k]='not clear on th
  if(!(q>0)||!Number.isInteger(q))b.qty='whole pieces, above 0';
  if(!(r>0))b.rate=b.rate||'needed';
  if(!S.lists.gst.includes(g))b.gst='not a GST rate';
- if(a>0&&q>0&&r>0&&Math.abs(q*r*(1+g/100)-a)>Math.max(1,a*0.01)){b.rate=b.rate||`the bill says ${inr(a,2)} for this line`;b.qty=b.qty||'check with the rate';}
+ // the bill's line amount is with GST on some bills and before GST (taxable value) on others (Sam 16 Dec 12:39 PM IST: a Honda
+ // dealer's bill, 727.12 x 1 = 727.12, was red on every line): either one adds up
+ {const tol=Math.max(1,a*0.01);if(a>0&&q>0&&r>0&&Math.abs(q*r*(1+g/100)-a)>tol&&Math.abs(q*r-a)>tol){b.rate=b.rate||`the bill says ${inr(a,2)} for this line`;b.qty=b.qty||'check with the rate';}}
  if(m>0&&r>0&&r*(1+g/100)>m+0.5)b.mrp=b.mrp||'the rate with GST is above it';
  return b;}
 // Sam 4 Dec: cleaner page (Figma "Upload vendor bill (4 Dec)"): steps, bill pages, vendor strip, one items table, totals bar at the bottom
@@ -972,6 +974,11 @@ function flowChange(t,a){
  if(t.dataset.pr){priceLive(t.dataset.pr,'c');return true;}
  return false;}
 function flowInput(t){if(/^ml(mrp|cp|st|buy)$/.test(t.id)){mlMargin();return true;}if(t.dataset.pr){if(t.id.startsWith('pd-'))t.dataset.dirty='1';priceLive(t.dataset.pr,t.id.split('-')[0]);return true;}if(t.dataset.arm){remChips(t.dataset.arm);return true;}if(t.dataset.act==='fu-l'&&['pno','name','mrp'].includes(t.dataset.k)){const l=FU.lines[+t.dataset.i];if(l){l[t.dataset.k]=t.value;fuMark(+t.dataset.i);}return true;}return false;}
+// a bill page that does not load says why on the page, not a broken picture (Sam 16 Dec 12:40 PM IST: Nagaraj and Ganesh saw an
+// error, not the photo)
+document.addEventListener('error',async e=>{const i=e.target;if(!(i instanceof HTMLImageElement)||!i.classList.contains('bf-img')||i.dataset.err)return;i.dataset.err='1';
+ let why='';try{const r=await fetch(i.getAttribute('src'),{cache:'no-store'});const d=await r.json().catch(()=>null);why=String((d&&d.error)||(r.ok?'the file is not a picture':`the server answered ${r.status}`)).replace(/\.+$/,'');}catch(x){why='no connection'}
+ const w=i.closest('.bf-imgwrap');if(w&&w.isConnected)w.outerHTML=`<div class="empty">${ic('alert')} This page of the bill could not be shown: ${esc(why)}. Send this screen to the owner.</div>`;},true);
 // Add bill photo (the viewer): each picked page goes up as it is, full quality
 const fileData=f=>new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.onerror=()=>r('');fr.readAsDataURL(f);});
 async function bfAdd(input){const files=[...input.files];if(!files.length||!OV||OV.t!=='bfiles')return;const bid=OV.bill;

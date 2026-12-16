@@ -193,13 +193,7 @@ router.post('/flow/counter-add', change(['owner', 'manager', 'counter'], (m, b) 
 router.get('/flow/bills/:id/files', can(BF.VIEW, (m, req) => BF.list(m, req.params.id)));
 router.post('/flow/bills/:id/files', express.json({ limit: '12mb' }), change(BF.VIEW, (m, b, req) => BF.add(m, req.params.id, b.data)));
 router.delete('/flow/bills/:id/files/:fid', change(BF.VIEW, (m, b, req) => BF.del(m, req.params.id, req.params.fid)));
-router.get('/bill-files/:fid', can(BF.VIEW, (m, req, res) => {
-  const f = BF.fileOf(req.params.fid);
-  res.setHeader('Content-Type', f.mime);
-  res.setHeader('Cache-Control', 'private, max-age=3600');
-  res.setHeader('Content-Disposition', `inline; filename="${f.name}"`);
-  res.sendFile(f.path, e => { if (e && !res.headersSent) res.status(404).json({ error: 'This bill photo file is not on the server.' }); });
-}));
+router.get('/bill-files/:fid', can(BF.VIEW, (m, req, res) => { BF.pipeOut(res, BF.fileOf(req.params.fid)); }));
 router.get('/flow/bills/:id', can(['owner', 'manager', 'supervisor', 'accountant', 'cashier', 'counter'], (m, req) => flow.flowBill(m, req.params.id)));
 router.post('/flow/bills/:id/assign', change(['owner', 'manager', 'supervisor'], (m, b, req) => flow.assign(m, req.params.id, b)));
 router.get('/flow/pricing', can(BOSS, (m, req) => flow.pricing(m, req.query)));

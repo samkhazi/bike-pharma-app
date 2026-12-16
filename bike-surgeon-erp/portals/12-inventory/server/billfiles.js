@@ -15,7 +15,9 @@ const inv = require('./inv');
 const { fail, stamp, audit } = inv;
 const VIEW = ['owner', 'manager', 'accountant', 'supervisor', 'cashier'];
 const MAX = 6, MAX_BYTES = 8 * 1024 * 1024;
-const DIR = () => process.env.BILL_DIR || path.join(path.dirname(process.env.DB_FILE && process.env.DB_FILE !== ':memory:' ? process.env.DB_FILE : path.join(__dirname, '..', 'data', 'x')), 'bills');
+// always a full path (Sam 16 Dec 12:40 PM IST: Nagaraj and Ganesh got an error, not the bill photo; DB_FILE or BILL_DIR in .env
+// may be written as data/inventory.db, and a short path like that was refused when the photo was sent)
+const DIR = () => path.resolve(process.env.BILL_DIR || path.join(path.dirname(process.env.DB_FILE && process.env.DB_FILE !== ':memory:' ? process.env.DB_FILE : path.join(__dirname, '..', 'data', 'x')), 'bills'));
 const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' };
 // the file must really be what it says it is
 function sigOk(mime, b) {
@@ -68,8 +70,25 @@ function fileOf(fid) {
   const f = db.one('SELECT * FROM bill_files WHERE id = ?', Number(fid)) || fail(404, 'This bill photo is not here.');
   if (!/^[A-Za-z0-9._-]+$/.test(f.file)) fail(404, 'This bill photo is not here.');
   const p = path.join(DIR(), f.file);
-  if (!fs.existsSync(p)) fail(404, 'This bill photo file is not on the server.');
-  return { path: p, mime: f.mime, name: f.file };
+  let st = null; try { st = fs.statSync(p); } catch (e) { /* not there */ }
+  if (!st || !st.isFile()) fail(404, 'This bill photo file is not on the server.');
+  return { path: p, mime: f.mime, name: f.file, size: st.size };
+}
+// the file out to the browser, sent here and not by Express's sendFile (it refuses a path that is not a full one, and Express 5
+// also any folder whose name starts with a dot; the bills folder comes from .env)
+function pipeOut(res, f) {
+  res.setHeader('Content-Type', f.mime);
+  res.setHeader('Content-Length', String(f.size));
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.setHeader('Content-Disposition', `inline; filename="${f.name}"`);
+  const s = fs.createReadStream(f.path);
+  s.on('error', () => {
+    if (res.headersSent) return res.destroy();
+    res.removeHeader('Content-Length'); res.removeHeader('Content-Disposition'); res.removeHeader('Content-Type');   // the error as words, not as a picture
+    res.status(404).json({ error: 'This bill photo file could not be read on the server.' });
+  });
+  res.on('close', () => s.destroy());
+  s.pipe(res);
 }
 // a wrong page out again: the owner or the manager, or the person who added it
 function del(me, billId, fid) {
@@ -86,4 +105,4 @@ function counts(ids) {
   return new Map(db.all(`SELECT bill, count(*) n FROM bill_files WHERE bill IN (${list.map(() => '?').join(',')}) GROUP BY bill`, ...list).map(r => [r.bill, r.n]));
 }
 
-module.exports = { VIEW, MAX, DIR, list, add, fileOf, del, counts, canAdd };
+module.exports = { VIEW, MAX, DIR, list, add, fileOf, pipeOut, del, counts, canAdd };

@@ -2818,11 +2818,18 @@ appvr || AV=1
 if [ -f "$ATTW/lib/boot.php" ] && [ -n "$AU" ] && [ -n "$(getenv "$FD/.env" ATT_PROXY_KEY)" ]; then
   AH=$(curl -s -m 20 --resolve panel.bikesurgeon.online:443:127.0.0.1 https://panel.bikesurgeon.online/attendance/ 2>/dev/null | grep -c 'Bike Surgeon Attendance')
   AA=$(curl -s -m 20 --resolve panel.bikesurgeon.online:443:127.0.0.1 -H 'X-App: bs-att' 'https://panel.bikesurgeon.online/attendance/api/kiosk.php?a=list' 2>/dev/null | grep -c '"ok"')
+  # Sam 16 Dec 1:15 PM IST (FAILED here on every update since 30 Nov while the attendance worked): this server's web server does
+  # not answer itself on 127.0.0.1:443 for the panel's name, so the panel's own front door (behind it) is asked straight
+  FDP=$(getenv "$FD/.env" PORT); [ -n "$FDP" ] || FDP=3022
+  if [ "$AH" = 0 ] || [ "$AA" = 0 ]; then
+    AH=$(curl -s -m 20 -H 'Host: panel.bikesurgeon.online' -H 'X-Forwarded-Proto: https' "http://127.0.0.1:$FDP/attendance/" 2>/dev/null | grep -c 'Bike Surgeon Attendance')
+    AA=$(curl -s -m 20 -H 'Host: panel.bikesurgeon.online' -H 'X-Forwarded-Proto: https' -H 'X-App: bs-att' "http://127.0.0.1:$FDP/attendance/api/kiosk.php?a=list" 2>/dev/null | grep -c '"ok"')
+  fi
   if [ "$AH" != 0 ] && [ "$AA" != 0 ]; then
     printf '{"to":"https://panel.bikesurgeon.online"}\n' > "$ATTW/moved.json" && chown "$AU:$AU" "$ATTW/moved.json" && chmod 644 "$ATTW/moved.json"
     echo "OK      Attendance on https://panel.bikesurgeon.online/attendance/ (shop screen), /attendance/me/ (staff), /attendance/admin/ (admin)"
-    echo "        The old link now opens the new one. Shop tablet: open the new link in Chrome, tap Install app (own icon, no"
-    echo "        address bar), open it from the home screen and switch the screen on once with an admin login."
+    echo "        The old link (billing.bikesurgeon.online/attendance) opens the new one. A screen still on the old link asks an"
+    echo "        admin login once there (Turn on this screen). The attendance app already opens the new link."
   else AT=1; rm -f "$ATTW/moved.json"
     echo "FAILED  Attendance on the panel link did not answer (page $AH, app $AA): the old link keeps working. Send me a screenshot of this."; fi
 fi
@@ -2831,7 +2838,8 @@ fi
 if mkdir -p "$PANEL/.well-known" && "$B/node" -e 'process.stdout.write(require(process.argv[1]).ASSETLINKS)' "$FD/server/attendance.js" > "$PANEL/.well-known/assetlinks.json.new" \
   && [ -s "$PANEL/.well-known/assetlinks.json.new" ] && mv -f "$PANEL/.well-known/assetlinks.json.new" "$PANEL/.well-known/assetlinks.json" \
   && chown "$PU:" "$PANEL/.well-known" "$PANEL/.well-known/assetlinks.json" && chmod 755 "$PANEL/.well-known" && chmod 644 "$PANEL/.well-known/assetlinks.json" \
-  && curl -s -m 10 --resolve panel.bikesurgeon.online:443:127.0.0.1 https://panel.bikesurgeon.online/.well-known/assetlinks.json 2>/dev/null | grep -q 'com.bikesurgeon.attendance'; then
+  && { curl -s -m 10 --resolve panel.bikesurgeon.online:443:127.0.0.1 https://panel.bikesurgeon.online/.well-known/assetlinks.json 2>/dev/null | grep -q 'com.bikesurgeon.attendance' \
+    || curl -s -m 10 -H 'Host: panel.bikesurgeon.online' "http://127.0.0.1:${FDP:-3022}/.well-known/assetlinks.json" 2>/dev/null | grep -q 'com.bikesurgeon.attendance'; }; then
   echo "OK      Attendance app (APK): panel.bikesurgeon.online names it"
 else rm -f "$PANEL/.well-known/assetlinks.json.new"
   echo "WARN    Attendance app (APK): panel.bikesurgeon.online/.well-known/assetlinks.json did not answer (the app works without it)"; fi

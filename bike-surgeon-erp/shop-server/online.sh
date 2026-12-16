@@ -54,6 +54,11 @@ if [ "$SUB" = status ]; then
   M=$(grep '^SHOP_MODE=' "$FD/.env" | cut -d= -f2-); say "Mode here: ${M:-off (everything here, as before)}"
   if curl -s -m 3 http://127.0.0.1:4022/healthz | grep -q ok; then say "OK      shop server linked (its tunnel is up)"; else say "--      shop server not linked now (shop PC or shop internet off)"; fi
   say "MySQL copy from the shop: $(repl_status)"
+  if [ "$(getv LIVE)" = 1 ]; then
+    # a bill made here after going live has an EVEN id: only the old billing site makes those (it must not make bills now)
+    OB=$(sq "SELECT COUNT(*) FROM \`$DBBS\`.invoice WHERE MOD(id, 2) = 0 AND created_at >= '$(getv LIVE_AT)'" 2>/dev/null)
+    [ "${OB:-0}" -gt 0 ] 2>/dev/null && say "WARNING $OB bill(s) made on the OLD billing site since going live: bills must be made only in the ERP (shop)."
+  fi
   K=$(getv SYNC_KEY); [ -n "$K" ] && curl -s -m 3 -H "x-sync-key: $K" http://127.0.0.1:4100/status | "$B/node" -e 'let t="";process.stdin.on("data",d=>t+=d).on("end",()=>{try{const s=JSON.parse(t);for(const[f,v]of Object.entries(s.files))console.log("Panel file "+f+": up to change "+v.applied+(v.at?" ("+v.at+")":""))}catch{console.log("Mirror agent not running here")}})'
   exit 0
 fi
@@ -137,7 +142,7 @@ if [ "$SUB" = live ]; then
         CHANGE REPLICATION FILTER $F; START REPLICA;" >/dev/null
   fi
   # 5. the mirror agent here (the panels' own files, from the shop)
-  setv LIVE 1
+  setv LIVE 1; setv LIVE_AT "$(date '+%F %T')"
   bash "$SH/online-agent.sh" start "$K" || { say "FAILED  the mirror agent. Run  bash /root/bs-erp-update.sh shop off"; exit 1; }
   sleep 5; say "Copy from the shop: $(repl_status)"
   say "LIVE    the shop server is where changes are made. Online shows everything. Check:  bash /root/bs-erp-update.sh shop status"

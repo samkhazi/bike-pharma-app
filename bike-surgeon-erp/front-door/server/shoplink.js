@@ -58,12 +58,19 @@ function forward(req, res, fail) {
   req.pipe(up);
 }
 
-// /__gate/link for the screens: is the shop link (online) or the internet (shop) there
+// the shop's internet: the online panel answers (asked at most every 10 s; the answer is kept)
+let net = { at: 0, ok: false };
+async function internet() {
+  if (Date.now() - net.at < 10000) return net.ok;
+  const ok = await fetch((env('ONLINE_URL') || 'https://panel.bikesurgeon.online') + '/healthz', { signal: AbortSignal.timeout(3000) }).then(r => r.ok, () => false);
+  net = { at: Date.now(), ok }; return ok;
+}
+// /__gate/link for the screens and the desktop app (no sign-in): shop server or not, its internet / the shop link
 async function link(res, json) {
   const m = MODE();
   if (!m) return json(res, 200, { mode: '' });
+  if (m === 'shop') return json(res, 200, { mode: m, internet: await internet() });
   try { const st = await agent(env('SYNC_URL') || 'http://127.0.0.1:4100', '/status', 1500);
-    if (m === 'shop') return json(res, 200, { mode: m, internet: !!st.peerOk, since: st.lastOk });
     const shop = await fetch((env('SHOP_URL') || 'http://127.0.0.1:4022') + '/healthz', { signal: AbortSignal.timeout(2500) }).then(r => r.ok, () => false);
     return json(res, 200, { mode: m, shop, since: st.lastOk });
   } catch { return json(res, 200, { mode: m, internet: false, shop: false }); }

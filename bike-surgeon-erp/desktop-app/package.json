@@ -1,0 +1,26 @@
+{
+  "name": "bike-surgeon-desktop",
+  "productName": "Bike Surgeon",
+  "version": "1.0.0",
+  "description": "Bike Surgeon ERP on the counter PCs: opens the shop server on the LAN (works without internet), else the online panel.",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/find.test.js",
+    "dist": "electron-builder --win nsis --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "online.bikesurgeon.desktop",
+    "productName": "Bike Surgeon",
+    "artifactName": "Bike-Surgeon-Setup-${version}.${ext}",
+    "files": ["main.js", "find.js", "preload.js", "start.html", "build/icon.png"],
+    "directories": { "output": "dist" },
+    "win": { "target": "nsis", "icon": "build/icon.png" },
+    "nsis": { "oneClick": true, "perMachine": true, "createDesktopShortcut": "always", "shortcutName": "Bike Surgeon", "runAfterFinish": true }
+  }
+}

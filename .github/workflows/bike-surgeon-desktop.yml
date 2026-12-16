@@ -1,0 +1,46 @@
+# Bike Surgeon desktop app (Windows) + the shop server installer, built when they change on the shop-server branch.
+# Both go to the GitHub release "bike-surgeon-desktop" (public download links, nothing secret inside):
+#   .../releases/download/bike-surgeon-desktop/Bike-Surgeon-Setup.exe          (counter PCs)
+#   .../releases/download/bike-surgeon-desktop/Bike-Surgeon-Shop-Server.zip    (the shop server PC)
+name: Bike Surgeon desktop app
+on:
+  push:
+    branches: [claude/project-thread-h8veno]
+    paths:
+      - 'bike-surgeon-erp/desktop-app/**'
+      - 'bike-surgeon-erp/shop-server/windows/**'
+      - '.github/workflows/bike-surgeon-desktop.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: bike-surgeon-desktop
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: bike-surgeon-erp/desktop-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: npm test
+      - run: npm run dist
+      - name: Files for the release
+        run: |
+          mkdir -p ../../out
+          cp dist/Bike-Surgeon-Setup-*.exe ../../out/Bike-Surgeon-Setup.exe
+          cd ../shop-server/windows && 7z a ../../../out/Bike-Surgeon-Shop-Server.zip Install-Shop-Server.cmd install.ps1 >/dev/null
+          ls -la ../../../out
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: .
+        run: |
+          gh release view bike-surgeon-desktop >/dev/null 2>&1 || gh release create bike-surgeon-desktop --target "$GITHUB_SHA" --title "Bike Surgeon desktop app" --notes "Counter PCs: Bike-Surgeon-Setup.exe. Shop server PC: Bike-Surgeon-Shop-Server.zip (unzip, double-click Install-Shop-Server.cmd)."
+          gh release upload bike-surgeon-desktop out/Bike-Surgeon-Setup.exe out/Bike-Surgeon-Shop-Server.zip --clobber

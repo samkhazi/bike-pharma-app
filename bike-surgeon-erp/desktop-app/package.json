@@ -1,7 +1,7 @@
 {
   "name": "bike-surgeon-desktop",
   "productName": "Bike Surgeon",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Bike Surgeon ERP on the counter PCs: opens the shop server on the LAN (works without internet), else the online panel.",
   "main": "main.js",
   "private": true,

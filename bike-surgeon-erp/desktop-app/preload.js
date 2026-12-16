@@ -12,3 +12,23 @@ function show(text, color) {
   bar.textContent = text; bar.style.background = color; bar.style.color = color === '#FFC107' ? '#111' : '#fff';
 }
 if (window.top === window) ipcRenderer.on('bs-line', (_e, t, c) => show(t, c));
+
+// Printing (16 Dec): window.print() in any frame (a sticker frame or a bill page) goes to the app, which prints it with no
+// dialog on the printer chosen once for that kind (stickers and bills have their own printer).
+const { contextBridge, webFrame } = require('electron');
+try {
+  contextBridge.exposeInMainWorld('bsDeskPrint', (kind, html) => ipcRenderer.invoke('bs-print', kind, html));
+  webFrame.executeJavaScript(`(() => {
+    const kind = () => { try { const f = window.frameElement; return f && f.classList.contains('stkfr') ? 'sticker' : 'bill'; } catch { return 'bill'; } };
+    window.print = () => {
+      const d = document.documentElement.cloneNode(true);
+      const b = document.createElement('base'); b.href = location.href.startsWith('about:') ? (parent.location.href) : location.href;
+      const h = d.querySelector('head') || d; h.insertBefore(b, h.firstChild);
+      d.querySelectorAll('script').forEach(s => s.remove());
+      const k = kind();
+      window.bsDeskPrint(k, '<!DOCTYPE html>' + d.outerHTML).then(ok => {
+        if (ok !== false) window.dispatchEvent(new Event('afterprint'));
+      });
+    };
+  })()`);
+} catch { /* a frame that cannot take it prints as before */ }

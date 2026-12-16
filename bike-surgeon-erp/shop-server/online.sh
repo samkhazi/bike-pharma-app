@@ -77,6 +77,8 @@ if [ "$SUB" = pair ]; then
     say "MySQL here does not keep a change log (binlog), which the copy needs. It needs one MySQL restart (the sites wait ~5 seconds)."
     read -r -p "Type YES to switch it on and restart MySQL now: " Y; [ "$Y" = YES ] || { say "Nothing changed."; exit 1; }
     D=/etc/mysql/mysql.conf.d; [ -d "$D" ] || D=/etc/mysql/conf.d; [ $MARIA = 1 ] && [ -d /etc/mysql/mariadb.conf.d ] && D=/etc/mysql/mariadb.conf.d
+    # CloudPanel's own MySQL file switches the log off (disable_log_bin): that line is put out (a copy of the file first)
+    for f in $(grep -rlE '^[[:space:]]*disable[-_]log[-_]bin' /etc/mysql/ 2>/dev/null); do cp -p "$f" "$f.before-bike-surgeon-shop"; sed -i -E 's/^([[:space:]]*disable[-_]log[-_]bin)/# \1   (Bike Surgeon shop server, 16 Dec)/' "$f"; done
     printf '[mysqld]\nlog_bin = mysql-bin\nserver_id = 1\nbinlog_format = MIXED\nbinlog_expire_logs_seconds = 1209600\n' > "$D/zz-bike-surgeon-shop.cnf"
     [ $MARIA = 1 ] && sed -i 's/^binlog_expire_logs_seconds.*/expire_logs_days = 14/' "$D/zz-bike-surgeon-shop.cnf"
     systemctl restart mysql 2>/dev/null || systemctl restart mariadb || { say "FAILED  MySQL restart. Send me a screenshot."; exit 1; }

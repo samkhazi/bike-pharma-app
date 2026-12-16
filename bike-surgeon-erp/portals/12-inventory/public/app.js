@@ -271,7 +271,7 @@ ROUTES.part={data:()=>api('GET',`/parts/${UI.param}`),view:d=>{if(!d)return `${t
  // The Moto Lab bills at its own selling price (net cost price in its billing), not at MRP less a discount
  const pr=p.store==='ML'&&p.sell>0?[['Moto Lab bill price',null,p.sell]]:[['Customer',p.dUser,p.prices.user],['Mechanic',p.dMech,p.prices.mech],['Wholesaler / dealer',p.dWhole,p.prices.whole]];
  return `${topbar(esc(p.name),`<span class="mono">${esc(p.pno)}</span> · ${esc(STORES()[p.store])}${p.model?' · '+esc(p.model):''}${p.active?'':' · '+pill('Removed','red')}`,`<button class="btn" data-go="parts">${ic('back')} Parts</button>`)}${liveBar(p.store)}
- <div class="grid g2"><section class="card"><div class="card-h"><h2>Details</h2><div class="row">${STAFF&&ED?`<button class="btn" data-act="edit-part">${ic('doc')} Edit</button>`:''}${LK&&p.store==='ML'&&MLROLE?`<button class="btn pri" data-act="ml-edit" data-id="${p.id}">${ic('pencil')} Edit product</button>`:''}<button class="btn" data-act="stickers-one" data-id="${p.id}">${ic('printer')} Sticker</button></div></div>
+ <div class="grid g2"><section class="card"><div class="card-h"><h2>Details</h2><div class="row">${STAFF&&ED?`<button class="btn" data-act="edit-part">${ic('doc')} Edit</button>`:''}${LK&&p.store==='ML'&&MLROLE?`<button class="btn pri" data-act="ml-edit" data-id="${p.id}">${ic('pencil')} Edit product</button>`:''}<span class="stkgo"><input class="inp" type="number" id="stkn" min="1" max="99" value="1" inputmode="numeric" aria-label="How many stickers" title="How many stickers"><button class="btn" data-act="stk-now" data-id="${p.id}">${ic('printer')} Print sticker</button><button class="btn" data-act="stickers-one" data-id="${p.id}" aria-label="Sticker size and preview" title="Sticker size and preview">${ic('sliders')}</button></span></div></div>
  ${grid(150,[['Brand',p.brand],['Model',p.model],['Rack',p.rack],['HSN',p.hsn],['GST',p.gst+' %'+(p.gstIncl?' (in MRP)':' (on top)')],['Batch',p.batch],['Barcode',p.bar||p.pno],[p.store==='ML'?'Category / size':'Description',p.store==='ML'?[p.cat,p.size].filter(Boolean).join(' · '):p.descr],...(p.wty?[['Warranty',p.wty+' months']]:[]),['Added',`${p.addedBy} · ${dmy(p.addedAt)}`],['Last sale',dmy(p.lastSale)]].map(([l,v])=>`<div class="cell2"><small>${l}</small><b>${esc(v||'—')}</b></div>`).join(''))}
  <div class="kpis">${kpi(`In stock${STKED(p)?` <button type="button" class="btn sm" data-act="stk-edit" aria-label="Change the stock" style="margin-left:6px;vertical-align:middle">${ic('pencil')} Edit</button>`:''}`,p.stock,p.alert?`Alert at ${p.alert}`:'No alert set')}${kpi(`MRP${MRPED(p)?` <button type="button" class="btn sm" data-act="mrp-edit" aria-label="Change the MRP" style="margin-left:6px;vertical-align:middle">${ic('pencil')} Edit</button>`:''}`,inr(p.mrp,2),COST?`Cost ${inr(p.cost,2)}${p.mrp>0?` · margin ${Math.round((1-p.cost/p.mrp)*100)} %`:''}`:'')}${kpi('Sold in 90 days',d.sales.qty90,`${d.sales.bills90} bills`)}</div>
  ${table(['Price for','Discount','Price'],pr.map(([l,dd,v])=>`<tr><td>${l}</td><td class="num">${dd==null?'—':dd+' %'}</td><td class="num"><b>${inr(v,2)}</b></td></tr>`))}
@@ -1080,15 +1080,67 @@ function overlay(){if(!OV)return '';const p=OV.part;
  if(OV.t==='bulk')return modal(`Change ${UI.sel.size} parts together`,`<span class="muted">Only filled boxes change.</span>${grid(160,[field('brack','Rack'),field('balert','Alert at','',{num:1}),field('bdu','Customer disc %','',{num:1}),field('bdm','Mechanic disc %','',{num:1}),field('bdw','Wholesale disc %','',{num:1}),field('bgst','GST %','',{type:'select',opts:[['','No change'],...S.lists.gst.map(g=>[g,g+' %'])]}),field('bhsn','HSN')].join(''))}<button class="btn pri" style="padding:12px">Change them</button>`,'bulk',true);
  if(OV.t==='acc')return modal('New login',`${field('aname','Name *')}${field('aphone','Phone *','',{num:1})}${field('arole','Role','store',{type:'select',opts:[['store','Store keeper'],['manager','Inventory manager'],['accountant','Accountant'],['cashier','Cashier (uploads vendor bills)'],['supervisor','Supervisor (New stock)'],['counter','Counter staff'],['owner','Owner']]})}${field('actr','Counter (only for counter staff)','',{type:'select',opts:[['','—'],...Object.keys(FB().counters).map(c=>[c,ctrLabel(c)])]})}${field('apin','4-digit PIN *','',{num:1})}<button class="btn pri" style="padding:12px">Add login</button>`,'acc');
  if(OV.t==='accpin')return modal('New PIN',`${field('npin','4-digit PIN','',{num:1})}<span class="muted">The person is signed out everywhere and uses the new PIN.</span><button class="btn pri" style="padding:12px">Save PIN</button>`,'accpin');
- if(OV.t==='stickers')return `<div class="scrim" data-act="close-ov"><div class="modal wide" data-stop><div class="between"><h2 style="font-size:18px">Stickers · ${OV.parts.length}</h2><span class="row"><button class="btn pri" data-act="print">${ic('printer')} Print</button><button class="btn" data-act="close-ov" aria-label="Close">${ic('x')}</button></span></div><div id="stk" class="stk">${OV.parts.map(sticker).join('')}</div></div></div>`;
+ if(OV.t==='stickers'){const st=STKSET(),list=stkList(),tot=list.reduce((s,x)=>s+x.n,0);
+  return `<div class="scrim" data-act="close-ov"><div class="modal wide" data-stop><div class="between"><h2 style="font-size:18px">Stickers · ${tot}</h2><span class="row"><button class="btn pri" data-act="stk-print" ${tot?'':'disabled'}>${ic('printer')} Print</button><button class="btn" data-act="close-ov" aria-label="Close">${ic('x')}</button></span></div>
+  <div class="row" style="flex-wrap:wrap;gap:10px;align-items:flex-end"><label class="field" style="min-width:190px">Label size on this PC<select class="sel" data-act="stk-size">${STK_SIZES.map(([k,l])=>`<option value="${k}" ${st.size===k?'selected':''}>${l}</option>`).join('')}</select></label>
+  ${st.size==='a4'?'':`<label class="field" style="min-width:150px">Labels in one row<select class="sel" data-act="stk-across">${[1,2].map(n=>`<option value="${n}" ${+st.across===n?'selected':''}>${n}</option>`).join('')}</select></label>`}</div>
+  ${OV.parts.length?`<div class="stkrows">${OV.parts.map(p=>`<div class="stkrow"><span class="stknm"><b>${esc(p.name)}</b><span class="mono muted">${esc(p.bar||p.pno)}</span></span><span class="stkc"><small class="muted">Copies</small><input class="inp" type="number" min="0" max="99" inputmode="numeric" value="${stkN(p.id)}" data-act="stk-n" data-id="${p.id}" aria-label="Copies of ${esc(p.name)}"></span></div>`).join('')}</div>`:'<div class="empty">No parts picked</div>'}
+  ${tot?`<iframe class="stkprev" title="Sticker preview" srcdoc="${esc(stkDoc(list,st,true))}"></iframe>`:'<div class="empty">No stickers to print</div>'}
+  ${STK_HELP}</div></div>`;}
  return '';}
 
-// Code 128 (set B) barcode as SVG, for sticker printers that print what the browser prints
+// Code 128 (set B) barcode as SVG, for sticker printers that print what the browser prints (css: the svg's size)
 const C128=[212222,222122,222221,121223,121322,131222,122213,122312,132212,221213,221312,231212,112232,122132,122231,113222,123122,123221,223211,221132,221231,213212,223112,312131,311222,321122,321221,312212,322112,322211,212123,212321,232121,111323,131123,131321,112313,132113,132311,211313,231113,231311,112133,112331,132131,113123,113321,133121,313121,211331,231131,213113,213311,213131,311123,311321,331121,312113,312311,332111,314111,221411,431111,111224,111422,121124,121421,141122,141221,112214,112412,122114,122411,142112,142211,241211,221114,413111,241112,134111,111242,121142,121241,114212,124112,124211,411212,421112,421211,212141,214121,412121,111143,111341,131141,114113,114311,411113,411311,113141,114131,311141,411131,211412,211214,211232,2331112];
-function code128(text){const s=String(text).replace(/[^\x20-\x7E]/g,'');const codes=[104,...[...s].map(c=>c.charCodeAt(0)-32)];let sum=104;codes.slice(1).forEach((c,i)=>sum+=c*(i+1));codes.push(sum%103,106);
+function code128(text,css='width:100%;height:46px'){const s=String(text).replace(/[^\x20-\x7E]/g,'');const codes=[104,...[...s].map(c=>c.charCodeAt(0)-32)];let sum=104;codes.slice(1).forEach((c,i)=>sum+=c*(i+1));codes.push(sum%103,106);
  let x=10,bars='';for(const c of codes){const w=String(C128[c]);for(let i=0;i<w.length;i++){const n=+w[i];if(i%2===0)bars+=`<rect x="${x}" y="0" width="${n}" height="50"/>`;x+=n;}}
- return `<svg viewBox="0 0 ${x+10} 50" preserveAspectRatio="none" style="width:100%;height:46px" aria-label="Barcode ${esc(s)}">${bars}</svg>`;}
-const sticker=p=>`<div class="stkone"><b>${esc(p.name.slice(0,38))}</b><small>${esc([p.brand,p.model].filter(Boolean).join(' · ').slice(0,40))}</small>${code128(p.bar||p.pno)}<div class="between"><span class="mono">${esc(p.bar||p.pno)}</span><b>MRP ${inr(p.mrp)}</b></div><small>Rack ${esc(p.rack||'—')} · Bike Surgeon</small></div>`;
+ return `<svg viewBox="0 0 ${x+10} 50" preserveAspectRatio="none" shape-rendering="crispEdges" style="${css}" aria-label="Barcode ${esc(s)}">${bars}</svg>`;}
+// Sam 16 Dec: a sticker comes out of the shop's label printer straight away. One sticker = one label of the roll
+// (@page = the label size, so the printer feeds one label per sticker). Printed from a hidden frame, so the screen
+// stays as it is; with Chrome started with --kiosk-printing there is no print box at all (STK_HELP, once per PC).
+const STK_SIZES=[['76x38','3 × 1.5 inch (76 × 38 mm)'],['76x25','3 × 1 inch (76 × 25 mm)'],['50x25','50 × 25 mm'],['38x25','38 × 25 mm'],['50x30','50 × 30 mm'],['50x38','50 × 38 mm'],['75x50','75 × 50 mm'],['100x50','100 × 50 mm'],['a4','A4 sheet (normal printer, 3 in a row)']];
+const STKSET=()=>{const d={size:'76x38',across:1};   // Sam 16 Dec 7:49 PM: the shop's labels are 3 × 1.5 inch
+try{const o=JSON.parse(localStorage.getItem('bs-stk')||'{}');return {size:STK_SIZES.some(s=>s[0]===o.size)?o.size:d.size,across:+o.across===2?2:1};}catch(e){return d;}};
+const stkSave=o=>{try{localStorage.setItem('bs-stk',JSON.stringify({...STKSET(),...o}));}catch(e){}};
+const stkClamp=(v,lo)=>Math.max(lo,Math.min(99,Math.round(num(v))));
+const stkN=id=>OV&&OV.copies&&OV.copies[id]!=null?OV.copies[id]:1;
+const stkList=()=>OV.parts.map(p=>({p,n:stkN(p.id)})).filter(x=>x.n>0);
+// bar width = whole dots of a 203 dpi label printer (8 dots per mm), so every bar prints sharp and scans; very long codes stretch instead
+function stkOne(p,bh,bw){const code=String(p.bar||p.pno||'').trim(),m=num(p.mrp),sub=[p.brand,p.model].filter(Boolean).join(' · ');
+ const mods=11*(code.replace(/[^\x20-\x7E]/g,'').length+2)+33,mw=Math.floor(bw*8/mods)/8,bcss=mw>=0.25?`display:block;width:${+(mods*mw).toFixed(3)}mm;height:${bh}mm;margin:0 auto`:`display:block;width:100%;height:${bh}mm`;
+ return `<div class="lbl"><div class="nm">${esc(String(p.name||'').slice(0,90))}</div>${sub?`<div class="sub">${esc(sub.slice(0,70))}</div>`:''}${code?code128(code,bcss):`<div style="height:${bh}mm"></div>`}<div class="r"><span class="pn">${esc(code)}</span><span class="mrp">MRP ${inr(m,m%1?2:0)}</span></div><div class="sub">Rack ${esc(p.rack||'—')} · ${esc((S.lists.stores||{})[p.store]||'Bike Surgeon')}</div></div>`;}
+function stkDoc(list,set,preview){
+ const a4=set.size==='a4',[w,h]=a4?[62,30]:set.size.split('x').map(Number),across=a4?1:set.across,gap=2,pw=across*w+(across-1)*gap;
+ const k=Math.min(w/50,h/25),pad=Math.max(1,1.1*k),padx=Math.max(1.5,2*k),f1=2.9*k,f2=2.1*k,f3=2.6*k;
+ const bh=+Math.max(5,Math.min(0.45*h,h-2*pad-1.15*(f1+2*f2+f3)-1.6)).toFixed(2);
+ const all=[];for(const {p,n} of list)for(let i=0;i<n;i++)all.push(p);
+ const shown=preview?all.slice(0,24):all,L=shown.map(p=>stkOne(p,bh,w-2*padx)),pages=[];
+ if(!a4)for(let i=0;i<L.length;i+=across)pages.push(`<div class="pg">${L.slice(i,i+across).join('')}</div>`);
+ const css=`@page{size:${a4?'A4':`${pw}mm ${h}mm`};margin:${a4?'8mm':'0'}}*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff}
+body{font-family:Arial,Helvetica,sans-serif;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}svg rect{fill:#000}
+.pg{width:${pw}mm;height:${h}mm;display:flex;gap:${gap}mm;overflow:hidden;break-after:page;page-break-after:always}.pg:last-child{break-after:auto;page-break-after:auto}
+.lbl{width:${w}mm;height:${h}mm;flex:none;padding:${pad}mm ${padx}mm;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden}
+.nm{font-weight:700;font-size:${f1}mm;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{font-size:${f2}mm;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r{display:flex;justify-content:space-between;align-items:baseline;gap:1mm;font-size:${f3}mm;line-height:1.15}
+.pn{font-family:'Courier New',monospace;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}.mrp{font-weight:700;white-space:nowrap}
+.sheet{display:grid;grid-template-columns:repeat(3,${w}mm);gap:4mm}.sheet .lbl{outline:.2mm dashed #999;break-inside:avoid;page-break-inside:avoid}
+@media screen{html{background:#e8e8e8}body{padding:10px}.pg{background:#fff;margin:0 auto 10px;outline:1px solid #aaa}.sheet{background:#fff;padding:4mm;margin:0 auto;width:max-content}}`;
+ const more=preview&&all.length>shown.length?`<p style="font:12px Arial,sans-serif;text-align:center;color:#555">and ${all.length-shown.length} more</p>`:'';
+ return `<!doctype html><html><head><meta charset="utf-8"><title>Stickers</title><style>${css}</style></head><body>${a4?`<div class="sheet">${L.join('')}</div>`:pages.join('')}${more}</body></html>`;}
+// one hidden frame at a time; it goes away after the print (or after 2 minutes if the browser never says so)
+function stkPrint(list){const n=list.reduce((s,x)=>s+x.n,0);if(!n)return;
+ document.querySelectorAll('iframe.stkfr').forEach(f=>f.remove());
+ const f=document.createElement('iframe');f.className='stkfr';f.title='Stickers';f.setAttribute('aria-hidden','true');f.tabIndex=-1;
+ f.style.cssText='position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none';
+ f.onload=()=>{const w=f.contentWindow;if(!w)return;w.addEventListener('afterprint',()=>setTimeout(()=>f.remove(),500));
+  setTimeout(()=>{try{w.focus();w.print();}catch(e){toast('The sticker did not print: '+e.message);}},80);setTimeout(()=>f.isConnected&&f.remove(),120000);};
+ f.srcdoc=stkDoc(list,STKSET(),false);document.body.appendChild(f);
+ toast(n===1?'Sticker sent to the printer':`${n} stickers sent to the printer`);}
+const STK_HELP=`<details class="stkhelp"><summary>First time on this PC: set up the label printer</summary><ol>
+<li>The label printer (HPRT, TSC or other) must show in Windows <b>Printers</b>: install the maker's Windows driver (a USB cable is the surest). In its <b>Printing preferences</b>: paper size = the label size (3 × 1.5 inch = 76 × 38 mm), media = labels with gaps. Then <b>Tools › Calibrate</b> once (and after a new roll).</li>
+<li>Print one sticker from here the normal way: pick the label printer, Margins Default, Print. Chrome remembers this printer.</li>
+<li>Right-click the Chrome shortcut on the desktop › <b>Properties</b> › at the end of <b>Target</b> add a space and <span class="mono">--kiosk-printing</span> › OK. Close every Chrome window, then open Chrome from this shortcut. Now Print sends the sticker straight to the printer, with no print box.</li>
+<li>If this PC also prints bills on another printer: make a second Chrome profile named Stickers, and do steps 2 and 3 only with that profile's shortcut.</li></ol></details>`;
 
 // ---------------- events
 root.addEventListener('dblclick',e=>{const tr=e.target.closest('tr[data-mle]');if(!tr||e.target.closest('input,button,a,select,[data-stop]'))return;e.preventDefault();clearTimeout(PCLK);PCLK=null;try{window.getSelection().removeAllRanges();}catch(x){}mlOpenEdit(tr.dataset.id);});
@@ -1118,9 +1170,10 @@ root.addEventListener('click',async e=>{
   case 'sel':{const n=+id;t.checked?UI.sel.add(n):UI.sel.delete(n);render();break;}
   case 'sel-all':DATA.rows.forEach(p=>t.checked?UI.sel.add(p.id):UI.sel.delete(p.id));render();break;
   case 'sel-none':UI.sel=new Set();render();break;
-  case 'stickers':{const d=await api('GET',`/parts?ids=${[...UI.sel].join(',')}&size=200`);if(d){OV={t:'stickers',parts:d.rows};render();}break;}
-  case 'stickers-one':OV={t:'stickers',parts:[DATA.part]};render();break;
-  case 'print':document.body.classList.add('printing');window.print();setTimeout(()=>document.body.classList.remove('printing'),500);break;
+  case 'stickers':{const d=await api('GET',`/parts?ids=${[...UI.sel].join(',')}&size=200`);if(d){OV={t:'stickers',parts:d.rows,copies:{}};render();}break;}
+  case 'stickers-one':OV={t:'stickers',parts:[DATA.part],copies:{[DATA.part.id]:stkClamp(val('stkn')||1,1)}};render();break;
+  case 'stk-now':stkPrint([{p:DATA.part,n:stkClamp(val('stkn')||1,1)}]);break;
+  case 'stk-print':{const list=stkList();OV=null;render();stkPrint(list);break;}
   case 'bulk':OV={t:'bulk'};render();break;
   case 'edit-part':OV={t:'edit',part:DATA.part};render();break;
   case 'stk-edit':OV={t:'stk',part:DATA.part,mode:'add'};render();setTimeout(()=>{const el=document.getElementById('stq');if(el)el.focus();},30);break;
@@ -1180,6 +1233,8 @@ root.addEventListener('change',async e=>{const t=e.target;const a=t.dataset.act;
  if(a==='si-l'){SI.lines[+t.dataset.i][t.dataset.k]=t.value;keepSi();setTimeout(render,0);}   // after Tab has moved on, so the next box keeps the cursor
  if(a==='oday'){UI.param=t.value;await load();}
  if(a==='acc-role')act('PATCH',`/accounts/${t.dataset.id}`,{role:t.value});
+ if(a==='stk-size'||a==='stk-across'){stkSave(a==='stk-size'?{size:t.value}:{across:+t.value});render();}   // kept on this PC
+ if(a==='stk-n'&&OV&&OV.t==='stickers'){OV.copies[t.dataset.id]=stkClamp(t.value,0);render();}
 });
 root.addEventListener('input',async e=>{const t=e.target;
  if(flowInput(t))return;

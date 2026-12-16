@@ -370,7 +370,51 @@ function pricing(me, o = {}) {
     counters: counters(), files: Object.fromEntries(BF.counts(rows.filter(l => l.bkind !== 'counter').map(l => l.bill))),
     rows: rows.map(l => { const m = matchOf(l.bstore, l);
       return { ...lineOut(l, me), billNo: l.bill_no, invNo: l.inv_no, vendor: l.bkind === 'counter' ? `Counter add · ${l.bby}` : l.vendor_name, kind: l.bkind || '', tat: tat(l.asg_at), store: l.bstore, storeName: STORE_NAME[l.bstore] || l.bstore,
-        match: matchOut(m), alertNow: l.alert ?? (m && m.alert > 0 ? m.alert : 2), write: isLive(l.bstore) ? SW.isOn(l.bstore) : false }; }) };
+        match: matchOut(m), alertNow: l.alert ?? (m && m.alert > 0 ? m.alert : 2), write: isLive(l.bstore) ? SW.isOn(l.bstore) : false, ...draftOut(l, me) }; }) };
+}
+// Sam 16 Dec 3:59 PM IST: what the Manager saved on an item (not approved yet)
+function draftOut(l, me) {
+  if (!l.draft || !['owner', 'manager'].includes(me.role)) return {};
+  try { const d = JSON.parse(l.draft); return d && typeof d === 'object' ? { draft: d, drBy: l.dr_by || '', drAt: l.dr_at || '' } : {}; } catch (e) { return {}; }
+}
+// Sam 16 Dec 3:59 PM IST: Ganesh sets a vendor bill's purchase discount, then the customer, mechanic and wholesaler discounts on all
+// its items at once (bulk tools on Waiting for price) and presses Save: what is typed is kept on each item and the bill stays in
+// Waiting for price. Done approves the whole bill (price() below), which puts it into the parts list. Empty boxes are not kept.
+function priceSave(me, b) {
+  const list = Array.isArray(b.lines) ? b.lines.slice(0, 500) : [];
+  if (!list.length) fail(400, 'Nothing to save.');
+  const ctrs = counters(), at = stamp();
+  return db.tx(() => {
+    let n = 0;
+    for (const x of list) {
+      const l = db.one(`SELECT l.*, b.store bstore FROM vendor_bill_lines l JOIN vendor_bills b ON b.id = l.bill WHERE l.id = ? AND b.status != 'CANCELLED'`, int(x.id)) || fail(404, 'Item not found.');
+      mineOr404(me, l.bstore, 'Item');
+      if (l.st !== 'assigned') continue;   // already priced, or not sent by the supervisor: nothing to keep
+      const ml = l.bstore === 'ML', d = {};
+      const keep = (k, v, label, lo, hi, whole) => {
+        if (v == null || v === '') return;
+        const n2 = Number(v);
+        if (!Number.isFinite(n2) || n2 < lo || n2 > hi || (whole && !Number.isInteger(n2))) fail(400, `${l.name}: ${label} must be ${whole ? 'a whole number, ' : ''}${lo} to ${hi}.`);
+        d[k] = whole ? n2 : r2(n2);
+      };
+      keep('mrp', x.mrp, 'the MRP', 0.01, 10000000);
+      keep('rcv', x.rcv, 'pieces received', 0, l.qty, true);
+      keep('dmg', x.dmg, 'damaged pieces', 0, l.qty, true);
+      keep('disc', x.disc, 'purchase discount %', 0, 99.99);
+      keep('sellPct', x.sellPct, 'selling %', 0, 500);
+      if (!ml) { keep('dUser', x.dUser, 'customer discount %', 0, 99.99); keep('dMech', x.dMech, 'mechanic discount %', 0, 99.99); keep('dWhole', x.dWhole, 'wholesaler discount %', 0, 99.99); }
+      keep('gst', x.gst, 'GST %', 0, 100);
+      if (d.gst != null && !inv.gstSlabs().includes(d.gst)) fail(400, `${l.name}: GST must be one of: ${inv.gstSlabs().join(', ')} %.`);
+      keep('alert', x.alert, 'alert at', 0, 9999, true);
+      if (!ml && x.ctr != null && x.ctr !== '') { const c = String(x.ctr).toUpperCase(); if (!ctrs[c]) fail(400, `${l.name}: pick one of the counters.`); d.ctr = c; }
+      if (x.lossOk === true || x.lossOk === 1 || x.lossOk === '1') d.lossOk = 1;
+      db.run('UPDATE vendor_bill_lines SET draft = ?, dr_by = ?, dr_at = ? WHERE id = ?', JSON.stringify(d), me.name, at, l.id);
+      n++;
+    }
+    if (!n) fail(409, 'These items are not waiting for a price any more. Open the list again.');
+    audit(me, 'prices saved, not done yet', `${n} item${n > 1 ? 's' : ''}`);
+    return { msg: `Saved ${n} item${n > 1 ? 's' : ''}. The bill stays here until you press Done.` };
+  });
 }
 // Sam 4 Dec 2026 (point 1): the manager checks and changes everything here: the MRP, the pieces received and damaged, the
 // purchase discount (% off MRP, never rupees), the counter and the part in the list, then the selling price, the discounts,
@@ -430,7 +474,7 @@ function price(me, b) {
       if (sell > mrp + 0.005) fail(400, `${l.name}: selling price ₹${sell} is above the MRP ₹${mrp}. Lower the selling %.`);
       const lowest = Math.min(sell * (1 - du / 100), sell * (1 - dm / 100), sell * (1 - dw / 100));
       if (lowest < cost - 0.005 && !x.lossOk) fail(400, `${l.name}: after the biggest discount the price ₹${r2(lowest)} is below the purchase price ₹${cost}. Tick "Sell below cost" if this is right.`);
-      db.run(`UPDATE vendor_bill_lines SET mrp = ?, rcv = ?, dmg = ?, ctr = ?, part = ?, disc = ?, disc_bill = ?, cost = ?, rate = ?, sell_pct = ?, sell = ?, d_user = ?, d_mech = ?, d_whole = ?, gst = ?, alert = ?,
+      db.run(`UPDATE vendor_bill_lines SET mrp = ?, rcv = ?, dmg = ?, ctr = ?, part = ?, disc = ?, disc_bill = ?, cost = ?, rate = ?, sell_pct = ?, sell = ?, d_user = ?, d_mech = ?, d_whole = ?, gst = ?, alert = ?, draft = NULL,
         st = CASE WHEN st = 'assigned' THEN 'priced' ELSE st END, pr_by = ?, pr_at = ? WHERE id = ?`,
         mrp, rcv, dmg, ml ? l.ctr : ctr, part, disc, discBill, cost, rate, pct, sell, du, dm, dw, gst, alert, me.name, stamp(), l.id);
       if (gst !== l.gst) audit(me, 'GST changed', `${l.pno}: ${l.gst} % → ${gst} %`);
@@ -725,5 +769,5 @@ function counterAdd(me, b) {
   });
 }
 
-module.exports = { ownStores, nag, counterAdd, counters, setCounters, ctrOf, brandList, dues, editDue, dueHistory, calendar, keepRead, lookLines, uploadBill, myUploads, newStock, flowBill, assign, pricing, price,
+module.exports = { ownStores, nag, counterAdd, counters, setCounters, ctrOf, brandList, dues, editDue, dueHistory, calendar, keepRead, lookLines, uploadBill, myUploads, newStock, flowBill, assign, pricing, price, priceSave,
   toBilling, markWritten, counterList, stockLine, tracker, lateCheck, badges, payStatus, discOf, offMrp, storeFor, TAT_H, STORE_NAME };

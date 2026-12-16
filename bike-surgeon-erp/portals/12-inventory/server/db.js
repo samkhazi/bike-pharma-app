@@ -57,6 +57,8 @@ function migrate() {
   // a bill of a counter's Add inventory (kind 'counter': no vendor bill to pay, straight to Ganesh); the hidden vendor of those;
   // Misba's bill photos kept with the bill (bill_files, the files in BILL_DIR or <the database's folder>/bills)
   add('vendor_bill_lines', [['remark', "TEXT NOT NULL DEFAULT ''"], ['rem_by', 'TEXT'], ['rem_at', 'TEXT']]);
+  // Sam 16 Dec 3:59 PM IST: the Manager's Save on Waiting for price keeps what is typed on an item (JSON) until Done approves it
+  add('vendor_bill_lines', [['draft', 'TEXT'], ['dr_by', 'TEXT'], ['dr_at', 'TEXT']]);
   add('vendor_bills', [['kind', "TEXT NOT NULL DEFAULT ''"]]);
   add('vendors', [['internal', 'INTEGER NOT NULL DEFAULT 0']]);
   // Sam 8 Dec 9:37 PM IST: The Moto Lab is its manager's, end to end: Mehek is its manager here (kept to its store) once; a vendor

@@ -213,6 +213,7 @@ router.post('/flow/lines/write', flowAsync(BOSS, async (m, b) => {
   return { msg: w.msg || 'Nothing to write: these items are in the parts list already, or not approved.', billing: { written: w.written, failed: w.failed, unsure: w.unsure, off: w.off } };
 }));
 router.post('/flow/lines/written', change(BOSS, (m, b) => flow.markWritten(m, b.ids)));
+router.post('/flow/pricing/save', change(BOSS, (m, b) => flow.priceSave(m, b)));   // Sam 16 Dec 3:59 PM IST: Save on Waiting for price (bill stays)
 router.post('/flow/write-switch', change(['owner'], (m, b) => {
   db.setSetting('stock_write', b.on ? 'on' : 'off');
   inv.audit(m, 'parts list stock write switched', b.on ? 'on' : 'off');

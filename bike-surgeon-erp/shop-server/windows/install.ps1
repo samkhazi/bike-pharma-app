@@ -17,7 +17,10 @@ if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
 }
 $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'; $build = [int]$cv.CurrentBuild
 Say "This PC: Windows build $build ($($cv.DisplayVersion)), RAM $([math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB)) GB"
-if ($build -lt 22621) { Say "This needs Windows 11 22H2 or newer (this PC: build $build). Run Windows Update first."; exit 1 }
+if ($build -lt 19045) { Say "This needs Windows 10 22H2 or Windows 11 (this PC: build $build). Run Windows Update first."; exit 1 }
+# Windows 11 22H2+: Linux shares Windows' network (mirrored). Windows 10: Linux has its own inside address, so Windows
+# passes port 3022 on to it (portproxy), refreshed at every start (that address can change after a restart).
+$Mirror = $build -ge 22621
 
 # 1. WSL itself (once; a restart, then this goes on by itself)
 & wsl.exe --status *> $null
@@ -32,8 +35,9 @@ if ($LASTEXITCODE -ne 0) {
 
 # the Linux settings: same network as Windows (the shop PCs reach it at this PC's address), never stops by itself
 $cfg = Join-Path $env:USERPROFILE '.wslconfig'
-$want = "[wsl2]`r`nnetworkingMode=mirrored`r`nvmIdleTimeout=-1`r`nfirewall=true`r`n"
-if (-not (Test-Path $cfg) -or -not (Select-String -Path $cfg -Pattern 'networkingMode=mirrored' -Quiet)) {
+if ($Mirror) { $want = "[wsl2]`r`nnetworkingMode=mirrored`r`nvmIdleTimeout=-1`r`nfirewall=true`r`n"; $mark = 'networkingMode=mirrored' }
+else { $want = "[wsl2]`r`nvmIdleTimeout=-1`r`n"; $mark = 'vmIdleTimeout=-1' }
+if (-not (Test-Path $cfg) -or -not (Select-String -Path $cfg -Pattern $mark -Quiet)) {
   if (Test-Path $cfg) { Copy-Item $cfg "$cfg.before-bike-surgeon" -Force }
   Set-Content -Path $cfg -Value $want -Encoding ASCII
   & wsl.exe --shutdown
@@ -56,6 +60,25 @@ if ($have -notcontains $Distro) {
 
 # 4. starts with the PC: the Linux runs as long as Windows runs (also before anyone signs in)
 $act = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless wsl.exe -d $Distro -u root -- bash -c `"exec sleep infinity`""
+if (-not $Mirror) {
+  # Windows 10: a small script keeps port 3022 of this PC pointed at the Linux (checks every minute, fixes it if changed)
+  $pp = Join-Path $env:ProgramData 'BikeSurgeon\portproxy.ps1'; New-Item -ItemType Directory -Force (Split-Path $pp) | Out-Null
+  Set-Content -Path $pp -Encoding ASCII -Value @"
+while (`$true) {
+  `$ip = ((& wsl.exe -d $Distro -u root -- hostname -I) -replace "``0", '' -split ' ')[0].Trim()
+  if (`$ip -match '^\d+\.\d+\.\d+\.\d+$') {
+    `$now = (& netsh.exe interface portproxy show v4tov4) -match "3022\s+`$([regex]::Escape(`$ip))\s+3022"
+    if (-not `$now) { & netsh.exe interface portproxy delete v4tov4 listenport=3022 listenaddress=0.0.0.0 | Out-Null
+      & netsh.exe interface portproxy add v4tov4 listenport=3022 listenaddress=0.0.0.0 connectport=3022 connectaddress=`$ip | Out-Null }
+  }
+  Start-Sleep 60
+}
+"@
+  $ppSet = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0 -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
+  Register-ScheduledTask -TaskName "$Task (LAN port)" -Trigger (New-ScheduledTaskTrigger -AtStartup) -Settings $ppSet -Force `
+    -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$pp`"") `
+    -Principal (New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType S4U -RunLevel Highest) | Out-Null
+}
 $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0 -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
 # at start-up (before anyone signs in), and again at sign-in in case Windows does not allow the first way on this PC
 $u = "$env:USERDOMAIN\$env:USERNAME"
@@ -64,6 +87,7 @@ Register-ScheduledTask -TaskName $Task -Action $act -Trigger (New-ScheduledTaskT
 Register-ScheduledTask -TaskName "$Task (sign-in)" -Action $act -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $u) -Settings $set -Force `
   -Principal (New-ScheduledTaskPrincipal -UserId $u -LogonType Interactive -RunLevel Highest) | Out-Null
 Start-ScheduledTask -TaskName "$Task (sign-in)"
+if (-not $Mirror) { Start-Sleep 5; Start-ScheduledTask -TaskName "$Task (LAN port)" }
 
 # 5. the setup inside (the key line goes to the Desktop too)
 $desk = [Environment]::GetFolderPath('Desktop')

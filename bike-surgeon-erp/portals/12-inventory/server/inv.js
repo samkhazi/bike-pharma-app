@@ -117,6 +117,9 @@ function getPart(me, id) {
       JOIN vendors v ON v.id = b.vendor WHERE l.part = ? AND b.status != 'CANCELLED' ORDER BY b.inv_date DESC LIMIT 10`, p.id) : [],
     same: db.all(`SELECT id, name, model, stock, store FROM parts WHERE pkey = ? AND id != ? AND active = 1${me.only ? ' AND store = ?' : ''} LIMIT 10`, p.pkey, p.id, ...(me.only ? [me.only] : [])),
     blocks: blocks.forPart(me, p),
+    // its stock and MRP changes written into the billing (purchase bills, the MRP and stock pencils): who, when, old → new
+    writes: p.old_id == null ? [] : db.all('SELECT at, who, what, old, new, bill FROM stock_writes WHERE store = ? AND prod = ? ORDER BY id DESC LIMIT 40', p.store, Number(p.old_id))
+      .filter(w => seesCost(me) || !/price|cost/i.test(w.what)).slice(0, 20),
   };
 }
 function findByCode(me, code, store) {
@@ -252,6 +255,84 @@ async function setMrp(me, id, b) {
     if (old > 0 && mrp < old * 0.7) addAlert('price', p.pno, `MRP of ${p.name} (${p.pno}) cut from ${rs2(old)} to ${rs2(mrp)} by ${me.name}.`, { roles: 'owner', key: k, store: p.store });
     else if (old > 0 && mrp > old * 3) addAlert('price', p.pno, `MRP of ${p.name} (${p.pno}) raised from ${rs2(old)} to ${rs2(mrp)} by ${me.name}. Check it is not a typing mistake.`, { roles: 'owner', key: k, store: p.store });
     return { msg: `MRP of ${p.name}: ${rs2(old)} → ${rs2(mrp)}. New bills take it now.`, mrp };
+  } finally { mrpBusy.delete(key); }
+}
+// Sam 16 Dec 1:11 PM IST (voice): next to the MRP pencil, a stock pencil for the inventory staff: pieces that came in and lie
+// on the rack are added, or the number counted on the rack is set. A live store's stock is written into the billing's parts
+// list with the stock login (as the purchase bills do): an add is added to what is there; a count is saved only while the stock
+// there is the one on the page (a sale in between: nothing is saved). Every change: stock log (stock_writes) + audit; a cut
+// worth the alert limit or more tells the owner (as Cut stock), a big add without a vendor bill too.
+const STOCK_WHY = ['Came without a bill', 'Found on the rack', 'Counted the rack', 'Damaged', 'Lost / missing', 'Wrong entry', 'Other'];
+async function setStock(me, id, b) {
+  const p = partRow(id);
+  if (!p.active) fail(409, `${p.name} is not in the parts list any more.`);
+  if (p.store === 'ML') fail(409, "The Moto Lab's stock is changed in Add stock or Edit product (Mehek or the owner).");
+  const mode = b.mode === 'set' ? 'set' : 'add';
+  const t = String(b.qty ?? '').trim(), n = Number(t);
+  if (!/^[0-9]+$/.test(t) || n > 99999) fail(400, mode === 'set' ? 'Type the number you counted on the rack: whole pieces, 0 or more.' : 'How many pieces came in? Whole pieces, 1 or more.');
+  if (mode === 'add' && n < 1) fail(400, 'How many pieces came in? Whole pieces, 1 or more.');
+  if (!STOCK_WHY.includes(b.why)) fail(400, `Pick a reason: ${STOCK_WHY.join(', ')}.`);
+  const note = txt(b.note, 300);
+  if (['Other', 'Lost / missing', 'Wrong entry'].includes(b.why) && !note) fail(400, 'Write a short note for this reason.');
+  const was = b.was == null || String(b.was).trim() === '' ? null : Number(b.was);
+  const why = `${b.why}${note ? ': ' + note : ''}`;
+  const key = `stk:${p.id}`;
+  if (mrpBusy.has(key)) fail(409, 'This stock is being saved just now.');
+  mrpBusy.add(key);
+  try {
+    let before, after;
+    const check = () => {
+      if (mode === 'set' && was != null && was !== before) throw httpError(409, `The stock of ${p.name} changed just now: ${was} → ${before} (a bill or a purchase). Count again and save.`, { stock: before });
+      after = mode === 'set' ? n : before + n;
+      if (after === before) return { msg: `The stock of ${p.name} is ${before} already. Nothing changed.`, same: true };
+      if (after < before && !note) fail(400, 'Write a short note: why is the stock less?');
+      return null;
+    };
+    if (billing.live(p.store) && p.old_id != null) {
+      const SW = require('./stockwrite');
+      const name = SW.NAMES[p.store] || 'billing';
+      if (!SW.isOn(p.store)) fail(409, `Writing into the ${name} is off (Settings > Purchase bills into the parts list). Nothing was saved.`);
+      const have = await SW._.cols(p.store);
+      if (!have.has('stock')) fail(409, `The ${name} has no stock column. Nothing was saved.`);
+      const o = (await SW._.rows(p.store, [Number(p.old_id)], have)).get(Number(p.old_id));
+      if (!o) fail(409, `${p.name} is not in the ${name} any more.`);
+      const raw = o.st == null ? '' : String(o.st).trim();
+      if (raw !== '' && !/^-?[0-9]+$/.test(raw)) fail(409, `The ${name} has "${raw.slice(0, 20)}" as the stock of ${p.name}: not a number. Ganesh or the owner corrects it there first.`);
+      before = raw === '' ? 0 : Number(raw);
+      const same = check(); if (same) return same;
+      const to = mode === 'add' && raw !== '' ? `CAST(TRIM(\`stock\`) AS SIGNED) + ${n}` : SW._.q(String(after));
+      const guard = raw === '' ? " AND (`stock` IS NULL OR TRIM(`stock`) = '')" : mode === 'set' ? ` AND TRIM(\`stock\`) = ${SW._.q(raw)}` : " AND TRIM(`stock`) REGEXP '^-?[0-9]+$'";
+      try {
+        await SW._.run(p.store, ['START TRANSACTION;', `UPDATE \`cms_products\` SET \`stock\` = ${to} WHERE id = ${Number(p.old_id)}${guard};`,
+          // the row must have changed (still there, its stock still the one read): else nothing is saved
+          'INSERT INTO `cms_products` (`id`) SELECT MIN(`id`) FROM `cms_products` HAVING ROW_COUNT() <> 1;', 'COMMIT;'].join('\n'));
+      } catch (e) {
+        if (e.killed) fail(409, `The ${name} did not answer in time. Look at the stock of ${p.name} there before you try again.`);
+        if (/command denied/i.test(e.message)) fail(409, 'The stock login may not change the stock yet: the owner runs  bash /root/bs-erp-update.sh stock  once. Nothing was saved.');
+        if (/duplicate entry/i.test(e.message)) fail(409, `The stock of ${p.name} changed in the ${name} just now. Open the part again and save again.`);
+        throw e;
+      }
+      const d = after - before;
+      db.run('INSERT INTO stock_writes (at, who, bill, line, store, prod, pno, name, what, old, new) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+        stamp(), me.name || '', null, null, p.store, Number(p.old_id), p.pno, p.name, mode === 'set' ? 'Stock (counted)' : 'Stock (added)',
+        String(before), `${after} (${d > 0 ? '+' : ''}${d}) · ${why}`.slice(0, 400));
+      await billing.pull(true).catch(() => null);   // the parts list shows it now, not in a few seconds
+    } else {
+      stockCheck(p.store, 'Change the stock');
+      before = p.stock;
+      const same = check(); if (same) return same;
+      db.tx(() => move(me, p.id, after - before, 'count', { note: `${mode === 'set' ? 'Counted' : 'Added'}: ${why}`, allowNegative: true }));
+    }
+    const d = after - before, value = r2(Math.abs(d) * (p.cost || p.mrp));
+    audit(me, mode === 'set' ? 'stock counted' : 'stock added', `${p.pno} ${p.name} (${p.store}): ${before} → ${after} (${d > 0 ? '+' : ''}${d}) · ${why}`);
+    const limit = Number(db.setting('reduce_alert', 2000));
+    if (d < 0 && value >= limit) {
+      addAlert('reduce', p.pno, `${me.name} took the stock of ${p.name} (${p.pno}) from ${before} to ${after} (${d}), ₹${value}: ${why}.`, { roles: 'owner', key: `stk:${p.id}:${Date.now()}`, push: true, wa: true, store: p.store });
+      queue('admin', '/api/alerts/incoming', { kind: 'stock', ref: `${p.pno} ${p.name}`.slice(0, 120), who: `${me.name} (Bike Surgeon inventory)`, detail: `Stock ${before} → ${after}: ${why}`, amt: value, extId: `INV-ST-${p.id}-${Date.now()}` });
+    } else if (d > 0 && value >= limit) {
+      addAlert('stock', p.pno, `${me.name} added ${d} × ${p.name} (${p.pno}) without a vendor bill, ₹${value}: ${why}. Stock ${before} → ${after}.`, { roles: 'owner', key: `stk:${p.id}:${Date.now()}`, store: p.store });
+    }
+    return { msg: `Stock of ${p.name}: ${before} → ${after} (${d > 0 ? '+' : ''}${d}).`, stock: after };
   } finally { mrpBusy.delete(key); }
 }
 function setActive(me, id, active) {
@@ -1007,7 +1088,7 @@ function queue(target, p, body, extId = null) {
 }
 
 module.exports = { vendorSeen, ownStores,
-  reorderCount, STORES, ML_CATS, REDUCE_WHY, PAY_MODES, httpError, fail, pkeyOf, seesCost, gstSlabs, partOut, partRow, listParts, getPart, findByCode, addPart, editPart, setMrp, setActive, bulkEdit,
+  reorderCount, STORES, ML_CATS, REDUCE_WHY, PAY_MODES, httpError, fail, pkeyOf, seesCost, gstSlabs, partOut, partRow, listParts, getPart, findByCode, addPart, editPart, setMrp, setStock, setActive, bulkEdit,
   move, reduce, returnIn, vendorsList, saveVendor, vendorPage, billPage, listBills, stockIn, cancelBill, pay, vendorReturn, vendorReturnDone,
   transfer, listTransfers, addOrder, editOrder, carryOrders, orderSheet, reorder, startCount, listCounts, countPage, applyCount,
   importSales, dataCheck, mergeParts, dropGstCheck, addPhoto, delPhoto, webRight, webWrong, PHOTO_DIR, addAlert, alertsFor, seeAlerts, dailyAlerts, alertPhones, kpis, byBrand, movers, movesLog, gstStock, dues, queue, audit, partFilter, today, stamp,

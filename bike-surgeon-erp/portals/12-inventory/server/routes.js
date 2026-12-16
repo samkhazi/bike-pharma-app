@@ -202,6 +202,7 @@ router.get('/flow/pricing', can(BOSS, (m, req) => flow.pricing(m, req.query)));
 const flowAsync = (roles, fn) => can(roles, async (m, req) => { const out = await fn(m, req.body || {}, req); setImmediate(() => links.flush().catch(() => {})); return { ok: true, ...out }; });
 // Sam 16 Dec 12:04 PM IST: every Inventory login changes a part's MRP from its page (the pencil on MRP); a live store's MRP goes into the billing
 router.post('/parts/:id/mrp', flowAsync(EVERY, (m, b, req) => inv.setMrp(m, req.params.id, b)));
+router.post('/parts/:id/stock', flowAsync(EVERY, (m, b, req) => inv.setStock(m, req.params.id, b)));   // Sam 16 Dec 1:11 PM IST: stock pencil
 router.post('/flow/price', flowAsync(BOSS, async (m, b) => {
   const p = flow.price(m, b);
   const w = await flow.toBilling(m, p.ids);

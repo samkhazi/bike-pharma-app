@@ -7,7 +7,7 @@ function show(text, color) {
   if (!document.body) return;
   if (!text) { if (bar) { bar.remove(); bar = null; } return; }
   if (!bar) { bar = document.createElement('div'); bar.id = 'bs-desk-line';
-    bar.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:2147483647;font:600 12px system-ui,sans-serif;padding:3px 10px;text-align:center;pointer-events:none';
+    bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:2147483647;font:600 12px system-ui,sans-serif;padding:3px 10px;text-align:center;pointer-events:none';
     document.body.appendChild(bar); }
   bar.textContent = text; bar.style.background = color; bar.style.color = color === '#FFC107' ? '#111' : '#fff';
 }

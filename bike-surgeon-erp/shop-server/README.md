@@ -66,5 +66,5 @@ Downloads (built by `.github/workflows/bike-surgeon-desktop.yml`):
 - Facts from the online server: MySQL version, binlog, ssh port reachable from the shop, size of the panel folders.
 - The online update also refreshes the shop's code (a code-only copy through the link, the shop's .env and data kept).
 - Update words that change logins (names, emails, undo, old-off) must run at the shop when live (`shop run <word>`).
-- Owner page "Sync status" in the ERP (Figma first): link, copies, waiting changes and messages, daily count check.
+- No Sync status page (Sam 16 Dec 4:01 PM: not even for owners; sync is automatic). Checks stay in `shop status` (for support only).
 - Try the installer on the real shop PC (WSL2 mirrored networking, start-up task) and the app on a counter PC.

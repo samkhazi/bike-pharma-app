@@ -15,7 +15,8 @@ $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]:
 if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
   Start-Process powershell -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""; exit
 }
-$build = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuild
+$cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'; $build = [int]$cv.CurrentBuild
+Say "This PC: Windows build $build ($($cv.DisplayVersion)), RAM $([math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB)) GB"
 if ($build -lt 22621) { Say "This needs Windows 11 22H2 or newer (this PC: build $build). Run Windows Update first."; exit 1 }
 
 # 1. WSL itself (once; a restart, then this goes on by itself)

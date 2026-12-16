@@ -12,6 +12,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const { PORTALS, OWNER_AS, KEYS } = require('./portals');
+const shoplink = require('./shoplink');
 const vehicles = require('./vehicles');   // Vehicle number page (VR Garage, the billing's job cards): vehicles.js
 const catalogue = require('./catalogue');   // Catalogue page: Bike Pharma's Find Part with Bike Surgeon's stock (catalogue.js)
 const vparts = require('./vparts');   // the Service floor's part push: the parts of a job card's vehicle (vparts.js)
@@ -754,6 +755,8 @@ async function handle(req, res) {
   const u = new URL(req.url, 'http://x');
   try {
     if (u.pathname === '/healthz') return json(res, 200, { ok: true });
+    if (shoplink.wants(req, u)) return shoplink.forward(req, res, fail);   // Sam 16 Dec: changes are made at the shop server
+    if (u.pathname === '/__gate/link') return await shoplink.link(res, json);
     if (u.pathname === '/attendance' || u.pathname.startsWith('/attendance/')) return attendance.handle(req, res, u, fail, attendance.gated(u) ? attWho(session(req)) : null);
     if (u.pathname === '/.well-known/assetlinks.json') return attendance.assetlinks(req, res);   // the attendance's Android app
     if (u.pathname.startsWith('/__gate/cat/t/')) return await catalogue.handle(req, res, u);   // the Catalogue page: its ticket, no cookie (sealed off)

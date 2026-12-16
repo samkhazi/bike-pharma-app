@@ -214,4 +214,4 @@ async function setRack(store, prod, rack) {
   return { old: String(o.rack ?? '').trim() };
 }
 
-module.exports = { ready, isOn, status, write, setRack, NAMES, _: { q, n2, run, cols, wants } };
+module.exports = { ready, isOn, status, write, setRack, NAMES, _: { q, n2, run, cols, rows, wants } };

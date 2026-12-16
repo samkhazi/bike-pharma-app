@@ -66,7 +66,9 @@ I.pencil='<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4
 const BOOTED=BOOT;let S=BOOT;const ME_U=S.me;
 const ROLE=ME_U.role,BOSS=ROLE==='owner'||ROLE==='manager',STAFF=BOSS||ROLE==='store',COST=BOSS||ROLE==='accountant',OWNER=ROLE==='owner',PAYS=BOSS||ROLE==='accountant';
 const CASH=ROLE==='cashier',SUP=ROLE==='supervisor',CTR=ROLE==='counter',NEWROLE=CASH||SUP||CTR,UPL=PAYS||CASH;   // Inventory 2.0 roles see only their own pages
-const LOOK=CTR||SUP;   // counter staff (Sam 3 Dec) and the supervisor (Sam 8 Dec) look parts up: the parts list and a part's page, search, stock, rack, MRP; read only, no cost
+const LOOK=CTR||SUP||CASH;   // counter staff (Sam 3 Dec), the supervisor (Sam 8 Dec) and the cashier (Sam 16 Dec) look parts up: the parts list and a part's page, search, stock, rack, MRP; read only, no cost
+// Sam 16 Dec 12:04 PM IST: every Inventory login changes a part's MRP from its page (pencil on MRP); The Moto Lab keeps Edit product
+const MRPED=p=>!!p&&!!p.active&&p.store!=='ML';
 const ONLY=ME_U.only||'';   // Sam 8 Dec: a login kept to one store (Mehek: only The Moto Lab); the server keeps it too
 const UI={route:'dash',param:null,store:ONLY||'BS',menu:false,nt:false,q:'',f:'',brand:'',sort:'name',page:1,sel:new Set(),tab:''};
 let OV=null,DATA=null,BUSY=false,ALERTS=null,LASTERR=null;
@@ -268,7 +270,7 @@ ROUTES.part={data:()=>api('GET',`/parts/${UI.param}`),view:d=>{if(!d)return `${t
  return `${topbar(esc(p.name),`<span class="mono">${esc(p.pno)}</span> · ${esc(STORES()[p.store])}${p.model?' · '+esc(p.model):''}${p.active?'':' · '+pill('Removed','red')}`,`<button class="btn" data-go="parts">${ic('back')} Parts</button>`)}${liveBar(p.store)}
  <div class="grid g2"><section class="card"><div class="card-h"><h2>Details</h2><div class="row">${STAFF&&ED?`<button class="btn" data-act="edit-part">${ic('doc')} Edit</button>`:''}${LK&&p.store==='ML'&&MLROLE?`<button class="btn pri" data-act="ml-edit" data-id="${p.id}">${ic('pencil')} Edit product</button>`:''}<button class="btn" data-act="stickers-one" data-id="${p.id}">${ic('printer')} Sticker</button></div></div>
  ${grid(150,[['Brand',p.brand],['Model',p.model],['Rack',p.rack],['HSN',p.hsn],['GST',p.gst+' %'+(p.gstIncl?' (in MRP)':' (on top)')],['Batch',p.batch],['Barcode',p.bar||p.pno],[p.store==='ML'?'Category / size':'Description',p.store==='ML'?[p.cat,p.size].filter(Boolean).join(' · '):p.descr],...(p.wty?[['Warranty',p.wty+' months']]:[]),['Added',`${p.addedBy} · ${dmy(p.addedAt)}`],['Last sale',dmy(p.lastSale)]].map(([l,v])=>`<div class="cell2"><small>${l}</small><b>${esc(v||'—')}</b></div>`).join(''))}
- <div class="kpis">${kpi('In stock',p.stock,p.alert?`Alert at ${p.alert}`:'No alert set')}${kpi('MRP',inr(p.mrp,2),COST?`Cost ${inr(p.cost,2)}${p.mrp>0?` · margin ${Math.round((1-p.cost/p.mrp)*100)} %`:''}`:'')}${kpi('Sold in 90 days',d.sales.qty90,`${d.sales.bills90} bills`)}</div>
+ <div class="kpis">${kpi('In stock',p.stock,p.alert?`Alert at ${p.alert}`:'No alert set')}${kpi(`MRP${MRPED(p)?` <button type="button" class="btn sm" data-act="mrp-edit" aria-label="Change the MRP" style="margin-left:6px;vertical-align:middle">${ic('pencil')} Edit</button>`:''}`,inr(p.mrp,2),COST?`Cost ${inr(p.cost,2)}${p.mrp>0?` · margin ${Math.round((1-p.cost/p.mrp)*100)} %`:''}`:'')}${kpi('Sold in 90 days',d.sales.qty90,`${d.sales.bills90} bills`)}</div>
  ${table(['Price for','Discount','Price'],pr.map(([l,dd,v])=>`<tr><td>${l}</td><td class="num">${dd==null?'—':dd+' %'}</td><td class="num"><b>${inr(v,2)}</b></td></tr>`))}
  <div class="row" style="flex-wrap:wrap">${BOSS&&ED?`<button class="btn" data-act="reduce">${ic('undo')} Cut stock</button>`:''}${STAFF&&ED?`<button class="btn" data-act="return-in">${ic('undo')} Customer return</button>`:''}${STAFF?`<button class="btn" data-act="order-add" data-id="${p.id}">${ic('cart')} Add to order sheet</button>`:''}${BOSS&&ED?`<button class="btn" data-act="vreturn">${ic('truck')} Back to vendor</button>`:''}${BOSS&&ED&&p.active?`<button class="btn" data-act="part-off">${ic('x')} Remove from list</button>`:''}${BOSS&&ED&&!p.active?`<button class="btn" data-act="part-on">${ic('check')} Back in the list</button>`:''}</div>
  ${d.same.length?`<div class="demo">Same part number also on: ${d.same.map(x=>`<button class="link" data-act="part" data-id="${x.id}">${esc(x.name)} (${esc(x.model||STORES()[x.store])}, stock ${x.stock})</button>`).join(', ')}${BOSS&&ED?` · <button class="link" data-act="join" data-ids="${d.same.filter(x=>x.store===p.store).map(x=>x.id).join(',')}">Join them into this row</button>`:''}</div>`:''}</section>
@@ -1004,6 +1006,7 @@ const flowWriteCard=()=>{const w=FB().write;if(!w)return '';const st=(FB().store
 function overlay(){if(!OV)return '';const p=OV.part;
  const fo=flowOverlay();if(fo)return fo;
  if(OV.t==='edit')return modal(`Edit · ${esc(p.name)}`,partForm(p,false)+`<button class="btn pri" style="padding:12px">Save</button>`,'edit',true);
+ if(OV.t==='mrp')return modal(`Change MRP · ${esc(p.name)}`,`<span class="muted"><span class="mono">${esc(p.pno)}</span> · MRP now <b>${inr(p.mrp,2)}</b></span>${field('mrpnew','New MRP of 1 piece (₹) *',p.mrp,{num:1})}<small class="muted">Type the MRP printed on the box.${p.gstIncl===false?` GST ${esc(p.gst)} % is added on top of this MRP in the bill.`:''} The customer, mechanic and wholesaler prices follow the new MRP (their discounts stay). Every change is in the stock log with your name.</small><button class="btn pri" style="padding:12px">Save MRP</button>`,'mrp');
  if(OV.t==='reduce')return modal(`Cut stock · ${esc(p.name)}`,`<span class="muted">${p.stock} in stock. Every cut is in the stock log with your name.</span>${field('rq','How many?','',{num:1})}${field('rwhy','Why?','Damaged',{type:'select',opts:S.lists.reduceWhy})}${field('rnote','Note','',{ph:'What happened'})}<button class="btn pri" style="padding:12px">Cut from stock</button>`,'reduce');
  if(OV.t==='return')return modal(`Customer return · ${esc(p.name)}`,`${field('tq','How many came back?','1',{num:1})}${field('tbill','Bill no. of the sale *','',{ph:'BS-4021'})}${field('tnote','Note','',{ph:'Not fitting, wrong model …'})}<button class="btn pri" style="padding:12px">Put back in stock</button>`,'return');
  if(OV.t==='vreturn')return modal(`Back to vendor · ${esc(p.name)}`,`${field('vrv','Vendor','',{type:'select',opts:S.lists.vendors.filter(v=>v.active).map(v=>[v.id,v.name])})}${field('vrq','How many?','1',{num:1})}${COST?field('vrr','Rate (₹)',p.cost,{num:1}):''}${field('vrw','Why?','',{ph:'Damaged in box, wrong part …'})}<button class="btn pri" style="padding:12px">Send back</button>`,'vreturn');
@@ -1062,6 +1065,7 @@ root.addEventListener('click',async e=>{
   case 'print':document.body.classList.add('printing');window.print();setTimeout(()=>document.body.classList.remove('printing'),500);break;
   case 'bulk':OV={t:'bulk'};render();break;
   case 'edit-part':OV={t:'edit',part:DATA.part};render();break;
+  case 'mrp-edit':OV={t:'mrp',part:DATA.part};render();setTimeout(()=>{const el=document.getElementById('mrpnew');if(el){el.focus();el.select();}},30);break;
   case 'reduce':OV={t:'reduce',part:DATA.part};render();break;
   case 'return-in':OV={t:'return',part:DATA.part};render();break;
   case 'vreturn':OV={t:'vreturn',part:DATA.part};render();break;
@@ -1143,6 +1147,7 @@ root.addEventListener('submit',async e=>{e.preventDefault();const f=e.target.dat
  if(f==='cnt-rack'){CNT.rack=val('crack').toUpperCase();await load();return;}
  if(f==='add'){const b=partBody(true);if(!b.pno||!b.name){toast('Part number and name are needed');return;}const d=await api('POST','/parts',b);if(!d){render();return;}toast(d.msg);OV=null;await refreshState();go('part',d.id);return;}
  if(f==='edit'){const b=partBody(false);b.v=OV.part.v;act('PATCH',`/parts/${OV.part.id}`,b);return;}
+ if(f==='mrp'){const v=val('mrpnew').trim();if(!(num(v)>0)){toast('Type the new MRP of one piece.');return;}act('POST',`/parts/${OV.part.id}/mrp`,{mrp:v,was:OV.part.mrp});return;}
  if(f==='reduce'){act('POST',`/parts/${OV.part.id}/reduce`,{qty:num(val('rq')),why:val('rwhy'),note:val('rnote')});return;}
  if(f==='return'){act('POST',`/parts/${OV.part.id}/return`,{qty:num(val('tq')),bill:val('tbill'),note:val('tnote')});return;}
  if(f==='vreturn'){act('POST','/vendor-returns',{vendor:+val('vrv'),part:OV.part.id,qty:num(val('vrq')),...(COST?{rate:num(val('vrr'))}:{}),why:val('vrw')});return;}

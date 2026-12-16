@@ -82,8 +82,10 @@ const PEOPLE = [
   { key: 'prasad', name: 'Prasad', from: ['staff', 51, 'prasad'], tools: '', sample: '9845012233', alias: [],   // Find Part only in the part push (Sam 1 Dec 23:18 IST)
     panels: [['maintainer', 'maintainer'], ['floor', 'service_advisor', { parts: true }]] },   // no Inventory (Sam 8 Dec)
   { key: 'saniya', name: 'Saniya', from: ['staff', 48, 'saniya'], tools: true, sample: '9741100222', alias: [],
+    // Inventory as the cashier (Sam 16 Dec 12:04 PM IST: Saniya opens the parts list and changes a part's MRP, the pencil on MRP;
+    // the front door hides the vendor bill pages of it for her)
     panels: [['desk', 'desk'], ['maintainer', 'desk'], ['cashier', 'desk'], ['counter', 'staff', { counter: 'WS' }], ['supervisor', 'staff', { counter: 'WS' }],
-      ['accounts', 'cashier', { business: 'bs' }], ['admin', 'reception', { business: 'bs', desk: true }]] },
+      ['inventory', 'cashier'], ['accounts', 'cashier', { business: 'bs' }], ['admin', 'reception', { business: 'bs', desk: true }]] },
   { key: 'shoukat', name: 'Shoukat', from: ['staff', 17, 'showkhath'], tools: true, sample: '9741100227', alias: ['showkhath'],
     panels: [['counter', 'staff', { counter: C2 }], ['inventory', 'counter', { ctr: C2 }], ['desk', 'backup'], ['maintainer', 'counter', { ctr: C2 }],
       ['supervisor', 'staff', { counter: C2 }], ['accounts', 'cashier', { business: 'bs' }], ['admin', 'reception', { business: 'bs', desk: true }]] },

@@ -193,6 +193,67 @@ function editPart(me, id, b) {
     return { id: p.id, msg: 'Saved.' };
   });
 }
+// Sam 16 Dec 12:04 PM IST ("इन्वेंटरी स्टाफ ... सानिया, नाज़नीन और नागराज ... पेंसिल मार्क आएगा एमआरपी के ऊपर, एमआरपी एडिट कर
+// सकते हैं", as the old billing's stock page had): every Inventory login changes a part's MRP from its page (the pencil on MRP).
+// A live store's MRP goes straight into the billing (gross_selling_price, through the stock login), so the next bill takes it;
+// the Customer / Mechanic / Wholesaler discounts stay, so those prices follow the new MRP. The Moto Lab keeps its own Edit
+// product (Mehek). Only an MRP the page showed is changed (another change in between stops it); staff cannot put an MRP
+// below the purchase price (the owner and the manager can); every change is in the stock log and the audit log with the
+// name, and a cut below 70 % or a rise above 3 times goes to the owner.
+const MRP_MAX = 1000000;
+const mrpBusy = new Set();
+const rs2 = v => `₹${Math.round(Number(v) * 100) / 100}`;
+async function setMrp(me, id, b) {
+  const p = partRow(id);
+  if (!p.active) fail(409, `${p.name} is not in the parts list any more.`);
+  if (p.store === 'ML') fail(409, "The Moto Lab's MRP is changed in Edit product (Mehek or the owner).");
+  const mrp = Math.round(Number(String(b.mrp ?? '').replace(/[₹,\s]/g, '')) * 100) / 100;
+  if (String(b.mrp ?? '').trim() === '' || !(Number.isFinite(mrp) && mrp > 0)) fail(400, 'Type the new MRP of one piece.');
+  if (mrp > MRP_MAX) fail(400, 'This MRP is too big. Check the number.');
+  const was = b.was == null || String(b.was).trim() === '' ? null : Number(b.was);
+  const boss = me.role === 'owner' || me.role === 'manager';
+  if (!boss && p.cost > 0 && mrp < p.cost - 0.004) fail(400, `This MRP is below the purchase price of ${p.name}. Check the MRP on the box. If it is right, Ganesh or the owner changes it.`);
+  const key = `mrp:${p.id}`;
+  if (mrpBusy.has(key)) fail(409, 'This MRP is being saved just now.');
+  mrpBusy.add(key);
+  try {
+    let old;
+    if (billing.live(p.store) && p.old_id != null) {
+      const SW = require('./stockwrite');
+      const name = SW.NAMES[p.store] || 'billing';
+      if (!SW.isOn(p.store)) fail(409, `Writing into the ${name} is off (Settings > Purchase bills into the parts list). Nothing was saved.`);
+      const have = await SW._.cols(p.store);
+      if (!have.has('gross_selling_price')) fail(409, `The ${name} has no MRP column. Nothing was saved.`);
+      const o = (await SW._.rows(p.store, [Number(p.old_id)], have)).get(Number(p.old_id));
+      if (!o) fail(409, `${p.name} is not in the ${name} any more.`);
+      old = billing.money(o.mrp);
+      if (was != null && Math.abs(old - was) >= 0.005) throw httpError(409, `The MRP of ${p.name} changed just now: ${rs2(was)} → ${rs2(old)}. Look at it and save again.`, { mrp: old });
+      if (Math.abs(old - mrp) < 0.005) return { msg: `The MRP of ${p.name} is ${rs2(old)} already. Nothing changed.`, same: true };
+      try {
+        await SW._.run(p.store, ['START TRANSACTION;', `UPDATE \`cms_products\` SET \`gross_selling_price\` = ${SW._.q(SW._.n2(mrp))} WHERE id = ${Number(p.old_id)};`,
+          'INSERT INTO `cms_products` (`id`) SELECT MIN(`id`) FROM `cms_products` HAVING ROW_COUNT() <> 1;', 'COMMIT;'].join('\n'));
+      } catch (e) {
+        if (e.killed) fail(409, `The ${name} did not answer in time. Look at the MRP of ${p.name} there before you try again.`);
+        if (/command denied/i.test(e.message)) fail(409, 'The stock login may not change the MRP yet: the owner runs  bash /root/bs-erp-update.sh stock  once. Nothing was saved.');
+        if (/duplicate entry/i.test(e.message)) fail(409, `${p.name} changed in the ${name} just now. Open it again and save again.`);
+        throw e;
+      }
+      db.run('INSERT INTO stock_writes (at, who, bill, line, store, prod, pno, name, what, old, new) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+        stamp(), me.name || '', null, null, p.store, Number(p.old_id), p.pno, p.name, 'MRP', rs2(old), rs2(mrp));
+      await billing.pull(true).catch(() => null);   // the parts list shows it now, not in a few seconds
+    } else {
+      old = p.mrp;
+      if (was != null && Math.abs(old - was) >= 0.005) throw httpError(409, `The MRP of ${p.name} changed just now: ${rs2(was)} → ${rs2(old)}. Look at it and save again.`, { mrp: old });
+      if (Math.abs(old - mrp) < 0.005) return { msg: `The MRP of ${p.name} is ${rs2(old)} already. Nothing changed.`, same: true };
+      db.run('UPDATE parts SET mrp = ?, upd = ?, v = v + 1 WHERE id = ?', mrp, Date.now(), p.id);
+    }
+    audit(me, 'MRP changed', `${p.pno} ${p.name} (${p.store}): ${rs2(old)} → ${rs2(mrp)}`);
+    const k = `mrp:${p.id}:${Date.now()}`;
+    if (old > 0 && mrp < old * 0.7) addAlert('price', p.pno, `MRP of ${p.name} (${p.pno}) cut from ${rs2(old)} to ${rs2(mrp)} by ${me.name}.`, { roles: 'owner', key: k, store: p.store });
+    else if (old > 0 && mrp > old * 3) addAlert('price', p.pno, `MRP of ${p.name} (${p.pno}) raised from ${rs2(old)} to ${rs2(mrp)} by ${me.name}. Check it is not a typing mistake.`, { roles: 'owner', key: k, store: p.store });
+    return { msg: `MRP of ${p.name}: ${rs2(old)} → ${rs2(mrp)}. New bills take it now.`, mrp };
+  } finally { mrpBusy.delete(key); }
+}
 function setActive(me, id, active) {
   const p = partRow(id);
   liveCheck(p.store, active ? 'Add the part' : 'Delete the part');
@@ -946,7 +1007,7 @@ function queue(target, p, body, extId = null) {
 }
 
 module.exports = { vendorSeen, ownStores,
-  reorderCount, STORES, ML_CATS, REDUCE_WHY, PAY_MODES, httpError, fail, pkeyOf, seesCost, gstSlabs, partOut, partRow, listParts, getPart, findByCode, addPart, editPart, setActive, bulkEdit,
+  reorderCount, STORES, ML_CATS, REDUCE_WHY, PAY_MODES, httpError, fail, pkeyOf, seesCost, gstSlabs, partOut, partRow, listParts, getPart, findByCode, addPart, editPart, setMrp, setActive, bulkEdit,
   move, reduce, returnIn, vendorsList, saveVendor, vendorPage, billPage, listBills, stockIn, cancelBill, pay, vendorReturn, vendorReturnDone,
   transfer, listTransfers, addOrder, editOrder, carryOrders, orderSheet, reorder, startCount, listCounts, countPage, applyCount,
   importSales, dataCheck, mergeParts, dropGstCheck, addPhoto, delPhoto, webRight, webWrong, PHOTO_DIR, addAlert, alertsFor, seeAlerts, dailyAlerts, alertPhones, kpis, byBrand, movers, movesLog, gstStock, dues, queue, audit, partFilter, today, stamp,

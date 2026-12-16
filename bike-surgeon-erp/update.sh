@@ -334,8 +334,6 @@ B=$(ls -d /home/$PU/.nvm/versions/node/v22*/bin 2>/dev/null | sort -V | tail -1)
 [ -f "$FD/server/index.js" ] && [ -f "$FD/.env" ] || { echo "Front door folder not found ($FD). Nothing changed."; exit 1; }
 grep -q '^GATE_KEY=.' "$FD/.env" || { echo "GATE_KEY is missing in the front door .env. Nothing changed."; exit 1; }
 NODE="export PATH=$B:\$PATH"
-# Sam 16 Dec: the shop server (counters work without internet):  shop | shop status | shop live | shop off
-if [ "$MODE" = shop ]; then CODE=$CODE B=$B PANEL=$PANEL FD=$FD PU=$PU bash "$CODE/shop-server/online.sh" "${@:2}"; exit $?; fi
 check() { su - "$PU" -c "$NODE; cd $FD && node --env-file=.env --disable-warning=ExperimentalWarning tools/check-all.js --short"; }
 # the backups of updates that changed logins (they have a manifest) and are not undone yet, newest first
 backups() { for d in $(ls -d /root/bikesurgeon-backup-names-* 2>/dev/null | grep -v -- '-undone$' | sort -r); do [ -f "$d/manifest.json" ] && echo "$d"; done; }
@@ -552,6 +550,17 @@ JS
     echo "        Nothing changed. Send me a screenshot of this (it shows no password)."; exit 1; fi
   echo "OK      the database opens as its root (the password is not shown)"
 }
+# Sam 16 Dec: the shop server (counters work without internet):  shop | shop status | shop live | shop off
+# The database's root as the other words find it (CloudPanel's master login here: root has no socket login), kept for the
+# shop words in /root/.bs-shop-my.cnf (root only; the password is never printed)
+if [ "$MODE" = shop ]; then
+  MYSQL=$(command -v mysql); PKA=(); rootdb
+  MC=/root/.bs-shop-my.cnf; ( umask 077; { echo "[client]"; i=0
+    while [ $i -lt ${#RA[@]} ]; do case "${RA[$i]}" in -h) echo "host=${RA[$((i+1))]}"; i=$((i+2));; -P) echo "port=${RA[$((i+1))]}"; i=$((i+2));;
+      -u) echo "user=${RA[$((i+1))]}"; i=$((i+2));; --defaults-file=*) grep -vE '^\[|^socket' "${RA[$i]#--defaults-file=}" | grep -E '^(user|password|host)'; i=$((i+1));; *) i=$((i+1));; esac; done
+    [ -n "$RPW" ] && echo "password=$RPW"; } > "$MC" ); RPW=""
+  CODE=$CODE B=$B PANEL=$PANEL FD=$FD PU=$PU MYCNF=$MC bash "$CODE/shop-server/online.sh" "${@:2}"; exit $?
+fi
 if [ "$MODE" = jobcard ]; then
   # New job card in the Service floor (update 13), once (again any time: what works is kept):
   # 1 the job card login of the Bike Surgeon billing (bs_jobcard, at the same hosts as the panels' read login): it reads like

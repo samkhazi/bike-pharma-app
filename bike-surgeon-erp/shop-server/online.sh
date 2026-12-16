@@ -21,7 +21,9 @@ say() { printf '%s\n' "$*"; }
 getv() { [ -f "$CONF" ] && grep "^$1=" "$CONF" | tail -1 | cut -d= -f2- || true; }
 setv() { touch "$CONF"; chmod 600 "$CONF"; { grep -v "^$1=" "$CONF" || true; echo "$1=$2"; } > "$CONF.n" && mv "$CONF.n" "$CONF"; chmod 600 "$CONF"; }
 rnd() { "$B/node" -e 'console.log(require("node:crypto").randomBytes(24).toString("hex"))'; }
-sq() { mysql --protocol=socket -uroot -N -B -e "$1" 2>/dev/null || mysql -N -B -e "$1"; }   # root by its socket (/root/.my.cnf too)
+MYCNF=${MYCNF:-/root/.bs-shop-my.cnf}
+my() { mysql --defaults-extra-file="$MYCNF" "$@"; }   # the database's root (update.sh found it: CloudPanel's master login)
+sq() { my -N -B -e "$1"; }
 fdenv() { { grep -v "^$1=" "$FD/.env" || true; echo "$1=$2"; } > "$FD/.env.n" && cat "$FD/.env.n" > "$FD/.env"; rm -f "$FD/.env.n"; }
 pm2p() { su - "$PU" -c "export PATH=$B:\$PATH; cd $PANEL && npx pm2 $*"; }
 # BS_MIRROR=1 in every panel's .env (the jobs that change or send run only at the shop), then every panel restarts
@@ -33,7 +35,7 @@ mirror() {
   su - bikesurgeon-inventory -c "export PATH=$IB:\$PATH; npx pm2 restart all >/dev/null 2>&1"
 }
 
-sq 'SELECT 1' >/dev/null || { say "MySQL root login not found here (socket or /root/.my.cnf). Nothing changed."; exit 1; }
+sq 'SELECT 1' >/dev/null || { say "The database could not be opened as its root. Nothing changed. Send me a screenshot."; exit 1; }
 VER=$(sq 'SELECT VERSION()')
 MARIA=0; case "$VER" in *MariaDB*) MARIA=1;; esac
 # the two databases that go to the shop (from the admin panel's .env)
@@ -43,7 +45,7 @@ DBML=$(grep -h '^OLD_DB_ML=' "$PANEL"/portals/*/.env "$PANEL/.env" /home/bikesur
 [ -n "$DBBS" ] || { say "The Bike Surgeon database name (OLD_DB_BS) was not found in the panels' .env. Nothing changed."; exit 1; }
 
 repl_status() {   # "on|off  seconds-behind  error" of this server's copy FROM the shop
-  local s; if [ $MARIA = 1 ]; then s=$(mysql -uroot -e 'SHOW SLAVE STATUS\G' 2>/dev/null); else s=$(mysql -uroot -e 'SHOW REPLICA STATUS\G' 2>/dev/null); fi
+  local s; if [ $MARIA = 1 ]; then s=$(my -e 'SHOW SLAVE STATUS\G' 2>/dev/null); else s=$(my -e 'SHOW REPLICA STATUS\G' 2>/dev/null); fi
   [ -z "$s" ] && { echo "none"; return; }
   echo "$s" | awk -F': ' '/(Slave|Replica)_SQL_Running:/{r=$2} /Seconds_Behind_(Master|Source):/{b=$2} /Last_SQL_Error:/{e=$2} END{print r" "b" "e}'
 }

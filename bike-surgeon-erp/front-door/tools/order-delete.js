@@ -3,7 +3,9 @@
 // the order, its advance and money-back lines (Customer advances, the day's cash), the admin panel's copy of a Moto Lab order
 // and its messages to other panels that have not gone yet. Never an order on a bill: its advance is part of that bill.
 // A copy of both databases goes to the backup folder first. The next number is the one after the highest order left.
+// Sam 16 Dec 10:47 AM IST: a day typed (15-12-2026, 15-12 or 2026-12-15) = every order made that day; one on a bill stays.
 //   node order-delete.js list   <admin.db> <motolab.db>
+//   node order-delete.js pick   <admin.db> <motolab.db> <out file> PO-0001 15-12-2026 …   (the numbers to delete go in the file)
 //   node order-delete.js delete <admin.db> <motolab.db> <backup folder> PO-0001 MA-0002 …   (or ALL)
 'use strict';
 const fs = require('node:fs'), path = require('node:path');
@@ -46,12 +48,47 @@ if (mode === 'list') {
   for (const x of ML) console.log(`  ${x.no.padEnd(8)} ${String(x.o.date || '').padEnd(10)}  ${cut(x.o.cust, 20).padEnd(20)}  advance ${rs(x.o.adv).padEnd(9)} ${(MST[x.o.st] || x.o.st || '').padEnd(9)}${x.block ? `  ${x.block}: stays` : ''}`);
   process.exit(PO.length || ML.length ? 0 : 3);
 }
-if (mode !== 'delete') { console.log('Use: list or delete'); process.exit(1); }
+if (mode !== 'delete' && mode !== 'pick') { console.log('Use: list, pick or delete'); process.exit(1); }
 
 const [bk, ...words] = rest;
 const all = words.length === 1 && /^all$/i.test(words[0]);
-// typed forms: PO-0001, po-1, PO1, and P0-0001 (a zero for the O) are all PO-0001; MA the same
-const norm = w => { const m = /^(P[O0]|MA)-?0*(\d{1,6})$/.exec(w); return m ? `${m[1] === 'MA' ? 'MA' : 'PO'}-${m[2].padStart(4, '0')}` : w; };
+// typed forms: PO-0001, po-1, PO1, P002, and P0-0001 (a zero for the O) are all PO-0001 (PO-0002); MA the same
+const norm = w => { const m = /^(P[O0]?|MA)-?0*(\d{1,6})$/.exec(w); return m ? `${m[1] === 'MA' ? 'MA' : 'PO'}-${m[2].padStart(4, '0')}` : w; };
+// a day typed: 15-12-2026, 15/12/26, 15-12 (this year; last year when that day is still to come), 2026-12-15
+const p2 = n => String(n).padStart(2, '0');
+const todayYmd = () => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date()).map(x => [x.type, x.value])); return `${p.year}-${p.month}-${p.day}`; };
+function dayOf(w) {
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(w), y = 0, mo = 0, d = 0;
+  if (m) { y = +m[1]; mo = +m[2]; d = +m[3]; } else if ((m = /^(\d{1,2})[-/.](\d{1,2})(?:[-/.](\d{2}|\d{4}))?$/.exec(w))) { d = +m[1]; mo = +m[2]; y = m[3] ? (m[3].length === 2 ? 2000 + +m[3] : +m[3]) : 0; } else return '';
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return '';
+  const t = todayYmd();
+  if (!y) { y = +t.slice(0, 4); if (`${y}-${p2(mo)}-${p2(d)}` > t) y--; }
+  return `${y}-${p2(mo)}-${p2(d)}`;
+}
+const ymdOf = v => { const s = String(v || ''); let m = /^(\d{4})-(\d\d)-(\d\d)/.exec(s); if (m) return m[0]; m = /^(\d\d)-(\d\d)-(\d{4})$/.exec(s); return m ? `${m[3]}-${m[2]}-${m[1]}` : ''; };
+if (mode === 'pick') {   // the words -> the order numbers to delete (a day: its orders not on a bill), into the file named first
+  if (all) { const L = [...PO, ...ML].filter(x => !x.block); for (const x of [...PO, ...ML].filter(x => x.block)) console.log(`NOTE    ${x.no} is ${x.block}: it stays.`); if (!L.length) { console.log('Nothing to delete.'); process.exit(3); } fs.writeFileSync(bk, L.map(x => x.no).join(' ')); process.exit(0); }
+  const L = [], add = x => { if (!L.includes(x)) L.push(x); };
+  for (const w0 of words) {
+    const w = String(w0).toUpperCase().replace(/[^A-Z0-9/.-]/g, '');
+    if (!w) continue;
+    const day = /^\d/.test(w) ? dayOf(w) : '';
+    if (day) {
+      const xs = [...PO.filter(p => ymdOf(p.day) === day), ...ML.filter(x => ymdOf(x.o.date) === day)];
+      if (!xs.length) console.log(`NOTE    no order was made on ${dmy(day)}.`);
+      for (const x of xs) { if (x.block) console.log(`NOTE    ${x.no} (${dmy(day)}) is ${x.block}: it stays.`); else add(x); }
+      continue;
+    }
+    const n = norm(w), x = PO.find(p => p.no === n) || ML.find(y => y.no === n);
+    if (!x) { console.log(`FAILED  ${w} is not in the lists above${/^\d/.test(w) ? ' (a day is typed like 15-12-2026)' : ''}. Nothing changed.`); process.exit(1); }
+    if (x.block) { console.log(`FAILED  ${x.no} is ${x.block}: it stays (its advance is part of that bill). Delete that bill first (word invoicedelete). Nothing changed.`); process.exit(1); }
+    add(x);
+  }
+  if (!L.length) { console.log('Nothing to delete.'); process.exit(3); }
+  for (const x of L) console.log(`  to delete: ${x.no.padEnd(8)} ${(x.o ? String(x.o.date || '') : dmy(x.day)).padEnd(10)}  ${cut(x.o ? x.o.cust : x.cust, 20).padEnd(20)}  advance ${rs(x.o ? x.o.adv : x.advance)}`);
+  fs.writeFileSync(bk, L.map(x => x.no).join(' '));
+  process.exit(0);
+}
 const want = all ? null : [...new Set(words.map(w => norm(String(w).toUpperCase().replace(/[^A-Z0-9-]/g, ''))).filter(Boolean))];
 if (!all && !want.length) { console.log('No order number typed. Nothing changed.'); process.exit(3); }
 if (want) for (const w of want) if (!PO.some(p => p.no === w) && !ML.some(x => x.no === w)) { console.log(`FAILED  ${w} is not in the lists above. Nothing changed.`); process.exit(1); }

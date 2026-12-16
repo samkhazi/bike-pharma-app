@@ -555,12 +555,39 @@ function bkCard(){const b=S.backup||{};const on=!!b.name;
  ${on?`<div class="between" style="flex-wrap:wrap;gap:10px"><div class="row">${av(initials(b.name),'yel',34)}<div class="cell2"><b>${esc(b.name)}</b><small class="mono">${fmtPh(b.ph)}</small><small class="muted">Set by ${esc(b.setBy||'')}${b.at?' · '+esc(b.at):''}</small></div></div>${canRq()?`<button class="btn" data-act="bk-off">Remove backup</button>`:''}</div>`:''}
  ${canRq()?`<form class="grid" data-form="backup" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;align-items:end"><label class="field">Backup name<input class="inp" id="bkN" required placeholder="e.g. Shoukat" value="${esc(on?b.name:'')}"></label><label class="field">Phone (10 digits)<input class="inp mono" id="bkPh" inputmode="tel" required pattern="[0-9]{10}" maxlength="10" value="${esc(on?b.ph:'')}"></label><button class="btn pri" type="submit">${on?'Change backup':'Set backup'}</button></form>`:'<small class="muted">Only the owner or Ganesh can change this.</small>'}`,on?pill('Backup on','green'):pill('No backup','gray'),'Saniya');}
 
-function pUsers(){const risky=S.users.filter(u=>u.risk&&u.active);
- return topbar('Users and roles','User Management: who can sign in and what they can do')+`
- ${risky.length?`<section class="card" style="border:2px solid var(--orange)"><b>${risky.length} logins need a look</b><small class="muted">${risky.map(u=>`${u.name}: ${u.risk.toLowerCase()}`).join(' · ')}</small></section>`:''}
- <div class="between">${tabs('role',[['all','Everyone',S.users.length],['Owner','Owners',S.users.filter(u=>u.role==='Owner').length],['Manager','Managers'],['Inventory staff','Inventory staff'],['Reception','Reception'],['Service advisor','Advisors']],'all')}<button class="btn pri" data-act="user-new">${ic('plus')} Add user</button></div>
+// Sam 16 Dec 10:54 AM IST: the owner sets any password for a login here. The real logins of the front door (the same as Logins in
+// the menu): Set password (at least 8 letters or numbers; that login is signed out everywhere and types the new one), Switch off /
+// on. Before, this page was the first version's example list: its Reset password and Switch off saved nothing.
+const LG_URL='/__gate/api/logins';
+function pUsers(){const L=jget(LG_URL),D=L.data,all=D&&Array.isArray(D.logins)?D.logins:[],tab=tabOf('lgr','all');
+ const pn=new Map(((D&&D.portals)||[]).map(x=>[x.key,x.name]));
+ const list=all.filter(l=>tab==='all'||(tab==='owner'?l.owner:tab==='off'?!l.active:l.active&&!l.owner)).filter(l=>has('lgq',l.name,l.email,l.phone));
+ const row=l=>`<tr style="${l.active?'':'opacity:.55'}"><td><div class="row">${av(initials(l.name),l.owner?'violet':'yel',30)}<div class="cell2"><b>${esc(l.name)}</b>${l.locked?`<small style="color:var(--orangeT);font-weight:700">Locked ${l.locked} min: wrong passwords. Set password opens it.</small>`:''}</div></div></td>
+  <td><div class="cell2"><small class="mono">${esc(l.email||'')}</small><small class="mono">${l.phone?fmtPh(l.phone):''}</small></div></td>
+  <td>${l.owner?pill('Owner','violet'):pill('Staff','yel')}</td>
+  <td><small>${esc((l.panels||[]).map(x=>pn.get(x.portal)||x.portal).filter((x,i,a)=>a.indexOf(x)===i).join(', ')||'—')}</small></td>
+  <td>${l.active?pill('Active','green'):pill('Switched off','gray')}</td>
+  <td><div class="row" style="gap:6px;flex-wrap:nowrap;justify-content:flex-end"><button class="btn pri" data-act="lg-pw" data-id="${l.id}">${ic('lock')} Set password</button><button class="btn" data-act="lg-on" data-id="${l.id}" data-on="${l.active?0:1}">${l.active?'Switch off':'Switch on'}</button></div></td></tr>`;
+ const body=L.err&&!D?`<div class="empty"><b>${esc(L.err)}</b><small class="muted">Only the owners see the logins.</small></div>`:!D?'<small class="muted">Reading…</small>'
+  :table(['Name','Email / mobile','Type','Panels','Status',''],list.map(row),900);
+ return topbar('Users and roles','Who can sign in: set a password, switch a login off or on')+`
+ <div class="between" style="gap:10px;flex-wrap:wrap">${tabs('lgr',[['all','Everyone',all.length],['owner','Owners',all.filter(l=>l.owner).length],['staff','Staff',all.filter(l=>l.active&&!l.owner).length],['off','Switched off',all.filter(l=>!l.active).length]],'all')}<a class="btn pri" href="/__gate/logins" target="_top">${ic('plus')} Add login / change panels ›</a></div>
  ${bkCard()}
- ${card('Users',table(['Name','Email','Role','Business','Last sign-in','Status',''],S.users.filter(u=>tabOf('role','all')==='all'||u.role===tabOf('role','all')).map(u=>`<tr style="${u.active?'':'opacity:.5'}"><td><div class="row">${av(initials(u.name),u.role==='Owner'?'violet':'yel',30)}<div class="cell2"><b>${esc(u.name)}</b>${u.risk?`<small style="color:var(--orangeT);font-weight:700">${u.risk}</small>`:''}</div></div></td><td class="mono" style="font-size:12.5px">${esc(u.email)}</td><td>${u.id===1?pill('Owner','violet'):`<select class="sel" data-act="role" data-id="${u.id}">${['Owner','Manager','Service manager','Inventory staff','Reception','Service advisor'].map(r=>`<option ${u.role===r?'selected':''}>${r}</option>`).join('')}</select>`}</td><td>${u.biz}</td><td class="muted">${u.last}</td><td>${u.active?pill('Active','green'):pill('Switched off','gray')}</td><td>${u.id===1?'<small class="muted">You</small>':`<div class="row" style="gap:6px"><button class="btn" data-act="user-toggle" data-id="${u.id}">${u.active?'Switch off':'Switch on'}</button><button class="btn" data-act="noop" data-msg="PIN reset link copied for ${esc(u.name)}">Reset password</button></div>`}</td></tr>`),900))}`;}
+ ${card('Logins',`<div class="row" style="gap:8px">${searchBox('lgq','Search a name, email or mobile')}</div>${body}<small class="muted">Set password: the new password works at once; that login is signed out on every phone and computer and signs in with the new one. Panels, PINs and the menu ticks are changed in Logins (the button above).</small>`)}`;}
+const lgFind=id=>{const D=(JG[LG_URL]||{}).data;return D&&Array.isArray(D.logins)?D.logins.find(l=>l.id===id):null;};
+async function lgPatch(id,b,ok){if(UI.lgBusy)return false;UI.lgBusy=true;render();
+ try{const r=await fetch(`/__gate/api/logins/${id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Could not do that.');
+  UI.lgBusy=false;if(JG[LG_URL])JG[LG_URL].rev=-1;OV=null;render();toast(ok);return true;}
+ catch(e){UI.lgBusy=false;render();toast(e.message);return false;}}
+document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]');if(!t)return;const a=t.dataset.act;if(a!=='lg-pw'&&a!=='lg-on')return;const id=+t.dataset.id||0,l=lgFind(id);if(!l)return;
+ if(a==='lg-pw'){OV={t:'lgpw',id};render();const x=document.getElementById('lgPw');if(x)x.focus();return;}
+ const on=t.dataset.on==='1';if(!on&&!confirm(`Switch off ${l.name}? They are signed out at once and cannot sign in until you switch it on again.`))return;
+ await lgPatch(id,{active:on},`${l.name} ${on?'switched on':'switched off'}`);});
+document.addEventListener('change',e=>{if(e.target.id!=='lgShow')return;for(const x of ['lgPw','lgPw2']){const el=document.getElementById(x);if(el)el.type=e.target.checked?'text':'password';}});
+document.addEventListener('submit',async e=>{if(e.target.dataset.form!=='lg-pw')return;e.preventDefault();if(!OV||OV.t!=='lgpw')return;
+ const pw=(document.getElementById('lgPw')||{}).value||'',pw2=(document.getElementById('lgPw2')||{}).value||'',l=lgFind(OV.id);if(!l)return;
+ if(pw.length<8){toast('The password needs at least 8 letters or numbers');return;}if(pw!==pw2){toast('The two passwords are not the same');return;}
+ await lgPatch(l.id,{password:pw},`New password saved for ${l.name}. They sign in with it now.`);});
 const OLD=[['Manager targets (new)','targets','Manager targets'],['Business Report','expenses','Profit & loss'],['Dashboard','today','Today'],['Create Invoice','invoice-new','New invoice'],['All Invoices','invoices','All invoices'],['Ongoing Invoice','ongoing','Ongoing invoices'],['Finalize Job Card','finalize','Finalize job card'],['Free Service Tracker','free-service','Free service tracker'],['Quotation','quotations','Quotations'],['Feedback Calls','calls','Feedback calls'],['Service Notif.','parts-requests','Parts requests'],['Customer','customers','Customers · Customers tab'],['Wholesellers','customers','Customers · Wholesellers tab'],['Mechanics','mechanic-sales','Mechanic sales, and Customers · Mechanics tab'],['Sales Reports','sales','Sales report'],['Service Report','service','Service floor'],['Daily Report','daily-report','Daily meeting report'],['Staff Report','staff-report','Staff report'],['Daily Order Sheet','order-sheet','Daily order sheet'],['Parts Catalogue','catalogue','Parts catalogue'],['Inventory','inventory','Inventory'],['Export Inventory','export','Export inventory'],['Pending Image','pending-images','Pending images'],['Add Inventory','item-new','Add item'],['Vendor Purchases','vendors','Vendor purchases'],['GST Rates','gst','GST rates'],['Low Stock','low-stock','Low stock'],['Stock Transfer','transfer','Stock transfer'],['Return','returns','Returns'],['User Management','users','Users and roles'],['Dashboard: Coupons','coupons','Coupons'],['Dashboard: Service reminder calling','calls','Feedback calls · Service reminders tab'],['Dashboard: Tray dispatch','today','Today · Tray dispatch'],['Dashboard: To do list','today','Today · To do'],['Dashboard: Service advisor management','service','Service floor · Service advisors'],['Dashboard: Quick vehicle search','service','Service floor · Quick vehicle search, and Ctrl K']];
 function pAll(){return topbar('All options','Every option and where it is now')+card(`${OLD.length} options`,table(['Old panel','Now in the new panel',''],OLD.filter(o=>has('aq',o[0],o[2])).map(o=>`<tr class="click" data-go="${o[1]}"><td><b>${o[0]}</b></td><td>${o[2]}</td><td>${ic('chev')}</td></tr>`),520),searchBox('aq','Search an old menu name'))+card('New in this panel',table(['Page','What it does',''],[`<tr class="click" data-go="closing"><td><b>Daily closing</b></td><td>Cash drawer vs system, every evening</td><td>${ic('chev')}</td></tr><tr class="click" data-go="credit"><td><b>Credit</b></td><td>Who owes how much</td><td>${ic('chev')}</td></tr><tr class="click" data-go="expenses"><td><b>Profit & loss</b></td><td>Sales, cost, profit and margin of each business</td><td>${ic('chev')}</td></tr><tr class="click" data-go="whatsapp"><td><b>WhatsApp</b></td><td>Bills and service-due reminders</td><td>${ic('chev')}</td></tr><tr class="click" data-go="approvals"><td><b>Approvals</b></td><td>Owner OK for big discounts and bill deletes</td><td>${ic('chev')}</td></tr><tr class="click" data-go="history"><td><b>Change history</b></td><td>Who edited or deleted what</td><td>${ic('chev')}</td></tr><tr class="click" data-go="low-stock"><td><b>Vendor orders</b></td><td>Order from low stock in one click</td><td>${ic('chev')}</td></tr><tr class="click" data-go="commission"><td><b>Mechanic commission</b></td><td>Labour % + bonus − comebacks</td><td>${ic('chev')}</td></tr><tr class="click" data-go="today"><td><b>Branch switch</b></td><td>Ranebennur / Davanagere at the top</td><td>${ic('chev')}</td></tr><tr class="click" data-go="dead-stock"><td><b>Dead stock</b></td><td>Parts not sold for 90+ days</td><td>${ic('chev')}</td></tr><tr class="click" data-go="attendance"><td><b>Attendance</b></td><td>From the attendance portal</td><td>${ic('chev')}</td></tr><tr class="click" data-go="salary"><td><b>Salary report</b></td><td>Auto on the 1st, advance cut monthly</td><td>${ic('chev')}</td></tr><tr class="click" data-go="advances"><td><b>Advances</b></td><td>Monthly cut set when giving</td><td>${ic('chev')}</td></tr><tr class="click" data-go="ca-export"><td><b>Export for CA</b></td><td>Tally, Excel, Zoho, GSTR-1</td><td>${ic('chev')}</td></tr><tr class="click" data-go="live-floor"><td><b>Live floor</b></td><td>14 bay cameras (from service portal)</td><td>${ic('chev')}</td></tr><tr class="click" data-go="mechanics"><td><b>Mechanics</b></td><td>Who is on which vehicle (from service portal)</td><td>${ic('chev')}</td></tr><tr class="click" data-go="delivery"><td><b>Delivery</b></td><td>QC, final bill, ready message (from service portal)</td><td>${ic('chev')}</td></tr><tr class="click" data-go="spares-wait"><td><b>Waiting for spares</b></td><td>Part, vendor, ETA (from service portal)</td><td>${ic('chev')}</td></tr>`],520),'','18 new');}
 
@@ -1202,6 +1229,13 @@ function pLiveReal(){const st=bget('bays'),D=st.data;
  <div class="bays">${list.map(tile).join('')||'<div class="empty">No bay in this list.</div>'}</div>`;}
 // The camera window lives outside the page (the page is drawn again often, and a frame drawn again starts again):
 // opened when the bay is tapped, closed with the page's own close (the X, Esc, a tap outside).
+// Settings > Users: the owner sets a login's password (front door /__gate/api/logins)
+XOV.lgpw=()=>{const l=lgFind(OV.id);if(!l)return '';return ctModal(`Set password · ${esc(l.name)}`,`<small class="muted">${esc([l.email,l.phone?fmtPh(l.phone):''].filter(Boolean).join(' · '))}</small>
+ <label class="field">New password<input class="inp" id="lgPw" type="password" minlength="8" maxlength="100" autocomplete="new-password" required placeholder="At least 8 letters or numbers"></label>
+ <label class="field">Type it again<input class="inp" id="lgPw2" type="password" minlength="8" maxlength="100" autocomplete="new-password" required></label>
+ <label class="row" style="gap:8px"><input type="checkbox" id="lgShow"> <small>Show the password</small></label>
+ <small class="muted">${esc(l.name)} is signed out everywhere and signs in with this password. Tell it to them yourself.</small>
+ <div class="row" style="gap:8px;justify-content:flex-end"><button type="button" class="btn" data-act="close-ov">Cancel</button><button class="btn pri" type="submit" ${UI.lgBusy?'disabled':''}>${ic('lock')} Save password</button></div>`,460,'lg-pw');};
 XOV.lcam=()=>'';
 let CAMP=null;
 function camStop(){const P=CAMP;CAMP=null;if(P)P.el.remove();}
@@ -1810,12 +1844,14 @@ function bwParts(J,busy){const rq=J.request;if(!rq)return '';const pushed=tIST(r
 // bill-details.php): the job card's parts requests on top of its invoice. The pushed part never goes on the bill by itself: Saniya
 // (or the owner) adds the real part in Items (the same OEM part or a suitable one of our stock), then Added on its row picks the
 // bill's line that is it. Find puts the part's name in the search; Not in stock sends it to Nagaraj (his 30 minutes).
+// Sam 16 Dec 10:47 AM IST: Added is Done: any part (the same, a suitable or an aftermarket one) is added in Items, then Done on
+// its row (no line to pick, no part number traced); a typed part the same.
 const BWF_DROP=/^(SET|ASSY|ASSEMBLY|COMP|COMPL|KIT|THE|AND|FOR|WITH|OEM|NEW)$/i;
 // the search words of a part's name: its first 2 words that say what it is (not SET, ASSY, COMP …; "H/L" stays as it is)
 const bwfWords=n=>{const all=String(n||'').split(/[\s,]+/).map(x=>x.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g,'')).filter(Boolean),w=all.filter(x=>x.length>1&&!BWF_DROP.test(x));return (w.length?w:all).slice(0,2).join(' ');};
 function bwfState(F,f,it){const due=x=>((it.steps.filter(y=>y.s===x).pop())||{}).due,sm=t=>`<small class="muted">${t}</small>`;
  switch(it.st){
-  case 'bill':return pill(`On the bill · ${pfT(it.add.at)}`,'green')+sm(`${it.add.nm?'Added: '+esc(it.add.nm):'On the bill'}${it.n>1?' ×'+it.n:''}${it.add.by?' · '+esc(it.add.by):''}`);
+  case 'bill':return pill(`Done · ${pfT(it.add.at)}`,'green')+sm(`${it.add.nm?'Added: '+esc(it.add.nm)+(it.n>1?' ×'+it.n:'')+(it.add.by?' · ':''):''}${esc(it.add.by||'')}`);
   case 'san':return `<span class="pill p-blue">${F.san?'With you':'With Saniya'} · ${pfcd(due('san'))}</span>`;
   case 'new':return `<span class="pill p-orange">With ${f.ctr?'Counter '+f.ctr:'the counter'} · ${pfcd(due('ctr'))}</span>`;
   case 'nag':return `<span class="pill p-violet">With Nagaraj · ${pfcd(due('nag'))}</span>`+(it.nis?sm(`Not in stock · ${pfT(it.nis.at)} · ${esc(it.nis.by)}`):'');
@@ -1831,47 +1867,39 @@ function bwfState(F,f,it){const due=x=>((it.steps.filter(y=>y.s===x).pop())||{})
   case 'cgb':return pill('Given back to the counter','violet');
   case 'cback':return pill('Back at the counter','green');}
  return pill(it.st||'—','gray');}
-// which line of the bill is the part: newest first, the newest not used for another part picked
-function bwfChooser(v,it,used,busy){const L=v.items.slice().sort((a,b)=>b.id-a.id),P=UI.pfLine;
- if(!L.length)return `<div class="bwf-ch" id="bwf-ch"><b>Nothing is on the bill yet</b><small>Add ${esc(it.name)} or a suitable part in Items below (search or scan), then tap Added.</small><div class="row" style="gap:8px"><button class="btn" data-act="bwf-cancel">Close</button></div></div>`;
- const sel=P.sel&&L.some(x=>x.id===P.sel)?P.sel:(L.find(x=>!used.has(x.id))||L[0]).id;
- return `<div class="bwf-ch" id="bwf-ch"><b>Which line on the bill is the ${esc(it.name)}?</b>${L.map((x,i)=>`<label class="bwf-o"><input type="radio" name="bwfl" value="${x.id}" ${x.id===sel?'checked':''}><span class="cell2"><b>${esc(x.name)}</b><small class="muted">${esc([x.brand,x.part].filter(Boolean).join(' · '))}${x.brand||x.part?' · ':''}×${x.qty}${used.has(x.id)?' · Added for '+esc(used.get(x.id)):i===0?' · newest on the bill':''}</small></span></label>`).join('')}
-  <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn pri" data-act="bwf-save" ${busy}>${ic('check')} Save · Added</button><button class="btn" data-act="bwf-cancel">Cancel</button></div></div>`;}
-function bwfRow(v,F,f,it,used,busy){const k=esc(it.k),ps=F.ps&&F.ps[it.k],s=ps&&ps.st,mine=F.san&&v.can.edit&&(f.chk?it.st==='crd':it.st==='san'),use=f.chk?1:0;
+function bwfRow(v,F,f,it,busy){const k=esc(it.k),ps=F.ps&&F.ps[it.k],s=ps&&ps.st,mine=F.san&&v.can.edit&&(f.chk?it.st==='crd':it.st==='san'),use=f.chk?1:0;
  const stock=it.pn?(s?(s.n>0?` · OEM in stock ${s.n}${s.rack?' · rack '+esc(s.rack):''}`:' · OEM out of stock'):ps&&ps.many?` · ${ps.many} parts of this name`:' · not in our list'):'';
  const sub=it.pn?`${esc(it.pn)} · ×${it.q}${stock}`:`Typed part · ×${it.q}`;
- const acts=mine?`<span class="bwf-a"><button class="btn" data-act="bwf-find" data-n="${esc(it.name)}" data-id="${f.id}" data-k="${k}" data-use="${use}" ${busy}>${ic('search')} Find</button><button class="btn pri" data-act="bwf-added" data-id="${f.id}" data-k="${k}" data-use="${use}" ${busy}>${ic('check')} ${f.chk?'Use on this job card':'Added'}</button>${f.chk?'':`<button class="btn" data-act="bwf-nis" data-id="${f.id}" data-k="${k}" data-n="${esc(it.name)}" ${busy}>Not in stock</button>`}</span>`:'';
- const P=UI.pfLine,open=mine&&P&&P.bill===v.id&&P.id===f.id&&P.k===it.k;
- return `<div class="bwf-r${mine?' mine':''}"><span class="cell2"><b>${esc(it.name)}</b><small class="muted">${sub}</small></span><span class="bwf-s">${bwfState(F,f,it)}</span>${acts}</div>${open?bwfChooser(v,it,used,busy):''}`;}
+ const acts=mine?`<span class="bwf-a"><button class="btn" data-act="bwf-find" data-n="${esc(it.name)}" data-id="${f.id}" data-k="${k}" data-use="${use}" ${busy}>${ic('search')} Find</button><button class="btn pri" data-act="bwf-done" data-id="${f.id}" data-k="${k}" data-use="${use}" data-n="${esc(it.name)}" ${busy}>${ic('check')} ${f.chk?'Used on this job card':'Done'}</button>${f.chk?'':`<button class="btn" data-act="bwf-nis" data-id="${f.id}" data-k="${k}" data-n="${esc(it.name)}" ${busy}>Not in stock</button>`}</span>`:'';
+ const nx=mine&&UI.pfNext&&UI.pfNext.bill===v.id&&UI.pfNext.id===f.id&&UI.pfNext.k===it.k;
+ return `<div class="bwf-r${mine?' mine':''}${nx?' next':''}"><span class="cell2"><b>${esc(it.name)}</b><small class="muted">${sub}</small></span><span class="bwf-s">${bwfState(F,f,it)}</span>${acts}</div>`;}
 function bwFlow(v,J,busy){const F=J&&J.flow;if(!F||!F.reqs||!F.reqs.length)return '';
- const all=F.reqs.flatMap(f=>f.items.map(it=>({f,it}))),n=all.length,on=all.filter(x=>x.it.st==='bill').length,used=new Map();
- for(const x of all)if(x.it.add&&x.it.add.line>0)used.set(x.it.add.line,x.it.name);
+ const all=F.reqs.flatMap(f=>f.items.map(it=>({f,it}))),n=all.length,on=all.filter(x=>x.it.st==='bill').length;
  const open=all.filter(x=>x.it.st==='san'),dues=open.map(x=>((x.it.steps.filter(y=>y.s==='san').pop())||{}).due).filter(Boolean).sort(),act=F.san&&v.can.edit;
- const head=`<div class="between" style="gap:10px;flex-wrap:wrap;align-items:flex-start"><b style="font-size:16px">Parts requested · ${n} part${n===1?'':'s'}</b><div class="row" style="gap:6px;flex-wrap:wrap">${pill(`${on} of ${n} on the bill`,on===n?'green':'orange')}${dues.length?`<span class="pill p-blue">${F.san?'Your':'Saniya’s'} 5 min · ${pfcd(dues[0])}</span>`:''}</div></div>`;
+ const head=`<div class="between" style="gap:10px;flex-wrap:wrap;align-items:flex-start"><b style="font-size:16px">Parts requested · ${n} part${n===1?'':'s'}</b><div class="row" style="gap:6px;flex-wrap:wrap">${pill(`${on} of ${n} done`,on===n?'green':'orange')}${dues.length?`<span class="pill p-blue">${F.san?'Your':'Saniya’s'} 5 min · ${pfcd(dues[0])}</span>`:''}</div></div>`;
  const grp=f=>{const sn=f.items.filter(it=>it.san),by=[...new Set(sn.map(it=>it.san.by).filter(Boolean))],sa=sn.map(it=>it.san.at).sort()[0];
-  return `<small class="muted">${f.chk?'<span class="pf-chk sm">FOR CHECKING</span> ':''}Pushed ${pfT(f.pushed)}${sa?` · sent to ${F.san?'you':'Saniya'} ${pfT(sa)}${by.length?' by '+esc(by.join(', ')):''}${f.ctr?` (Counter ${f.ctr})`:''}`:''}${f.done?' · done '+pfT(f.done):''}</small><div class="bwf-l">${f.items.map(it=>bwfRow(v,F,f,it,used,busy)).join('')}</div>`;};
- const help=act&&open.length?'<small>Add the real part in Items below: the same OEM part or a suitable one from our stock. Then tap Added on its row. Find puts the part’s name in the search.</small>':'';
- const foot=act?'<small class="muted">Not in stock = no OEM and no suitable part in our stock: it goes to Nagaraj to arrange (his 30 minutes start). After Arranged the counter adds it to stock and sends it to you again. When every part is Added, the request is done and Prasad sees Ready for pickup.</small>':'';
+  return `<small class="muted">${f.chk?'<span class="pf-chk sm">FOR CHECKING</span> ':''}Pushed ${pfT(f.pushed)}${sa?` · sent to ${F.san?'you':'Saniya'} ${pfT(sa)}${by.length?' by '+esc(by.join(', ')):''}${f.ctr?` (Counter ${f.ctr})`:''}`:''}${f.done?' · done '+pfT(f.done):''}</small><div class="bwf-l">${f.items.map(it=>bwfRow(v,F,f,it,busy)).join('')}</div>`;};
+ const help=act&&open.length?'<small>Add the part in Items below: the same OEM part, a suitable one or an aftermarket one. Then tap Done on its row. Find puts the part’s name in the search.</small>':'';
+ const foot=act?'<small class="muted">Not in stock = no OEM and no suitable part in our stock: it goes to Nagaraj to arrange (his 30 minutes start). After Arranged the counter adds it to stock and sends it to you again. When every part is Done, the request is done and Prasad sees Ready for pickup.</small>':'';
  return `<section class="card bwf">${head}${help}${F.reqs.map(grp).join('')}${foot}</section>`;}
-async function bwfPost(act,body){const r=await bprPost(act,body);if(r){UI.pfLine=null;delete JG['/api/bill/'+(+UI.param||0)];render();}return r;}
-// a part added after its Find: its Added chooser opens with the new line picked (Saniya still taps Save · Added)
-function bwfAfterAdd(bid){const P=UI.pfFind;if(!P||P.bill!==bid)return;UI.pfFind=null;UI.pfLine={...P,sel:0};render();const c=document.getElementById('bwf-ch');if(c)c.scrollIntoView({block:'center',behavior:'smooth'});}
-document.addEventListener('change',e=>{const t=e.target;if(t.name==='bwfl'&&UI.pfLine)UI.pfLine.sel=+t.value||0;});
+// Done: only after the part is on the invoice (any part); For checking: it fits and is used on this job card
+const bwfAsk=(n,use)=>use?`${n||'This part'}: it fits, used on this job card? Tap OK after it is added on the invoice.`:`${n||'This part'}: done? Tap OK after you added the part on the invoice (the same, a suitable or an aftermarket one).`;
+async function bwfPost(act,body){const r=await bprPost(act,body);if(r){UI.pfNext=null;delete JG['/api/bill/'+(+UI.param||0)];render();}return r;}
+// a part added after its Find: its row is marked and comes into view (Saniya still taps Done)
+function bwfAfterAdd(bid){const P=UI.pfFind;if(!P||P.bill!==bid)return;UI.pfFind=null;UI.pfNext={bill:bid,id:P.id,k:P.k};render();
+ toast(`Added on the invoice. Now tap ${P.use?'Used on this job card':'Done'} on ${P.n||'the part'}.`);const c=document.querySelector('.bwf-r.next');if(c)c.scrollIntoView({block:'center',behavior:'smooth'});}
 document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]');if(!t||t.tagName==='INPUT')return;const a=t.dataset.act;if(!/^bwf-/.test(a))return;
  const bid=+UI.param||0,id=+t.dataset.id||0,k=t.dataset.k||'',use=t.dataset.use==='1';
- if(a==='bwf-find'){const s=bwfWords(t.dataset.n);UI.pfFind={bill:bid,id,k,use};UI.q.bwq=s;clearTimeout(BWQT);
+ if(a==='bwf-find'){const s=bwfWords(t.dataset.n);UI.pfFind={bill:bid,id,k,use,n:t.dataset.n||''};UI.q.bwq=s;clearTimeout(BWQT);
   fetch('/api/bill/search?q='+encodeURIComponent(s)).then(r=>r.json()).then(d=>{if((UI.q.bwq||'').trim()!==s||UI.route!=='bill')return;UI.bwRes={id:bid,q:s,list:d.list||[],more:!!d.more};render();}).catch(()=>{});
   render();const q=document.getElementById('bwq');if(q){q.focus();q.scrollIntoView({block:'center',behavior:'smooth'});}return;}
- if(a==='bwf-added'){UI.pfLine={bill:bid,id,k,use,sel:0};render();const c=document.getElementById('bwf-ch');if(c)c.scrollIntoView({block:'nearest',behavior:'smooth'});return;}
- if(a==='bwf-cancel'){UI.pfLine=null;render();return;}
- if(a==='bwf-save'){const P=UI.pfLine;if(!P)return;const x=document.querySelector('input[name="bwfl"]:checked'),line=x?+x.value:0;if(!line){toast('Pick the line on the bill');return;}
-  await bwfPost('fmark',{id:P.id,k:P.k,line,...(P.use?{use:1}:{})});return;}
+ if(a==='bwf-done'){if(!confirm(bwfAsk(t.dataset.n,use)))return;await bwfPost('fmark',{id,k,...(use?{use:1}:{})});return;}
  if(a==='bwf-nis'){if(!confirm(`${t.dataset.n||'This part'}: not in stock, and no suitable part in our stock? It goes to Nagaraj to arrange (his 30 minutes start).`))return;await bwfPost('fnis',{id,k});return;}});
 document.head.insertAdjacentHTML('beforeend',`<style>
 .bwf{border:1.5px solid var(--yel);gap:10px}
 .bwf-l{display:flex;flex-direction:column;gap:8px}
 .bwf-r{display:grid;grid-template-columns:minmax(160px,1.2fr) minmax(150px,1fr) auto;gap:8px 14px;align-items:center;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
-.bwf-r.mine{background:color-mix(in srgb,var(--yel) 16%,var(--card));border-color:var(--yel)}
+.bwf-r.mine{background:color-mix(in srgb,var(--yel) 16%,var(--card));border-color:var(--yel)}.bwf-r.next{box-shadow:0 0 0 3px var(--yel)}
 .bwf-s{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0}
 .bwf-a{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .bwf-ch{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--yel);border-radius:12px;background:color-mix(in srgb,var(--yel) 16%,var(--card))}
@@ -2266,7 +2294,7 @@ function pfAttendNow(D,FL,busy){const un=FL.filter(r=>!r.f.done&&!r.f.att&&pfCan
  return `<section class="pf-alert" role="alert"><div class="pf-al-h">${ic('bell')}<b>Attend now · ${un.length} new request${pfS(un.length)}</b></div>${un.slice(0,4).map(r=>`<div class="pf-al-r"><span class="cell2" style="flex:1;min-width:200px"><b>${r.f.chk?'<span class="pf-chk sm">FOR CHECKING</span> ':''}JC #${r.jc} · <span class="plate">${esc(r.plate)}</span>${r.model?' · '+esc(r.model):''}</b><small>Pushed ${pfT(r.f.pushed)}${pfDay(r.f.pushed)} · ${esc(r.f.items.slice(0,4).map(x=>x.name).join(', '))}${r.f.items.length>4?' …':''}</small></span>${r.f.t1&&r.f.t1.open?pfcd(r.f.t1.due):''}<button class="btn pf-dark" data-act="pf-att" data-id="${r.id}" ${busy}>${ic('check')} Attend now</button></div>`).join('')}${un.length>4?`<small>${un.length-4} more below</small>`:''}</section>`;}
 const pfLateDone=f=>f.items.reduce((n,it)=>n+it.steps.filter(s=>s.at&&!s.skip&&s.late).length,0);
 const pfStatus=f=>{if(f.done){const n=pfLateDone(f);return pill(n?`Done · ${n} late`:'Done · on time',n?'red':'green');}
- if(f.chk)return pill(`Pending · ${f.items.filter(x=>['cback','bill','nf','no'].includes(x.st)).length} of ${f.items.length} back`,'orange');return pill(`Pending · ${f.on} of ${f.items.length} on the bill`,'orange');};
+ if(f.chk)return pill(`Pending · ${f.items.filter(x=>['cback','bill','nf','no'].includes(x.st)).length} of ${f.items.length} back`,'orange');return pill(`Pending · ${f.on} of ${f.items.length} done`,'orange');};
 const pfStock=(D,it)=>{const p=D.ps&&D.ps[it.k];if(!p)return D.psErr?'<small class="muted">Stock not readable now</small>':'';const s=p.st;
  return (s?pill(s.n>0?`In stock ${s.n}${s.rack?' · '+s.rack:''}`:'Out of stock',s.n>=it.q?'green':s.n>0?'orange':'red'):pill(p.many?`${p.many} parts of this name`:p.typed?'Typed part':'Not in our stock list','gray'))
   +(p.ord?' '+pill(`On order ${p.ord.q} · ${p.ord.b}`,'violet'):'')+blkLine(s);};
@@ -2291,7 +2319,9 @@ function pfItem(D,r,it,can,sel,busy){const p=D.ps&&D.ps[it.k],s=p&&p.st,id=r.id,
  // rest for Nagaraj, adds an arranged part to stock (the Inventory form, discounts locked) and then sends it to her
  // Sam 10 Dec 11:33 IST: Saniya's Open invoice: she adds the real part there (the same OEM part or a suitable one) and taps Added;
  // the pushed part never goes on the bill by itself. The counter can send a part to her also when the OEM is out of stock.
+ // Sam 16 Dec 10:47 AM IST: Open invoice, add any part (aftermarket too), come back here and tap Done: the part and its timer end.
  const oinv=`<button class="btn pri" data-act="pf-oinv" data-id="${id}" data-k="${k}" ${busy}>${ic('receipt')} Open invoice ›</button>`,
+  done=u=>`<button class="btn pf-dark" data-act="pf-done" data-id="${id}" data-k="${k}" data-n="${esc(it.name)}"${u?' data-use="1"':''} ${busy}>${ic('check')} ${u?'Used on this job card':'Done'}</button>`,
   toSan=`<button class="btn pri" data-act="pf-san" data-id="${id}" data-k="${k}" ${busy}>${ic('user')} Send to Saniya</button>`,
   due=x=>((it.steps.filter(y=>y.s===x).pop())||{}).due;
  // Sam 4 Dec (inventory points, 4): a push For checking: Saniya gives the part to Prasad (Part ready), takes it back (Received back)
@@ -2299,15 +2329,15 @@ function pfItem(D,r,it,can,sel,busy){const p=D.ps&&D.ps[it.k],s=p&&p.st,id=r.id,
  const chk=!!(r.f&&r.f.chk),to=(it.san&&it.san.by)||'the counter',
   ready=`<button class="btn pri" data-act="pf-ready" data-id="${id}" data-k="${k}" ${busy}>${ic('check')} Part ready</button>`;
  let act='';
- if(it.st==='bill')act=pill(`On the bill${it.n>1?' ×'+it.n:''} · ${pfT(it.add.at)}`,'green')+`<small class="muted">${it.add.nm?'Added: '+esc(it.add.nm)+(it.add.by?' · ':''):''}${esc(it.add.by||'')}${chk?' · it fits: used on this job card':''}</small>`;
+ if(it.st==='bill')act=pill(`Done${it.n>1?' ×'+it.n:''} · ${pfT(it.add.at)}`,'green')+`<small class="muted">${it.add.nm?'Added: '+esc(it.add.nm)+(it.add.by?' · ':''):''}${esc(it.add.by||'')}${chk?' · it fits: used on this job card':''}</small>`;
  else if(it.st==='nf')act=pill('Not found · '+it.nf.why,'gray')+`<small class="muted">${esc(it.nf.ord)}</small>`;
  else if(it.st==='nag')act=`<span class="pill p-violet">With Nagaraj · ${pfcd(due('nag'))}</span>`+(it.nis?`<small class="muted">Saniya: not in stock · ${pfT(it.nis.at)}</small>`:'');
  else if(it.st==='cf')act=`<span class="pill p-violet">Nagaraj confirmed ${pfT(it.cf.at)} · ${pfcd(due('nag'))}</span>`;
  else if(it.st==='arr')act=`<span class="pill p-orange">Arranged ${pfT(it.arr.at)} · ${pfcd(due('again'))}</span>`+(it.arr.from?`<small class="muted">${esc(it.arr.from)}${it.arr.paid!=null?' · paid '+inr(it.arr.paid,it.arr.paid%1?2:0):''}</small>`:'')
   +(can?`<button class="btn pri" data-act="pf-stk" data-id="${id}" data-k="${k}" ${busy}>${ic('box')} Add to stock</button><button class="btn" data-act="pf-stkman" data-id="${id}" data-k="${k}" data-n="${esc(it.name)}" ${busy}>Added by hand</button>`:'');
  else if(it.st==='stk')act=`<span class="pill p-green">In stock ×${it.stk.q||it.q} · ${pfcd(due('again'))}</span>`+(can?toSan:'<small class="muted">The counter sends it to Saniya</small>');
- else if(it.st==='san')act=`<span class="pill p-blue">With Saniya · ${pfcd(due('san'))}</span>`+(san?(chk?ready:oinv):chk?'<small class="muted">Saniya gives it to Prasad</small>':'<small class="muted">Saniya adds the real part on the invoice</small>');
- else if(it.st==='crd')act=`<span class="pill p-orange">Out for checking · Prasad · ${pfT(it.rd.at)}</span>`+(san?`<button class="btn" data-act="pf-oinv" data-id="${id}" data-k="${k}" ${busy}>${ic('receipt')} Use on this job card ›</button><button class="btn pri" data-act="pf-back" data-id="${id}" data-k="${k}" ${busy}>${ic('check')} Received back</button>`:'<small class="muted">It comes back to Saniya</small>');
+ else if(it.st==='san')act=`<span class="pill p-blue">With Saniya · ${pfcd(due('san'))}</span>`+(san?(chk?ready:oinv+done(0)):chk?'<small class="muted">Saniya gives it to Prasad</small>':'<small class="muted">Saniya adds the part on the invoice, then Done</small>');
+ else if(it.st==='crd')act=`<span class="pill p-orange">Out for checking · Prasad · ${pfT(it.rd.at)}</span>`+(san?`<button class="btn" data-act="pf-oinv" data-id="${id}" data-k="${k}" ${busy}>${ic('receipt')} Open invoice ›</button>${done(1)}<button class="btn pri" data-act="pf-back" data-id="${id}" data-k="${k}" ${busy}>${ic('check')} Received back</button>`:'<small class="muted">It comes back to Saniya</small>');
  else if(it.st==='crb')act=pill(`Back with Saniya · ${pfT(it.rb.at)}`,'blue')+`<small class="muted">${it.gv?`Prasad: given ${pfT(it.gv.at)}`:'Prasad: Given to the counter'}</small>`+(san?`<button class="btn pri" data-act="pf-give" data-id="${id}" data-k="${k}" ${busy}>${ic('user')} Given back to ${esc(to)}</button>`:'');
  else if(it.st==='cgb')act=pill(`Given back to ${to} · ${pfT(it.gb.at)}`,'violet')+(can?`<button class="btn pri" data-act="pf-ctrback" data-id="${id}" data-k="${k}" ${busy}>${ic('check')} Received back</button>`:'<small class="muted">The counter taps Received back</small>');
  else if(it.st==='cback')act=pill(`Back at the counter · ${pfT(it.cr.at)}`,'green')+(it.cr.by?`<small class="muted">${esc(it.cr.by)}</small>`:'');
@@ -2326,7 +2356,7 @@ function pfCard(D,r,busy){const f=r.f,can=pfCan(D,f),sel=new Set((UI.pfSel&&UI.p
  const tm=`<div class="pf-tms">${pfBox('COUNTER · 15 MIN',f.t1,'',b=>`From the push ${pfT(b.from)}, till ${pfT(b.due)}. Attend does not stop it.`,(b,m)=>`All ${b.n} part${pfS(b.n)} done by ${pfT(b.at)}, in ${m} min`)}
   ${pfBox('NAGARAJ · 30 MIN',f.t2,'Starts when you send',b=>`${b.open} part${pfS(b.open)} with Nagaraj, till ${pfT(b.due)}`,(b,m)=>`${b.n} part${pfS(b.n)} done by ${pfT(b.at)}`)}
   ${pfBox('COUNTER AGAIN · 15 MIN',f.t3,'Starts at Arranged',b=>`Add the arranged part${pfS(b.open)} to stock and send to Saniya by ${pfT(b.due)}`,b=>`Sent to Saniya by ${pfT(b.at)}`)}
-  ${pfBox('SANIYA · 5 MIN',f.t5,'Starts at Send to Saniya',b=>`${b.open} part${pfS(b.open)} to ${f.chk?'give to Prasad':'put on the bill'} by ${pfT(b.due)}`,b=>`${f.chk?'Ready for checking':'On the bill'} by ${pfT(b.at)}`)}${f.t4?pfBox4(f.t4):''}</div>`;
+  ${pfBox('SANIYA · 5 MIN',f.t5,'Starts at Send to Saniya',b=>`${b.open} part${pfS(b.open)} to ${f.chk?'give to Prasad':'add on the invoice and tap Done'} by ${pfT(b.due)}`,b=>`${f.chk?'Ready for checking':'Done'} by ${pfT(b.at)}`)}${f.t4?pfBox4(f.t4):''}</div>`;
  const inS=can&&!f.done?f.items.filter(x=>x.st==='new'&&!sel.has(x.k)&&D.ps&&D.ps[x.k]&&D.ps[x.k].st&&D.ps[x.k].st.n>0):[];
  const sanAll=inS.length>1?`<button class="btn" data-act="pf-sanall" data-id="${r.id}" ${busy}>${ic('user')} Send all ${inS.length} in stock to Saniya</button>`:'';
  const att=f.att?`<small><b>Attended by ${esc(f.att.by)}</b> · ${pfT(f.att.at)}</small>`:can&&!f.done?`<button class="btn" data-act="pf-att" data-id="${r.id}" ${busy}>${ic('check')} Attend</button>`:'<small class="muted">Not attended yet</small>';
@@ -2338,11 +2368,11 @@ function pfCard(D,r,busy){const f=r.f,can=pfCan(D,f),sel=new Set((UI.pfSel&&UI.p
   ${f.chk?`<div class="pf-chkbar" role="note"><b>FOR CHECKING</b><span>The part goes out to the mechanic and must come back. Nothing goes on the invoice: if it fits, Saniya taps Use on this job card.</span></div>`:''}
   ${tm}<div class="between" style="gap:8px">${att}${ro}<span class="row" style="gap:6px;flex-wrap:wrap">${sanAll}${selAll}</span></div>
   <div class="pf-tb"><div class="pf-tr pf-th"><span></span><span>PART</span><span>QTY</span><span>STOCK</span><span style="text-align:right">ACTION</span></div>${f.items.map(it=>pfItem(D,r,it,can,sel,busy)).join('')}</div>
-  ${send}<small class="muted">${f.chk?'Stays Pending until every part is back at its counter (Received back) or on the job card. Saniya: Part ready, Received back, Given back. Prasad taps Given to the counter after her Received back.':'Stays Pending until every part is on the bill. Only Saniya puts parts on the bill (5 minutes from Send to Saniya). A part Nagaraj marks Not found goes on the order sheet and closes.'}</small><div class="row" style="gap:6px;flex-wrap:wrap">${acts}</div></section>`;}
+  ${send}<small class="muted">${f.chk?'Stays Pending until every part is back at its counter (Received back) or on the job card. Saniya: Part ready, Received back, Given back. Prasad taps Given to the counter after her Received back.':'Stays Pending until every part is Done. Saniya opens the invoice, adds the part (the same, a suitable or an aftermarket one) and taps Done: 5 minutes from Send to Saniya. A part Nagaraj marks Not found goes on the order sheet and closes.'}</small><div class="row" style="gap:6px;flex-wrap:wrap">${acts}</div></section>`;}
 function pfRow(D,r,busy){const f=r.f,can=pfCan(D,f),due=pfDue(f);
  return `<div class="pf-row"><span class="cell2" style="flex:1;min-width:190px"><b>${f.chk?'<span class="pf-chk sm">FOR CHECKING</span> ':''}<span class="plate">${esc(r.plate)}</span>${r.make||r.model?' · '+esc([r.make,r.model].filter(Boolean).join(' ')):''}</b><small>JC #${r.jc} · pushed ${pfT(f.pushed)}${pfDay(f.pushed)} · ${f.items.length} part${pfS(f.items.length)}</small></span>${wfLogoSm(f.ctr,f.brand)}${pill(f.ctr?'Counter '+f.ctr:'Any counter','yel')}${pfStatus(f)}${due&&!f.done?pfcd(due):''}
   ${can&&!f.att&&!f.done?`<button class="btn pri" data-act="pf-att" data-id="${r.id}" ${busy}>${ic('check')} Attend</button>`:''}<button class="btn" data-act="pf-open" data-id="${r.id}">Open</button></div>`;}
-const pfLegend=()=>`<section class="card" style="gap:8px"><b>What a part shows</b><div class="pf-leg">${pill('In stock','green')}${pill('Out of stock','red')}${pill('Not in our stock list','gray')}${pill('With Nagaraj · 30 min','violet')}${pill('With the advisor · customer’s OK','violet')}${pill('Customer approved','green')}${pill('Not approved · next service','gray')}${pill('Arranged · 15 min to add to stock','orange')}${pill('In stock · send to Saniya','green')}${pill('With Saniya · 5 min','blue')}${pill('On the bill','green')}${pill('Not found · on the order sheet','gray')}</div><b>For checking</b><div class="pf-leg">${pill('Out for checking · Prasad','orange')}${pill('Back with Saniya','blue')}${pill('Given back to the counter','violet')}${pill('Back at the counter','green')}</div></section>`;
+const pfLegend=()=>`<section class="card" style="gap:8px"><b>What a part shows</b><div class="pf-leg">${pill('In stock','green')}${pill('Out of stock','red')}${pill('Not in our stock list','gray')}${pill('With Nagaraj · 30 min','violet')}${pill('With the advisor · customer’s OK','violet')}${pill('Customer approved','green')}${pill('Not approved · next service','gray')}${pill('Arranged · 15 min to add to stock','orange')}${pill('In stock · send to Saniya','green')}${pill('With Saniya · 5 min','blue')}${pill('Done','green')}${pill('Not found · on the order sheet','gray')}</div><b>For checking</b><div class="pf-leg">${pill('Out for checking · Prasad','orange')}${pill('Back with Saniya','blue')}${pill('Given back to the counter','violet')}${pill('Back at the counter','green')}</div></section>`;
 // a part from outside: the day Nagaraj gave (not a countdown of minutes)
 function pfBox4(b){const T=((JG[bprUrl()]||{}).data||{}).today||'',d=String(b.due||'').slice(0,10);
  if(b.open){const late=d<T;return `<div class="pf-tm ${late?'bad':'on'}"><span class="l">FROM OUTSIDE · CUSTOMER OK</span><span class="v">${late?'Late':d===T?'Today':'By '+pfD2(d)}</span><small>${b.open} part${pfS(b.open)} · comes by ${pfD3(d)}</small></div>`;}
@@ -2408,7 +2438,7 @@ function pfApTags(it,today){const a=it.ap,t=[],open=it.st==='ask'||it.st==='yes'
  else if(open&&a.eta===today)t.push(pill('Comes today','orange'));
  if(it.arr)t.push(pill(`Arranged ${pfT(it.arr.at)}${pfDay(it.arr.at)}`,'green'));
  if(it.arr&&a.told)t.push(pill('Customer’s app told: the part has come','green'));
- if(it.st==='bill')t.push(pill('On the bill','green'));
+ if(it.st==='bill')t.push(pill('Done','green'));
  if(it.st==='nf')t.push(pill('Not found · '+it.nf.why,'gray'));
  return t.join('');}
 // Sam 4 Dec (Flow 5): Sultan and the owner also write the customer's answer here (the advisor calls; nothing goes to the phone)
@@ -2449,26 +2479,26 @@ const pfEnd=f=>Math.max(...[f.t1&&f.t1.open?tIST(f.t1.due):0,f.t2&&f.t2.open?tIS
 function pfTl(r,today){const f=r,st=(c,b,s)=>`<div class="pf-st"><span class="pf-dot ${c}"></span><div class="cell2"><b>${b}</b><small>${s}</small></div></div>`;
  const ev=[st('','Pushed',pfT(f.pushed)+(f.pushed.slice(0,10)!==today?`, ${f.pushed.slice(8,10)}-${f.pushed.slice(5,7)}`:''))];
  if(f.att)ev.push(st('','Attended',`${esc(f.att.by)} · ${pfT(f.att.at)}`));
- for(const e of f.tl){const a=e.n-e.nf,lab=e.kind==='bill'?`${e.n} on the bill`:e.kind==='san'?`${e.n} to Saniya`:e.kind==='send'?`${e.n} to Nagaraj`:e.kind==='ask'?`Nagaraj · ${e.n} sent for the customer’s OK`:e.kind==='cs'?`Advisor · ${e.n} sent to the customer`
+ for(const e of f.tl){const a=e.n-e.nf,lab=e.kind==='bill'?`${e.n} done`:e.kind==='san'?`${e.n} to Saniya`:e.kind==='send'?`${e.n} to Nagaraj`:e.kind==='ask'?`Nagaraj · ${e.n} sent for the customer’s OK`:e.kind==='cs'?`Advisor · ${e.n} sent to the customer`
    :e.kind==='yes'?`Customer · said yes to ${e.n}`:e.kind==='no'?`Customer · said no to ${e.n}`:e.kind==='rd'?`Saniya · ${e.n} out for checking (Prasad)`:e.kind==='nis'?`Saniya · ${e.n} not in stock, to Nagaraj`:e.kind==='rb'?`Saniya · ${e.n} received back`
    :e.kind==='gv'?`Prasad · ${e.n} given to the counter`:e.kind==='gb'?`Saniya · ${e.n} given back to the counter`:e.kind==='cr'?`Counter · ${e.n} received back`
    :`Nagaraj · ${[a?a+' arranged':'',e.nf?e.nf+' not found':''].filter(Boolean).join(', ')}`,mins=['bill','san','send','ask','nag','rd','nis'].includes(e.kind)&&e.min>0;
   ev.push(st(e.late?'late':'',lab,`${esc(e.by.join(', '))}${e.by.length?' · ':''}${pfT(e.at)}${pfDay(e.at)}${mins?` · in ${e.min} min`:''}${e.late?' · late':''}`));}
  if(f.done)ev.push(st('','Done',pfT(f.done)));
- else{const nx=pfNext(f);if(nx)ev.push(st('now',nx.lab,pfNx(nx)));const end=pfEnd(f);ev.push(st('next',f.chk?'Back at the counter':'On the bill',f.t4&&f.t4.open?'after the part comes, by '+pfD2(f.t4.due):end?'by '+pfTm(end):''));}
+ else{const nx=pfNext(f);if(nx)ev.push(st('now',nx.lab,pfNx(nx)));const end=pfEnd(f);ev.push(st('next',f.chk?'Back at the counter':'Done',f.t4&&f.t4.open?'after the part comes, by '+pfD2(f.t4.due):end?'by '+pfTm(end):''));}
  const sp=f.done?pfStatus(f):(()=>{const nx=pfNext(f);return nx?`<span class="pill p-orange">Pending · ${pfNx(nx)}</span>`:pill('Pending','orange');})();
  return `<section class="card" style="gap:10px"><div class="pf-hd"><div class="cell2"><b>JC #${r.jc} · <span class="plate">${esc(r.plate)}</span></b><small>${esc(r.model||'')}${r.model?' · ':''}${f.ctr?'Counter '+f.ctr+' · '+esc(f.lab):'Any counter'} · ${f.items.length} part${pfS(f.items.length)}</small></div>${sp}</div><div class="pf-tl">${ev.join('')}</div></section>`;}
 function pPartsOverview(){const p=tabOf('pfo','today')==='month'?'month':'today',url='/api/bill/parts/overview?p='+p;
- const head=topbar('Parts overview','Every parts request: on the bill, with Nagaraj, on time and late.');
+ const head=topbar('Parts overview','Every parts request: done, with Nagaraj, on time and late.');
  const seg=`<div class="row"><div class="seg" role="group" aria-label="Period">${[['today','Today'],['month','This month']].map(x=>`<button class="${p===x[0]?'on':''}" data-act="tab" data-k="pfo" data-f="${x[0]}">${x[1]}</button>`).join('')}</div></div>`;
  if(!bwOn())return head+card('Parts overview','<div class="empty">Bills in the ERP are switched off.</div>');
  const st=jget(url),D=st.data;if(!D)return head+seg+bWait(st,'the overview');
  const T=D.tiles,pct=T.steps?Math.round(T.on*100/T.steps):null;
- const k=`<div class="kpis">${kpi('Requests',T.reqs,`${T.parts} part${pfS(T.parts)}`)}${kpi('On the bill',T.bill,`of ${T.parts} part${pfS(T.parts)}`)}${kpi('On time',pct==null?'—':pct+'%',`${T.on} of ${T.steps} steps`,pct!=null&&pct<80?'color:var(--redT)':'')}${kpi('Late',T.late,'steps past the time',T.late?'color:var(--redT)':'')}${kpi('Open now',T.open,`${T.withNag} part${pfS(T.withNag)} with Nagaraj${T.withAsk?` · ${T.withAsk} with the customer`:''}`)}${kpi('Not found',T.nf,'on the order sheet')}</div>`;
- const ppl=card('By person',table(['Person','Counter','Requests','On the bill','On time','Late','Avg time'],D.people.map(x=>`<tr><td><span class="row" style="gap:8px;flex-wrap:nowrap">${av(initials(x.name),x.role==='nag'?'violet':'yel',30)}<b>${esc(x.name)}</b></span></td><td>${x.role==='nag'?'Arranging · 30 min':x.ctr?`${x.ctr} · ${esc(x.lab)}`:'—'}</td><td>${x.role==='nag'?'—':x.reqs}</td><td>${x.role==='nag'?'—':x.bill}</td><td>${pill(String(x.on),'green')}</td><td>${x.late?pill(String(x.late),'red'):'0'}</td><td class="mono">${x.avg==null?'—':x.avg+' min'}</td></tr>`),720,'No one worked on a request yet.')
+ const k=`<div class="kpis">${kpi('Requests',T.reqs,`${T.parts} part${pfS(T.parts)}`)}${kpi('Done',T.bill,`of ${T.parts} part${pfS(T.parts)}`)}${kpi('On time',pct==null?'—':pct+'%',`${T.on} of ${T.steps} steps`,pct!=null&&pct<80?'color:var(--redT)':'')}${kpi('Late',T.late,'steps past the time',T.late?'color:var(--redT)':'')}${kpi('Open now',T.open,`${T.withNag} part${pfS(T.withNag)} with Nagaraj${T.withAsk?` · ${T.withAsk} with the customer`:''}`)}${kpi('Not found',T.nf,'on the order sheet')}</div>`;
+ const ppl=card('By person',table(['Person','Counter','Requests','Done','On time','Late','Avg time'],D.people.map(x=>`<tr><td><span class="row" style="gap:8px;flex-wrap:nowrap">${av(initials(x.name),x.role==='nag'?'violet':'yel',30)}<b>${esc(x.name)}</b></span></td><td>${x.role==='nag'?'Arranging · 30 min':x.ctr?`${x.ctr} · ${esc(x.lab)}`:'—'}</td><td>${x.role==='nag'?'—':x.reqs}</td><td>${x.role==='nag'?'—':x.bill}</td><td>${pill(String(x.on),'green')}</td><td>${x.late?pill(String(x.late),'red'):'0'}</td><td class="mono">${x.avg==null?'—':x.avg+' min'}</td></tr>`),720,'No one worked on a request yet.')
   +(D.waiting.length?`<small class="pf-red"><b>Not done yet and late:</b> ${D.waiting.map(w=>`${esc(w.who)} · ${w.n} step${pfS(w.n)}`).join(', ')}</small>`:'')
   +'<small class="muted">On time: the counter adds the parts in stock and sends the rest to Nagaraj within 15 min of the push; Nagaraj arranges within 30 min (or sends it for the customer’s OK); a part from outside comes by the day Nagaraj gave; the counter adds an arranged part within 15 min.</small>');
- const days=p==='month'?card('Day by day',table(['Date','Requests','Parts','On the bill','Not found','On time','Late'],D.days.map(d=>`<tr><td class="mono">${d.d.slice(8,10)}-${d.d.slice(5,7)}</td><td>${d.reqs}</td><td>${d.parts}</td><td>${d.bill}</td><td>${d.nf}</td><td>${d.on}</td><td>${d.late?pill(String(d.late),'red'):'0'}</td></tr>`),620,'No requests this month.')):'';
+ const days=p==='month'?card('Day by day',table(['Date','Requests','Parts','Done','Not found','On time','Late'],D.days.map(d=>`<tr><td class="mono">${d.d.slice(8,10)}-${d.d.slice(5,7)}</td><td>${d.reqs}</td><td>${d.parts}</td><td>${d.bill}</td><td>${d.nf}</td><td>${d.on}</td><td>${d.late?pill(String(d.late),'red'):'0'}</td></tr>`),620,'No requests this month.')):'';
  const lst=D.list.length?`<h2 style="font-size:17px;margin:4px 0 0">Today’s requests</h2><div class="grid g2e">${D.list.map(r=>pfTl(r,D.today)).join('')}</div>`:'<section class="card"><div class="empty">No requests today.</div></section>';
  return head+(st.err?`<section class="card"><b style="color:var(--orangeT)">${esc(st.err)}</b></section>`:'')+seg+k+ppl+days+lst;}
 ROUTES['to-arrange']=pToArrange;ROUTES['parts-overview']=pPartsOverview;
@@ -2517,8 +2547,10 @@ document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]
  const id=+t.dataset.id||0,k=t.dataset.k||'';
  if(a==='pf-open'||a==='pf-fold'){UI.pfX={...(UI.pfX||{}),[id]:a==='pf-open'};render();return;}
  if(a==='pf-att'){await bprPost('fattend',{id});return;}
- // Sam 10 Dec: Open invoice: the job card's bill opens (made when it has none); its Parts requested box on top has Added
- if(a==='pf-oinv'){const r=await bprPost('fopen',{id,k});if(r&&r.bill>0){delete JG['/api/bill/today'];delete JG['/api/bill/'+r.bill];UI.bwc=null;UI.bwt=null;UI.bwRes=null;UI.q.bwq='';UI.pfLine=null;go('bill',String(r.bill));}return;}
+ // Sam 16 Dec: Done after the part is added on the invoice (any part): the part and Saniya's 5 minutes end
+ if(a==='pf-done'){const use=t.dataset.use==='1';if(!confirm(bwfAsk(t.dataset.n,use)))return;await bprPost('fmark',{id,k,...(use?{use:1}:{})});return;}
+ // Sam 10 Dec: Open invoice: the job card's bill opens (made when it has none); its Parts requested box on top has Done (16 Dec)
+ if(a==='pf-oinv'){const r=await bprPost('fopen',{id,k});if(r&&r.bill>0){delete JG['/api/bill/today'];delete JG['/api/bill/'+r.bill];UI.bwc=null;UI.bwt=null;UI.bwRes=null;UI.q.bwq='';UI.pfNext=null;go('bill',String(r.bill));}return;}
  // For checking (Sam 4 Dec): Part ready, Received back, Given back (Saniya); Received back (the counter); Use on this job card
  if(a==='pf-ready'||a==='pf-back'||a==='pf-give'||a==='pf-ctrback'){await bprPost({'pf-ready':'fready','pf-back':'fback','pf-give':'fgive','pf-ctrback':'fctrback'}[a],{id,k});return;}
  if(a==='pf-send'){const ks=(UI.pfSel&&UI.pfSel[id])||[];if(!ks.length)return;if(await bprPost('fsend',{id,ks})){delete UI.pfSel[id];render();}return;}

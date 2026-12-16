@@ -926,7 +926,8 @@ const PARTS_ACTS = {
   order: (me, b) => bw.orderPart(me, b),   // Sam 1 Dec: a requested part onto the billing's Daily Order Sheet, brand-wise
   // Sam 2 Dec, the parts request flow: the brand's counter attends, adds each part, sends the rest to Nagaraj; Nagaraj arranges
   // Sam 10 Dec 11:33 IST: Saniya's Open invoice (fopen; fadd of an older page opens it too: the pushed part is never added by
-  // itself), Added = the bill's line that is the part (fmark with line), Not in stock = to Nagaraj from her (fnis)
+  // itself), Not in stock = to Nagaraj from her (fnis); Sam 16 Dec: Done (fmark) after she added any part on the invoice: no line
+  // is picked and no part number is traced
   fattend: (me, b) => bw.prfAttend(me, b), fopen: (me, b) => bw.prfOpen(me, b), fadd: (me, b) => bw.prfOpen(me, b), fsend: (me, b) => bw.prfSend(me, b),
   fmark: (me, b) => bw.prfMark(me, b), fnis: (me, b) => bw.prfNis(me, b),
   farr: (me, b) => bw.prfArranged(me, b), fnf: (me, b) => bw.prfNotFound(me, b),
@@ -935,7 +936,7 @@ const PARTS_ACTS = {
   // to stock (the Inventory's form, or by hand), and Saniya puts them on the bill (5 minutes)
   fsan: (me, b) => bw.prfSan(me, b), fcf: (me, b) => bw.prfConfirm(me, b), fstk: (me, b) => bw.prfStkTok(me, b), fstkman: (me, b) => bw.prfStkMan(me, b),
   // Sam 4 Dec (inventory points, 4): a push For checking: Saniya's Part ready, Received back, Given back; the counter's Received back
-  // (Use on this job card is fmark with use and the bill's line)
+  // (Use on this job card is fmark with use)
   fready: (me, b) => bw.prfReady(me, b), fback: (me, b) => bw.prfBack(me, b), fgive: (me, b) => bw.prfGiveBack(me, b), fctrback: (me, b) => bw.prfCtrBack(me, b),
 };
 router.post('/bill/parts/:act', bwRun(async (req, b) => {

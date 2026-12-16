@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # bikepharma.com: disk bhar gayi ho to (28t). Root se ek command (GitHub se seedha chalta hai, update.sh ki zaroorat nahi):
 #   curl -fsSL https://raw.githubusercontent.com/samkhazi/bike-pharma-app/<commit>/tools/disk-clean.sh | bash
-# 1) Sirf faltu cheezein hatata hai: staff-off.sh ki 1 din se purani database copies, naye 2 ke alawa purane nightly
+# 1) Sirf faltu cheezein hatata hai: staff-off.sh / block.sh ki 1 din se purani database copies, naye 2 ke alawa purane nightly
 #    backups, adhure backups, bade logs (aakhri 5 MB rakhta hai), system logs/cache, pip/npm cache, trash, /tmp ki purani badi files.
 #    Catalogues, photos, database (bikepharma.sqlite), .env, MySQL ko haath NAHI lagata.
 # 2) Phir sirf dikhata hai baaki jagah kaun kha raha hai (kuch delete nahi): bade folders, badi files, zip/backup files, MySQL, CloudPanel backups.
@@ -41,12 +41,12 @@ big() {   # print "size date path" lines as a short table
   sort -rn | head -"$1" | while read -r s t p; do printf '  %7s  %s  %s\n' "$(hs "$s")" "$t" "$p"; done | short
 }
 
-echo "== disk-clean (28t)   site = $SITE   data = $DATA"
+echo "== disk-clean (28u)   site = $SITE   data = $DATA"
 echo "== Disk pehle: $(df -h / | awk 'NR==2{print $3" bhari / "$2", khaali "$4" ("$5")"}')"
 B0=$(usedb)
 echo "== Faltu cheezein hata raha hu (catalogues, photos, database, .env, MySQL ko haath nahi)"
-mapfile -t L < <(find "$DATA" "$SITE/data" -maxdepth 1 -name 'before-staff-off-*.sqlite' -mtime +0 2>/dev/null | sort -u)
-del "staff-off ki purani database copies" ${L[@]+"${L[@]}"}
+mapfile -t L < <(find "$DATA" "$SITE/data" -maxdepth 1 \( -name 'before-staff-off-*.sqlite' -o -name 'before-block-*.sqlite' \) -mtime +0 2>/dev/null | sort -u)
+del "staff-off/block ki purani database copies" ${L[@]+"${L[@]}"}
 mapfile -t L < <(ls -1 "$DATA"/backups/bikepharma-*.tar.gz 2>/dev/null | sort -r | tail -n +3)
 del "purane nightly backups (naye 2 rakhe)" ${L[@]+"${L[@]}"}
 mapfile -t L < <(find "$DATA/backups" -maxdepth 1 \( -name '.make-*' -o -name '*.part' \) -mmin +60 2>/dev/null)

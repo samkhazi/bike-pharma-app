@@ -260,17 +260,13 @@ tr.grp td{background:var(--soft);padding-top:9px;padding-bottom:9px}
 /* the hidden attribute wins over .btn display (round 5) */
 [hidden]{display:none!important}
 
-/* ---------------- part stickers (50 x 30 mm label printers, or A4 sheets) */
-.stk{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;max-height:60vh;overflow:auto}
-.stkone{border:1px dashed var(--line);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:3px;background:#fff;color:#000;break-inside:avoid;page-break-inside:avoid}
-.stkone b{font-size:12px;line-height:1.2}.stkone small{font-size:10px;color:#333}.stkone svg rect{fill:#000}
-.stkone .between{font-size:11px}
-@media print{
- body.printing *{visibility:hidden}
- body.printing .stk,body.printing .stk *{visibility:visible}
- body.printing .stk{position:absolute;left:0;top:0;width:100%;max-height:none;overflow:visible;display:grid;grid-template-columns:repeat(3,1fr);gap:4mm}
- body.printing .stkone{border:0;border-radius:0;height:30mm;padding:2mm 3mm}
-}
+/* ---------------- part stickers: one label of the roll per sticker, printed from a hidden frame (app.js stkDoc) */
+.stkgo{display:inline-flex;gap:6px;align-items:center}.stkgo .inp{width:58px;min-width:0;padding-left:8px;padding-right:4px}
+.stkrows{border:1px solid var(--line);border-radius:10px;max-height:300px;overflow:auto}.stkrow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px}.stkrow+.stkrow{border-top:1px solid var(--line)}
+.stknm{min-width:0;display:grid;gap:2px;overflow-wrap:anywhere}.stkc{display:flex;align-items:center;gap:8px;flex:none}.stkc .inp{width:72px;min-width:0}
+.stkprev{display:block;width:100%;height:250px;border:1px solid var(--line);border-radius:10px;background:#e8e8e8}
+.stkhelp{font-size:13px;line-height:1.5;border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:var(--soft)}
+.stkhelp summary{cursor:pointer;font-weight:700}.stkhelp ol{margin:8px 0 2px;padding-left:20px;display:grid;gap:6px}
 
 /* Inventory 2.0 · line rows that fold on a phone, blinking New stock count */
 .frow{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;padding:12px 0;border-top:1px solid var(--line)}.frow:first-of-type{border-top:0}

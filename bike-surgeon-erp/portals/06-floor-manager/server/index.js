@@ -146,7 +146,8 @@ function start(port = Number(process.env.PORT || 3000)) {
   backupTick(); setInterval(backupTick, 5 * 60 * 1000).unref();
   // mechanic / bay to the Spares Maintainer portal and QC to the cashier, every minute until they go (round 7); LIVE: off
   // (they would send the sample floor), the billing's job cards are read every few seconds instead
-  if (live.on()) { live.start().forEach(t => t.unref()); partask.start().forEach(t => t.unref()); wf.start().forEach(t => t.unref()); insp.start().forEach(t => t.unref()); cover.start().forEach(t => t.unref()); }
+  // Sam 16 Dec (shop server): the online mirror (BS_MIRROR=1) only reads; the jobs that change or send run at the shop
+  if (live.on()) { live.start().forEach(t => t.unref()); if (process.env.BS_MIRROR !== '1') { partask.start().forEach(t => t.unref()); wf.start().forEach(t => t.unref()); insp.start().forEach(t => t.unref()); cover.start().forEach(t => t.unref()); } }
   else require('./links').start().forEach(t => t.unref());
   return createApp().listen(port, () => console.log(`Service Manager Portal on http://localhost:${port}${live.on() ? ' (LIVE: the billing\'s job cards)' : ''}`));
 }

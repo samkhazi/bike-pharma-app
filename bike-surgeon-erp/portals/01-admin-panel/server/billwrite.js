@@ -2038,9 +2038,10 @@ async function prfOverview(me, p) {
 // the flow's tables and start as soon as the bills are on; a look at the billing every minute (parts put on a bill in the
 // billing's own pages are seen even when no page here is open)
 setTimeout(() => { try { if (isOn()) { prfTables(); prfStart(); } } catch (e) { console.error('bill: parts request flow start', e.message); } }, 8000).unref();
-setInterval(() => { try { if (isOn()) prfObserve(false); } catch { /* the next minute */ } }, 60000).unref();
+// Sam 16 Dec (shop server): on the online mirror (BS_MIRROR=1) only the shop server runs the jobs that change or send
+if (process.env.BS_MIRROR !== '1') setInterval(() => { try { if (isOn()) prfObserve(false); } catch { /* the next minute */ } }, 60000).unref();
 setTimeout(() => { oldDoneAuto(); }, 20000).unref();
-setInterval(() => { oldDoneAuto(); }, 600000).unref();
+if (process.env.BS_MIRROR !== '1') setInterval(() => { oldDoneAuto(); }, 600000).unref();
 
 /* ============================== Tray Dispatch (ajax/tray-push.php) ============================== */
 // the tray of the bike's bay (auto: tray number = bay) pushed to the floor, with a note

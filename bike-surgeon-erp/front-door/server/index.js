@@ -798,7 +798,7 @@ function start(port = Number(env('PORT') || 3022)) {
   if (first) console.log(`First run: owner login ${first.email}, password ${first.pass} (change it after signing in: Logins > your name).`);
   const server = http.createServer(handle);
   server.listen(port, () => console.log(`Bike Surgeon front door on http://localhost:${port}`));
-  vehicles.start();
+  if (process.env.SHOP_MODE !== 'online') vehicles.start();   // Sam 16 Dec: the online mirror asks nothing by itself; the shop does
   return server;
 }
 

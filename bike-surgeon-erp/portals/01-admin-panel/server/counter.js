@@ -1169,7 +1169,8 @@ async function pushAll() {
     }
   } finally { PUSHING = false; }
 }
-setInterval(() => { reconcile().catch(() => {}); pushAll().catch(() => {}); }, 600000).unref();
+// Sam 16 Dec (shop server): on the online mirror (BS_MIRROR=1) only the shop server runs the jobs that change or send
+if (process.env.BS_MIRROR !== '1') setInterval(() => { reconcile().catch(() => {}); pushAll().catch(() => {}); }, 600000).unref();
 
 /* ============================== counts for the menu ============================== */
 function counts(me) {

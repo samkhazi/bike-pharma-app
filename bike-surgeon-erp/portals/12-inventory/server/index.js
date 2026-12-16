@@ -51,7 +51,7 @@ function createApp() {
 function start(port = Number(process.env.PORT || 3000)) {
   db.open();
   if (seed()) console.log(`First run: logins made. Owner (Saddam) 98200 00111, PIN ${process.env.SEED_PIN || '1234'}.`);
-  startJobs();
+  if (process.env.BS_MIRROR !== '1') startJobs();   // Sam 16 Dec: the online mirror (BS_MIRROR=1) runs no jobs; the shop server does
   // parts and stock straight from the billing (every 3 seconds); a change goes to the admin panel at once
   billing.start(() => links.syncAdmin().catch(() => {}));
   return createApp().listen(port, () => console.log(`Bike Surgeon Inventory on http://localhost:${port}${process.env.DEMO === '1' ? ' (demo: clock frozen)' : ''}`));

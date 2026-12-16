@@ -24,6 +24,14 @@ rnd() { "$B/node" -e 'console.log(require("node:crypto").randomBytes(24).toStrin
 sq() { mysql --protocol=socket -uroot -N -B -e "$1" 2>/dev/null || mysql -N -B -e "$1"; }   # root by its socket (/root/.my.cnf too)
 fdenv() { { grep -v "^$1=" "$FD/.env" || true; echo "$1=$2"; } > "$FD/.env.n" && cat "$FD/.env.n" > "$FD/.env"; rm -f "$FD/.env.n"; }
 pm2p() { su - "$PU" -c "export PATH=$B:\$PATH; cd $PANEL && npx pm2 $*"; }
+# BS_MIRROR=1 in every panel's .env (the jobs that change or send run only at the shop), then every panel restarts
+mirror() {
+  local f; for f in "$PANEL/.env" "$PANEL"/portals/*/.env /home/bikesurgeon-inventory/htdocs/*/.env; do
+    [ -f "$f" ] || continue; { grep -v '^BS_MIRROR=' "$f" || true; [ "$1" = 1 ] && echo "BS_MIRROR=1"; } > "$f.n" && cat "$f.n" > "$f"; rm -f "$f.n"; done
+  pm2p restart all >/dev/null 2>&1
+  local IB; IB=$(ls -d /home/bikesurgeon-inventory/.nvm/versions/node/v22*/bin 2>/dev/null | sort -V | tail -1); [ -n "$IB" ] || IB=$B
+  su - bikesurgeon-inventory -c "export PATH=$IB:\$PATH; npx pm2 restart all >/dev/null 2>&1"
+}
 
 sq 'SELECT 1' >/dev/null || { say "MySQL root login not found here (socket or /root/.my.cnf). Nothing changed."; exit 1; }
 VER=$(sq 'SELECT VERSION()')
@@ -108,7 +116,7 @@ if [ "$SUB" = live ]; then
   # 1. the online front door: changes go to the shop from now (they get 'try again in a minute' until the shop is ready)
   K=$(getv SYNC_KEY)
   fdenv SHOP_MODE online; fdenv SHOP_URL http://127.0.0.1:4022; fdenv SYNC_URL http://127.0.0.1:4100; fdenv SHOP_SYNC_URL http://127.0.0.1:4102; fdenv SYNC_KEY "$K"
-  pm2p restart front-door >/dev/null || { say "FAILED  front door restart. Run  bash /root/bs-erp-update.sh shop off"; exit 1; }
+  mirror 1
   # 2. new rows: even ids here, odd at the shop (set before the copy, so nothing made here after it can clash)
   if [ $MARIA = 1 ]; then sq "SET GLOBAL auto_increment_increment = 2; SET GLOBAL auto_increment_offset = 2" >/dev/null
     D=/etc/mysql/mariadb.conf.d; [ -d $D ] || D=/etc/mysql/conf.d; printf '[mysqld]\nauto_increment_increment = 2\nauto_increment_offset = 2\nbinlog_format = MIXED\n' > $D/zz-bike-surgeon-ids.cnf
@@ -142,7 +150,7 @@ if [ "$SUB" = off ]; then
   shop_ssh "bs-shop off" 2>/dev/null && sleep 5 || say "(The shop server cannot be reached: its changes since it went off line stay there; tell me.)"
   if [ $MARIA = 1 ]; then sq "STOP SLAVE" >/dev/null; else sq "STOP REPLICA" >/dev/null; fi
   bash "$SH/online-agent.sh" stop
-  fdenv SHOP_MODE ''; pm2p restart front-door >/dev/null
+  fdenv SHOP_MODE ''; mirror 0
   setv LIVE 0
   say "OK      everything is here again (online), as before."
   exit 0

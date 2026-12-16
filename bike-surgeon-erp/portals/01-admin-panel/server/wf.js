@@ -839,7 +839,7 @@ function routes(router) {
 }
 function start() {
   setTimeout(() => { try { tables(); lockStart(); } catch (e) { console.error('workflow start', e.message); } }, 5000).unref();
-  setInterval(() => { remind(); reportTick(); invoiceTick(); }, 60000).unref();
+  if (process.env.BS_MIRROR !== '1') setInterval(() => { remind(); reportTick(); invoiceTick(); }, 60000).unref();   // the online mirror: only the shop (Sam 16 Dec)
 }
 
 module.exports = { pub, routes, start, settings, fines, remind, reportTick, reportPdf, pointsOf, jcInvoice, invoiceTick, _: { tables, POINTS, XY, PST, RET_WHY, isSaniya, isNagaraj } };

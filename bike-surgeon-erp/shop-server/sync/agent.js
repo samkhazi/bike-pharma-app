@@ -18,8 +18,13 @@ const same = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.fr
 
 const dbs = {};
 function db(name) {
-  if (!dbs[name]) { if (!fs.existsSync(FILES[name])) return null; dbs[name] = S.open(FILES[name]); S.install(dbs[name]); }
+  if (!dbs[name]) { if (!fs.existsSync(FILES[name])) return null; dbs[name] = S.open(FILES[name]); S.install(dbs[name]); owner(name); }
   return dbs[name];
+}
+// the agent runs as root: a -wal / -shm file it makes keeps the panel's owner (else the panel could not write its own file)
+function owner(name) {
+  try { const st = fs.statSync(FILES[name]);
+    for (const x of ['-wal', '-shm']) { const f = FILES[name] + x; if (fs.existsSync(f) && fs.statSync(f).uid !== st.uid) fs.chownSync(f, st.uid, st.gid); } } catch { /* not root */ }
 }
 const state = { started: new Date().toISOString(), files: {}, peerOk: null, lastOk: null, lastErr: '' };
 const F = n => (state.files[n] ||= { sent: 0, applied: 0, waiting: 0, at: null });
@@ -79,6 +84,7 @@ function server() {
         const before = Number(S.getState(d, 'applied_upto') || 0);
         const r = j.upto > before ? S.apply(d, j.items) : { n: 0, skipped: 0 };   // sent twice (answer lost): once is enough
         if (j.upto > before) S.setState(d, 'applied_upto', j.upto);
+        owner(j.file);
         Object.assign(F(j.file), { applied: Math.max(before, j.upto), at: new Date().toISOString() });
         state.lastOk = new Date().toISOString();
         return send(res, 200, { ok: true, ...r });

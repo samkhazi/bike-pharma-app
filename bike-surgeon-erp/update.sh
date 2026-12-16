@@ -82,6 +82,9 @@
 #                                                       address and its password (nothing shows on the screen while you type
 #                                                       it), keeps them only in the admin panel's .env, a test mail if you like;
 #                                                       the password is never printed; again any time)
+#               bash /root/bs-erp-update.sh shop       (Sam 16 Dec: the shop server, so the counters work without internet: pair it
+#                                                       once with the line from the shop PC; then  shop status,  shop live
+#                                                       (the test day),  shop off  (everything back here); see shop-server/)
 #               bash /root/bs-erp-update.sh review     (the Google Play / App Store reviewers' login for the customer app: the number
 #                                                       90000 00001 with its own 4-digit code made here, no SMS, never a real
 #                                                       customer, its bookings send nothing and stay out of the workshop's list;
@@ -322,7 +325,7 @@ if [ "${BS_ERP_FRESH:-}" != 1 ]; then
   fi
 fi
 # the word is checked after the download: a word this copy does not know yet may be one the newest copy (which took over above) knows
-case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|order|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|vehiclefree|orderdelete|invoicedelete|billdelete|attpull|stock|aikey|photos|mailbox|report|review) ;; *) echo "Unknown word: $MODE (use nothing, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, order, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete, vehiclefree, orderdelete, invoicedelete, billdelete, attpull, stock, aikey, photos, mailbox, report or review). Nothing changed."; exit 1;; esac
+case "$MODE" in ""|undo|old-off|names|emails|logins|vrgarage|catalogue|jobcard|billing|order|mechanic|pickup|partinfo|app|whatsapp|resend|sms|appdelete|vehiclefree|orderdelete|invoicedelete|billdelete|attpull|stock|aikey|photos|mailbox|report|review|shop) ;; *) echo "Unknown word: $MODE (use nothing, shop, names, emails, logins, undo, old-off, vrgarage, catalogue, jobcard, billing, order, mechanic, pickup, partinfo, app, whatsapp, resend, sms, appdelete, vehiclefree, orderdelete, invoicedelete, billdelete, attpull, stock, aikey, photos, mailbox, report or review). Nothing changed."; exit 1;; esac
 CODE=$SRC/bike-surgeon-erp
 case "$MODE" in ""|names) echo "Code from GitHub: $(TZ=Asia/Kolkata git -C "$SRC" log -1 --format='%h, %cd' --date=format-local:'%d %b %H:%M IST' 2>/dev/null)";; esac
 
@@ -331,6 +334,8 @@ B=$(ls -d /home/$PU/.nvm/versions/node/v22*/bin 2>/dev/null | sort -V | tail -1)
 [ -f "$FD/server/index.js" ] && [ -f "$FD/.env" ] || { echo "Front door folder not found ($FD). Nothing changed."; exit 1; }
 grep -q '^GATE_KEY=.' "$FD/.env" || { echo "GATE_KEY is missing in the front door .env. Nothing changed."; exit 1; }
 NODE="export PATH=$B:\$PATH"
+# Sam 16 Dec: the shop server (counters work without internet):  shop | shop status | shop live | shop off
+if [ "$MODE" = shop ]; then CODE=$CODE B=$B PANEL=$PANEL FD=$FD PU=$PU bash "$CODE/shop-server/online.sh" "${@:2}"; exit $?; fi
 check() { su - "$PU" -c "$NODE; cd $FD && node --env-file=.env --disable-warning=ExperimentalWarning tools/check-all.js --short"; }
 # the backups of updates that changed logins (they have a manifest) and are not undone yet, newest first
 backups() { for d in $(ls -d /root/bikesurgeon-backup-names-* 2>/dev/null | grep -v -- '-undone$' | sort -r); do [ -f "$d/manifest.json" ] && echo "$d"; done; }

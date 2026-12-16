@@ -15,7 +15,9 @@ GT=(); "$MD" --version 2>/dev/null | grep -qi mariadb && SD=--master-data=2 || {
 # the logins that have rights on the two databases (as they are, with their password hashes)
 for UH in $(mysql -N -B -e "SELECT DISTINCT CONCAT(QUOTE(User),'@',QUOTE(Host)) FROM mysql.db WHERE Db IN ('$DBBS','$DBML') UNION SELECT DISTINCT CONCAT(QUOTE(User),'@',QUOTE(Host)) FROM mysql.tables_priv WHERE Db IN ('$DBBS','$DBML')"); do
   case "$UH" in *"'root'"*|*"'bs_shoprepl'"*) continue;; esac
-  echo "$(mysql -N -B -e "SHOW CREATE USER $UH" 2>/dev/null | sed 's/^CREATE USER /CREATE USER IF NOT EXISTS /');"
+  # the password as hex (MySQL 8: the hash has bytes that do not survive as text); MariaDB prints it as text anyway
+  CU=$(mysql -N -B -e "SET SESSION print_identified_with_as_hex = ON; SHOW CREATE USER $UH" 2>/dev/null || mysql -N -B -e "SHOW CREATE USER $UH" 2>/dev/null)
+  echo "$(echo "$CU" | sed 's/^CREATE USER /CREATE USER IF NOT EXISTS /');"
   mysql -N -B -e "SHOW GRANTS FOR $UH" | sed 's/$/;/'
 done > "$T/kit/mysql/users.sql"
 # every panel's SQLite file, clean (the panels keep running)

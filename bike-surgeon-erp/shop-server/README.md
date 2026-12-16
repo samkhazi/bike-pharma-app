@@ -51,13 +51,20 @@ Downloads (built by `.github/workflows/bike-surgeon-desktop.yml`):
 3. Counter PCs: install `Bike-Surgeon-Setup.exe`. Try everything on the test copy.
 4. Test day (evening): online `bash /root/bs-erp-update.sh shop live` (fresh copy, then both ways). `shop off` = back.
 
+## Done since (16 Dec)
+
+- Background jobs run only at the shop when live (`BS_MIRROR=1` in the online panels' .env, set by `shop live`).
+- WhatsApp / SMS at the shop go through `sync/outbox.js` (127.0.0.1:4110): kept on disk, answered "queued", sent in order
+  when the internet is there; a message with a picture waits until the picture is online. A TEST copy never sends.
+  A bill's WhatsApp whose picture could not be made (no internet) is tried again every 2 minutes for 24 hours (billwrite.js).
+- Files (bill pictures, job card photos, uploads) go up every minute (`bs-shop files`, rsync through the gate, never a delete).
+- `shop status` warns when the old billing site made a bill after going live (an EVEN bill id).
+- `tests/mysql-both-ways.sh`: the live switch rehearsed on two MySQL 8 servers (copy, logins, outage, stock, ids).
+
 ## Still to do before the test day
 
-- Background jobs (reminders, auto done, day-close mail, WhatsApp reminders, photo search) must run only at the shop
-  when live, not on the online mirror too: `BS_MIRROR=1` guards in the panels' timers (+ hash lists).
-- WhatsApp / SMS without internet: a queue at the shop; the bill picture is drawn from the old billing site's print page
-  online, so a bill's WhatsApp waits until the bill is online, then goes.
-- Files (bill pictures, job card photos, vendor bills) from the shop to online (rsync through the link).
-- The old billing site must not make bills any more (only show).
-- Owner page "Sync status" (link, both copies, waiting changes, a daily both-sides count check).
-- Plain update: the online update also updates the shop server through the link.
+- Facts from the online server: MySQL version, binlog, ssh port reachable from the shop, size of the panel folders.
+- The online update also refreshes the shop's code (a code-only copy through the link, the shop's .env and data kept).
+- Update words that change logins (names, emails, undo, old-off) must run at the shop when live (`shop run <word>`).
+- Owner page "Sync status" in the ERP (Figma first): link, copies, waiting changes and messages, daily count check.
+- Try the installer on the real shop PC (WSL2 mirrored networking, start-up task) and the app on a counter PC.

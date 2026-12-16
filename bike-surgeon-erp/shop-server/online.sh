@@ -83,10 +83,13 @@ if [ "$SUB" = pair ]; then
   echo "restrict,port-forwarding,permitopen=\"127.0.0.1:3306\",permitopen=\"127.0.0.1:4100\",permitlisten=\"127.0.0.1:4022\",permitlisten=\"127.0.0.1:4102\",permitlisten=\"127.0.0.1:4306\",permitlisten=\"127.0.0.1:4222\",command=\"sudo -n $GATE\" $LINE" > /home/$U/.ssh/authorized_keys
   chown "$U:$U" /home/$U/.ssh/authorized_keys; chmod 600 /home/$U/.ssh/authorized_keys
   install -m 755 "$SH/online-gate.sh" "$GATE"; install -m 700 "$SH/online-kit.sh" "$KIT"
-  echo "$U ALL=(root) NOPASSWD: $GATE" > /etc/sudoers.d/bs-shop; chmod 440 /etc/sudoers.d/bs-shop
+  printf 'Defaults!%s env_keep += "SSH_ORIGINAL_COMMAND"\n%s ALL=(root) NOPASSWD: %s\n' "$GATE" "$U" "$GATE" > /etc/sudoers.d/bs-shop; chmod 440 /etc/sudoers.d/bs-shop
   visudo -cf /etc/sudoers.d/bs-shop >/dev/null || { rm -f /etc/sudoers.d/bs-shop; say "FAILED  sudo rule. Send me a screenshot."; exit 1; }
   # this root's key: the update here also updates the shop server (through the tunnel, port 4222 here)
   [ -f /root/.ssh/id_ed25519 ] || ssh-keygen -q -t ed25519 -N '' -C "bs-online-root" -f /root/.ssh/id_ed25519
+  IP=$(curl -s -m 5 https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}')
+  SP=$(sshd -T 2>/dev/null | awk '/^port /{print $2; exit}')
+  say "        (the shop PC reaches this server at $IP port ${SP:-22}: the ssh port must be open in CloudPanel > Security for it)"
   say "OK      shop server paired. On the shop PC the setup goes on by itself (it copies today's data: a TEST copy,"
   say "        nothing goes back to this server until  bash /root/bs-erp-update.sh shop live)."
   say "        Check any time:  bash /root/bs-erp-update.sh shop status"

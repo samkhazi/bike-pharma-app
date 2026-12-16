@@ -33,4 +33,4 @@ for u in bikesurgeon-panel bikesurgeon-inventory; do su - "$u" -c 'export PATH=$
 cd /
 tar -czf - --exclude='*/node_modules/.cache' --exclude='*/.pm2/logs/*' --exclude='*/.cache/*' --exclude='*/.npm/_cacache/*' \
   --exclude='*.db' --exclude='*.db-wal' --exclude='*.db-shm' --exclude='*.sqlite' \
-  home/bikesurgeon-panel home/bikesurgeon-inventory -C "$T" kit
+  home/bikesurgeon-panel home/bikesurgeon-inventory $( [ -d /home/bill-renderer ] && echo home/bill-renderer ) -C "$T" kit

@@ -393,7 +393,7 @@ async function panelLogin1(s, portal) {
       });
     });
     r.on('timeout', () => r.destroy(Object.assign(new Error('timeout'), { slow: true })));
-    r.on('error', e => reject(err(503, e && e.slow ? `${p.name} is not answering just now (no answer in 15 seconds). Try again in a minute.` : `${p.name} is not running right now.`)));
+    r.on('error', e => reject(Object.assign(err(503, e && e.slow ? `${p.name} is not answering just now (no answer in 15 seconds). Try again in a minute.` : `${p.name} is not running right now.`), { down: true })));
     r.end(body);
   });
 }
@@ -485,7 +485,7 @@ function forward(req, res, s, portal, retry, url = req.url, pre = '') {
     });
   });
   up.on('error', e => { if (slow) { clearTimeout(slow); slow = null; }
-    fail(req, res, err(503, e && e.slow ? `${p.name} is not answering just now (no answer in 25 seconds). Try again in a minute.` : `${p.name} is not running right now.`)); });
+    fail(req, res, Object.assign(err(503, e && e.slow ? `${p.name} is not answering just now (no answer in 25 seconds). Try again in a minute.` : `${p.name} is not running right now.`), { down: true })); });
   if (req.method === 'GET' || req.method === 'HEAD') up.end(); else req.pipe(up);
 }
 
@@ -521,7 +521,11 @@ function fail(req, res, e) {
   const status = e.status || 500;
   if (status >= 500 && status !== 503) console.error(e);
   const msg = status >= 500 && status !== 503 ? 'Something went wrong on the server.' : e.message;
-  if (/text\/html/.test(req.headers.accept || '') && req.method === 'GET') return page(res, 'problem.html', status, { MSG: esc(msg) }, PROBLEM_CSP);
+  // Sam 16 Dec 12:56 PM IST ("Inventory is not running right now", every time): a panel that is starting again (an update
+  // restarts it) or down opens by itself as soon as it answers: the page loads again every 5 seconds (bar.js; not for a sign-in problem)
+  if (/text\/html/.test(req.headers.accept || '') && req.method === 'GET') return page(res, 'problem.html', status, { MSG: esc(msg),
+    AGAIN: e.down ? '<meta name="bs-again" content="5">' : '',
+    NEXT: e.down ? 'It opens by itself as soon as it is running again (an update restarts it for a few seconds).' : 'Try again in a minute. If it stays, tell the owner.' }, PROBLEM_CSP);
   json(res, status, { error: msg });
 }
 const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

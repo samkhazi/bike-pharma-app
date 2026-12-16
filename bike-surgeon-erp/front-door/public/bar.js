@@ -5,6 +5,9 @@
   const post = (u, b) => fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b || {}) });
   const out = () => post('/__gate/logout').finally(() => { window.top.location.href = '/__gate/login'; });
   const own = document.getElementById('out'); if (own) own.addEventListener('click', out);
+  // the problem page of a panel that is down or starting again (an update restarts it) loads again by itself until the panel
+  // answers (Sam 16 Dec 12:56 PM IST). A real reload: a meta refresh to the same address with a #page only jumps on the page
+  const again = document.querySelector('meta[name="bs-again"]'); if (again) setTimeout(() => location.reload(), (Number(again.content) || 5) * 1000);
   if (window.top !== window) return;                       // inside the one screen the shell has its own sign out etc.
   let me; try { const r = await fetch('/__gate/me'); if (!r.ok) return; me = await r.json(); } catch { return; }
   const css = (el, s) => { el.style.cssText = s; return el; };

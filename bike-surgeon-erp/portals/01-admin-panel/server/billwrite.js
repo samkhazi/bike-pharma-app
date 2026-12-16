@@ -38,6 +38,7 @@ const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const https = require('node:https');
+const http = require('node:http');
 const db = require('./db');
 const C = require('./clock');
 const B = require('./billing');
@@ -747,7 +748,7 @@ async function pay(me, id, b) {
   audit(me, 'bill paid', `${paidNow.invoice_no || id} ${isSplit ? 'split' : type} as ${st.n}`);
   try { await ctr().afterPay(me, st, id, paidNow, paidCalc); } catch (e) { console.error('bill pay: advance / mechanic wallet of', id, e.message); }
   await settle();
-  if (waOn()) waBill(id, si).catch(e => { WA.set(id, { ok: false, why: String(e.message).slice(0, 160), at: C.stamp(C.now()) }); console.error('bill WhatsApp', id, e.message); });
+  if (waOn()) waBill(id, si).catch(e => { WA.set(id, { ok: false, why: String(e.message).slice(0, 160), at: C.stamp(C.now()) }); console.error('bill WhatsApp', id, e.message); waLater(id, si, e.message); });
   return {};
 }
 // pay.php: a job card bill whose job card has a service invoice gets one service_payments row (labour, parts, total)
@@ -2190,13 +2191,34 @@ function waReady() {
 function postJson(url, body) {
   return new Promise((resolve, reject) => {
     const u = new URL(url), data = Buffer.from(JSON.stringify(body));
-    const r = https.request({ method: 'POST', hostname: u.hostname, port: u.port || 443, path: u.pathname + u.search, headers: { 'Content-Type': 'application/json', 'Content-Length': data.length }, timeout: 15000 }, res => {
+    const r = (u.protocol === 'http:' ? http : https).request({ method: 'POST', hostname: u.hostname, port: u.port || 443, path: u.pathname + u.search, headers: { 'Content-Type': 'application/json', 'Content-Length': data.length }, timeout: 15000 }, res => {
       let t = ''; res.setEncoding('utf8'); res.on('data', c => { if (t.length < 4000) t += c; }); res.on('end', () => resolve({ code: res.statusCode, text: t }));
     });
     r.on('timeout', () => r.destroy(new Error('SmartPing did not answer in 15 s')));
     r.on('error', reject); r.end(data);
   });
 }
+// Sam 16 Dec (shop server, internet off): a bill's WhatsApp that could not go (no internet for its picture or for SmartPing)
+// is tried again every 2 minutes for 24 hours, in order, by the server that made the bill (not on the online mirror)
+function waLaterTable() { db.get().exec('CREATE TABLE IF NOT EXISTS wa_later (id INTEGER PRIMARY KEY, si INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, first TEXT NOT NULL, why TEXT)'); }
+function waLater(id, si, why) {
+  try { waLaterTable(); db.get().prepare('INSERT OR IGNORE INTO wa_later (id, si, first, why) VALUES (?, ?, ?, ?)').run(id, si || 0, new Date().toISOString(), String(why || '').slice(0, 200)); } catch (e) { console.error('bill WhatsApp later', id, e.message); }
+}
+let waLaterBusy = false;
+async function waLaterTick() {
+  if (waLaterBusy || !waOn()) return; waLaterBusy = true;
+  try {
+    waLaterTable();
+    const day = new Date(Date.now() - 86400000).toISOString();
+    db.get().prepare('DELETE FROM wa_later WHERE first < ?').run(day);
+    for (const r of db.get().prepare('SELECT id, si FROM wa_later ORDER BY id LIMIT 20').all()) {
+      try { await waBill(r.id, r.si); } catch (e) { WA.set(r.id, { ok: false, why: String(e.message).slice(0, 160), at: C.stamp(C.now()) }); }
+      if (WA.get(r.id) && WA.get(r.id).ok) db.get().prepare('DELETE FROM wa_later WHERE id = ?').run(r.id);
+      else { db.get().prepare('UPDATE wa_later SET tries = tries + 1, why = ? WHERE id = ?').run(String((WA.get(r.id) || {}).why || '').slice(0, 200), r.id); break; }   // still no internet: the rest wait too
+    }
+  } catch (e) { console.error('bill WhatsApp later', e.message); } finally { waLaterBusy = false; }
+}
+if (process.env.BS_MIRROR !== '1') setInterval(() => { waLaterTick(); }, 120000).unref();
 async function waBill(id, si = 0) {
   const ok = waReady();
   if (!ok.ok) { WA.set(id, { ok: false, why: ok.why, at: C.stamp(C.now()) }); return; }
@@ -2210,6 +2232,7 @@ async function waBill(id, si = 0) {
   const r = await postJson(c.url, { apiKey: waKey(), campaignName: 'bill_receipt_live', destination: phone, userName: cname, source: 'post-payment',
     media: { url: `${c.pub}/${file}`, filename: file }, templateParams: [cname, B.nf(calc ? calc.net_payable : 0, 2), no] });
   const good = r.code >= 200 && r.code < 300;
+  if (!good && (r.code >= 500 || r.code === 0)) waLater(id, si, 'SmartPing ' + r.code);
   WA.set(id, { ok: good, why: good ? '' : `SmartPing answered ${r.code}`, at: C.stamp(C.now()) });
   db.run('INSERT INTO audit_log (at, action, detail) VALUES (?,?,?)', C.stamp(C.now()), good ? 'WhatsApp bill sent' : 'WhatsApp bill failed', `${no}${good ? '' : ': ' + r.code}`);
 }

@@ -1,6 +1,6 @@
-bfe34ca5cdb08c713c37dc7c3f86abc19964c0effdbe107901c76020ff0633e0  01-admin-panel/server/billwrite.js
 fe84ef4d6020863bfb8f1546c068684c0a8d9166275b0e8c55c2a8da25f90167  01-admin-panel/server/counter.js
 0c98dd1c15dce5a0ff2d93d7c873a90141f341d7688b5658bc017804f87699a1  01-admin-panel/server/wf.js
 2209a0dd9f3737eed7c0b02d2313705ab08c24f65bb423e23ee901959ccbd42d  06-floor-manager/server/index.js
 e201bed86bdf310975d847fa21e9d0ed711a857dd63b1bd75c86a411a1648d53  11-moto-lab/server/index.js
 c92549024b6ea4fb65f3697f80267be5aa0453703e61d014db5286a9e2ef6db2  12-inventory/server/index.js
+d6f303737bfe5d348e4dbaff92e9eadadb00216c711e1fbe408a8f377f6a1ad4  01-admin-panel/server/billwrite.js

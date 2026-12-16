@@ -105,6 +105,35 @@ fdenv() {   # a line of the front door's .env (the front door folder from the co
   [ -f "$F" ] || return 0
   { grep -v "^$1=" "$F" || true; echo "$1=$2"; } > "$F.n" && cat "$F.n" > "$F" && rm -f "$F.n"
 }
+penv() {   # a line in EVERY panel's .env (admin, the portals, inventory)
+  local f; for f in /home/bikesurgeon-panel/htdocs/*/.env /home/bikesurgeon-panel/htdocs/*/portals/*/.env /home/bikesurgeon-inventory/htdocs/*/.env; do
+    [ -f "$f" ] || continue; { grep -v "^$1=" "$f" || true; echo "$1=$2"; } > "$f.n" && cat "$f.n" > "$f"; rm -f "$f.n"; done
+}
+penvget() { grep -h "^$1=" /home/bikesurgeon-panel/htdocs/*/.env /home/bikesurgeon-panel/htdocs/*/portals/*/.env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"'"'"' \r'; }
+# the shop's own settings of the panels: WhatsApp + SMS through the shop's queue, the picture and photo folders here
+shopenv() {
+  penv SMARTPING_API_URL http://127.0.0.1:4110/wa; penv FAST2SMS_URL http://127.0.0.1:4110/sms
+  local d; for d in "$(penvget BILL_WA_DIR)" /home/bikesurgeon-billing/htdocs/billing.bikesurgeon.online/bills "$(penvget JC_PHOTO_DIR)"; do
+    [ -n "$d" ] && [ ! -d "$d" ] && install -d -o bikesurgeon-panel -g bikesurgeon-panel "$d"; done
+  fdenv SHOP_MODE shop; fdenv COOKIE_SECURE 0; fdenv SYNC_URL http://127.0.0.1:4100; fdenv SYNC_KEY "$(getv SYNC_KEY)"
+}
+# the folders whose new files go online (pictures, photos, uploads; never a database or the code)
+filedirs() {
+  local d; for d in "$(penvget BILL_WA_DIR)" /home/bikesurgeon-billing/htdocs/billing.bikesurgeon.online/bills "$(penvget JC_PHOTO_DIR)"; do [ -n "$d" ] && [ -d "$d" ] && echo "$d"; done
+  find /home/bikesurgeon-panel/htdocs /home/bikesurgeon-inventory/htdocs -path '*/node_modules' -prune -o -type d \( -name uploads -o -name files -o -name photos -o -name bills -o -name vendor-bills \) -print 2>/dev/null
+}
+files_up() {
+  local d; filedirs | sort -u | while read -r d; do
+    rsync -rlt --update --exclude='*.db' --exclude='*.db-*' --exclude='*.sqlite*' --exclude='.env' \
+      -e "ssh -i $KEYF -o BatchMode=yes -o ConnectTimeout=15 -p $(getv ONLINE_PORT)" "$d/" "bsshop@$(getv ONLINE_HOST):$d/" 2>/dev/null || return 1
+  done
+}
+files_timer() {   # $1 on|off: every minute while live
+  if [ "$1" = off ]; then systemctl disable --now bs-shop-files.timer >/dev/null 2>&1; return 0; fi
+  printf '[Unit]\nDescription=Bike Surgeon shop files to the online server\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/bs-shop files\n' > /etc/systemd/system/bs-shop-files.service
+  printf '[Unit]\nDescription=Bike Surgeon shop files every minute\n[Timer]\nOnBootSec=60\nOnUnitActiveSec=60\n[Install]\nWantedBy=timers.target\n' > /etc/systemd/system/bs-shop-files.timer
+  systemctl daemon-reload; systemctl enable --now bs-shop-files.timer >/dev/null 2>&1
+}
 restart_front() { local B; B=$(nodebin); su - bikesurgeon-panel -c "export PATH=$B:\$PATH; npx pm2 restart front-door >/dev/null 2>&1"; }
 
 tunnel() {   # one ssh link to the online server, kept up by itself: MySQL both ways, the mirror agent, the front door, ssh
@@ -123,11 +152,12 @@ UNIT
   systemctl daemon-reload; systemctl enable --now bs-shop-tunnel >/dev/null 2>&1; systemctl restart bs-shop-tunnel
 }
 
-agent() {   # $1 = on|off: the shop's sync agent (panel files to the online mirror)
+agent() {   # $1 = on (live: panel files up, WhatsApp sent) | test (only the WhatsApp queue, nothing sent) | off
   if [ "$1" = off ]; then systemctl disable --now bs-shop-sync >/dev/null 2>&1; return 0; fi
+  local PUSH=1; [ "$1" = test ] && PUSH=0
   install -d -m 700 /opt/bs-shop-sync && cp $SRC/bike-surgeon-erp/shop-server/sync/*.js /opt/bs-shop-sync/
   local FILES; FILES=$(while read -r f; do printf '%s=%s;' "$f" "$f"; done < $V/kit/kit/sqlite-files.txt)
-  (umask 077; printf 'SYNC_ROLE=shop\nSYNC_PORT=4100\nSYNC_PEER=http://127.0.0.1:4101\nSYNC_KEY=%s\nSYNC_FILES=%s\n' "$(getv SYNC_KEY)" "$FILES" > $V/agent.env)
+  (umask 077; printf 'SYNC_ROLE=shop\nSYNC_PORT=4100\nSYNC_PEER=http://127.0.0.1:4101\nSYNC_KEY=%s\nSYNC_FILES=%s\nSYNC_PUSH=%s\nOUTBOX_SEND=%s\nOUTBOX_DB=%s\n' "$(getv SYNC_KEY)" "$FILES" $PUSH $PUSH $V/outbox.db > $V/agent.env)
   cat > /etc/systemd/system/bs-shop-sync.service <<UNIT
 [Unit]
 Description=Bike Surgeon shop server: panel files to the online mirror
@@ -198,8 +228,8 @@ setup)
   RPS=$(getv SHOP_REPL_PASS); [ -n "$RPS" ] || { RPS=$(openssl rand -hex 24); setv SHOP_REPL_PASS "$RPS"; }
   if mysqld --version | grep -qi mariadb; then IDW="IDENTIFIED BY"; else IDW="IDENTIFIED WITH caching_sha2_password BY"; fi
   sq "SET sql_log_bin = 0; CREATE USER IF NOT EXISTS 'bs_shoprepl'@'127.0.0.1' $IDW '$RPS'; ALTER USER 'bs_shoprepl'@'127.0.0.1' $IDW '$RPS'; GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'bs_shoprepl'@'127.0.0.1';"
-  say "== The panels"; homes; fdenv SHOP_MODE shop; fdenv COOKIE_SECURE 0; fdenv SYNC_URL http://127.0.0.1:4100; fdenv SYNC_KEY "$SYNC_KEY"; apps
-  tunnel
+  say "== The panels"; homes; shopenv; apps
+  tunnel; agent test
   say ""
   say "DONE    the shop server runs (a TEST copy of today's data: try it on the counter PCs with the Bike Surgeon app;"
   say "        nothing goes back online). The test day: on the online server  bash /root/bs-erp-update.sh shop live"
@@ -209,28 +239,31 @@ live)
   kit || exit 1
   B=$(nodebin); for u in bikesurgeon-panel bikesurgeon-inventory; do su - "$u" -c "export PATH=$B:\$PATH; npx pm2 stop all >/dev/null 2>&1"; done
   import_db || { say "FAILED  database import"; exit 1; }
-  homes; fdenv SHOP_MODE shop; fdenv COOKIE_SECURE 0; fdenv SYNC_URL http://127.0.0.1:4100; fdenv SYNC_KEY "$(getv SYNC_KEY)"
+  homes; shopenv
   # this server's place in its own change log NOW (after the import, which is not in it): the online server copies from here
   if mysqld --version | grep -qi mariadb; then S=$(sq "SHOW MASTER STATUS"); else S=$(sq "SHOW BINARY LOG STATUS" 2>/dev/null || sq "SHOW MASTER STATUS"); fi
   FILE=$(echo "$S" | awk '{print $1}'); POS=$(echo "$S" | awk '{print $2}')
   online_from || exit 1
-  apps; agent on; setv LIVE 1
+  rm -f $V/outbox.db $V/outbox.db-*   # the test copy's messages are never sent
+  apps; agent on; files_timer on; setv LIVE 1
   echo "FROM $FILE $POS $(getv SHOP_REPL_PASS)"
   ;;
 off)
   # the last panel-file changes up (the agent sends at once), then only a copy again
   for i in $(seq 1 20); do curl -s -m 2 -H "x-sync-key: $(getv SYNC_KEY)" http://127.0.0.1:4100/status | jq -e '[.files[] | .waiting] | add == 0' >/dev/null 2>&1 && break; sleep 1; done
-  agent off; sq "STOP REPLICA" >/dev/null 2>&1 || sq "STOP SLAVE" >/dev/null 2>&1; setv LIVE 0
+  files_up; files_timer off; agent test; sq "STOP REPLICA" >/dev/null 2>&1 || sq "STOP SLAVE" >/dev/null 2>&1; setv LIVE 0
   say "OK      the shop server is only a copy now"
   ;;
+files) [ "$(getv LIVE)" = 1 ] && files_up;;
 update)
   code && install -m 755 $SRC/bike-surgeon-erp/shop-server/shop/bs-shop.sh /usr/local/bin/bs-shop
-  [ "$(getv LIVE)" = 1 ] && agent on
+  if [ "$(getv LIVE)" = 1 ]; then agent on; else agent test; fi
   say "OK      shop scripts up to date"
   ;;
 status)
   say "Mode: $([ "$(getv LIVE)" = 1 ] && echo 'LIVE (changes are made here)' || echo 'TEST copy')"
   systemctl is-active --quiet bs-shop-tunnel && [ "$(ossh ping 2>/dev/null)" = pong ] && say "OK      online server linked" || say "--      online server not linked (internet off?): the counters keep working"
+  curl -s -m 2 http://127.0.0.1:4110/status | jq -r '"WhatsApp/SMS waiting: \(.waiting)" + (if .failedToday > 0 then ", failed today: \(.failedToday)" else "" end)' 2>/dev/null
   for s in mysql bs-shop-sync; do systemctl is-active --quiet $s && say "OK      $s" || say "--      $s not running"; done
   curl -s -m 3 http://127.0.0.1:3022/healthz | grep -q ok && say "OK      front door (the app's address: http://$(hostname -I | awk '{print $1}'):3022)" || say "--      front door not answering"
   ;;

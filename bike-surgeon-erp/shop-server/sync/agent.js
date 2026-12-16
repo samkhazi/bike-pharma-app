@@ -99,7 +99,9 @@ function start() {
   for (const n of Object.keys(FILES)) { const d = db(n); log(n, d ? 'ready' : 'file not found yet: ' + FILES[n]); }
   setInterval(() => { for (const n of Object.keys(FILES)) { try { if (dbs[n]) { dbs[n].close(); delete dbs[n]; } db(n); } catch (e) { log(n, e.message); } } }, 120000);   // new tables after an update
   server().listen(PORT, '127.0.0.1', () => log(`sync agent (${ROLE}) on 127.0.0.1:${PORT}`));
-  if (ROLE === 'shop') loop();
+  // the shop: panel files up only when live (SYNC_PUSH=1); WhatsApp + SMS kept until the internet is there (a TEST copy keeps
+  // them and never sends: OUTBOX_SEND=0)
+  if (ROLE === 'shop') { if (env('SYNC_PUSH') !== '0') loop(); require('./outbox').start(); }
 }
 if (require.main === module) start();
 module.exports = { start, _state: state };

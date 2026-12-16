@@ -4,6 +4,13 @@
 # with every SQLite file as a clean snapshot. Runs as root on the online server; prints nothing else on stdout.
 set -u
 umask 077
+# kit code = only the code + .env (no database, no data or picture folders): the shop's own update (it puts its own lines back)
+if [ "${1:-}" = code ]; then
+  cd / && exec tar -czf - --exclude='*/node_modules/.cache' --exclude='*/.pm2' --exclude='*/.cache' --exclude='*/.npm' \
+    --exclude='*.db' --exclude='*.db-wal' --exclude='*.db-shm' --exclude='*.sqlite' --exclude='*/data' \
+    --exclude='*/uploads' --exclude='*/photos' --exclude='*/files' --exclude='*/bills' --exclude='*/backups' \
+    home/bikesurgeon-panel home/bikesurgeon-inventory $( [ -d /home/bill-renderer ] && echo home/bill-renderer )
+fi
 C=/root/.bs-shop.env; g() { grep "^$1=" "$C" | tail -1 | cut -d= -f2-; }
 DBBS=$(g DB_BS); DBML=$(g DB_ML)
 T=$(mktemp -d /root/.bs-kit-XXXXXX); trap 'rm -rf "$T"' EXIT

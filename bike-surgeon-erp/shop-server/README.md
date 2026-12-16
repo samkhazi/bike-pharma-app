@@ -61,10 +61,11 @@ Downloads (built by `.github/workflows/bike-surgeon-desktop.yml`):
 - `shop status` warns when the old billing site made a bill after going live (an EVEN bill id).
 - `tests/mysql-both-ways.sh`: the live switch rehearsed on two MySQL 8 servers (copy, logins, outage, stock, ids).
 
+- Online facts read (Percona 8.4.10, binlog off by CloudPanel's disable_log_bin -> `shop` pair turns it on with one YES restart, sshd 22, 62 GB free).
+- Every online update ends by asking the shop to take the new code (`bs-shop code`: code-only copy through the link, shop .env + data kept), and the shop checks by itself every 15 min.
+- Login words (names, emails, undo, old-off) while live: update.sh marks the online mirror agent before and pushes the rows they changed to the shop after (`/mark`, `/pushback`, sessions skipped). Test: tests/agent.test.js.
+
 ## Still to do before the test day
 
-- Facts from the online server: MySQL version, binlog, ssh port reachable from the shop, size of the panel folders.
-- The online update also refreshes the shop's code (a code-only copy through the link, the shop's .env and data kept).
-- Update words that change logins (names, emails, undo, old-off) must run at the shop when live (`shop run <word>`).
 - No Sync status page (Sam 16 Dec 4:01 PM: not even for owners; sync is automatic). Checks stay in `shop status` (for support only).
 - Try the installer on the real shop PC (WSL2 mirrored networking, start-up task) and the app on a counter PC.

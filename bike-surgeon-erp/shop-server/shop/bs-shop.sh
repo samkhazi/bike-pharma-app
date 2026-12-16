@@ -134,6 +134,11 @@ files_timer() {   # $1 on|off: every minute while live
   printf '[Unit]\nDescription=Bike Surgeon shop files every minute\n[Timer]\nOnBootSec=60\nOnUnitActiveSec=60\n[Install]\nWantedBy=timers.target\n' > /etc/systemd/system/bs-shop-files.timer
   systemctl daemon-reload; systemctl enable --now bs-shop-files.timer >/dev/null 2>&1
 }
+code_timer() {   # the newest code from the online server, checked every 15 minutes (and after each boot)
+  printf '[Unit]\nDescription=Bike Surgeon shop server code from the online server\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/bs-shop code\n' > /etc/systemd/system/bs-shop-code.service
+  printf '[Unit]\nDescription=Bike Surgeon shop code check\n[Timer]\nOnBootSec=120\nOnUnitActiveSec=900\n[Install]\nWantedBy=timers.target\n' > /etc/systemd/system/bs-shop-code.timer
+  systemctl daemon-reload; systemctl enable --now bs-shop-code.timer >/dev/null 2>&1
+}
 restart_front() { local B; B=$(nodebin); su - bikesurgeon-panel -c "export PATH=$B:\$PATH; npx pm2 restart front-door >/dev/null 2>&1"; }
 
 tunnel() {   # one ssh link to the online server, kept up by itself: MySQL both ways, the mirror agent, the front door, ssh
@@ -229,7 +234,7 @@ setup)
   if mysqld --version | grep -qi mariadb; then IDW="IDENTIFIED BY"; else IDW="IDENTIFIED WITH caching_sha2_password BY"; fi
   sq "SET sql_log_bin = 0; CREATE USER IF NOT EXISTS 'bs_shoprepl'@'127.0.0.1' $IDW '$RPS'; ALTER USER 'bs_shoprepl'@'127.0.0.1' $IDW '$RPS'; GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'bs_shoprepl'@'127.0.0.1';"
   say "== The panels"; homes; shopenv; apps
-  tunnel; agent test
+  tunnel; agent test; code_timer
   say ""
   say "DONE    the shop server runs (a TEST copy of today's data: try it on the counter PCs with the Bike Surgeon app;"
   say "        nothing goes back online). The test day: on the online server  bash /root/bs-erp-update.sh shop live"
@@ -239,7 +244,7 @@ live)
   kit || exit 1
   B=$(nodebin); for u in bikesurgeon-panel bikesurgeon-inventory; do su - "$u" -c "export PATH=$B:\$PATH; npx pm2 stop all >/dev/null 2>&1"; done
   import_db || { say "FAILED  database import"; exit 1; }
-  homes; shopenv
+  homes; shopenv; for f in /home/bikesurgeon-panel/htdocs/*/.env /home/bikesurgeon-panel/htdocs/*/portals/*/.env /home/bikesurgeon-inventory/htdocs/*/.env; do [ -f "$f" ] && sed -i '/^BS_MIRROR=/d' "$f"; done
   # this server's place in its own change log NOW (after the import, which is not in it): the online server copies from here
   if mysqld --version | grep -qi mariadb; then S=$(sq "SHOW MASTER STATUS"); else S=$(sq "SHOW BINARY LOG STATUS" 2>/dev/null || sq "SHOW MASTER STATUS"); fi
   FILE=$(echo "$S" | awk '{print $1}'); POS=$(echo "$S" | awk '{print $2}')
@@ -255,6 +260,23 @@ off)
   say "OK      the shop server is only a copy now"
   ;;
 files) [ "$(getv LIVE)" = 1 ] && files_up;;
+code)   # the online server's code, when it is newer (the update there calls this; a timer asks every 15 minutes too)
+  VNOW=$(ossh codever 2>/dev/null | tr '\n' ' '); [ -n "$VNOW" ] || { say "online server not reachable"; exit 1; }
+  [ "$VNOW" = "$(getv CODE_VER)" ] && [ "${2:-}" != force ] && { say "OK      code already the newest"; exit 0; }
+  rm -rf $V/code.new && mkdir -p $V/code.new && ossh code | tar -xzf - -C $V/code.new || { say "FAILED  code copy"; exit 1; }
+  for u in bikesurgeon-panel bikesurgeon-inventory bill-renderer; do
+    [ -d $V/code.new/home/$u ] || continue
+    rsync -a $V/code.new/home/$u/ /home/$u/ && chown -R "$u:" /home/$u
+  done
+  rm -rf $V/code.new
+  shopenv   # the .env files are the online ones now: the shop's own lines again, never BS_MIRROR here
+  for f in /home/bikesurgeon-panel/htdocs/*/.env /home/bikesurgeon-panel/htdocs/*/portals/*/.env /home/bikesurgeon-inventory/htdocs/*/.env; do [ -f "$f" ] && sed -i '/^BS_MIRROR=/d' "$f"; done
+  B=$(nodebin); for u in bikesurgeon-panel bikesurgeon-inventory; do
+    UB=$(ls -d /home/$u/.nvm/versions/node/v22*/bin 2>/dev/null | sort -V | tail -1); [ -n "$UB" ] || UB=$B
+    su - "$u" -c "export PATH=$UB:\$PATH; npx pm2 restart all >/dev/null 2>&1"; done
+  setv CODE_VER "$VNOW"; code >/dev/null 2>&1 && install -m 755 $SRC/bike-surgeon-erp/shop-server/shop/bs-shop.sh /usr/local/bin/bs-shop
+  if [ "$(getv LIVE)" = 1 ]; then agent on; else agent test; fi
+  say "OK      shop server has the newest code";;
 update)
   code && install -m 755 $SRC/bike-surgeon-erp/shop-server/shop/bs-shop.sh /usr/local/bin/bs-shop
   if [ "$(getv LIVE)" = 1 ]; then agent on; else agent test; fi

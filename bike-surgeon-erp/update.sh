@@ -338,6 +338,16 @@ check() { su - "$PU" -c "$NODE; cd $FD && node --env-file=.env --disable-warning
 # the backups of updates that changed logins (they have a manifest) and are not undone yet, newest first
 backups() { for d in $(ls -d /root/bikesurgeon-backup-names-* 2>/dev/null | grep -v -- '-undone$' | sort -r); do [ -f "$d/manifest.json" ] && echo "$d"; done; }
 
+# Shop server live (shop-server/README.md): the shop is the boss of the panel files, so login words run here must reach it.
+# Mark before, push the rows changed by this run after (any exit). Sessions stay put. Nothing happens when not live.
+shopv() { grep -m1 "^$1=" /root/.bs-shop.env 2>/dev/null | cut -d= -f2-; }
+shopback() { local K; K=$(shopv SYNC_KEY)
+  if curl -s -m 60 -X POST -H "x-sync-key: $K" "http://127.0.0.1:4100/pushback" | grep -q '"ok":true'; then echo "OK      Login changes sent to the shop server"
+  else echo "WARNING The login changes did NOT reach the shop server. Run the same word again when the shop is on, or send me a screenshot."; fi; }
+if [ "$(shopv LIVE)" = 1 ]; then case "$MODE" in names|emails|undo|old-off)
+  curl -s -m 10 -X POST -H "x-sync-key: $(shopv SYNC_KEY)" http://127.0.0.1:4100/mark | grep -q '"ok":true' \
+    || { echo "The shop server's mirror agent does not answer here (bs-shop-mirror). Nothing changed."; exit 1; }
+  trap shopback EXIT;; esac; fi
 if [ "$MODE" = old-off ]; then
   [ -f "$FD/tools/name-logins.js" ] || { echo "Run the update first. Nothing changed."; exit 1; }
   (cd "$FD" && "$B/node" --env-file=.env --disable-warning=ExperimentalWarning tools/name-logins.js --old-off); exit $?
@@ -2898,5 +2908,10 @@ if [ $RUN_NAMES = 1 ]; then
   echo "Backup: $BK   (undo:  bash $ME undo )"
 else
   echo "Logins not changed: everyone keeps their password and PIN. Front door code backup: $BK"
+fi
+# Sam 16 Dec: the shop server takes the same new code by itself (at once when it is linked, else when it is linked again)
+if [ -f /root/.bs-shop.env ] && [ -f /root/.ssh/id_ed25519 ]; then
+  if timeout 600 ssh -o BatchMode=yes -o ConnectTimeout=8 -p 4222 root@127.0.0.1 "bs-shop code" >/dev/null 2>&1; then echo "OK      shop server: the same new code"
+  else echo "OK      shop server not linked right now: it takes the new code by itself when it is linked again"; fi
 fi
 [ $N = 0 ] && [ $C = 0 ] && [ $MISS = 0 ] && [ $ML = 0 ] && [ $CS = 0 ] && [ $IV = 0 ] && [ $FL = 0 ] && [ $GA = 0 ] && [ $AT = 0 ] && [ $AV = 0 ] && echo "All done." || echo "Something failed: send me a screenshot of this (it shows no passwords)."

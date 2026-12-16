@@ -78,6 +78,32 @@ function server() {
         for (const n of Object.keys(FILES)) { const d = db(n); if (d && ROLE === 'online') F(n).applied = Number(S.getState(d, 'applied_upto') || 0); }
         return send(res, 200, { role: ROLE, ...state });
       }
+      // online: changes made HERE on purpose (update.sh login words while the shop is live) go to the shop. update.sh calls
+      // /mark before the words run and /pushback after: only the rows changed between the two go (sessions stay put).
+      if (req.method === 'POST' && u.pathname === '/mark' && ROLE === 'online') {
+        for (const n of Object.keys(FILES)) { const d = db(n); if (d) S.setState(d, 'pushback_upto', S.top(d)); }
+        return send(res, 200, { ok: true });
+      }
+      if (req.method === 'POST' && u.pathname === '/pushback' && ROLE === 'online') {
+        const skip = new Set(String(u.searchParams.get('skip') ?? 'sessions').split(',').filter(Boolean)); let n = 0;
+        for (const name of Object.keys(FILES)) {
+          const d = db(name); if (!d) continue;
+          const from = Number(S.getState(d, 'pushback_upto') || 0), c = S.changes(d, from, 100000);
+          const items = c.items.filter(i => !skip.has(i.tbl));
+          if (items.length) {
+            const r = await fetch((env('SHOP_SYNC_URL') || 'http://127.0.0.1:4102') + '/apply', { method: 'POST', signal: AbortSignal.timeout(30000),
+              headers: { 'content-type': 'application/json', 'x-sync-key': KEY }, body: JSON.stringify({ file: name, upto: 0, items, back: true }) });
+            const j = await r.json().catch(() => ({})); if (!r.ok || !j.ok) return send(res, 502, { error: name + ': ' + (j.error || 'the shop said ' + r.status) });
+          }
+          S.setState(d, 'pushback_upto', c.upto); n += items.length;
+        }
+        return send(res, 200, { ok: true, n });
+      }
+      if (req.method === 'POST' && u.pathname === '/apply' && ROLE === 'shop') {   // only the online server's pushback
+        const j = JSON.parse(await body(req)); const d = db(j.file);
+        if (!d || !j.back) return send(res, 404, { error: 'no' });
+        return send(res, 200, { ok: true, ...S.apply(d, j.items) });
+      }
       if (req.method === 'POST' && u.pathname === '/apply' && ROLE === 'online') {
         const j = JSON.parse(await body(req)); const d = db(j.file);
         if (!d) return send(res, 404, { error: 'no such file here: ' + j.file });

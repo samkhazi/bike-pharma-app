@@ -5,6 +5,8 @@ set -u
 case "${SSH_ORIGINAL_COMMAND:-}" in
   ping) echo pong;;
   kit)  exec /usr/local/sbin/bs-shop-kit;;
+  codever) git -C /root/bike-surgeon-erp-src rev-parse HEAD 2>/dev/null; stat -c %Y /home/bikesurgeon-panel/htdocs/*/front-door/server/index.js 2>/dev/null | head -1;;
+  code) exec /usr/local/sbin/bs-shop-kit code;;
   "rsync --server "*)
     # files from the shop (bill pictures, job card photos, uploads) into the same folder here, as that folder's owner; only
     # receiving, only these places, never a delete

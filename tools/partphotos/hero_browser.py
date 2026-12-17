@@ -1,0 +1,46 @@
+# Hero shop (StoreHippo, pages drawn by JavaScript): open each matched product page in a headless browser and keep its photos.
+# Run as root with the brand_sync venv and the bikepharma user's browsers:
+#   PLAYWRIGHT_BROWSERS_PATH=/home/bikepharma/.cache/ms-playwright /home/bikepharma/htdocs/bikepharma.com/brand_sync/.venv/bin/python hero_browser.py [N]
+# Reads ~/pp/hero_match.json (pp.py match hero), writes ~/pp/hero/<key>-<i>.<ext> and ~/pp/hero_photos.json (what pp.py publish reads).
+import os, re, sys, json, time
+from playwright.sync_api import sync_playwright
+HOME = os.path.expanduser('~/pp'); up = lambda s: re.sub(r'[^A-Z0-9]', '', str(s or '').upper())
+hit = json.load(open(f'{HOME}/hero_match.json')); idxf = f'{HOME}/hero_photos.json'
+idx = json.load(open(idxf)) if os.path.exists(idxf) else {}
+idx = {k: v for k, v in idx.items() if v.get('files')}   # the first run found none: try those again
+dn = f'{HOME}/hero'; os.makedirs(dn, exist_ok=True)
+todo = [k for k in hit if k not in idx][:int(sys.argv[1]) if len(sys.argv) > 1 else 10**9]
+def free_gb(): st = os.statvfs(HOME); return st.f_bavail * st.f_frsize / 1e9
+ok = 0
+with sync_playwright() as p:
+    br = p.chromium.launch(args=['--disable-dev-shm-usage']); ctx = br.new_context(viewport={'width': 1280, 'height': 900})
+    ctx.route(re.compile(r'\.(png|jpe?g|webp|gif|svg|woff2?|ttf|mp4)(\?|$)', re.I), lambda r: r.abort())   # the page only has to name its photos
+    page = ctx.new_page(); page.set_default_timeout(45000)
+    for i, k in enumerate(todo):
+        if i % 50 == 0:
+            json.dump(idx, open(idxf, 'w')); print(time.strftime('%H:%M:%S'), i, '/', len(todo), 'with photo', ok, flush=True)
+            if free_gb() < 8: print('STOP: disk below 8 GB free'); break
+        u = hit[k]; rec = {'page': u, 'files': []}
+        try:
+            page.goto(u, wait_until='domcontentloaded')
+            try: page.wait_for_function("k => [...document.querySelectorAll('img')].some(i => (i.currentSrc || i.src || i.dataset.src || '').toUpperCase().replace(/[^A-Z0-9]/g, '').includes(k))", arg=k, timeout=20000)
+            except Exception: pass
+            srcs = page.evaluate("() => [...document.querySelectorAll('img,source,[style*=background]')].flatMap(e => [e.currentSrc, e.src, e.dataset && e.dataset.src, e.srcset, getComputedStyle(e).backgroundImage]).filter(Boolean).join(' ')")
+            urls = []
+            for x in re.findall(r'(?:https?:)?//[^\s"\'(),]+\.(?:jpe?g|png|webp)|/s/[^\s"\'(),]+\.(?:jpe?g|png|webp)', srcs, re.I):
+                x = ('https:' + x) if x.startswith('//') else ('https://shop.heromotocorp.com' + x) if x.startswith('/') else x
+                if k in up(x.rsplit('/', 1)[-1]) and x not in urls: urls.append(x)
+            big = sorted(urls, key=lambda x: (0 if '800x800' in x else 1))   # the 800x800 copies first
+            for j, x in enumerate(big[:2]):
+                r = ctx.request.get(x, timeout=45000)
+                b = r.body() if r.ok else b''
+                if len(b) > 2000:
+                    ext = '.png' if b[:4] == b'\x89PNG' else '.webp' if b[8:12] == b'WEBP' else '.jpg'
+                    f = f'{k}-{j}{ext}'; open(f'{dn}/{f}', 'wb').write(b); rec['files'].append(f)
+            if not urls: rec['err'] = 'no photo on the page'
+        except Exception as e:
+            rec['err'] = str(e)[:120]
+        idx[k] = rec; ok += 1 if rec['files'] else 0
+        time.sleep(0.5)
+    br.close()
+json.dump(idx, open(idxf, 'w')); print('done', len(todo), 'with photo', ok, '| total', sum(1 for v in idx.values() if v.get('files')))

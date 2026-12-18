@@ -72,6 +72,9 @@ function tbl(t, col) {
   return ok ? d : null;
 }
 function aset(k, fb) { const d = tbl('settings'); if (!d) return fb; try { const r = d.prepare('SELECT value FROM settings WHERE key = ?').get(k); return r ? r.value : fb; } catch { return fb; } }
+// Sam 18 Dec 3:50 PM IST: the mechanics who left, marked Inactive by the owner on the admin panel's Mechanics page (its setting
+// mech_off): not in this panel's lists and Assign any more (their job cards keep their names)
+function mechOff() { try { const v = JSON.parse(S(aset('mech_off', '[]')) || '[]'); return new Set(Array.isArray(v) ? v.map(int).filter(n => n > 0) : []); } catch { return new Set(); } }
 // the payment lock started with the admin panel's update: the job cards made from then on are completed here
 const lockFrom = () => { const s = S(aset('wf_lock_from', '')); return /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(s) ? s : ''; };
 
@@ -705,4 +708,4 @@ function start() {
   return [t];
 }
 
-module.exports = { on, flag, routes, start, retAdd, RET_WHY, pending, reviews, chkOn, chkAdd, _: { waitOf, slotLabel, localSlots, slotText, lockFrom, tbl, retSync, NOT_COMING, RES } };
+module.exports = { on, flag, routes, start, retAdd, RET_WHY, pending, reviews, chkOn, chkAdd, mechOff, _: { waitOf, slotLabel, localSlots, slotText, lockFrom, tbl, retSync, NOT_COMING, RES } };

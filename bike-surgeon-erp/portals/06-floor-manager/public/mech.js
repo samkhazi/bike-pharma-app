@@ -234,7 +234,7 @@ function assignHtml(d, f) {
   const open = !assigned || j.ms === 's' || f.re;
   if (!open) return head + `<div><button class="btn" data-mm="re" data-id="${j.id}">Reassign mechanic</button></div>`;
   const cnt = (key, id) => D.cards.filter(c => c.ms === 'o' && c[key] === id && c.id !== j.id && recent(c)).length;
-  const mo = D.mechs.map(m => { const n = cnt('mid', m.id); return `<option value="${m.id}" ${+f.mech === m.id ? 'selected' : ''}>${esc(m.n)} — ${n ? `busy · ${n} now` : '✓ free'}</option>`; }).join('');
+  const mo = D.mechs.filter(m => !m.off || +f.mech === m.id).map(m => { const n = cnt('mid', m.id); return `<option value="${m.id}" ${+f.mech === m.id ? 'selected' : ''}>${esc(m.n)} — ${n ? `busy · ${n} now` : '✓ free'}</option>`; }).join('');
   const bo = bays.map(b => { const n = b.now.filter(c => c.id !== j.id).length; return `<option value="${b.id}" ${+f.bay === b.id ? 'selected' : ''}>${esc(b.n)} — ${n ? `${n} active` : '✓ free'}</option>`; }).join('');
   return head + `<div class="mmf mm3">
   <label class="field">Mechanic<select class="sel" data-mmi="mech" data-id="${j.id}"><option value="" ${f.mech ? '' : 'selected'} disabled>Select mechanic</option>${mo}</select></label>
@@ -267,6 +267,32 @@ function retHtml(d, f, id) {
     <p class="note">Saniya sees it on Return orders. A part damaged in the box goes to Sultan with its photo.</p></div>` : ''}`; }).join('')}</div>` : '';
   const rets = d.returns.length ? `<div class="mm-sec"><b>Returns asked</b>${d.returns.map(r => `<div class="chk"><span class="c">↩</span><span class="grow"><b>${esc(r.names.join(', ') || '—')}</b><br><small class="muted">${esc(B.when(r.at) || '')}</small></span>${r.st === 'done' ? pill('Done', 'green') : pill(r.st ? r.st.replace(/_/g, ' ') : 'Waiting', 'orange')}</div>`).join('')}</div>` : '';
   return back + rets;
+}
+// Sam 18 Dec 3:50 PM IST: the parts login searches the parts of the job card it opened (on its bill, and asked in its parts
+// requests) by name or part number, e.g. "brake pad": on the bill or not, without reading the whole job card
+const fkey = v => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+function ppHits(JC, d, q) {
+  const words = fkey(q).split(' ').filter(Boolean);
+  if (!words.length) return null;
+  const hit = (...t) => { const a = fkey(t.join(' ')), z = a.replace(/ /g, ''); return words.every(w => a.includes(w) || z.includes(w)); };
+  const bill = (d.parts || []).filter(p => hit(p.n, p.pn)), asked = [];
+  for (const r of (JC && JC.requests) || []) {
+    for (const n of r.items && r.items.length ? r.items.map(i => i.n) : r.names || []) if (hit(n)) asked.push({ n, at: r.at, st: r.st });
+  }
+  return { bill, asked };
+}
+const PQ_ST = { pending: ['Nobody attended yet', 'red'], seen: ['Seen', 'orange'], done: ['Done', 'green'], missed: ['Missed', 'gray'] };   // live.js PR_ST
+function ppFindRes(JC, d, q) {
+  const h = ppHits(JC, d, q), nb = (d.parts || []).length, na = ((JC && JC.requests) || []).reduce((t, r) => t + (r.items && r.items.length ? r.items.length : (r.names || []).length), 0);
+  if (!h) return `<p class="note">On the bill: ${nb} part${nb === 1 ? '' : 's'} · asked: ${na}. Type a part name or number to check it.</p>`;
+  const b = h.bill.map(p => `<div class="chk"><span class="c">✓</span><span class="grow"><b>${esc(p.n)}</b><br><small class="muted mono">${esc(p.pn)} · qty ${esc(p.q)}</small></span>${p.back ? pill('Return waiting', 'orange') : pill('On the bill', 'green')}</div>`).join('');
+  const a = h.asked.map(x => { const [t, c] = PQ_ST[x.st] || [x.st || 'Asked', 'gray']; return `<div class="chk"><span class="c">${ic('box')}</span><span class="grow"><b>${esc(x.n)}</b><br><small class="muted">Asked ${esc(B.when(x.at) || '')}</small></span>${pill(t, c)}</div>`; }).join('');
+  return (b || `<div class="chk"><span class="c">✕</span><span class="grow"><b>Not on the bill</b><br><small class="muted">No part on this job card's bill has "${esc(q.trim())}"</small></span>${pill('Not added', 'red')}</div>`)
+    + (a ? `<div class="mm-sec"><b>Asked for this job card</b>${a}</div>` : '');
+}
+function ppFind(JC, d, f, id) {
+  return card('Find a part on this job card', `<div class="mmf"><input class="inp" type="search" data-mmi="ppq" data-id="${id}" maxlength="60" value="${esc(f.q || '')}" placeholder="Search: brake pad, oil filter, part number…" autocomplete="off" enterkeyhint="search"></div>
+  <div id="ppq-${id}">${ppFindRes(JC, d, f.q || '')}</div>`);
 }
 // the customer's issues open for Done / Not done only after Work done (a completed job card stays open for them)
 const issuesOpen = d => d.j.mid > 0 && (!!d.flow || d.j.ms === 'c');
@@ -369,8 +395,8 @@ B.jcTop = () => {
   if (d.err) return { html: `<div class="errbox">${esc(d.err)}</div>`, qc: false, chk: false };
   // the parts login (Prasad): the part push of this job card (parts.js) and (Sam 18 Dec) ↩ Return of a part on its bill
   if (d.pp) {
-    const ret = d.parts && d.returns ? retHtml(d, form(id), id) : '';
-    return { html: card('Parts for this bike', B.ppBox ? B.ppBox(id) : '<div class="empty">Reload the page.</div>', '', B.ppTag ? B.ppTag(id) : '')
+    const f = form(id), ret = d.parts && d.returns ? retHtml(d, f, id) : '';
+    return { html: (d.parts ? ppFind(JC, d, f, id) : '') + card('Parts for this bike', B.ppBox ? B.ppBox(id) : '<div class="empty">Reload the page.</div>', '', B.ppTag ? B.ppTag(id) : '')
       + (ret ? card('Return a part', ret) : ''), qc: true, qcHtml: '', chk: false };
   }
   const f = form(id), qc = qcHtml(d, f, id), mine = !!d.qc.form;
@@ -490,6 +516,7 @@ document.addEventListener('input', e => {
     case 'qnotes': if (f.qc) f.qc.notes = v; break;
     case 'rwhy': if (f.ret) f.ret.why = v; break;
     case 'rnote': if (f.ret) f.ret.note = v; break;
+    case 'ppq': { f.q = v; const el = document.getElementById('ppq-' + id); if (el && MD[id]) el.innerHTML = ppFindRes(B.jc(), MD[id], v); break; }
   }
 });
 document.addEventListener('change', e => {

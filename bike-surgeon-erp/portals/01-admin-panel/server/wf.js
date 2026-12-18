@@ -297,6 +297,28 @@ async function retAct(me, id, act, b) {
   }
   throw fail(404, 'Unknown action.');
 }
+/* ============================== Mechanics who left (Sam 18 Dec 3:50 PM IST) ============================== */
+// the owner marks a mechanic Inactive on the Mechanics page; Sameer's portal (06-floor-manager server/wf.js mechOff, the same
+// setting) leaves them out of its lists and its Assign. The billing's mechanic row is not changed (the old pages use its status).
+const mechOffSet = () => { try { const v = JSON.parse(S(db.setting('mech_off', '[]')) || '[]'); return new Set(Array.isArray(v) ? v.map(iv).filter(n => n > 0) : []); } catch { return new Set(); } };
+async function mechs(me) {
+  if (!isOwner(me)) throw fail(403, 'For the owners.');
+  await X.sqlMode();
+  const L = await X.rows("SELECT JSON_OBJECT('id', id, 'n', CAST(name AS CHAR)) FROM mechanic ORDER BY name;");
+  const off = mechOffSet();
+  return { list: L.map(x => ({ id: iv(x.id), n: S(x.n).replace(/\s+/g, ' ').trim(), off: off.has(iv(x.id)) })).filter(x => x.id > 0) };
+}
+async function mechSet(me, id, b) {
+  if (!isOwner(me)) throw fail(403, 'Only the owner marks a mechanic inactive.');
+  const n = iv(id);
+  if (!(n > 0)) throw fail(400, 'Pick a mechanic.');
+  const off = mechOffSet();
+  if (b.off) off.add(n); else off.delete(n);
+  db.setSetting('mech_off', JSON.stringify([...off].sort((a, c) => a - c)));
+  X.audit(me, b.off ? 'mechanic inactive' : 'mechanic active again', String(n));
+  const out = await mechs(me), m = out.list.find(x => x.id === n);
+  return { ...out, msg: `${m ? m.n : 'Mechanic'}: ${b.off ? 'inactive. Not in Sameer\'s lists any more.' : 'active again.'}` };
+}
 function retPhoto(id) { tables(); const r = db.one('SELECT photo, photo_type FROM wf_ret WHERE id = ?', iv(id)); return r && r.photo ? { type: r.photo_type, data: r.photo } : null; }
 // Attendance's Fines page and salary read the fines of a month here (this machine only)
 function fines(from, to) {
@@ -843,6 +865,8 @@ function routes(router) {
   router.get('/wf/reviews', run(req => reviews(req.me)));
   router.get('/wf/returns', run(req => returns(req.me)));
   router.post('/wf/returns/:id/:act', run(async (req, b) => ({ ...(await retAct(req.me, req.params.id, req.params.act, b)), ...returns(req.me) })));
+  router.get('/wf/mechs', run(req => mechs(req.me)));
+  router.post('/wf/mechs/:id', run((req, b) => mechSet(req.me, req.params.id, b)));
   router.get('/wf/returns/:id/photo', (req, res) => sendImg(res, canRet(req.me) ? retPhoto(req.params.id) : null));
   router.get('/wf/report/:jc.pdf', async (req, res) => {
     try { if (!isOwner(req.me) && !isSvc(req.me) && !['manager', 'reception', 'advisor'].includes(req.me.role)) throw fail(403, 'Not for this login.');

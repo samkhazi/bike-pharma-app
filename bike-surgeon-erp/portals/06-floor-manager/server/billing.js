@@ -315,13 +315,15 @@ function live(user, rev) {
     if (c.tab === 'c' && !paused(c) && c.done) { if (c.done.slice(0, 10) === V.today) m.today++; if (c.done.slice(0, 7) === month) m.month++; }
     if (paused(c)) m.paused++;
   }
-  return { rev: revOf(), link: status(), ready: true, today: V.today, now: C.stamp(C.now()), me, mstats: [...ms.values()],
+  // a mechanic marked Inactive (the admin panel, Sam 18 Dec) is left out, unless a job card is still with him
+  let off = new Set(); try { off = require('./wf').mechOff(); } catch { /* no admin panel here */ }
+  return { rev: revOf(), link: status(), ready: true, today: V.today, now: C.stamp(C.now()), me, mstats: [...ms.values()].filter(m => !off.has(m.id) || m.now.length),
     counts: { tabs: V.tabs, all: V.cards.length, made: today.length, mine: me ? today.filter(c => c.bid === me.id).length : 0, byAdv,
       todayTabs: { p: today.filter(c => c.tab === 'p').length, o: today.filter(c => c.tab === 'o').length, c: today.filter(c => c.tab === 'c').length, n: today.filter(c => c.tab === 'n').length },
       doneToday: doneToday.filter(c => c.tab === 'c' && !paused(c)).length, naToday: doneToday.filter(c => c.tab === 'n').length,
       paused: V.cards.filter(paused).length,
       bk: V.bk, quotes: V.quotes, rem: { mine: me ? V.rem[String(me.id)] || 0 : 0, all: Object.values(V.rem).reduce((a, n) => a + n, 0) } },
-    cards, bookings: V.bookings.slice(0, 300), mechs: V.mechs, advisors: V.advisors, has: V.has,
+    cards, bookings: V.bookings.slice(0, 300), mechs: off.size ? V.mechs.map(m => off.has(m.id) ? { ...m, off: true } : m) : V.mechs, advisors: V.advisors, has: V.has,
     // the mechanic manager's floor; also for the service manager, whose Bays page shows each bay with its camera (Sam 1 Dec)
     ...(user && (user.mech || user.role === 'owner' || user.role === 'service_manager') ? { mm: mmView() } : {}) };
 }

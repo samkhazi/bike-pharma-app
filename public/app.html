@@ -5181,7 +5181,7 @@ function xrSection(r){const X=xrLoad();const same=X?xrOther(r):[];const sis=xrSi
  const b=sis.length?`<div class="sec"><h3 class="h2">Same platform (check the number)</h3></div><div class="stack g8">${sis.map(o=>`<div class="card" style="gap:6px"><div class="h3">${esc(o.sb)}${o.ms.length?' · '+esc(o.ms.join(', ')):''}</div><div class="cap">${esc(o.why)}</div>${o.ms.length&&q?`<div class="row wrap" style="gap:6px">${o.ms.slice(0,3).map(m=>`<button class="chip" onclick="xrGoSis('${m2Q(o.sb)}','${m2Q(m)}','${m2Q(q)}')">${esc(q)} in ${esc(m)}</button>`).join('')}</div>`:''}</div>`).join('')}</div>`:'';
  const w=!X&&XR_ST<3?`<div class="cap">Looking up the same number in other brands…</div>`:'';
  return a+sz+b+w;}
-function m2Thumb(r){if(r.ph&&r.ph.u)return `<div class="m2-th" data-bg="${r.ph.u}" role="img" aria-label="Photo"></div>`;
+function m2Thumb(r){const pu=r.ph&&(r.ph.u||(CAT_PFOK!==false&&window.claude&&r.ph.z));if(pu)return `<div class="m2-th" data-bg="${esc(pu)}" role="img" aria-label="Photo"></div>`;   /* 28t: photos kept in the catalogue files (pf:) show in the list too, not only on the part page */
  if(r.img&&catFigSp(r))return `<div class="m2-th">${catPic(r)}</div>`;const g=dgFig(r);if(g)return `<div class="m2-th">${g.box?dgCropEl(g,'fpc-crop'):dgEl(g,'fpc-crop')}</div>`;return `<div class="m2-th n">${ic('package','s20')}</div>`;}
 const m2FitL=r=>{const fv=r.xl?[]:r.kind==='d'&&r.pk&&!r.xl?catPkVv(r.vb,r.pk):(r.vv||[]);return fv.length?catFitsL(fv,r.vb):(r.vms||[]).slice(0,3);};
 /* BAJAJ PULSAR 150 · 150cc · 2019–2021 (+2 more bikes) */

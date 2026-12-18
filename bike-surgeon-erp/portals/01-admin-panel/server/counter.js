@@ -199,10 +199,13 @@ function billAdv(id) {
 async function afterPay(me, st, id, inv, calc) {
   tables();
   try {
-    if (calc && calc.advance > calc.net_payable + 0.004) {
-      const back = R2(calc.advance - calc.net_payable), no = String(inv.invoice_no || '') || '#' + id;
+    // a bill the owner opened again (Sam 18 Dec) is paid a second time: only what was not returned at its first payment is added
+    const RET = 'Returned at the payment: the advance was more than the bill';
+    const before = calc && calc.advance > calc.net_payable + 0.004 ? -R2((db.one('SELECT SUM(amount) AS s FROM cust_adv WHERE bill_id = ? AND kind = ? AND note = ?', id, 'ret', RET) || {}).s || 0) : 0;
+    if (calc && calc.advance > calc.net_payable + 0.004 && R2(calc.advance - calc.net_payable - before) > 0.004) {
+      const back = R2(calc.advance - calc.net_payable - before), no = String(inv.invoice_no || '') || '#' + id;
       ledger({ biz: X.isCounter(inv) ? 'bp' : 'bs', kind: 'ret', ref: no, bill: id, cust: String(inv.customer_name ?? ''), phone: PH(inv.customer_phone),
-        vehicle: await vehicleOf(inv), amount: -back, mode: MODES[calc.advance_method] ? calc.advance_method : 'cash', by: st.n, byId: me.id, note: 'Returned at the payment: the advance was more than the bill' });
+        vehicle: await vehicleOf(inv), amount: -back, mode: MODES[calc.advance_method] ? calc.advance_method : 'cash', by: st.n, byId: me.id, note: RET });
     }
   } catch (e) { console.error('advance return of', id, e.message); }
   try { await cmPaid(me, st, id, inv); } catch (e) { console.error('mechanic wallet of', id, e.message); }

@@ -203,7 +203,7 @@ function uploadBill(me, b) {
       VALUES (?,?,?,?,?,?,?,?,?,?,0,1,?,?,?,?,?)`, no, store, v.id, invNo, invDate, due, 0, txt(b.notes, 300), me.name, stamp(), self ? 'ganesh' : 'nagaraj', stamp(), self ? stamp() : null,
       read ? 'AI read' : txt(b.readNote, 120) || 'Typed by hand', gstBill);
     const billId = Number(r.lastInsertRowid);
-    let total = 0, gstLines = 0;
+    let total = 0, gstLines = 0, noPno = 0;
     lines.forEach((l, i) => {
       const bad = m => fail(400, `Line ${i + 1}: ${m}`);
       const qty = int(l.qty), rate = r2(l.rate), gst = r2(l.gst ?? 18);
@@ -212,18 +212,20 @@ function uploadBill(me, b) {
       if (!inv.gstSlabs().includes(gst)) bad(`GST must be one of: ${inv.gstSlabs().join(', ')} %.`);
       let p = l.part ? db.one('SELECT * FROM parts WHERE id = ? AND store = ? AND active = 1', int(l.part), store) : findPart(store, l.pno);
       // MRP: from the AI read, else from the parts list. The cashier cannot change it; only a new part without either gets a typed MRP.
-      const fromRead = read && read.lines.find(x => pkeyOf(x.pno) && pkeyOf(x.pno) === pkeyOf(l.pno) && x.mrp > 0);
+      const fromRead = read && read.lines.find(x => x.mrp > 0 && (pkeyOf(x.pno) ? pkeyOf(x.pno) === pkeyOf(l.pno) : !pkeyOf(l.pno) && pkeyOf(x.name) && pkeyOf(x.name) === pkeyOf(l.name)));
       let mrp = r2(l.mrp), mrpBy = 'bill';
       if (locked && fromRead) mrp = r2(fromRead.mrp);
       else if (locked && p && p.mrp > 0) { mrp = p.mrp; mrpBy = 'list'; }
       else if (locked) mrpBy = 'typed';
       if (!(mrp > 0)) bad('MRP is needed.');
       if (rate * (1 + gst / 100) > mrp + 0.5) bad(`rate with GST (₹${r2(rate * (1 + gst / 100))}) is more than the MRP ₹${mrp}.`);
-      const pno = txt(l.pno, 40) || (p && p.pno) || bad('part number is needed.');
+      // Sam 18 Dec 2026: a bill line without a part number is taken as it is; the Manager types the number on Waiting for price
+      const pno = txt(l.pno, 40) || (p && p.pno) || '';
+      if (!pno) noPno++;
       const name = txt(l.name, 120) || (p && p.name) || bad('part name is needed.');
       const brand = txt(l.brand, 40) || (p && p.brand) || '';
       // a new part: the billing gets it when the manager approves (live); without the link it is made here at once (5 Nov)
-      if (!p && !live) {
+      if (!p && !live && pno) {
         const { id } = inv.addPart(me.role === 'cashier' ? { ...me, role: 'manager' } : me, { store: STORE, pno, name, brand, mrp, gst, hsn: txt(l.hsn, 12), stock: 0, sameNoOk: true });
         p = db.one('SELECT * FROM parts WHERE id = ?', id);
         db.run('UPDATE parts SET added_by = ? WHERE id = ?', me.name, id);
@@ -241,11 +243,11 @@ function uploadBill(me, b) {
     if (gstBill && Math.abs(gstBill - gstLines) > Math.max(2, gstLines * 0.01)) inv.addAlert('bill', no, `${no} (${v.name} ${invNo}): the bill's GST is ₹${gstBill} but the lines' GST adds up to ₹${r2(gstLines)}. Check it.`, { key: `gstdiff:${billId}`, roles: 'owner,manager,accountant', store });
     if (self) {
       audit(me, 'vendor bill uploaded', `${no} ${v.name} ${invNo} ₹${amount}, ${lines.length} lines, for ${STORE_NAME[store] || store} (straight to the price)`);
-      return { id: billId, no, msg: `${invNo} is in New stock · price: set the selling prices, then it goes into ${SW.NAMES[store] || 'the parts list'}. Pay ₹${amount.toLocaleString('en-IN')} by ${C.dmy(C.parse(due))}.` };
+      return { id: billId, no, msg: `${invNo} is in New stock · price: set the selling prices${noPno ? ` and type the part no. of ${noPno} item${noPno > 1 ? 's' : ''}` : ''}, then it goes into ${SW.NAMES[store] || 'the parts list'}. Pay ₹${amount.toLocaleString('en-IN')} by ${C.dmy(C.parse(due))}.` };
     }
     inv.addAlert('newstock', no, `New stock${live ? ` (${STORE_NAME[store]})` : ''}: ${v.name} bill ${invNo}, ${lines.length} items. ${store === 'ML' ? 'Write a remark where something is not right' : 'Give each item its counter (and a remark where something is not right)'}, then send it to the Manager.`, { roles: own(store) ? 'owner,manager' : 'owner,supervisor', push: true, key: `ns:${billId}`, store });
     audit(me, 'vendor bill uploaded', `${no} ${v.name} ${invNo} ₹${amount}, ${lines.length} lines${live ? `, for ${STORE_NAME[store]}` : ''}`);
-    return { id: billId, no, msg: `${invNo} sent to the Supervisor (New stock). Pay ₹${amount.toLocaleString('en-IN')} by ${C.dmy(C.parse(due))}.` };
+    return { id: billId, no, msg: `${invNo} sent to the Supervisor (New stock).${noPno ? ` ${noPno} item${noPno > 1 ? 's have' : ' has'} no part no.: the Manager types it.` : ''} Pay ₹${amount.toLocaleString('en-IN')} by ${C.dmy(C.parse(due))}.` };
   });
 }
 function inv_nextNo() {
@@ -397,6 +399,7 @@ function priceSave(me, b) {
         if (!Number.isFinite(n2) || n2 < lo || n2 > hi || (whole && !Number.isInteger(n2))) fail(400, `${l.name}: ${label} must be ${whole ? 'a whole number, ' : ''}${lo} to ${hi}.`);
         d[k] = whole ? n2 : r2(n2);
       };
+      if (!l.pno && txt(x.pno, 40)) d.pno = txt(x.pno, 40);   // Sam 18 Dec: typed for a bill line without one
       keep('mrp', x.mrp, 'the MRP', 0.01, 10000000);
       keep('rcv', x.rcv, 'pieces received', 0, l.qty, true);
       keep('dmg', x.dmg, 'damaged pieces', 0, l.qty, true);
@@ -455,6 +458,18 @@ function price(me, b) {
       if (!inv.gstSlabs().includes(gst)) fail(400, `${l.name}: GST must be one of: ${inv.gstSlabs().join(', ')} %.`);
       const alert = x.alert != null && x.alert !== '' ? Number(x.alert) : (l.alert ?? null);
       if (alert != null && !(Number.isInteger(alert) && alert >= 0 && alert <= 9999)) fail(400, `${l.name}: alert at must be a whole number, 0 to 9999.`);
+      // Sam 18 Dec 2026: a bill line without a part number gets it here: typed by the manager, else the picked part's
+      let pno = l.pno;
+      if (!pno) {
+        const picked = part ? db.one('SELECT pno FROM parts WHERE id = ?', part) : null;
+        pno = txt(x.pno, 40) || (picked && picked.pno) || fail(400, `${l.name}: the bill has no part number. Type it${live ? ' or pick the same part in the list' : ''}.`);
+        if (!live && !part) {   // the Bike Pharma store (link off) keeps its own parts: the same number, else a new part
+          const p = findPart(l.bstore, pno);
+          part = p ? p.id : inv.addPart({ ...me, role: 'manager' }, { store: l.bstore, pno, name: l.name, brand: l.brand, mrp, gst, hsn: l.hsn, stock: 0, sameNoOk: true }).id;
+          if (!p) db.run('UPDATE parts SET added_by = ? WHERE id = ?', me.name, part);
+        }
+        audit(me, 'part number added', `${l.bill_no}: ${l.name} → ${pno}`);
+      }
       // the purchase discount: typed, else what the bill's price is off this MRP (a counter's add has no bill price: typed)
       const typed = x.disc != null && x.disc !== '';
       const now = l.cost != null && l.cost > 0 ? pctOf(mrp, l.cost) : null;
@@ -474,9 +489,10 @@ function price(me, b) {
       if (sell > mrp + 0.005) fail(400, `${l.name}: selling price ₹${sell} is above the MRP ₹${mrp}. Lower the selling %.`);
       const lowest = Math.min(sell * (1 - du / 100), sell * (1 - dm / 100), sell * (1 - dw / 100));
       if (lowest < cost - 0.005 && !x.lossOk) fail(400, `${l.name}: after the biggest discount the price ₹${r2(lowest)} is below the purchase price ₹${cost}. Tick "Sell below cost" if this is right.`);
-      db.run(`UPDATE vendor_bill_lines SET mrp = ?, rcv = ?, dmg = ?, ctr = ?, part = ?, disc = ?, disc_bill = ?, cost = ?, rate = ?, sell_pct = ?, sell = ?, d_user = ?, d_mech = ?, d_whole = ?, gst = ?, alert = ?, draft = NULL,
+      db.run(`UPDATE vendor_bill_lines SET pno = ?, mrp = ?, rcv = ?, dmg = ?, ctr = ?, part = ?, disc = ?, disc_bill = ?, cost = ?, rate = ?, sell_pct = ?, sell = ?, d_user = ?, d_mech = ?, d_whole = ?, gst = ?, alert = ?, draft = NULL,
         st = CASE WHEN st = 'assigned' THEN 'priced' ELSE st END, pr_by = ?, pr_at = ? WHERE id = ?`,
-        mrp, rcv, dmg, ml ? l.ctr : ctr, part, disc, discBill, cost, rate, pct, sell, du, dm, dw, gst, alert, me.name, stamp(), l.id);
+        pno, mrp, rcv, dmg, ml ? l.ctr : ctr, part, disc, discBill, cost, rate, pct, sell, du, dm, dw, gst, alert, me.name, stamp(), l.id);
+      l.pno = pno;   // the alerts below name it
       if (gst !== l.gst) audit(me, 'GST changed', `${l.pno}: ${l.gst} % → ${gst} %`);
       if (Math.abs(mrp - l.mrp) > 0.004) audit(me, 'MRP checked', `${l.bill_no} ${l.pno}: ₹${l.mrp} → ₹${mrp}`);
       if (!add && newCost && discBill != null && Math.abs(discBill - disc) > 0.004) {

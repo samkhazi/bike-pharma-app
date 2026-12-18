@@ -416,3 +416,5 @@ tr.grp td{background:var(--soft);padding-top:9px;padding-bottom:9px}
 .mlhit{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
 .mlimg{width:56px;height:56px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
 @media (max-width:760px){.mlgrid{grid-template-columns:1fr}}
+/* Sam 18 Dec 2026: a bill line without a part no.: the Manager types it on Waiting for price */
+.ppn{display:flex;flex-direction:column;gap:3px;margin-top:4px;max-width:280px}.ppn .inp{width:100%}.pnone{color:var(--orangeT,#b45309);font-weight:700}

@@ -30,7 +30,8 @@ const ASK = `These are the pages of one vendor bill (purchase invoice) of an Ind
 vendor: the VENDOR's (seller's) business name as printed at the top of the bill, not the buyer's (Bike Surgeon, Bike Pharma, The Moto Lab).
 no: the vendor's bill / invoice number. date: the bill date as YYYY-MM-DD. gstin: the VENDOR's (seller's) GSTIN, not the buyer's. total: the grand total payable in rupees.
 tax: the bill's total GST amount in rupees (CGST + SGST, or IGST, of all pages together), 0 if not printed.
-lines: every item line on every page, in order, once each (a line repeated at a page break counts once). pno: part number exactly as printed (a code that wraps onto a second line is one part number). name: the description. If the bill gives only the code and no words, write a short clear item name: maker + what the item is (from the HSN, e.g. 8507 battery, 4011 tyre, 4013 tube, 2710 oil, 8511 spark plug, 8512 light or horn, 7318 nut / bolt) + the model, e.g. "Exide battery XLTZ4A". Never give a name that is only the part number.
+lines: every item line on every page, in order, once each (a line repeated at a page break counts once). pno: the item's part number / part code exactly as printed (a code that wraps onto a second line is one part number). Many bills have no separate part number column and print the code inside the description: "BAJAJ 36JZ0294 (KIT CHAIN SPROCKET N125)" is pno "36JZ0294", name "Kit chain sprocket N125", brand "Bajaj"; "JP511230 VALVE EXHAUST" is pno "JP511230", name "Valve exhaust"; a description that is only a code, "JG181428", is pno "JG181428". For tyres and tubes the size and pattern are the name ("100/80-12 Lyfe Max TL 56J") and the maker's code after them ("...-114821") is the pno. A part code written by hand on the line may be used (then put pno in unsure). If the line has no part code at all ("Front Shield Dio Bs4", "Battery Clamp"), pno is "": never use the HSN, a size, a bike model or a made-up code as the part number.
+name: the description without the part code. If the bill gives only the code and no words, write a short clear item name: maker + what the item is (from the HSN, e.g. 8507 battery, 4011 tyre, 4013 tube, 2710 oil, 8511 spark plug, 8512 light or horn, 7318 nut / bolt) + the model, e.g. "Exide battery XLTZ4A". Never give a name that is only the part number.
 brand: the bike brand or part maker if printed or clear from the part (Hero, Honda, Bajaj, TVS, Yamaha, Suzuki, Royal Enfield, KTM...), else "".
 hsn: HSN code or "". qty: quantity. rate: the net price of ONE unit before GST, after any trade discount on the line. mrp: MRP of one unit. Use the MRP / M.R.P. / list price column if there is one. If there is no MRP column but the bill shows a tax-inclusive price of one unit before the line discount (e.g. a column "Rate (Incl. of Tax)" next to the rate without tax, then a Disc. % column), that inclusive price is the MRP. Else 0. rate_incl: a printed tax-inclusive price of one unit before discount (a column like "Rate (Incl. of Tax)"), else 0.
 gst: GST % of the line (CGST + SGST, or IGST), e.g. 18 or 28. amt: line amount as printed.
@@ -83,8 +84,31 @@ function nameOf(l) {
   const item = (HSN_ITEM.find(([h]) => String(l.hsn || '').startsWith(h)) || [])[1];
   return item ? s(`${s(l.brand, 40) ? s(l.brand, 40) + ' ' : ''}${item} ${pno}`, 120) : name;
 }
-const clean = l => ({ pno: s(l.pno, 40), name: nameOf(l), brand: s(l.brand, 40), hsn: s(l.hsn, 12), qty: num(l.qty) || 1, rate: num(l.rate) ?? 0, mrp: num(l.mrp) > 0 ? num(l.mrp) : num(l.rate_incl) > 0 ? num(l.rate_incl) : 0, gst: num(l.gst), amt: num(l.amt) ?? 0,
-  unsure: [...new Set((Array.isArray(l.unsure) ? l.unsure : []).map(String).filter(k => FIELDS.includes(k)))] });
+// Sam 18 Dec 2026: on many bills the part code is only inside the description ("BAJAJ 36JZ0294 (KIT CHAIN SPROCKET N125)",
+// "JP511230 VALVE EXHAUST"). When the reader left pno empty, one clear code is taken out of the description: letters and at
+// least 4 digits, 7 to 20 long (36JZ0294, 61310-K23-D60), or a dashed number (09280-25010). Not for tyres and tubes (sizes),
+// and nothing when the description has two such codes. No code at all: pno stays empty and the Manager types it later.
+const codeIn = (name, hsn) => {
+  if (/^40(11|13)/.test(String(hsn || ''))) return '';
+  const toks = String(name || '').split(/[\s(),;:]+/).map(t => t.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '')).filter(Boolean);
+  const hits = [...new Set(toks.filter(t => {
+    if (/[^A-Za-z0-9.-]/.test(t)) return false;
+    const c = t.replace(/[.-]/g, ''), d = (c.match(/\d/g) || []).length;
+    return c.length >= 7 && c.length <= 20 && (/[A-Za-z]/.test(c) ? d >= 4 : /-/.test(t) && d >= 7);
+  }).map(t => t.toUpperCase()))];
+  return hits.length === 1 ? hits[0] : '';
+};
+// the description without the code (and without the brand word in front): "BAJAJ 36JZ0294 (KIT CHAIN SPROCKET N125)" -> "KIT CHAIN SPROCKET N125"
+const restOf = (name, code, brand) => {
+  const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  let r = String(name || '').replace(new RegExp(`(^|[^A-Za-z0-9])${esc(code)}(?=$|[^A-Za-z0-9])`, 'i'), '$1').replace(/[()]/g, ' ').replace(/\s+/g, ' ').trim();
+  const b = s(brand, 40);
+  if (b && r.toUpperCase().startsWith(b.toUpperCase() + ' ')) r = r.slice(b.length).trim();
+  return r.replace(/^[-–:,.\s]+|[-–:,\s]+$/g, '') || code;
+};
+const withCode = l => { if (s(l.pno, 40)) return l; const c = codeIn(l.name, l.hsn); return c ? { ...l, pno: c, name: restOf(l.name, c, l.brand) } : l; };
+const clean = l0 => { const l = withCode(l0); return ({ pno: s(l.pno, 40), name: nameOf(l), brand: s(l.brand, 40), hsn: s(l.hsn, 12), qty: num(l.qty) || 1, rate: num(l.rate) ?? 0, mrp: num(l.mrp) > 0 ? num(l.mrp) : num(l.rate_incl) > 0 ? num(l.rate_incl) : 0, gst: num(l.gst), amt: num(l.amt) ?? 0,
+  unsure: [...new Set((Array.isArray(l.unsure) ? l.unsure : []).map(String).filter(k => FIELDS.includes(k)))] }); };
 
 async function readBill(files) {
   const url = process.env.INVOICE_READER_URL;
@@ -123,4 +147,4 @@ async function readBill(files) {
   } finally { list.length = 0; }
 }
 
-module.exports = { readBill, decode, ping };
+module.exports = { readBill, decode, ping, clean };

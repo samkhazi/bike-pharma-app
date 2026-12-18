@@ -204,7 +204,7 @@ function render(){const f=document.activeElement&&document.activeElement.id;let 
  document.querySelectorAll('[data-keep]').forEach(el=>{if(el.readOnly||el.disabled)return;KEEP[el.id]={v:el.type==='checkbox'?el.checked:el.value,d:el.dataset.dirty==='1'};});
  shell((ROUTES[UI.route]||ROUTES[HOME]).view(DATA));
  for(const [id,k] of Object.entries(KEEP)){const el=document.getElementById(id);if(!el||!el.hasAttribute('data-keep')||el.readOnly||el.disabled)continue;if(el.type==='checkbox')el.checked=k.v;else el.value=k.v;if(k.d)el.dataset.dirty='1';}
- if(UI.route==='pricing'){document.querySelectorAll('[data-prow]').forEach(r=>priceLive(r.dataset.prow));pbSync();}
+ if(UI.route==='pricing'){document.querySelectorAll('[data-prow]').forEach(r=>priceLive(r.dataset.prow));pbSync();document.querySelectorAll('input[id^="ppn-"]').forEach(el=>el.classList.toggle('need',!el.value.trim()));}
  if(UI.route==='fbill')document.querySelectorAll('[data-arow]').forEach(r=>remChips(r.dataset.arow));
  if(f){const el=document.getElementById(f);if(el&&(el.tagName==='INPUT'||el.tagName==='TEXTAREA')){el.focus();try{if(pos!=null)el.setSelectionRange(pos,end??pos)}catch(e){}}}}
 
@@ -501,7 +501,9 @@ function fuBad(l){const b={};for(const k of (l.unsure||[]))b[k]='not clear on th
 // Sam 4 Dec: cleaner page (Figma "Upload vendor bill (4 Dec)"): steps, bill pages, vendor strip, one items table, totals bar at the bottom
 const lockMrp=l=>CASH&&(l.mrpFrom==='bill'||l.mrpFrom==='list');
 // Sam 6 Nov: a box the cashier must fill is orange, with what to type (MRP not on the bill, no real item name)
-const fuNeed=l=>{const k=x=>String(x||'').toUpperCase().replace(/[^A-Z0-9]/g,'');return {name:!!l.pno&&(!String(l.name||'').trim()||k(l.name)===k(l.pno)),mrp:!!l.pno&&!(num(l.mrp)>0)&&!lockMrp(l)};};
+// Sam 18 Dec 2026: a line with no part no. on the bill is sent as it is (the Manager types the number), so it needs its name and MRP too
+const fuHas=l=>!!(String(l.pno||'').trim()||String(l.name||'').trim()||num(l.rate)>0);
+const fuNeed=l=>{const k=x=>String(x||'').toUpperCase().replace(/[^A-Z0-9]/g,''),h=fuHas(l),nm=String(l.name||'').trim();return {name:h&&(!nm||(!!l.pno&&k(l.name)===k(l.pno))),mrp:h&&!(num(l.mrp)>0)&&!lockMrp(l)};};
 const fuMark=i=>{const l=FU.lines[i];if(!l)return;const n=fuNeed(l);for(const k of ['name','mrp']){const el=document.getElementById(`fu-${i}-${k}`),w=document.getElementById(`fuw-${i}-${k}`);if(el)el.classList.toggle('need',n[k]);if(w)w.hidden=!n[k];}};
 // the bill pages show here while Misba checks the lines; after Send they stay with the bill, full quality (Sam 4 Dec, point 5)
 const fuPages=()=>{for(const p of FU.pages||[])try{URL.revokeObjectURL(p.url);}catch(e){}FU.pages=[];};
@@ -534,7 +536,7 @@ ROUTES.upload={view:()=>{const v=S.lists.vendors.find(x=>String(x.id)===String(F
  // 3 · items
  const th=`<div class="fu-tr fu-th"><span>#</span><span>Part no.</span><span>Description</span><span>Brand</span><span class="r">Qty</span><span class="r">Rate (₹)</span><span class="r">GST %</span><span class="r">${FU.lines.some(lockMrp)?ic('lock'):''}MRP (₹)</span><span class="r">Amount</span><span></span></div>`;
  const line=(l,i)=>{const nd=fuNeed(l),bd=fuBad(l),rd=k=>bd[k]?'bad':'',lk=lockMrp(l),amt=num(l.qty)*num(l.rate)*(1+num(l.gst)/100);
-  const st=l.pno?(l.inList?`<span class="pill p-green">In list${l.stock!=null?` · ${esc(l.stock)} in stock`:''}</span>`:`<span class="pill p-yel" title="${live?'Added to the parts list when the manager approves':'Added to the parts list with stock 0'}">New part</span>`):'';
+  const st=l.pno?(l.inList?`<span class="pill p-green">In list${l.stock!=null?` · ${esc(l.stock)} in stock`:''}</span>`:`<span class="pill p-yel" title="${live?'Added to the parts list when the manager approves':'Added to the parts list with stock 0'}">New part</span>`):fuHas(l)?'<span class="pill p-gray" title="No part no. on the bill: the Manager types it on Waiting for price">Manager adds part no.</span>':'';
   return `<div class="fu-tr"><span class="fu-i">${i+1}</span>
   <div class="fu-c"><span class="fl">Part no.</span><input class="inp mono ${rd('pno')}" value="${esc(l.pno)}" id="fu-${i}-pno" data-act="fu-l" data-i="${i}" data-k="pno" placeholder="Part no." aria-label="Part no.">${st}</div>
   <div class="fu-c"><span class="fl">Description</span><input class="inp ${nd.name?'need':''} ${rd('name')}" value="${esc(l.name)}" id="fu-${i}-name" data-act="fu-l" data-i="${i}" data-k="name" placeholder="Description" aria-label="Description"><small class="fneed" id="fuw-${i}-name" ${nd.name?'':'hidden'}>Type the item name, e.g. Exide battery XLTZ4A</small></div>
@@ -614,10 +616,10 @@ function remChips(id){const el=document.getElementById('arm-'+id);if(!el)return;
 const asgLines=()=>[...document.querySelectorAll('[data-arow]')].map(r=>{const i=+r.dataset.arow,c=document.getElementById('ac-'+i),m=document.getElementById('arm-'+i);return {id:i,...(c?{ctr:c.value}:{}),remark:m?m.value.trim():''};});
 ROUTES.fbill={data:()=>api('GET',`/flow/bills/${UI.param}`),view:d=>{if(!d)return topbar('Vendor bill','Not found');const b=d.bill;
  const ctrs=Object.keys(d.counters),ml=b.store==='ML',cadd=b.kind==='counter',step=!!d.send;
- const ro=l=>`<div class="frow"><div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${esc(l.pno)}</small>${CTR?'':mInfo(l.match,b.store)}${remNote(l)}</div><div class="fcell"><span class="fl">Brand</span><span>${blogo(l.brand,'blg-chip')}${esc(l.brand||'—')}</span></div>${ml?'':`<div class="fcell"><span class="fl">Counter</span><span>${ctrLogos(l.ctr)}${esc(l.ctr||'—')}</span></div>`}<div class="fcell"><span class="fl">Qty</span><b class="num">${l.qty}</b>${pcsNote(l)}</div><div class="fcell"><span class="fl">MRP</span>${inr(l.mrp,2)}</div>
+ const ro=l=>`<div class="frow"><div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${pnoTxt(l.pno)}</small>${CTR?'':mInfo(l.match,b.store)}${remNote(l)}</div><div class="fcell"><span class="fl">Brand</span><span>${blogo(l.brand,'blg-chip')}${esc(l.brand||'—')}</span></div>${ml?'':`<div class="fcell"><span class="fl">Counter</span><span>${ctrLogos(l.ctr)}${esc(l.ctr||'—')}</span></div>`}<div class="fcell"><span class="fl">Qty</span><b class="num">${l.qty}</b>${pcsNote(l)}</div><div class="fcell"><span class="fl">MRP</span>${inr(l.mrp,2)}</div>
   ${l.disc!=null?`<div class="fcell"><span class="fl">Purchase disc.</span>${l.disc} %</div>`:''}${l.rate!=null&&!cadd?`<div class="fcell"><span class="fl">Rate</span>${inr(l.rate,2)}</div>`:''}${l.sell?`<div class="fcell"><span class="fl">Selling</span>${inr(l.sell,2)}</div>`:''}<div class="fcell"><span class="fl">Status</span>${lstPill(l.st)}${bwPill(l)}${l.shelf?`<small>Shelf ${esc(l.shelf)}</small>`:''}${(l.bw==='err'||l.bw==='unsure')&&l.bwErr?`<small class="fwarn">${esc(l.bwErr)}</small>`:''}</div></div>`;
  const ed=l=>{if(l.st!=='pending')return ro(l);const hint=!ml&&!l.ctr?(ctrOfB(l.brand)?'':`No counter has ${esc(l.brand||'this brand')}: pick one`):'';
-  return `<div class="frow" data-arow="${l.id}"><div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${esc(l.pno)}${l.hsn?` · HSN ${esc(l.hsn)}`:''}</small>${mInfo(l.match,b.store)}</div>
+  return `<div class="frow" data-arow="${l.id}"><div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${pnoTxt(l.pno)}${l.hsn?` · HSN ${esc(l.hsn)}`:''}</small>${mInfo(l.match,b.store)}</div>
   <div class="fcell"><span class="fl">Brand</span><span>${blogo(l.brand,'blg-chip')}${esc(l.brand||'—')}</span></div><div class="fcell"><span class="fl">Qty</span><b class="num">${l.qty}</b></div><div class="fcell"><span class="fl">MRP (bill)</span>${inr(l.mrp,2)}</div>
   ${ml?'':`<label class="fcell actr"><span class="fl">Counter</span><select class="sel ${l.ctr?'':'need'}" id="ac-${l.id}" data-keep data-act="actr" data-id="${l.id}"><option value="">Pick the counter</option>${ctrs.map(c=>`<option value="${c}" ${c===l.ctr?'selected':''}>${esc(ctrLabel(c))}</option>`).join('')}</select><span class="row actl" id="acl-${l.id}">${ctrLogos(l.ctr)}</span>${hint?`<small class="fneed">${hint}</small>`:''}</label>`}
   <div class="fcell frm"><label class="fl" for="arm-${l.id}">Remark · only if something is not right</label><input class="inp" id="arm-${l.id}" data-keep data-arm="${l.id}" value="${esc(l.remark)}" maxlength="200" placeholder="All OK" autocomplete="off">
@@ -637,6 +639,7 @@ ROUTES.fbill={data:()=>api('GET',`/flow/bills/${UI.param}`),view:d=>{if(!d)retur
 // Supervisor's remarks show on each item; each bill has its Bill photo. A counter's Add inventory has no bill price: the
 // purchase discount is typed.
 const pmOf=l=>UI.plink&&l.id in UI.plink?UI.plink[l.id]:l.match;
+const pnoTxt=p=>p?esc(p):'<span class="pnone" title="Not on the bill: the Manager types it on Waiting for price">no part no.</span>';
 const PBULK=OWNER||(ROLE==='manager'&&!ONLY);   // Sam 16 Dec 3:59 PM IST: Bulk set on Waiting for price is Ganesh's (and the owners')
 ROUTES.pricing={data:()=>api('GET',`/flow/pricing?${qs({tab:UI.pt||''})}`),view:d=>{d=d||{tab:'waiting',rows:[],waiting:0,doneToday:0,notIn:0};const wait=d.tab==='waiting';
  const one=UI.param?+UI.param:0,all=d.rows,rows=one?all.filter(l=>l.bill===one):all;
@@ -651,7 +654,7 @@ ROUTES.pricing={data:()=>api('GET',`/flow/pricing?${qs({tab:UI.pt||''})}`),view:
   <div class="fcell">${bwPill(l)}${(l.bw==='err'||l.bw==='unsure')?`<button class="btn sm pri" data-act="bwagain" data-id="${l.id}" data-again="${l.bw==='unsure'?1:''}">Write again</button><button class="btn sm" data-act="bwdone" data-id="${l.id}">Already in</button>`:''}</div>
   <small class="fwarn">${(l.bw==='err'||l.bw==='unsure')&&l.bwErr?esc(l.bwErr):''}</small></div>`;
   return `<div class="frow prow" data-prow="${l.id}" data-cost="${c0??''}" data-mrp="${l.mrp}"><label class="fcell fck"><input type="checkbox" data-psel="${l.id}" id="psel-${l.id}" data-keep aria-label="Pick ${esc(l.name)}"></label>
-  <div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${esc(l.pno)} · ${esc(l.brand||'—')} · qty ${l.qty}${l.hsn?` · HSN ${esc(l.hsn)}`:''}</small>${one?'':`<small>${esc(l.vendor)}${l.kind==='counter'?'':` ${esc(l.invNo)}`}${isLiveSt(l.store)?` · ${esc(l.storeName)}`:''}</small>`}${mInfo(m,l.store)}${remNote(l)}${isLiveSt(l.store)?`<button type="button" class="btn sm" data-act="plink" data-id="${l.id}" style="align-self:flex-start">${ic('search')} ${m?'Another part?':'Same as a part in the list?'}</button>`:''}</div>
+  <div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${pnoTxt(l.pno)} · ${esc(l.brand||'—')} · qty ${l.qty}${l.hsn?` · HSN ${esc(l.hsn)}`:''}</small>${l.pno?'':`<label class="ppn"><span class="fl">Part no. *</span><input class="inp mono need" id="ppn-${l.id}" data-keep value="${esc(dv('pno',''))}" placeholder="Type the part no." autocomplete="off" aria-label="Part no. of ${esc(l.name)}"><small class="fneed">Not on the bill: type it${isLiveSt(l.store)?', or pick the same part in the list':''}</small></label>`}${one?'':`<small>${esc(l.vendor)}${l.kind==='counter'?'':` ${esc(l.invNo)}`}${isLiveSt(l.store)?` · ${esc(l.storeName)}`:''}</small>`}${mInfo(m,l.store)}${remNote(l)}${isLiveSt(l.store)?`<button type="button" class="btn sm" data-act="plink" data-id="${l.id}" style="align-self:flex-start">${ic('search')} ${m?'Another part?':'Same as a part in the list?'}</button>`:''}</div>
   <label class="fcell"><span class="fl">MRP (₹)</span><input class="inp num" id="pm2-${l.id}" data-keep data-pr="${l.id}" inputmode="decimal" value="${esc(dv('mrp',l.mrp))}">${l.mrpBill&&Math.abs(l.mrpBill-l.mrp)>0.004?`<small class="muted">bill ${inr(l.mrpBill,2)}</small>`:''}${m&&isLiveSt(l.store)&&Math.abs(num(m.mrp)-l.mrp)>0.004?`<small class="fneed">List has ${inr(m.mrp,2)}</small>`:''}</label>
   <label class="fcell"><span class="fl">Received</span><input class="inp num" id="prc-${l.id}" data-keep data-pr="${l.id}" inputmode="numeric" value="${esc(dv('rcv',l.rcv))}"><small class="muted">of ${l.qty}</small></label>
   <label class="fcell"><span class="fl">Damaged</span><input class="inp num" id="pdm-${l.id}" data-keep data-pr="${l.id}" inputmode="numeric" value="${esc(dv('dmg',l.dmg))}"><small class="muted" id="pgood-${l.id}"></small></label>
@@ -689,8 +692,9 @@ function priceApprove(ids,ask){const rows=(DATA||{}).rows||[],o=k=>val(k)===''?u
     if(document.getElementById('pc-'+i))x.ctr=val('pc-'+i);
     if(pd&&(pd.dataset.dirty==='1'||!(l.cost>0)))x.disc=o('pd-'+i);
     if(UI.plink&&i in UI.plink)x.part=UI.plink[i]?UI.plink[i].id:null;
-    const bad=!(x.mrp>0)?'type the MRP':x.sellPct===''?'type the selling %':!(l.cost>0)&&x.disc==null?'type the purchase discount %':l.store!=='ML'&&x.ctr===''?'pick the counter':'';
-    if(bad){toast(`${l.name}: ${bad}`);const el=document.getElementById((bad.includes('MRP')?'pm2-':bad.includes('selling')?'pp-':bad.includes('discount')?'pd-':'pc-')+i);if(el)el.focus();return true;}
+    const npn=!!document.getElementById('ppn-'+i);if(npn){const m=pmOf(l);x.pno=val('ppn-'+i).trim()||(m&&m.pno)||'';}
+    const bad=npn&&!x.pno?'type the part no.':!(x.mrp>0)?'type the MRP':x.sellPct===''?'type the selling %':!(l.cost>0)&&x.disc==null?'type the purchase discount %':l.store!=='ML'&&x.ctr===''?'pick the counter':'';
+    if(bad){toast(`${l.name}: ${bad}`);const el=document.getElementById((bad.includes('part no')?'ppn-':bad.includes('MRP')?'pm2-':bad.includes('selling')?'pp-':bad.includes('discount')?'pd-':'pc-')+i);if(el)el.focus();return true;}
     lines.push(x);}
    const w=rows.filter(l=>ids.includes(l.id)&&l.write).length;
    if(ask?!confirmBox(ask):w&&!confirmBox(`${w} item${w>1?'s go':' goes'} into the parts list now: stock, selling price, discounts, GST and alert. Approve?`))return true;
@@ -702,6 +706,7 @@ const pbRows=bill=>((DATA||{}).rows||[]).filter(l=>l.bill===+bill);
 function pbSync(){document.querySelectorAll('[data-pbill]').forEach(w=>{const c=document.getElementById('pba-'+w.dataset.pbill);if(!c)return;const r=pbRows(w.dataset.pbill).map(l=>document.querySelector(`[data-psel="${l.id}"]`)).filter(Boolean);c.checked=r.length>0&&r.every(x=>x.checked);});}
 function priceRaw(l){const i=l.id,pd=document.getElementById('pd-'+i),x={id:i,mrp:val('pm2-'+i),rcv:val('prc-'+i),dmg:val('pdm-'+i),sellPct:val('pp-'+i),
  dUser:val('pu-'+i),dMech:val('pmc-'+i),dWhole:val('pw-'+i),gst:val('pg-'+i),alert:val('pa-'+i),lossOk:!!val('pl-'+i)};
+ if(document.getElementById('ppn-'+i))x.pno=val('ppn-'+i);
  if(document.getElementById('pc-'+i))x.ctr=val('pc-'+i);
  if(pd&&(pd.dataset.dirty==='1'||!(l.cost>0)))x.disc=val('pd-'+i);
  return x;}
@@ -969,8 +974,8 @@ async function flowClick(a,t,id){
   case 'ptick':((DATA||{}).rows||[]).filter(l=>l.bill===+id).forEach(l=>{const c=document.querySelector(`[data-psel="${l.id}"]`);if(c)c.checked=true;});return true;
   case 'plink':{const l=((DATA||{}).rows||[]).find(x=>x.id===+id);if(!l)return true;const store=l.store,tick=()=>{const c=document.querySelector(`[data-psel="${l.id}"]`);if(c)c.checked=true;};
    const set=v=>{(UI.plink||(UI.plink={}))[l.id]=v;OV=null;render();tick();};
-   OV={t:'pick',q:l.pno,rows:[],store,then:p=>set({id:p.id,name:p.name,pno:p.pno,stock:p.stock,mrp:p.mrp,rack:p.rack||''})};render();
-   const r=l.pno?await api('GET',`/parts?${qs({q:l.pno,store,size:30})}`):null;if(r&&OV&&OV.t==='pick'&&OV.q===l.pno){OV.rows=r.rows;render();}return true;}
+   const q0=l.pno||l.name||'';OV={t:'pick',q:q0,rows:[],store,then:p=>set({id:p.id,name:p.name,pno:p.pno,stock:p.stock,mrp:p.mrp,rack:p.rack||''})};render();
+   const r=q0?await api('GET',`/parts?${qs({q:q0,store,size:30})}`):null;if(r&&OV&&OV.t==='pick'&&OV.q===q0){OV.rows=r.rows;render();}return true;}
   case 'price':{const ids=[...document.querySelectorAll('[data-psel]:checked')].map(x=>+x.dataset.psel);if(!ids.length){toast('Tick the items to update');return true;}return priceApprove(ids);}
   case 'pbulk':UI.pbulk=UI.pbulk||{};UI.pbulk[id]=!UI.pbulk[id];render();return true;
   case 'pball':pbRows(id).forEach(l=>{const c=document.querySelector(`[data-psel="${l.id}"]`);if(c)c.checked=t.checked;});return true;
@@ -1023,7 +1028,7 @@ function stkLine(){if(!OV||OV.t!=='stk')return '';const now=Number(OV.part.stock
  if(!/^\d+$/.test(q))return m==='set'?`Type the number you counted. Now ${now}.`:`Type how many pieces came in. Now ${now}.`;const after=m==='set'?+q:now+(+q),d=after-now;return d===0?`No change: the stock stays ${now}.`:`Stock will be ${after} (${d>0?'+':''}${d}).${d<0?' Write a note: why is it less?':''}`;}
 function stkPrev(t){if(t.id==='stmode'){OV.mode=t.value;const l=document.querySelector('label[for="stq"]');if(l&&l.firstChild)l.firstChild.textContent=t.value==='set'?'Counted number on the rack *':'How many pieces came in? *';const w=document.getElementById('stwhy');if(w&&['Came without a bill','Counted the rack'].includes(w.value))w.value=t.value==='set'?'Counted the rack':'Came without a bill';}
  const el=document.getElementById('stprev');if(el)el.textContent=stkLine();}
-function flowInput(t){if(OV&&OV.t==='stk'&&(t.id==='stq'||t.id==='stmode')){stkPrev(t);return true;}if(/^ml(mrp|cp|st|buy)$/.test(t.id)){mlMargin();return true;}if(t.dataset.pr){if(t.id.startsWith('pd-'))t.dataset.dirty='1';priceLive(t.dataset.pr,t.id.split('-')[0]);return true;}if(t.dataset.arm){remChips(t.dataset.arm);return true;}if(t.dataset.act==='fu-l'&&['pno','name','mrp'].includes(t.dataset.k)){const l=FU.lines[+t.dataset.i];if(l){l[t.dataset.k]=t.value;fuMark(+t.dataset.i);}return true;}return false;}
+function flowInput(t){if(OV&&OV.t==='stk'&&(t.id==='stq'||t.id==='stmode')){stkPrev(t);return true;}if(/^ml(mrp|cp|st|buy)$/.test(t.id)){mlMargin();return true;}if(t.dataset.pr){if(t.id.startsWith('pd-'))t.dataset.dirty='1';priceLive(t.dataset.pr,t.id.split('-')[0]);return true;}if(t.dataset.arm){remChips(t.dataset.arm);return true;}if(t.id&&t.id.startsWith('ppn-')){t.classList.toggle('need',!t.value.trim());return true;}if(t.dataset.act==='fu-l'&&['pno','name','mrp'].includes(t.dataset.k)){const l=FU.lines[+t.dataset.i];if(l){l[t.dataset.k]=t.value;fuMark(+t.dataset.i);}return true;}return false;}
 // a bill page that does not load says why on the page, not a broken picture (Sam 16 Dec 12:40 PM IST: Nagaraj and Ganesh saw an
 // error, not the photo)
 document.addEventListener('error',async e=>{const i=e.target;if(!(i instanceof HTMLImageElement)||!i.classList.contains('bf-img')||i.dataset.err)return;i.dataset.err='1';

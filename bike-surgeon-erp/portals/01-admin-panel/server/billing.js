@@ -2540,6 +2540,7 @@ if (new URLSearchParams(window.location.search).get('autoprint') === '1') { wind
 }
 
 // print-invoice-service.php: A5 SERVICE TAX INVOICE (svc = the service_invoice row; for a job card bill without one, its bill date)
+const NEXT_KM = 2500;   // the next service: after 2500 km (Sam 18 Dec 2026)
 function prService(S, svc, c, note = '') {
   const inv = c.invoice, T = S.T.bs, jcId = iv(svc.job_card_id) || c.job_card_id;
   const j = c.job_card || (T.job_card || []).find(x => iv(x.id) === jcId) || {};
@@ -2550,7 +2551,10 @@ function prService(S, svc, c, note = '') {
   const cats = [], key = s => kNo(mtrim(String(s ?? '')).toLowerCase()), mine = new Set((T.job_labour_items || []).filter(x => iv(x.job_card_id) === jcId).map(x => key(x.labour_name)));
   for (const lc of [...(T.labour_charges || [])].sort((a, b) => iv(a.id) - iv(b.id)))
     if (lc.category != null && mtrim(String(lc.category)) !== '' && mine.has(key(lc.job_description))) { const k = upA(ptrim(String(lc.category))); if (k !== '' && !cats.includes(k)) cats.push(k); }
-  const sd = pdmy(svc.date ?? '') || pymd(svc.date ?? '') || pymd(S.today), next = dmyOf(new Date(sd.getTime() + 30 * 864e5));
+  // Sam 18 Dec 2026: the next service after 2500 km for every customer (it was 1000 km and 30 days). Its day: when the bike has run
+  // 2500 km at the job card's daily running (5 to 120 days; none written: 25 km a day, 100 days), the day of the advisors' reminder call
+  const kmd = Math.round(Number(j.daily_km_avg) || 0), nDays = kmd > 0 ? Math.min(120, Math.max(5, Math.ceil(NEXT_KM / kmd))) : NEXT_KM / 25;
+  const sd = pdmy(svc.date ?? '') || pymd(svc.date ?? '') || pymd(S.today), next = dmyOf(new Date(sd.getTime() + nDays * 864e5));
   let jcDate = '-';
   if (!empty(j.created_at)) { const s = String(j.created_at), m = /^(\d{1,4})-(\d{1,2})-(\d{1,2}) (\d{1,2}):(\d{1,2}):(\d{1,2})$/.exec(s), d = (m ? mkDate(+m[1], +m[2], +m[3]) : null) || pdmy(s) || pymd(s); if (d) jcDate = dmyOf(d); }
   const odo = iv(j.odo_reading ?? 0), name = falsy(inv.customer_name ?? '') ? j.name ?? '' : inv.customer_name, phone = falsy(inv.customer_phone ?? '') ? j.phone ?? '' : inv.customer_phone;
@@ -2628,7 +2632,7 @@ ${gstin !== '' ? `            <div class="r"><span>Customer GSTIN</span><span cl
             <div class="r"><span>Fuel Level</span><span>${hq(j.fuel_level ?? '-')}</span></div>
         </div>
     </div>
-    <div class="next">&#128276; Next Service Due: ${hq(next)}${odo > 0 ? ` &nbsp;|&nbsp; Next Service KM: ${nf(odo + 1000, 0)} km` : ''}</div>
+    <div class="next">&#128276; Next Service Due: ${hq(next)}${odo > 0 ? ` &nbsp;|&nbsp; Next Service KM: ${nf(odo + NEXT_KM, 0)} km` : ''}</div>
 </div>
 
 ${c.free_service ? `<div class="free-banner">

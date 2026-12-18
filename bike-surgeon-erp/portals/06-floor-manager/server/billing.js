@@ -101,7 +101,7 @@ function sources(x) {
   return {
     jc: { tables: ['job_card'], need: true, sql: `SELECT ${J({ id: 'id', p: sub('vehicle_number', 24), mk: sub('make', 40), mo: sub('model', 60),
       n: sub('name', 80), ph: sub('phone', 20), svc: sub('service_type', 200), pkg: sub('service_package', 12), est: sub('estimated_cost', 14),
-      km: sub('odo_reading', 12), st: sub('status', 24), ap: sub('approval', 16), at: sub('created_at', 30), done: sub('completed_at', 30),
+      km: sub('odo_reading', 12), avg: sub('daily_km_avg', 12), st: sub('status', 24), ap: sub('approval', 16), at: sub('created_at', 30), done: sub('completed_at', 30),
       go: sub('mechanic_assigned_at', 30), due: sub('delivery_time', 30), mech: 'mechanic_id', bay: 'bay_id', by: 'created_by',
       byn: sub('created_by_name', 40), free: 'is_free_service_claim', tab: TAB, ms: MS,
       td: `CASE WHEN dd='${x.dd}' AND mm='${x.mm}' AND yy='${x.yy}' THEN 1 ELSE 0 END` })} FROM \`job_card\`` },
@@ -129,6 +129,10 @@ function sources(x) {
       "WHERE status IN ('PENDING','ACCEPTED') OR id > (SELECT IFNULL(MAX(t2.id), 0) - 300 FROM `tray_requests` t2)" },
     rem: { tables: ['next_service_reminders'], sql: `SELECT ${J({ a: 'advisor_id', n: 'COUNT(*)' })} FROM \`next_service_reminders\` WHERE booked = 0 ` +
       'AND next_service_due <= CURDATE() AND (next_call_due IS NULL OR next_call_due <= CURDATE()) GROUP BY advisor_id' },
+    // the reminders the old service app called or closed (Sam 18 Dec: the reminder calls move here, server/remind.js)
+    remr: { tables: ['next_service_reminders'], sql: `SELECT ${J({ jc: 'job_card_id', a: 'advisor_id', st: sub('last_call_status', 16), bk: 'booked',
+      ncd: sub('next_call_due', 30), n: 'call_attempt', lat: sub('last_call_at', 30), bat: sub('booked_at', 30), rm: sub('remarks', 200) })} ` +
+      'FROM `next_service_reminders` WHERE booked = 1 OR call_attempt > 0' },
     quo: { tables: ['quotations'], sql: `SELECT ${J({ n: 'COUNT(*)' })} FROM \`quotations\`` },
   };
 }
@@ -235,7 +239,7 @@ function view() {
       mech: m ? s(m.n, 60) : (num(j.mech) ? `Mechanic ${num(j.mech)}` : ''), mid: num(j.mech) || 0,
       bay: b ? s(b.n, 30) : (num(j.bay) ? `Bay ${num(j.bay)}` : ''),
       by: s(j.byn, 40) || (a ? s(a.n, 40) : ''), bid: num(j.by) || 0, free: num(j.free) === 1,
-      ms: ['o', 's', 'c'].includes(j.ms) ? j.ms : '', bi: num(j.bay) || 0 };
+      ms: ['o', 's', 'c'].includes(j.ms) ? j.ms : '', bi: num(j.bay) || 0, kmd: Math.max(0, Math.round(num(j.avg))) };
     if (bill) c.bill = { no: s(bill.no, 30), st: up(bill.st) };
     if (pr) {
       // as job-cards.php: nobody attended yet = status exactly 'pending'; a part being checked = item_status exactly 'checking'
@@ -276,7 +280,9 @@ function view() {
   const bayList = (R.bay || []).map(b => ({ id: num(b.id), n: s(b.n, 30), cam: !!camOf(b) })).filter(b => b.id > 0).sort((a, b) => a.n.localeCompare(b.n, 'en', { numeric: true }));
   // the camera links of the bays (server/cams.js plays them through this server); not in what the pages get
   const cams = new Map((R.bay || []).filter(b => num(b.id) > 0 && camOf(b)).map(b => [num(b.id), camOf(b)]));
-  return { at: Date.now(), today, cards, tabs, bookings, bk, rem, quotes: num(((R.quo || [])[0] || {}).n), mechs, advisors, trays, bayList, cams,
+  const remOld = new Map();
+  for (const r of R.remr || []) { const k = num(r.jc); if (k > 0) remOld.set(k, r); }
+  return { at: Date.now(), today, cards, tabs, bookings, bk, rem, remOld, quotes: num(((R.quo || [])[0] || {}).n), mechs, advisors, trays, bayList, cams,
     has: { bk: !L.warn.bk && !!R.bk, pr: !L.warn.pr && !!R.pr, cl: !L.warn.cl && !!R.cl, qc: !L.warn.qc && !!R.qc, rem: !L.warn.rem && !!R.rem, bill: !L.warn.inv && !!R.inv,
       tr: !L.warn.tr && !!R.tr } };
 }
@@ -317,13 +323,15 @@ function live(user, rev) {
   }
   // a mechanic marked Inactive (the admin panel, Sam 18 Dec) is left out, unless a job card is still with him
   let off = new Set(); try { off = require('./wf').mechOff(); } catch { /* no admin panel here */ }
+  // the reminder calls due (Sam 18 Dec: after 2500 km, server/remind.js), else the old service app's count
+  let rem = null; try { rem = require('./remind').kpi(user, me); } catch (e) { console.error('Reminder calls, count:', e.message); }
   return { rev: revOf(), link: status(), ready: true, today: V.today, now: C.stamp(C.now()), me, mstats: [...ms.values()].filter(m => !off.has(m.id) || m.now.length),
     counts: { tabs: V.tabs, all: V.cards.length, made: today.length, mine: me ? today.filter(c => c.bid === me.id).length : 0, byAdv,
       todayTabs: { p: today.filter(c => c.tab === 'p').length, o: today.filter(c => c.tab === 'o').length, c: today.filter(c => c.tab === 'c').length, n: today.filter(c => c.tab === 'n').length },
       doneToday: doneToday.filter(c => c.tab === 'c' && !paused(c)).length, naToday: doneToday.filter(c => c.tab === 'n').length,
       paused: V.cards.filter(paused).length,
-      bk: V.bk, quotes: V.quotes, rem: { mine: me ? V.rem[String(me.id)] || 0 : 0, all: Object.values(V.rem).reduce((a, n) => a + n, 0) } },
-    cards, bookings: V.bookings.slice(0, 300), mechs: off.size ? V.mechs.map(m => off.has(m.id) ? { ...m, off: true } : m) : V.mechs, advisors: V.advisors, has: V.has,
+      bk: V.bk, quotes: V.quotes, rem: rem || { mine: me ? V.rem[String(me.id)] || 0 : 0, all: Object.values(V.rem).reduce((a, n) => a + n, 0) } },
+    cards, bookings: V.bookings.slice(0, 300), mechs: off.size ? V.mechs.map(m => off.has(m.id) ? { ...m, off: true } : m) : V.mechs, advisors: V.advisors, has: rem ? { ...V.has, rem: true } : V.has,
     // the mechanic manager's floor; also for the service manager, whose Bays page shows each bay with its camera (Sam 1 Dec)
     ...(user && (user.mech || user.role === 'owner' || user.role === 'service_manager') ? { mm: mmView() } : {}) };
 }
@@ -456,4 +464,4 @@ const camUrl = id => (V && V.cams.get(Math.floor(num(id)))) || '';
 // a job card changed here (newjc.js Additional labour): read again at once, not from the 3 s copy
 const GEN = new Map();
 const forget = id => { const n = Math.floor(Number(id)); cache.delete(n); GEN.set(n, (GEN.get(n) || 0) + 1); if (GEN.size > 500) GEN.delete(GEN.keys().next().value); };
-module.exports = { on, start, live, list, card, forget, status, tick, when, view: () => V, camUrl, CARD_KEYS };
+module.exports = { on, start, live, list, card, forget, status, tick, when, view: () => V, camUrl, CARD_KEYS, advisorOf };

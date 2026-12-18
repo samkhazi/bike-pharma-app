@@ -259,7 +259,7 @@ function fromHash() {
   // the bike check of a job card (insp.js, Sam 5 Dec): #check-<job card>-<1|2|3>
   m = h.match(/^check-(\d{1,9}-[123])$/); if (m) { UI.route = 'check'; UI.param = m[1]; return true; }
   m = h.match(/^jobs(?:-([poncx]|all))?$/); if (m) { UI.route = 'jobs'; UI.param = ''; if (m[1]) UI.tab = m[1]; return true; }
-  if (['today', 'bookings', 'mechanics', 'mm', 'trays', 'bays', 'pickups', 'parts', 'pa', 'reviews', 'calls', 'fu', 'cover', 'idle', 'mrep-today', 'mrep'].includes(h)) { UI.route = h; UI.param = ''; return true; }
+  if (['today', 'bookings', 'mechanics', 'mm', 'trays', 'bays', 'pickups', 'parts', 'pa', 'reviews', 'calls', 'fu', 'cover', 'idle', 'mrep-today', 'mrep', 'remind'].includes(h)) { UI.route = h; UI.param = ''; return true; }
   return false;
 }
 function toast(t) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = t; document.body.appendChild(el); setTimeout(() => el.remove(), 2600); }
@@ -287,6 +287,9 @@ function nav() {
     if (w.rev) items.splice(at(items.some(x => x[0] === 'pa') ? 'pa' : 'jobs'), 0, w.rev);
     if (w.fu) items.splice(at(items.some(x => x[0] === 'pickups') ? 'pickups' : 'bookings'), 0, w.fu);
     if (w.calls) items.splice(at('bookings'), 0, w.calls); }
+  // the reminder calls after 2500 km (remind.js, Sam 18 Dec): the advisors, Sultan and the owners, before the mechanics
+  { const r = !mech && window.BSF.rcNav ? BSF.rcNav() : null, i = items.findIndex(x => x[0] === 'mechanics');
+    if (r) items.splice(i < 0 ? items.length : i, 0, r); }
   // the service manager's Bays page (mech.js): every running bay with its job card and camera (Sam, 1 Dec)
   const mb = D && D.mm;
   if (ME && ME.role === 'service_manager' && !mech && !isPick() && mb) items.push(['bays', 'Live bays', 'dash', `${mb.bays.filter(b => b.now.length).length}/${mb.bays.length}`]);
@@ -387,7 +390,8 @@ function pToday() {
   ${kpi('jobs', 'Ongoing', k.tabs.o, `<b>${k.todayTabs.o}</b> of today's · <b>${oldO}</b> older than 7 days${k.paused ? ` · <b>${k.paused}</b> paused` : ''}`, false, 'data-tab="o" data-age=""')}
   ${kpi('jobs', 'Completed today', k.doneToday, `<b>${k.tabs.c}</b> in the Completed tab${k.naToday ? ` · <b>${k.naToday}</b> not approved today` : ''}`, false, 'data-tab="c" data-age=""')}
   ${kpi('bookings', 'Online bookings waiting', D.has.bk ? k.bk.pending : '—', D.has.bk ? `<b>${k.bk.today}</b> came today · <b>${k.bk.sched}</b> booked for today` : 'Bookings cannot be read', D.has.bk && k.bk.pending > 0)}
-  <div class="kpi"><span class="l">Service reminders due</span><span class="v">${D.has.rem ? (me ? k.rem.mine : k.rem.all) : '—'}</span><span class="n">${me ? 'Calls due for you' : 'Calls due, all advisors'}</span></div>
+  ${window.BSF.rcOn && BSF.rcOn() ? kpi('remind', 'Reminder calls due', D.has.rem ? (me ? k.rem.mine : k.rem.all) : '—', me ? 'Calls due for you · after 2500 km' : 'Calls due, all advisors · after 2500 km', false)
+    : `<div class="kpi"><span class="l">Service reminders due</span><span class="v">${D.has.rem ? (me ? k.rem.mine : k.rem.all) : '—'}</span><span class="n">${me ? 'Calls due for you' : 'Calls due, all advisors'}</span></div>`}
  </div>`;
   const att = attention(), attHtml = att.length ? `<div>${att.slice(0, 10).map(x => `<a class="att" href="#jc-${x.c.id}"><span class="ico p-${x.tone}">${ic(x.ico)}</span><span class="grow"><b>${esc(x.t)}</b><small>#${x.c.id} · ${esc(x.c.p || '—')} · ${esc(x.s)}</small></span>${ic('chev', 'i chev')}</a>`).join('')}</div>${att.length > 10 ? `<p class="note">And ${att.length - 10} more.</p>` : ''}`
     : '<div class="empty">Nothing needs attention right now.</div>';

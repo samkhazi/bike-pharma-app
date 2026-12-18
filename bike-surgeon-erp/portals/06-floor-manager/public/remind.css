@@ -1,0 +1,11 @@
+/* Reminder calls (remind.js, Sam 18 Dec 2026): the calls after 2500 km, in the look of the booking calls (wf.css) */
+.rc{display:flex;flex-direction:column;gap:12px}
+.rc-tools{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.rc-q{width:300px}
+.rc-advs{margin-top:-2px}
+.rc-bk .wf-bkh .mono{font-size:15.5px;letter-spacing:.02em}
+.rc-bk .wf-bkh b + b{font-weight:700;color:var(--muted)}
+.rc-more{display:flex;justify-content:center}
+.wf-who .mono{font-weight:800}
+.wf-who a .i{width:14px;height:14px;vertical-align:-2px}
+@media (max-width:860px){.rc-q{width:100%}}

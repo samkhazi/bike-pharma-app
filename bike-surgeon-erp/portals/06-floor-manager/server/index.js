@@ -39,6 +39,9 @@ const jcdel = require('./jcdel');
 // 14 Dec 2026 (Sam 1:23 PM IST; Figma "Estimate (14 Dec)" E1, E2): the job card's estimate for the advisors, Sultan and the
 // owners: its lines and total, Print / PDF and Send on WhatsApp, made and sent by the admin panel (server/est.js)
 const est = require('./est');
+// 18 Dec 2026 (Sam 3:47 PM IST: "रिमाइंडर कॉल ... 2500 किलोमीटर के बाद सर्विस कॉल ... ओल्ड डेटा भी"): each advisor's reminder calls, worked
+// out from the job cards (daily running, 2500 km), the old service app's calls kept (server/remind.js)
+const remind = require('./remind');
 
 function createApp() {
   const app = express();
@@ -103,6 +106,7 @@ function createApp() {
     cover.routes(app, requireUser);
     mrep.routes(app, requireUser);
     est.routes(app, requireUser);
+    remind.routes(app, requireUser);
     if (jcdel.on()) jcdel.routes(app, requireUser);
     // read only until switch day: approvals, bookings and mechanics are changed in the service app (the billing); a new job
     // card is made above (/api/newjc). Sign in, sign out, a PIN change and the other panels' feeds still work.

@@ -23,13 +23,16 @@ with sync_playwright() as p:
         u = hit[k]; rec = {'page': u, 'files': []}
         try:
             page.goto(u, wait_until='domcontentloaded')
-            try: page.wait_for_function("k => [...document.querySelectorAll('img')].some(i => (i.currentSrc || i.src || i.dataset.src || '').toUpperCase().replace(/[^A-Z0-9]/g, '').includes(k))", arg=k, timeout=20000)
+            try: page.wait_for_function("() => [...document.querySelectorAll('img')].some(i => /\\/g\\/[0-9a-f]{32}\\//.test(i.currentSrc || i.src || i.dataset.src || ''))", timeout=20000)
             except Exception: pass
             srcs = page.evaluate("() => [...document.querySelectorAll('img,source,[style*=background]')].flatMap(e => [e.currentSrc, e.src, e.dataset && e.dataset.src, e.srcset, getComputedStyle(e).backgroundImage]).filter(Boolean).join(' ')")
             urls = []
             for x in re.findall(r'(?:https?:)?//[^\s"\'(),]+\.(?:jpe?g|png|webp)|/s/[^\s"\'(),]+\.(?:jpe?g|png|webp)', srcs, re.I):
                 x = ('https:' + x) if x.startswith('//') else ('https://shop.heromotocorp.com' + x) if x.startswith('/') else x
-                if k in up(x.rsplit('/', 1)[-1]) and x not in urls: urls.append(x)
+                # a product's own photos sit in a gallery folder /g/<32 hex>/ and are named after its number, often shortened
+                # (50600-ACL-000 -> 50600-acl-800x800.jpeg): the name must start with the number's first 8 characters
+                nm = up(x.rsplit('/', 1)[-1])
+                if re.search(r'/g/[0-9a-f]{32}/', x) and (k in nm or (len(k) >= 8 and nm.startswith(k[:8]))) and x not in urls: urls.append(x)
             big = sorted(urls, key=lambda x: (0 if '800x800' in x else 1))   # the 800x800 copies first
             for j, x in enumerate(big[:2]):
                 r = ctx.request.get(x, timeout=45000)

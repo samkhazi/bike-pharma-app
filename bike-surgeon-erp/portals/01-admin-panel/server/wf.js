@@ -208,6 +208,8 @@ function returns(me) {
   return { now: t.ymdHis, today: t.ymd, list: L.map(retView), why: RET_WHY, me: { san: isSaniya(me) || isOwner(me), mgr: isSvc(me) || isOwner(me), owner: isOwner(me) },
     directors: directors().length, mail: mail.ready() };
 }
+// the menu count on Return orders (counter.js counts): the returns waiting for Saniya's Accept
+function retNew() { try { tables(); const r = db.one("SELECT COUNT(*) AS n FROM wf_ret WHERE st = 'new'"); return (r && r.n) || 0; } catch { return 0; } }
 function retOf(id) { tables(); const r = db.one('SELECT * FROM wf_ret WHERE id = ?', iv(id)); if (!r) throw fail(404, 'No such return.'); return r; }
 // the part's line on the job card's bill (by its name), for Accept / Back to stock / Written off
 async function lineOf(r) {
@@ -229,17 +231,33 @@ async function offBill(me, r, back) {
   return back ? `off the bill ${bill.no || '#' + bill.id}, back to stock` : `off the bill ${bill.no || '#' + bill.id}, written off`;
 }
 async function closeSpr(me, r) { if (r.spr > 0) { try { await X.approveReturn(me, r.spr); } catch (e) { console.error('return: the billing request', r.spr, e.message); } } }
+// Accept: the part off the job card's bill and back to stock, the billing's request done
+async function retAccept(me, r) {
+  const t = now().ymdHis, who = clean(me.name, 60) || 'Staff';
+  const msg = await offBill(me, r, true);
+  db.run("UPDATE wf_ret SET st = 'acc', acc_at = ?, acc_by = ?, close_res = ? WHERE id = ? AND st = 'new'", t, who, msg, r.id);
+  await closeSpr(me, r);
+  X.audit(me, 'return accepted', `${r.id} ${r.part}: ${msg}`);
+  return { msg: `${r.part}: accepted, ${msg}.` };
+}
+// Sam 18 Dec 3:33 PM IST: Prasad returns a part, Saniya accepts it and the part comes off the invoice. Accept return on the Parts
+// requests page (whoever attends the parts requests) is the same Accept when the return is on Return orders; a return that is not
+// there (or not new any more) is only marked done, as before
+async function retSpr(me, spr) {
+  await X.need(me, 'parts');
+  tables();
+  const r = db.one("SELECT * FROM wf_ret WHERE spr = ? AND st = 'new' ORDER BY id DESC LIMIT 1", iv(spr));
+  if (r) return retAccept(me, r);
+  await X.approveReturn(me, spr);
+  return { msg: 'Return marked done. Take the part off the invoice if it is still there.' };
+}
 async function retAct(me, id, act, b) {
   const r = retOf(id), t = now().ymdHis, who = clean(me.name, 60) || 'Staff';
   const san = isSaniya(me) || isOwner(me), mgr = isSvc(me) || isOwner(me);
   if (act === 'accept') {
     if (!san) throw fail(403, 'Only Saniya accepts a return.');
     if (r.st !== 'new') throw fail(409, 'This return is not new any more.');
-    const msg = await offBill(me, r, true);
-    db.run("UPDATE wf_ret SET st = 'acc', acc_at = ?, acc_by = ?, close_res = ? WHERE id = ? AND st = 'new'", t, who, msg, r.id);
-    await closeSpr(me, r);
-    X.audit(me, 'return accepted', `${r.id} ${r.part}: ${msg}`);
-    return { msg: `${r.part}: accepted, ${msg}.` };
+    return retAccept(me, r);
   }
   if (act === 'damaged') {
     if (!san) throw fail(403, 'Only Saniya marks a return damaged.');
@@ -842,4 +860,4 @@ function start() {
   setInterval(() => { remind(); reportTick(); invoiceTick(); }, 60000).unref();
 }
 
-module.exports = { pub, routes, start, settings, fines, remind, reportTick, reportPdf, pointsOf, jcInvoice, invoiceTick, _: { tables, POINTS, XY, PST, RET_WHY, isSaniya, isNagaraj } };
+module.exports = { pub, routes, start, settings, fines, remind, reportTick, reportPdf, pointsOf, jcInvoice, invoiceTick, retSpr, retNew, _: { tables, POINTS, XY, PST, RET_WHY, isSaniya, isNagaraj } };

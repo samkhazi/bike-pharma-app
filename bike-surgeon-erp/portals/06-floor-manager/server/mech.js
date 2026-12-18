@@ -239,8 +239,10 @@ async function estimate(user, id, b) {
     return { ok: true, msg: 'Saved!' };
   });
 }
+// a line's own name first (Saniya can bill a part under another name, Sam 16 Dec): the same name Return orders looks for on the
+// bill (01-admin-panel server/wf.js lineOf)
 async function billParts(n) {
-  const r = await rows(`SELECT ${J({ id: 'ii.id', n: "COALESCE(p.name,'Item')", pn: "COALESCE(p.serial_no,'-')", q: 'ii.qty' })} FROM \`invoice_items\` ii LEFT JOIN \`cms_products\` p ` +
+  const r = await rows(`SELECT ${J({ id: 'ii.id', n: "COALESCE(NULLIF(TRIM(ii.name),''),p.name,'Item')", pn: "COALESCE(NULLIF(TRIM(ii.serial_no),''),p.serial_no,'-')", q: 'ii.qty' })} FROM \`invoice_items\` ii LEFT JOIN \`cms_products\` p ` +
     `ON p.id=ii.product_id WHERE ii.invoice_id=(SELECT id FROM \`invoice\` WHERE job_card_id=${n} ORDER BY id DESC LIMIT 1) ORDER BY ii.id ASC;`);
   return r.map(x => ({ id: num(x.id), n: String(x.n ?? ''), pn: String(x.pn ?? ''), q: num(x.q) }));
 }
@@ -288,7 +290,8 @@ async function parts(user, id, b) {
   });
 }
 async function giveBack(user, id, b) {
-  mmOnly(user);
+  // Sam 18 Dec 3:33 PM IST: the parts login (Prasad) returns a part too, not only the mechanic manager
+  if (!canPush(user)) throw fail(403, 'Only the parts login, the mechanic manager or the owner can return a part.');
   // Sam 4 Dec (Flow 9): the reason and a note; the return then waits on Saniya's Return orders (server/wf.js, the admin panel)
   const W = require('./wf'), why = String(b.why ?? '').trim(), note = mb(String(b.note ?? '').replace(/\s+/g, ' ').trim(), 300);
   if (!W.RET_WHY.includes(why)) throw fail(422, 'Pick why the part goes back.');
@@ -493,8 +496,8 @@ async function detail(user, id) {
   await ready();
   const j = await jcOf(id), n = j.id, mm = isMM(user), adv = advisorPoints(j);
   // Sam 11 Dec: the advisors' job card has Work done and the customer's issues too (fa: the floor buttons of an advisor)
-  const fa = !mm && canSc(user);
-  const [g, chk, bill, back] = await Promise.all([qcGet(n), mm || fa ? issuesOf(n) : [], mm ? billParts(n) : [], mm ? returnsOf(n) : []]);
+  const fa = !mm && canSc(user), pp = !mm && !!user && user.pp === true;
+  const [g, chk, bill, back] = await Promise.all([qcGet(n), mm || fa ? issuesOf(n) : [], mm || pp ? billParts(n) : [], mm || pp ? returnsOf(n) : []]);
   const fl = flowOf(j);
   const levels = levelsOf(user);
   let next = 0; for (const L of [1, 2, 3]) if (!passed(g[L])) { next = L; break; }
@@ -511,8 +514,11 @@ async function detail(user, id) {
   const I = require('./insp'), ik = I.applies(n) ? I.need(n) : null;
   const out = { on: on(), mm, fa, floor: canFloor(user), levels, flow: fl, canSc: canSc(user), insp: ik ? { n1: ik.n1, n2: ik.n2, N: ik.N } : null,
     qc: { req: adv.length > 0, adv, recs, next, form, meta: Object.fromEntries([1, 2, 3].map(L => [L, { title: QC[L].title, who: QC[L].who, when: QC[L].when }])) } };
-  // the parts login: only its part push
-  if (!mm && user && user.pp) return { ...out, pp: true, j: { id: n, ms: j.ms, st: String(j.st ?? ''), ap: String(j.ap ?? '') } };
+  // a part waits for Saniya while its return is not done
+  const waiting = new Set(); for (const r of back) if (r.st !== 'done') for (const x of r.names) waiting.add(x.trim().toLowerCase());
+  const billed = bill.map(p => ({ ...p, back: waiting.has(p.n.trim().toLowerCase()) }));
+  // the parts login: its part push, and (Sam 18 Dec) the parts of the latest bill with ↩ Return and the returns asked
+  if (pp) return { ...out, pp: true, j: { id: n, ms: j.ms, st: String(j.st ?? ''), ap: String(j.ap ?? '') }, parts: billed, returns: back };
   const by = mm || fa ? issBy(n) : new Map();
   const issues = chk.map(x => { const w = by.get(Math.floor(num(x.id))); return { id: num(x.id), t: String(x.t ?? ''), st: String(x.st ?? '').trim().toLowerCase(), why: String(x.why ?? ''), at: String(x.at ?? ''),
     by: w ? String(w.by || '') : '', byAt: w ? String(w.at || '') : '' }; });
@@ -524,10 +530,9 @@ async function detail(user, id) {
   if (!mm) return out;
   // the mechanic manager's buttons: the job card, the customer's issues, the 23 points, the parts of the latest bill and their returns
   const cur = pointsOf(j);
-  const waiting = new Set(); for (const r of back) if (r.st !== 'done') for (const x of r.names) waiting.add(x.trim().toLowerCase());
   return { ...out, j: jj, issues, need,
     points: NJ.POINTS.map(label => { const v = cur[label]; return { label, st: v && typeof v === 'object' && NJ.POINT_ST.includes(v.status) ? v.status : 'not_checked', date: v && typeof v === 'object' && v.date ? String(v.date) : '' }; }),
-    parts: bill.map(p => ({ ...p, back: waiting.has(p.n.trim().toLowerCase()) })),
+    parts: billed,
     returns: back,
   };
 }

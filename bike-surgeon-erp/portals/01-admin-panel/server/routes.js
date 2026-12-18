@@ -921,7 +921,7 @@ router.get('/bill/parts/history', bwRun(req => bw.prHistory(req.me, req.query.jc
 router.get('/bill/parts/overview', bwRun(req => bw.prfOverview(req.me, String(req.query.p || ''))));
 const PARTS_ACTS = {
   // olddone (Sam 7 Dec): the owner marks the old open requests done, the history stays
-  attend: (me, b) => bw.attend(me, b.ids), done: (me, b) => bw.markDone(me, b.id), olddone: me => bw.oldDone(me), 'return': (me, b) => bw.approveReturn(me, b.id), 'delete': (me, b) => bw.delRequest(me, b.id),
+  attend: (me, b) => bw.attend(me, b.ids), done: (me, b) => bw.markDone(me, b.id), olddone: me => bw.oldDone(me), 'return': (me, b) => wf.retSpr(me, b.id), 'delete': (me, b) => bw.delRequest(me, b.id),
   assign: (me, b) => bw.assign(me, b), unassign: (me, b) => bw.unassign(me, b.id), weekly: (me, b) => bw.weekly(me, b),
   order: (me, b) => bw.orderPart(me, b),   // Sam 1 Dec: a requested part onto the billing's Daily Order Sheet, brand-wise
   // Sam 2 Dec, the parts request flow: the brand's counter attends, adds each part, sends the rest to Nagaraj; Nagaraj arranges

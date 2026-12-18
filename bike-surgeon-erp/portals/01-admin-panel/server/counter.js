@@ -1178,8 +1178,10 @@ function counts(me) {
   const po = db.one("SELECT SUM(status = 'open') AS o, SUM(status = 'arrived') AS a, SUM(status IN ('open', 'ordered') AND due < ?) AS l FROM preorders", today) || {};
   const mw = db.one("SELECT COUNT(*) AS n FROM mechanics WHERE status = 'waiting'") || {};
   const mo = db.one('SELECT COUNT(*) AS n, SUM(substr(added_at, 1, 10) = ?) AS d, SUM(substr(added_at, 1, 7) = ?) AS m FROM mechanics', today, today.slice(0, 7)) || {};
+  // Sam 18 Dec: returns waiting for Saniya's Accept (Return orders)
+  let ret = 0; try { ret = require('./wf').retNew(); } catch { /* the workflow tables come with the admin panel's update */ }
   return { po: { open: po.o || 0, arrived: po.a || 0, late: po.l || 0 }, mech: { waiting: mw.n || 0 }, mob: { today: mo.d || 0, month: mo.m || 0, total: mo.n || 0 },
-    canCheck: canCheck(me) };
+    ret, canCheck: canCheck(me) };
 }
 const bump = () => { try { db.setSetting('revision', Number(db.setting('revision', '0')) + 1); } catch { /* the pages ask again later */ } };
 

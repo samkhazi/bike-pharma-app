@@ -252,6 +252,12 @@ function partsHtml(d, f) {
   <button class="btn" data-mm="padd" data-id="${j.id}">${ic('plus')}Add</button></div>
   ${f.parts.length ? `<div class="tags">${f.parts.map((p, i) => `<span class="chip">${esc(p)} <button class="x" data-mm="pdel" data-id="${j.id}" data-k="${i}" aria-label="Remove">×</button></span>`).join('')}</div>` : ''}
   <div><button class="btn pri" data-mm="psend" data-id="${j.id}" ${f.parts.length ? busy('psend') : 'disabled'}>${ic('box')}Send parts request${f.parts.length ? ` (${f.parts.length})` : ''}</button></div></div>`;
+  return est + req + retHtml(d, f, j.id);
+}
+// the parts of the latest bill with ↩ Return, and the returns asked: the mechanic manager's Parts card and (Sam 18 Dec) the parts
+// login's job card
+function retHtml(d, f, id) {
+  const j = { id };
   // a return needs its reason (Sam 4 Dec, Flow 9): Saniya sees it on Return orders; damaged in the box goes to Sultan
   const rf = f.ret, back = d.parts.length ? `<div class="mm-sec"><b>Parts on the latest bill</b>${d.parts.map(p => { const open = !p.back && rf && rf.k === p.n; return `<div class="chk"><span class="c">${ic('box')}</span><span class="grow"><b>${esc(p.n)}</b><br><small class="muted mono">${esc(p.pn)} · qty ${esc(p.q)}</small></span>
     ${p.back ? pill('Return waiting', 'orange') : open ? '' : `<button class="btn" data-mm="ret" data-id="${j.id}" data-k="${esc(p.n)}" ${busy('ret')}>↩ Return</button>`}</div>
@@ -260,7 +266,7 @@ function partsHtml(d, f) {
     <div class="row"><button class="btn pri" data-mm="rsend" data-id="${j.id}" ${busy('ret')}>↩ Send back</button><button class="btn" data-mm="rclose" data-id="${j.id}">Cancel</button></div>
     <p class="note">Saniya sees it on Return orders. A part damaged in the box goes to Sultan with its photo.</p></div>` : ''}`; }).join('')}</div>` : '';
   const rets = d.returns.length ? `<div class="mm-sec"><b>Returns asked</b>${d.returns.map(r => `<div class="chk"><span class="c">↩</span><span class="grow"><b>${esc(r.names.join(', ') || '—')}</b><br><small class="muted">${esc(B.when(r.at) || '')}</small></span>${r.st === 'done' ? pill('Done', 'green') : pill(r.st ? r.st.replace(/_/g, ' ') : 'Waiting', 'orange')}</div>`).join('')}</div>` : '';
-  return est + req + back + rets;
+  return back + rets;
 }
 // the customer's issues open for Done / Not done only after Work done (a completed job card stays open for them)
 const issuesOpen = d => d.j.mid > 0 && (!!d.flow || d.j.ms === 'c');
@@ -361,8 +367,12 @@ B.jcTop = () => {
   const JC = B.jc(), id = JC.jc.id, d = MD[id];
   if (!d || (d.j && d.j.id !== id)) return { html: isMM() ? `<section class="card"><div class="empty">Reading the mechanic manager's buttons…</div></section>` : '', qc: true, chk: isMM(), qcHtml: '' };
   if (d.err) return { html: `<div class="errbox">${esc(d.err)}</div>`, qc: false, chk: false };
-  // the parts login (Prasad): only the part push of this job card (parts.js)
-  if (d.pp) return { html: card('Parts for this bike', B.ppBox ? B.ppBox(id) : '<div class="empty">Reload the page.</div>', '', B.ppTag ? B.ppTag(id) : ''), qc: true, qcHtml: '', chk: false };
+  // the parts login (Prasad): the part push of this job card (parts.js) and (Sam 18 Dec) ↩ Return of a part on its bill
+  if (d.pp) {
+    const ret = d.parts && d.returns ? retHtml(d, form(id), id) : '';
+    return { html: card('Parts for this bike', B.ppBox ? B.ppBox(id) : '<div class="empty">Reload the page.</div>', '', B.ppTag ? B.ppTag(id) : '')
+      + (ret ? card('Return a part', ret) : ''), qc: true, qcHtml: '', chk: false };
+  }
   const f = form(id), qc = qcHtml(d, f, id), mine = !!d.qc.form;
   // the advisors (Sam 11 Dec): the customer's issues with Done / Not done and Edit, then their Level check when it is theirs
   if (!d.mm && d.fa && d.j) return { html: advIssues(d, f, id) + (mine ? qc : ''), qcHtml: mine ? '' : qc, qc: true, chk: true };

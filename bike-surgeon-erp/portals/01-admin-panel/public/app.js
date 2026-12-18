@@ -140,11 +140,11 @@ function nextNo(b){const pre=b==='bs'?'BS-':'ML-';const n=Math.max(0,...S.invoic
 
 // ---------------- navigation: every option of the old panel has a home
 // update 26 (Sam 3 Dec): the menu counts of the pre-orders and the mechanics, asked every minute (ctCount, below)
-let CT={po:{open:0,arrived:0,late:0},mech:{waiting:0},mob:{today:0,month:0,total:0},canCheck:false};
+let CT={po:{open:0,arrived:0,late:0},mech:{waiting:0},mob:{today:0,month:0,total:0},ret:0,canCheck:false};
 const NAV_ALL=[
  ['Today',[['today','Today','home']]],
  ['Sales',[['invoices','All invoices','receipt',()=>todays().filter(v=>v.st==='pending'||v.st==='draft').length],['ongoing','Ongoing invoices','clock'],['invoice-new','New invoice','plus'],['preorders','Pre-orders','cart',()=>CT.po.arrived+CT.po.late],['orders','Orders','cart',()=>CT.po.arrived+CT.po.late],['finalize','Finalize job card','check'],['quotations','Quotations','doc'],['returns','Returns','undo'],['coupons','Coupons','tag'],['closing','Daily closing','wallet',()=>S.closings.some(x=>x.date===TODAY)?0:1]],'receipt'],
- ['Workshop',[['service','Service floor','wrench',()=>S.jobs.filter(j=>j.st==='delayed').length],['pending','Pending vehicles','clock'],['reviews','Reviews','check'],['comebacks','Comebacks','undo'],['ret-orders','Return orders','undo'],['live-floor','Live floor','cam'],['mechanics','Mechanics','users'],['delivery','Delivery','check',()=>S.jobs.filter(j=>j.st==='done'&&!jx(j.jc).del).length],['spares-wait','Waiting for spares','clock',()=>S.spareWait.filter(s=>s.overdue).length],['parts-requests','Parts requests','bell',()=>bwOn()?BWN.n:S.partsReq.filter(p=>p.st==='overdue').length],['to-arrange','To arrange','truck',()=>bwOn()?BWN.nag||0:0],['part-approvals','Customer approvals','user',()=>bwOn()&&BWN.ap?BWN.ap.yes||0:0],['parts-overview','Parts overview','chart'],['free-service','Free service','star'],['calls','Feedback calls','phone',()=>S.feedback.filter(f=>f.st==='pending').length],['whatsapp','WhatsApp','msg']],'wrench'],
+ ['Workshop',[['service','Service floor','wrench',()=>S.jobs.filter(j=>j.st==='delayed').length],['pending','Pending vehicles','clock'],['reviews','Reviews','check'],['comebacks','Comebacks','undo'],['ret-orders','Return orders','undo',()=>CT.ret||0],['live-floor','Live floor','cam'],['mechanics','Mechanics','users'],['delivery','Delivery','check',()=>S.jobs.filter(j=>j.st==='done'&&!jx(j.jc).del).length],['spares-wait','Waiting for spares','clock',()=>S.spareWait.filter(s=>s.overdue).length],['parts-requests','Parts requests','bell',()=>bwOn()?BWN.n:S.partsReq.filter(p=>p.st==='overdue').length],['to-arrange','To arrange','truck',()=>bwOn()?BWN.nag||0:0],['part-approvals','Customer approvals','user',()=>bwOn()&&BWN.ap?BWN.ap.yes||0:0],['parts-overview','Parts overview','chart'],['free-service','Free service','star'],['calls','Feedback calls','phone',()=>S.feedback.filter(f=>f.st==='pending').length],['whatsapp','WhatsApp','msg']],'wrench'],
  ['Customers',[['customers','Customers','users'],['mechanic-sales','Mechanic sales','wallet'],['mech-wallet','Mechanic wallets','wallet',()=>CT.canCheck?CT.mech.waiting:0],['mech-onb','Mechanic onboarding','userplus',()=>CT.mob?CT.mob.today:0],['credit','Credit','wallet',()=>LIVE?dlBadge():S.credit.filter(c=>credDue(c)>0.5&&credOld(c)>30).length]],'users'],
  ['Stock',[['inventory','Inventory','box'],['low-stock','Low stock','alert',()=>lowStock().length],['dead-stock','Dead stock','clock'],['item-new','Add item','plus'],['order-sheet','Order sheet','cart'],['vendors','Vendors','truck'],['transfer','Transfer','swap'],['pending-images','Photos','page'],['catalogue','Catalogue','search'],['export','Export','download'],['gst','GST rates','shield']],'box'],
  ['Reports',[['sales','Sales report','chart'],['mech-today','Mechanics report today','wrench'],['mech-reports','Mechanics reports','users'],['cust-adv','Customer advances','wallet'],['targets','Manager targets','target',()=>tgtAll().filter(t=>t.status[1]!=='green').length],['daily-report','Daily meeting','cal'],['expenses','Profit & loss','chart'],['ca-export','Export for CA','download'],['counter-reports','Bike Pharma counter','box',()=>ctrOpen()+offWait().length],['history','Change history','clock']],'chart'],
@@ -179,7 +179,7 @@ const CTR_P=new Set(['preorders','mech-wallet','cust-adv','mech-onb','mech-today
 // of his portal, the workflow's pages and his earlier pages (Sales report, All invoices, Ongoing invoices, Customer advances, Live floor)
 const SVC=!!ME.svc;
 const SVC_NAV=[
- ['Workshop',[['svc-home','Overview','home'],['service','Vehicles','wrench',()=>S.jobs.filter(j=>j.st==='delayed').length],['pending','Pending vehicles','clock'],['mechanics','Mechanics','users'],['live-floor','Live floor','cam'],['delivery','Delivery','check',()=>S.jobs.filter(j=>j.st==='done'&&!jx(j.jc).del).length],['spares-wait','Spares','box',()=>(S.spareWait||[]).filter(s=>s.overdue).length],['parts-requests','Parts timers','bell'],['reviews','Reviews','check'],['comebacks','Comebacks','undo'],['ret-orders','Return orders','undo'],['part-approvals','Customer approvals','user']],'wrench'],
+ ['Workshop',[['svc-home','Overview','home'],['service','Vehicles','wrench',()=>S.jobs.filter(j=>j.st==='delayed').length],['pending','Pending vehicles','clock'],['mechanics','Mechanics','users'],['live-floor','Live floor','cam'],['delivery','Delivery','check',()=>S.jobs.filter(j=>j.st==='done'&&!jx(j.jc).del).length],['spares-wait','Spares','box',()=>(S.spareWait||[]).filter(s=>s.overdue).length],['parts-requests','Parts timers','bell'],['reviews','Reviews','check'],['comebacks','Comebacks','undo'],['ret-orders','Return orders','undo',()=>CT.ret||0],['part-approvals','Customer approvals','user']],'wrench'],
  // Sam 8 Dec 9:33 IST (his list, login by login): no Sales report, no Daily closing and no Settings (Account) for Sultan
  ['Business',[['customers','Customers','users'],['svc-reports','Reports','chart'],['invoices','All invoices','receipt'],['ongoing','Ongoing invoices','clock'],['cust-adv','Customer advances','wallet'],['targets','Manager targets','target']],'chart']];
 const SVC_R=new Set([...SVC_NAV.flatMap(g=>g[1].map(i=>i[0])),'customer','jc']);
@@ -2184,7 +2184,7 @@ function pPartsLive(){const head=topbar('Parts requests','Every counter and Sani
   const a=[];
   if(toBill)a.push(r.st==='done'?`<button class="btn" data-act="bpr-tobill" data-id="${r.id}" ${busy}>${ic('receipt')} Add the rest to invoice</button>`
    :`<button class="btn pri" data-act="bpr-tobill" data-id="${r.id}" ${busy}>${ic('receipt')} Add to invoice</button>`);
-  if(D.act&&open)a.push(ret?`<button class="btn pri" data-act="bpr-ret" data-id="${r.id}" ${busy}>${ic('check')} Approve return</button>`:`<button class="btn ${toBill?'':'pri'}" data-act="bpr-att" data-id="${r.id}" data-jc="${r.jc}" ${busy}>${ic('check')} Attend</button>`);
+  if(D.act&&open)a.push(ret?`<button class="btn pri" data-act="bpr-ret" data-id="${r.id}" ${busy}>${ic('check')} Accept return</button>`:`<button class="btn ${toBill?'':'pri'}" data-act="bpr-att" data-id="${r.id}" data-jc="${r.jc}" ${busy}>${ic('check')} Attend</button>`);
   if(r.bill)a.push(`<button class="btn" data-go="bill" data-param="${r.bill.id}">${ic('receipt')} Open ${esc(r.bill.no)}</button>`);
   else if(!toBill&&D.act&&!ret&&r.jc>0&&r.st==='seen')a.push(`<button class="btn" data-act="bpr-bill" data-jc="${r.jc}" ${busy}>${ic('receipt')} Create invoice</button>`);
   if(D.act&&r.st==='seen'&&r.allDone)a.push(`<button class="btn" data-act="bpr-done" data-id="${r.id}" ${busy}>${ic('check')} Mark done</button>`);
@@ -2640,7 +2640,7 @@ document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]
   if(r.st==='done'){const ob=r.onBill||{},rest=bprLines(r).filter(l=>!(ob[l.k]>0)).map(l=>'• '+l.t);
    if(!confirm(`These parts of the request are not on the bill yet:\n${rest.join('\n')}\n\nAdd them to the bill now?`))return;}
   bprToBill(r.id);}
- if(a==='bpr-ret'){if(confirm('Approve this return?\n\nRemember to remove the item from the invoice manually.'))bprPost('return',{id:+t.dataset.id},'Return approved');}
+ if(a==='bpr-ret'){if(confirm('Accept this return?\n\nThe part comes off the job card\'s invoice and goes back to stock.'))bprPost('return',{id:+t.dataset.id});}
  if(a==='bpr-done')bprPost('done',{id:+t.dataset.id},'Marked done');
  if(a==='bpr-olddone'){if(!confirm(`Mark the ${t.dataset.n} old request(s) done? They were pushed before today. Nothing is deleted: History shows them.`))return;bprPost('olddone',{});}
  if(a==='bpr-del'){if(confirm('Delete this request and its parts list?'))bprPost('delete',{id:+t.dataset.id},'Request deleted');}
@@ -2687,7 +2687,7 @@ const kv=(l,x,big)=>`<div class="between" style="gap:10px"><span class="${big?''
 const ctModal=(title,body,w=520,form='')=>`<div class="scrim" data-act="close-ov"><${form?'form':'div'} class="modal" data-stop ${form?`data-form="${form}"`:''} role="dialog" aria-label="${esc(title)}" style="max-width:${w}px;max-height:92vh;overflow:auto"><div class="between"><h2 style="font-size:18px">${title}</h2><button type="button" class="btn" data-act="close-ov">${ic('x')}</button></div>${body}</${form?'form':'div'}></div>`;
 Object.assign(ROUTES,{preorders:pPreorders,'mech-wallet':pMechWallet,'cust-adv':pCustAdv});
 // the menu counts: pre-orders arrived or late, mechanics waiting for Ganesh
-async function ctCount(){if(ME.business==='ml'||!(navOk('preorders')||navOk('mech-wallet')||navOk('mech-onb')))return;
+async function ctCount(){if(ME.business==='ml'||!(navOk('preorders')||navOk('mech-wallet')||navOk('mech-onb')||navOk('ret-orders')))return;
  try{const r=await fetch('/api/ctr/counts',{cache:'no-store'});if(!r.ok)return;const d=await r.json();if(!d||!d.po)return;const was=JSON.stringify(CT);CT=d;if(JSON.stringify(d)!==was)render();}catch(e){/* next time */}}
 setTimeout(ctCount,1500);setInterval(ctCount,60000);
 let CTQT=0;

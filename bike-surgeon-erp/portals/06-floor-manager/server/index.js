@@ -76,8 +76,8 @@ function createApp() {
       if (req.user.idle && !(req.method === 'GET' && (req.path === '/api/state' || req.path === '/api/cover/me'))) return res.status(403).json({ error: 'Nothing for this login today: Sultan opens the pages on a day they are needed.' });
       const lim = [
         [req.user.pick, p => p.startsWith('/api/pk/') || p.startsWith('/api/wf/bk/'), 'The pickup login can only do the pickups and the booking calls.'],
-        // (Sam 4 Dec: and Given to the counter of a part For checking)
-        [req.user.pp, p => /^\/api\/mm\/jc\/\d+\/parts$/.test(p) || /^\/api\/wf\/pp\/\d+\/picked$/.test(p) || p === '/api/wf/chk/given', 'The parts login can only push parts.'],
+        // (Sam 4 Dec: and Given to the counter of a part For checking; Sam 18 Dec: and ↩ Return of a part on the bill)
+        [req.user.pp, p => /^\/api\/mm\/jc\/\d+\/(parts|return)$/.test(p) || /^\/api\/wf\/pp\/\d+\/picked$/.test(p) || p === '/api/wf/chk/given', 'The parts login can only push or return parts.'],
         // Misba's login (the setting followup): only the booking follow-ups
         [req.user.fu, p => p.startsWith('/api/wf/fu/'), 'This login can only follow up the bookings.'],
       ].filter(x => x[0]);

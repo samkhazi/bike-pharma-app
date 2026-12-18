@@ -47,7 +47,8 @@ def hero_photos(page, pn):
 SRC = {'hero': ('oe hero', hero_list, hero_photos)}
 # Shopify part shops: the whole catalogue comes from /products.json (title, SKU, handle, photos) in a few hundred calls.
 # A product matches when one of its words/SKUs is one of our part numbers (any brand). Photos come straight from the list.
-SHOPS = ['underthehood.co.in', 'arovehic.com']
+SHOPS = ['underthehood.co.in', 'arovehic.com', 'shop.tvsmotor.com', 'thesparescompany.com', 'lrlmotors.com']   # 2026-12-18: + TVS's own shop, two parts shops
+MAKER_SHOPS = {'shop.tvsmotor.com'}   # the maker's own shop: its photos are labelled like one
 def shop_match(dom):
     mine = {}
     for r in csv.DictReader(gzip.open(os.path.expanduser('~/parts_photo_list.csv.gz'), 'rt')):
@@ -65,6 +66,7 @@ def shop_match(dom):
             if not imgs: continue
             toks = set(re.findall(r'[A-Za-z0-9][A-Za-z0-9./-]{3,}', pr.get('title', '') + ' ' + pr.get('handle', '').replace('-', ' ')))
             toks |= {v.get('sku') or '' for v in pr.get('variants', [])}
+            toks |= {i.rsplit('/', 1)[-1].split('?')[0].rsplit('.', 1)[0] for i in imgs}   # TVS's shop names photos after the part number (N9300490.png)
             for t in toks:
                 k = up(t)
                 if k in mine and k not in hit: hit[k] = {'brand': mine[k][0], 'pn': mine[k][1], 'title': pr.get('title'), 'page': f"https://{dom}/products/{pr.get('handle')}", 'img': imgs}
@@ -253,7 +255,7 @@ def publish():
         jf = f'{HOME}/shop_{dom}.json'
         if os.path.exists(jf):
             for k, v in json.load(open(jf)).items():
-                if v.get('files'): put(v['brand'], k, f'{HOME}/{dom}/{v["files"][0]}', 's', v.get('page', ''))
+                if v.get('files'): put(v['brand'], k, f'{HOME}/{dom}/{v["files"][0]}', 'm' if dom in MAKER_SHOPS else 's', v.get('page', ''))
     gf = f'{HOME}/google_photos.json'
     if os.path.exists(gf):
         for v in json.load(open(gf)).values():
@@ -275,6 +277,6 @@ if __name__ == '__main__' and sys.argv[1] == 'publish':
 
 if __name__ == '__main__':
     c, name = sys.argv[1], sys.argv[2]
-    if c == 'shopfetch': [shopfetch(d) for d in (SHOPS if name == 'all' else [name])]; sys.exit()
-    if c == 'shop': [shop_match(d) for d in (SHOPS if name == 'all' else [name])]; sys.exit()
+    if c == 'shopfetch': [shopfetch(d) for d in (SHOPS if name == 'all' else name.split(','))]; sys.exit()
+    if c == 'shop': [shop_match(d) for d in (SHOPS if name == 'all' else name.split(','))]; sys.exit()
     match(name) if c == 'match' else fetch(name, int(sys.argv[3]) if len(sys.argv) > 3 else 10**9)

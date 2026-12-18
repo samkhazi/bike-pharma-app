@@ -915,7 +915,7 @@ router.get('/bill/pending', bwRun(req => bw.pending(req.me)));
 router.get('/bill/pending-parts', bwRun(req => bw.pendingParts(req.me, req.query.id)));
 router.get('/bill/svc-search', bwRun(req => bw.svcSearch(req.me, String(req.query.q || '').slice(0, 30))));
 router.get('/bill/parts-count', bwRun(req => bw.partsCount(req.me)));
-router.get('/bill/parts', bwRun(req => bw.requests(req.me, String(req.query.missed || '').slice(0, 10))));
+router.get('/bill/parts', bwRun(req => bw.requests(req.me, String(req.query.missed || '').slice(0, 10), String(req.query.q || '').slice(0, 40))));
 router.get('/bill/parts/history', bwRun(req => bw.prHistory(req.me, req.query.jc)));
 // Sam 2 Dec: the parts request flow's overview for the owner (today / this month)
 router.get('/bill/parts/overview', bwRun(req => bw.prfOverview(req.me, String(req.query.p || ''))));
@@ -943,7 +943,7 @@ router.post('/bill/parts/:act', bwRun(async (req, b) => {
   const f = Object.hasOwn(PARTS_ACTS, req.params.act) ? PARTS_ACTS[req.params.act] : null;
   if (!f) throw Object.assign(new Error('Unknown action.'), { status: 404 });
   const r = await f(req.me, b);
-  const out = await bw.requests(req.me, String(b.missed || '').slice(0, 10));
+  const out = await bw.requests(req.me, String(b.missed || '').slice(0, 10), String(b.q || '').slice(0, 40));
   if (r && typeof r.msg === 'string') out.msg = r.msg;
   if (r && typeof r.tok === 'string') out.tok = r.tok;   // Add to stock: the Inventory form's one-time key
   if (r && r.bill > 0) out.bill = r.bill;                 // Open invoice: the bill that opens

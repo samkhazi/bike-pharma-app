@@ -151,7 +151,14 @@ function autoMatch(acc, list) {
   const same = list.filter(s => nk(s.n) === a); if (same.length === 1) return same[0];
   const first = s => nk(String(s || '').trim().split(/\s+/)[0]);
   const f = first(acc.name), byFirst = f.length >= 3 ? list.filter(s => first(s.n) === f) : [];
-  return byFirst.length === 1 ? byFirst[0] : null;
+  if (byFirst.length) return byFirst.length === 1 ? byFirst[0] : null;
+  // Sam 18 Dec: the login "Sajiya Banu" is "sajya" in the billing: the billing's first name is the login's with only a, e, i, o or u
+  // left out (never a changed letter: "mehek" is not "mehak"), and only when one billing name fits
+  const less = (l, t) => { if (t.length < 4 || t.length >= l.length) return false; let i = 0;
+    for (const c of l) { if (i < t.length && c === t[i]) i++; else if (!'aeiou'.includes(c)) return false; }
+    return i === t.length; };
+  const near = list.filter(s => less(f, first(s.n)));
+  return near.length === 1 ? near[0] : null;
 }
 async function staffOf(me) {
   const list = (await billStaff()).filter(s => s.s === 'active'), m = staffMap(), k = String(me.id);
@@ -1113,7 +1120,7 @@ const MISSED = `UPDATE \`service_parts_request\`
     WHERE status IN ('pending','seen') AND is_missed=0
     AND TIMESTAMPDIFF(MINUTE, pushed_at, NOW()) >= 15;`;
 // the page: today's requests (pending, in progress, done) and the overdue ones of a date, the overdue dates, who handles them
-async function requests(me, missedDate) {
+async function requests(me, missedDate, hq) {
   const st = await seeing(me), t = now(), w = prfMe(me, st.id ? st : null);
   const md = /^\d{4}-\d{2}-\d{2}$/.test(String(missedDate ?? '')) ? String(missedDate) : t.ymd;
   // the parts request flow (Sam 2 Dec): its open requests and today's; the older requests as before
@@ -1145,25 +1152,41 @@ async function requests(me, missedDate) {
   // grouped DATE() in the same select: ONLY_FULL_GROUP_BY, ERROR 1055, 29 Nov)
   const md2 = await rows(`SELECT JSON_OBJECT('d', CAST(md.missed_date AS CHAR), 'n', md.cnt) FROM (SELECT DATE(missed_at) as missed_date, COUNT(*) as cnt FROM service_parts_request WHERE status='missed' AND missed_at IS NOT NULL AND ${OLDQ.replace(/spr\./g, '')} GROUP BY DATE(missed_at)) AS md ORDER BY md.missed_date DESC LIMIT 30;`);
   const str = v => String(v ?? '');
-  // History (Sam 7 Dec): every request pushed on the day asked, in any state (also the old ones marked done), only when a day is asked
-  let hist = null;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(String(missedDate ?? ''))) {
+  // History (Sam 7 Dec): every request pushed on the day asked, in any state (also the old ones marked done), only when a day is asked.
+  // Sam 18 Dec 3:58 PM IST: also a search by the vehicle (number, job card, customer, mobile or a part), over every day, and each
+  // request's job card bill with its parts on it, so Saniya or Sajiya open the bill again and add or take a part off.
+  let hist = null, hs = String(hq ?? '').replace(WS, ' ').trim().slice(0, 40);
+  const hk = hs.toUpperCase().replace(/[^A-Z0-9]/g, ''), hn = hs.toUpperCase().replace(/[^A-Z ]/g, '').trim();
+  if (hk.length < 2) hs = '';
+  if (hs || /^\d{4}-\d{2}-\d{2}$/.test(String(missedDate ?? ''))) {
+    const PL = "REPLACE(REPLACE(REPLACE(UPPER(COALESCE(NULLIF(jc.vehicle_number, ''), spr.bike_number, '')), ' ', ''), '-', ''), '_', '')";
+    const W = hs ? '(' + [`${PL} LIKE ${q('%' + hk + '%')}`, ...(/^\d{1,9}$/.test(hk) ? [`spr.job_card_id = ${iv(hk)}`] : []),
+        ...(/^\d{4,}$/.test(hk) ? [`jc.phone LIKE ${q('%' + hk + '%')}`] : []), ...(hn.length >= 3 ? [`UPPER(jc.name) LIKE ${q('%' + hn + '%')}`, `UPPER(spr.products) LIKE ${q('%' + hn + '%')}`] : [])].join(' OR ') + ')'
+      : `spr.pushed_at >= ${q(md + ' 00:00:00')} AND spr.pushed_at <= ${q(md + ' 23:59:59')}`;
     const H = await rows(`SELECT JSON_OBJECT('id', spr.id, 'jc', spr.job_card_id, 'bike', CAST(spr.bike_number AS CHAR), 'products', CAST(spr.products AS CHAR), 'st', CAST(spr.status AS CHAR),
         'at', CAST(spr.pushed_at AS CHAR), 'type', CAST(spr.request_type AS CHAR), 'missed', spr.is_missed, 'by', CAST(spr.attended_by AS CHAR), 'atd', CAST(spr.attended_at AS CHAR),
-        'make', CAST(jc.make AS CHAR), 'model', CAST(jc.model AS CHAR), 'plate', CAST(jc.vehicle_number AS CHAR))
+        'make', CAST(jc.make AS CHAR), 'model', CAST(jc.model AS CHAR), 'plate', CAST(jc.vehicle_number AS CHAR), 'cust', CAST(jc.name AS CHAR))
         FROM \`service_parts_request\` spr LEFT JOIN \`job_card\` jc ON jc.id = spr.job_card_id
-        WHERE spr.pushed_at >= ${q(md + ' 00:00:00')} AND spr.pushed_at <= ${q(md + ' 23:59:59')} ORDER BY spr.pushed_at DESC LIMIT 500;`);
+        WHERE ${W} ORDER BY spr.pushed_at DESC LIMIT ${hs ? 150 : 500};`);
     const cl = new Map(), fr = new Map(), hid = H.map(r => iv(r.id)).filter(n => n > 0);
     if (hid.length) {
       for (const c of db.all(`SELECT * FROM spr_closed WHERE id IN (${hid.join(',')})`)) cl.set(c.id, c);
       for (const r of db.all(`SELECT id, done_at, cl_at, cl_by FROM prf_req WHERE id IN (${hid.join(',')})`)) fr.set(r.id, r);
     }
+    const hj = [...new Set(H.map(r => iv(r.jc)).filter(n => n > 0))];
+    const hb = new Map((hj.length ? await rows(`SELECT JSON_OBJECT('jc', CAST(job_card_id AS CHAR), 'id', id, 'no', CAST(invoice_no AS CHAR), 'st', CAST(payment_status AS CHAR))
+      FROM invoice WHERE id IN (SELECT MAX(id) FROM invoice WHERE job_card_id IN (${hj.join(',')}) GROUP BY job_card_id);`) : []).map(b => [iv(b.jc), b]));
+    const hi = hid.length && (await cols('service_parts_request_items')).length
+      ? await rows(`SELECT ${J(['id', 'request_id', 'product_name', 'item_status'])} FROM service_parts_request_items WHERE request_id IN (${hid.join(',')}) ORDER BY id ASC;`) : [];
     hist = H.map(r => {
-      const id = iv(r.id), c = cl.get(id), f = fr.get(id);
-      return { id, jc: iv(r.jc), plate: str(r.plate) || str(r.bike), make: str(r.make), model: str(r.model), parts: prodList(r.products), type: str(r.type) || 'request', st: str(r.st), at: str(r.at),
-        missed: iv(r.missed) === 1, by: str(r.by), atd: str(r.atd), done: f && f.done_at && !f.cl_at ? String(f.done_at) : '',
+      const id = iv(r.id), c = cl.get(id), f = fr.get(id), b = hb.get(iv(r.jc)), parts = prodList(r.products);
+      const its = hi.filter(x => iv(x.request_id) === id).map(x => ({ name: str(x.product_name), k: prPart(x.product_name).t, st: str(x.item_status) }));
+      return { id, jc: iv(r.jc), plate: str(r.plate) || str(r.bike), make: str(r.make), model: str(r.model), cust: str(r.cust), parts, pk: parts.map(x => prPart(x).t), items: its,
+        type: str(r.type) || 'request', st: str(r.st), at: str(r.at), missed: iv(r.missed) === 1, by: str(r.by), atd: str(r.atd), done: f && f.done_at && !f.cl_at ? String(f.done_at) : '',
+        bill: b ? { id: iv(b.id), no: str(b.no) || '#' + iv(b.id), st: str(b.st) } : null,
         closed: c ? { at: c.at, by: c.by, was: c.was } : f && f.cl_at && str(r.st) !== 'done' ? { at: String(f.cl_at), by: String(f.cl_by || ''), was: '' } : null };   // already Done in the old panel: stays Done
     });
+    try { const ob = await prOnBill(hist); for (const r of hist) r.onBill = ob[r.id] || {}; } catch (e) { console.error('bill: history parts on the bill', e.message); }
   }
   // the owner: how many requests of the days before are still open (Mark old requests done)
   let old = null;
@@ -1178,7 +1201,7 @@ async function requests(me, missedDate) {
   try { ps = await prStock([...asks.flatMap(r => prodList(r.products)), ...items.filter(x => askIds.has(iv(x.request_id))).map(x => str(x.product_name))]); }
   catch (e) { psErr = e.message; console.error('bill: stock of the requested parts', e.message); }
   const out = {
-    now: t.ymdHis, today: t.ymd, dow: t.dow, md, hist, old, me: { name: st.n, role: st.r }, act: can(st, 'parts'), manager: can(st, 'assign'), owner: st.r === 'owner',
+    now: t.ymdHis, today: t.ymd, dow: t.dow, md, hist, hq: hs, old, me: { name: st.n, role: st.r }, act: can(st, 'parts'), manager: can(st, 'assign'), owner: st.r === 'owner',
     assigned: await assignedToday(st, t), ps, psErr, order: { on: (await cols('daily_order_sheet')).length > 0, brands: dosBrands(st) },
     list: list.map(r => {
       const its = items.filter(x => iv(x.request_id) === iv(r.id)), done = its.filter(x => ['in_stock', 'arranged'].includes(String(x.item_status ?? ''))).length;

@@ -1305,7 +1305,8 @@ document.addEventListener('click',e=>{const t=e.target.closest('[data-act]');if(
  }});
 document.addEventListener('change',e=>{const t=e.target;
  if(t.dataset.act==='att-set'){const s=S.staff.find(x=>x.id===+t.dataset.id);const old=s.att;s.att=t.value;if(['Present','Late','Half day'].includes(t.value)&&!s.in)s.in='9:00 am';if(['Absent','Leave'].includes(t.value)){s.in='';s.out='';}logA('Attendance fixed',s.name,`${old} → ${t.value}`);done(`${s.name}: ${t.value}`);}});
-document.addEventListener('input',e=>{const t=e.target;if(['atq','dq'].includes(t.id)){UI.q[t.id]=t.value;render();}});
+document.addEventListener('input',e=>{const t=e.target;if(['atq','dq'].includes(t.id)){UI.q[t.id]=t.value;render();}
+ if(t.id==='prq'){UI.q.prq=t.value.slice(0,40);clearTimeout(window.PRQT);window.PRQT=setTimeout(render,350);}});
 document.addEventListener('submit',e=>{const f=e.target.dataset.form;
  if(f==='adv'){const amt=+val('avAmt'),emi=Math.min(amt,+val('avEmi')||amt);if(!amt){toast('Enter the amount');return;}const a={id:Math.max(0,...S.adv.map(x=>x.id))+1,name:val('avName'),date:TODAY,amt,emi,note:val('avNote')};S.adv.push(a);const [,m2,n]=advMonths(a);logA('Advance given',a.name,`${inr(amt)}, ${inr(emi)} cut every month`);OV=null;done(`${inr(amt)} to ${a.name}. ${inr(emi)} will be cut every month${n>1?' till '+m2.split(' ')[0]:''}.`);}});
 
@@ -2171,13 +2172,22 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-act=
 const PR_ST={pending:['New','orange'],seen:['Attended','blue'],missed:['Overdue','red'],done:['Done','green']};
 const IT_ST={in_stock:['In stock','green'],arranged:['Arranged','green'],arranging:['Arranging','orange'],checking:['Checking','blue']};
 const BW_WEEK=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
-const bprUrl=()=>'/api/bill/parts'+(UI.tab.prm?'?missed='+encodeURIComponent(UI.tab.prm):'');
-const bprHistRow=r=>{const s=r.closed?['Marked done','gray']:(PR_ST[r.st]||[r.st||'—','gray']);
- return `<tr><td><div class="cell2"><b class="mono">${esc(String(r.at).slice(11,16))} · ${esc(r.plate||'—')}</b><small>${esc([r.make,r.model].filter(Boolean).join(' '))}${r.jc?' · JC#'+r.jc:''}${r.type==='return'?' · return':''}</small><small>${r.parts.map(esc).join('<br>')||'—'}</small></div></td>
-  <td>${pill(s[0],s[1])}${r.closed?`<small class="muted" style="display:block">by ${esc(r.closed.by||'—')} · ${esc(bwDT(r.closed.at))}${r.closed.was?' · was '+esc((PR_ST[r.closed.was]||[r.closed.was])[0]):''}</small>`:r.missed?'<small class="muted" style="display:block">was overdue</small>':''}</td><td><small>${r.by?esc(r.by)+(r.atd?' · '+esc(bwDT(r.atd)):''):'—'}</small></td></tr>`;};
+// Sam 18 Dec 3:58 PM IST: History opens on today, and a search by the vehicle (number, job card, customer, mobile or a part) looks over every day
+const bprIst=()=>new Date(Date.now()+330*6e4).toISOString().slice(0,10);
+const bprQ=()=>{const h=UI.route==='parts-requests'&&tabOf('prl','open')==='missed',s=h?String(UI.q.prq||'').trim():'';return {missed:UI.tab.prm||(h?bprIst():''),q:s.replace(/[^A-Za-z0-9]/g,'').length>=2?s:''};};
+const bprUrl=()=>{const x=bprQ(),p=[x.missed?'missed='+encodeURIComponent(x.missed):'',x.q?'q='+encodeURIComponent(x.q):''].filter(Boolean);return '/api/bill/parts'+(p.length?'?'+p.join('&'):'');};
+const bprHistRow=(r,all)=>{const s=r.closed?['Marked done','gray']:(PR_ST[r.st]||[r.st||'—','gray']),ob=r.onBill||{},chk=r.type!=='return'&&r.bill;
+ const pl=r.items&&r.items.length?r.items.map(x=>({t:x.name,k:x.k||x.name})):r.parts.map((p,i)=>({t:p,k:(r.pk||[])[i]||p}));
+ const parts=pl.map(x=>`<small style="display:block">${chk?(ob[x.k]?'<b style="color:#1a7f37">✓</b> ':'<span class="muted">○</span> '):''}${esc(x.t)}${chk?(ob[x.k]?` <span class="muted">· on the bill ×${ob[x.k]}</span>`:' <span class="muted">· not on the bill</span>'):''}</small>`).join('')||'<small>—</small>';
+ const acts=[r.bill?`<button class="btn" data-go="bill" data-param="${r.bill.id}">${ic('receipt')} Open ${esc(r.bill.no)}</button>`:'',r.jc>0?`<button class="btn" data-act="bpr-hist" data-jc="${r.jc}">${ic('clock')} Job card history</button>`:''].filter(Boolean);
+ return `<tr><td><div class="cell2"><b class="mono">${esc(all?bwDT(r.at):String(r.at).slice(11,16))} · ${esc(r.plate||'—')}</b><small>${esc([r.make,r.model].filter(Boolean).join(' '))}${r.jc?' · JC#'+r.jc:''}${r.cust?' · '+esc(r.cust):''}${r.type==='return'?' · return':''}</small><div style="margin-top:4px">${parts}</div></div></td>
+  <td>${pill(s[0],s[1])}${r.closed?`<small class="muted" style="display:block">by ${esc(r.closed.by||'—')} · ${esc(bwDT(r.closed.at))}${r.closed.was?' · was '+esc((PR_ST[r.closed.was]||[r.closed.was])[0]):''}</small>`:r.missed?'<small class="muted" style="display:block">was overdue</small>':''}</td><td><small>${r.by?esc(r.by)+(r.atd?' · '+esc(bwDT(r.atd)):''):'—'}</small></td>
+  <td><div class="row" style="gap:6px;flex-wrap:wrap">${acts.join('')||'<small class="muted">No bill yet</small>'}</div></td></tr>`;};
 const bprLines=r=>r.items.length?r.items.map(x=>({t:x.name,k:x.k||x.name,s:x})):r.parts.map((p,i)=>({t:p,k:(r.pk||[])[i]||p,s:null}));
 function pPartsLive(){const head=topbar('Parts requests','Every counter and Saniya see every request. Only the bike’s brand counter can attend.');
- const st=jget(bprUrl()),D=st.data;if(!D)return head+bWait(st,'the parts requests');
+ // a search keeps the last list on screen while the new one is read, so the search box stays and keeps the cursor
+ const st=jget(bprUrl()),D=st.data||(st.loading&&tabOf('prl','open')==='missed'?UI.bprLast:null);if(!D)return head+bWait(st,'the parts requests');
+ if(st.data)UI.bprLast=st.data;
  const L=D.list,busy=UI.bwBusy?'disabled':'',me=(D.flow||{}).me||{};
  const one=r=>{const s=PR_ST[r.st]||[r.st||'—','gray'],ret=r.type==='return',open=r.st==='pending'||r.st==='missed';
   const when=r.st==='pending'?`Pushed ${esc(r.at.slice(11,16))} · ${cd(tIST(r.at)+900000)} to attend`:r.st==='missed'?`Pushed ${esc(bwDT(r.at))} · overdue since ${esc(bwDT(r.missedAt))}`
@@ -2210,10 +2220,11 @@ function pPartsLive(){const head=topbar('Parts requests','Every counter and Sani
  const open1=r=>UI.pfX&&r.id in UI.pfX?UI.pfX[r.id]:!r.f.done&&(!me.ctr||me.owner||mine(r));
  const ex=fl.filter(open1),co=fl.filter(r=>!open1(r));
  // History (Sam 7 Dec): the requests of a day, in any state (also the old ones marked done), only when a day is picked
- const days=Array.from({length:7},(_,i)=>new Date(Date.parse(D.today+'T12:00:00Z')-i*864e5).toISOString().slice(0,10)),pick=UI.tab.prm||'',ov=d=>(D.missedDates.find(x=>x.d===d)||{}).n||0;
- const md=`<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center"><small class="muted">Requests of the day</small><input class="inp" type="date" data-act="bpr-md" value="${esc(pick)}" max="${esc(D.today)}" style="width:auto">${days.map(d=>`<button class="chip ${d===pick?'on':''}" data-act="bpr-mdset" data-d="${d}">${d===D.today?'Today':esc(d.slice(8,10)+'-'+d.slice(5,7))}${ov(d)?` <i>${ov(d)}</i>`:''}</button>`).join('')}</div>`;
- const hist=tab!=='missed'?'':!pick?'<section class="card"><div class="empty">Pick a day to see its requests: done, overdue and the old ones marked done.</div></section>'
-  :D.hist?card(`Requests of ${esc(D.md.slice(8,10)+'-'+D.md.slice(5,7)+'-'+D.md.slice(0,4))} · ${D.hist.length}`,table(['Request','Status','Attended'],D.hist.map(bprHistRow),340,'No request was pushed this day.')):'';
+ const days=Array.from({length:7},(_,i)=>new Date(Date.parse(D.today+'T12:00:00Z')-i*864e5).toISOString().slice(0,10)),pick=UI.tab.prm||D.today,ov=d=>(D.missedDates.find(x=>x.d===d)||{}).n||0;
+ const md=`<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center"><small class="muted">Requests of the day</small><input class="inp" type="date" data-act="bpr-md" value="${esc(pick)}" max="${esc(D.today)}" style="width:auto">${days.map(d=>`<button class="chip ${d===pick&&!bprQ().q?'on':''}" data-act="bpr-mdset" data-d="${d}">${d===D.today?'Today':d===days[1]?'Yesterday':esc(d.slice(8,10)+'-'+d.slice(5,7))}${ov(d)?` <i>${ov(d)}</i>`:''}</button>`).join('')}</div>
+ <div class="row" style="gap:8px;align-items:center;margin-top:8px"><input class="inp" id="prq" type="search" value="${esc(UI.q.prq||'')}" maxlength="40" placeholder="Search any day: vehicle no., job card, customer, mobile or part" autocomplete="off" style="flex:1;max-width:520px">${UI.q.prq?`<button class="btn" data-act="bpr-hqx">Clear</button>`:''}</div>`;
+ const hist=tab!=='missed'||!D.hist?'':D.hq?card(`Search “${esc(D.hq)}” · ${D.hist.length}${D.hist.length>=150?'+':''}`,table(['Request','Status','Attended',''],D.hist.map(r=>bprHistRow(r,true)),640,'No request of this vehicle.'))
+  :card(`Requests of ${esc(D.md.slice(8,10)+'-'+D.md.slice(5,7)+'-'+D.md.slice(0,4))} · ${D.hist.length}`,table(['Request','Status','Attended',''],D.hist.map(r=>bprHistRow(r,false)),640,'No request was pushed this day.'));
  // the owner: the requests of the days before still open (Sam 7 Dec: mark them done, the history stays)
  const oldN=D.old?Math.max(D.old.billing||0,D.old.flow||0):0;
  const oldBox=oldN?`<section class="card" style="gap:8px"><div class="between" style="gap:12px;flex-wrap:wrap"><div class="cell2"><b>${oldN} old request${oldN===1?'':'s'} still open</b><small class="muted">Pushed before today. Marked done, they stop showing and reminding. Nothing is deleted: History shows them.</small></div><button class="btn" data-act="bpr-olddone" data-n="${oldN}" ${busy}>${ic('check')} Mark old requests done</button></div></section>`:'';
@@ -2274,7 +2285,7 @@ async function bwOpenJc(jc){if(!(jc>0)||UI.bwBusy)return;UI.bwBusy=true;render()
  try{const r=await api('/api/bill/jc',{jc});UI.bwBusy=false;delete JG['/api/bill/today'];UI.bwc=null;UI.bwt=null;UI.bwRes=null;UI.q.bwq='';go('bill',String(r.id));toast(r.existing?'The bill of this job card':`${r.no} created`);}
  catch(e){UI.bwBusy=false;render();toast(e.message);}}
 async function bprPost(act,body,ok){if(UI.bwBusy)return null;UI.bwBusy=true;render();
- try{const r=await api('/api/bill/parts/'+act,{...body,missed:UI.tab.prm||''});JG[bprUrl()]={rev:REV,data:r,err:''};UI.bwBusy=false;render();if(ok)toast(ok);else if(r&&r.msg)toast(r.msg);bwCount();return r;}
+ try{const r=await api('/api/bill/parts/'+act,{...body,...bprQ()});JG[bprUrl()]={rev:REV,data:r,err:''};UI.bwBusy=false;render();if(ok)toast(ok);else if(r&&r.msg)toast(r.msg);bwCount();return r;}
  catch(e){UI.bwBusy=false;render();toast(e.message);return null;}}
 /* ---- the parts request flow (Sam 2 Dec 12:40 IST; Figma "Parts request flow (2 Dec)" OK 13:36 IST) ----
    Prasad / Sameer push from Find Part; every counter and Saniya see it; only the bike's brand counter works on it: 15 minutes
@@ -2652,6 +2663,7 @@ document.addEventListener('click',async e=>{const t=e.target.closest('[data-act]
  if(a==='bpr-del'){if(confirm('Delete this request and its parts list?'))bprPost('delete',{id:+t.dataset.id},'Request deleted');}
  if(a==='bpr-unassign')bprPost('unassign',{id:+t.dataset.id},'Removed');
  if(a==='bpr-mdset'){UI.tab.prm=t.dataset.d;render();}
+ if(a==='bpr-hqx'){UI.q.prq='';render();}
  if(a==='bpr-order'){const D=(JG[bprUrl()]||{}).data,r=D&&D.list.find(x=>x.id===+t.dataset.id);if(!r||!D.order)return;const i=+t.dataset.i;
   const k=r.items.length?(r.items[i]||{}).k:(r.pk||[])[i],p=k&&D.ps?D.ps[k]:null;if(!p)return;const have=p.st?Math.max(0,p.st.n):0;
   const need=bprNeed(r.items.length?(r.items[i]||{}).name:r.parts[i]);

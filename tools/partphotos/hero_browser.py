@@ -16,16 +16,26 @@ with sync_playwright() as p:
     br = p.chromium.launch(args=['--disable-dev-shm-usage']); ctx = br.new_context(viewport={'width': 1280, 'height': 900})
     ctx.route(re.compile(r'\.(png|jpe?g|webp|gif|svg|woff2?|ttf|mp4)(\?|$)', re.I), lambda r: r.abort())   # the page only has to name its photos
     page = ctx.new_page(); page.set_default_timeout(45000)
+    GAL = re.compile(r'/g/[0-9a-f]{32}/'); got = []
+    def keep(r):   # the product data the page fetches (JSON) names the gallery photos
+        try:
+            if r.request.resource_type in ('xhr', 'fetch') and 'json' in (r.headers.get('content-type') or ''): got.append(r.text())
+        except Exception: pass
+    page.on('response', keep)
     for i, k in enumerate(todo):
         if i % 50 == 0:
             json.dump(idx, open(idxf, 'w')); print(time.strftime('%H:%M:%S'), i, '/', len(todo), 'with photo', ok, flush=True)
             if free_gb() < 8: print('STOP: disk below 8 GB free'); break
         u = hit[k]; rec = {'page': u, 'files': []}
         try:
+            got.clear()
             page.goto(u, wait_until='domcontentloaded')
-            try: page.wait_for_function("() => [...document.querySelectorAll('img')].some(i => /\\/g\\/[0-9a-f]{32}\\//.test(i.currentSrc || i.src || i.dataset.src || ''))", timeout=20000)
-            except Exception: pass
-            srcs = page.evaluate("() => [...document.querySelectorAll('img,source,[style*=background]')].flatMap(e => [e.currentSrc, e.src, e.dataset && e.dataset.src, e.srcset, getComputedStyle(e).backgroundImage]).filter(Boolean).join(' ')")
+            for _ in range(20):   # up to 20 s for the product data to arrive
+                page.wait_for_timeout(1000)
+                if any(GAL.search(t) for t in got) or GAL.search(page.content()): break
+            page.wait_for_timeout(1000)
+            srcs = ' '.join(got) + ' ' + page.content() + ' ' + page.evaluate("() => [...document.querySelectorAll('img,source,[style*=background]')].flatMap(e => [e.currentSrc, e.src, e.dataset && e.dataset.src, e.srcset, getComputedStyle(e).backgroundImage]).filter(Boolean).join(' ')")
+            srcs = srcs.replace('\\/', '/')
             urls = []
             for x in re.findall(r'(?:https?:)?//[^\s"\'(),]+\.(?:jpe?g|png|webp)|/s/[^\s"\'(),]+\.(?:jpe?g|png|webp)', srcs, re.I):
                 x = ('https:' + x) if x.startswith('//') else ('https://shop.heromotocorp.com' + x) if x.startswith('/') else x
@@ -40,7 +50,10 @@ with sync_playwright() as p:
                 if len(b) > 2000:
                     ext = '.png' if b[:4] == b'\x89PNG' else '.webp' if b[8:12] == b'WEBP' else '.jpg'
                     f = f'{k}-{j}{ext}'; open(f'{dn}/{f}', 'wb').write(b); rec['files'].append(f)
-            if not urls: rec['err'] = 'no photo on the page'
+            if not urls:
+                g = sorted(set(re.findall(r'/g/[0-9a-f]{32}/[^\s"\'(),]+', srcs)))
+                rec['err'] = 'no photo on the page'; rec['seen'] = g[:6]
+                if i < 5: print('  ', k, 'gallery links seen:', g[:6], '| json responses', len(got), flush=True)
         except Exception as e:
             rec['err'] = str(e)[:120]
         idx[k] = rec; ok += 1 if rec['files'] else 0

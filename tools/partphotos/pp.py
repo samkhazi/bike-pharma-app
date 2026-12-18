@@ -56,21 +56,39 @@ def shop_match(dom):
         for x in r['pn'].split(','):
             k = up(x)
             if r['brand'].startswith('OE') and len(k) >= 6 and re.search(r'\d', k): mine.setdefault(k, (r['brand'], x.strip()))   # OE numbers only: short aftermarket codes like CD-110 hit model names
-    hit = {}; n = 0
-    for pg in range(1, 400):
-        try: L = json.loads(get(f'https://{dom}/products.json?limit=250&page={pg}'))['products']
-        except Exception as e: print('stop at page', pg, e); break
-        if not L: break
+    hit = {}; n = 0; seen = set()
+    def pages(base):
+        for pg in range(1, 101):   # Shopify answers 400 past page 100 (25,000 products)
+            try: L = json.loads(get(f'{base}/products.json?limit=250&page={pg}'))['products']
+            except Exception as e: print('stop at page', pg, base, e); return
+            if not L: return
+            yield L; time.sleep(1)
+    lists = [pages(f'https://{dom}')]
+    def more():   # a big shop: also every collection's list (each one starts at page 1 again)
+        if n < 24000: return
+        for cp in range(1, 50):
+            try: C = json.loads(get(f'https://{dom}/collections.json?limit=250&page={cp}'))['collections']
+            except Exception as e: print('collections stop', e); return
+            if not C: return
+            for c in C: yield from pages(f"https://{dom}/collections/{c['handle']}")
+    import itertools
+    for L in itertools.chain(lists[0], more()):
         for pr in L:
+            if pr.get('id') in seen: continue
+            seen.add(pr.get('id'))
             n += 1; imgs = [i['src'] for i in pr.get('images', [])][:2]
             if not imgs: continue
             toks = set(re.findall(r'[A-Za-z0-9][A-Za-z0-9./-]{3,}', pr.get('title', '') + ' ' + pr.get('handle', '').replace('-', ' ')))
             toks |= {v.get('sku') or '' for v in pr.get('variants', [])}
             toks |= {i.rsplit('/', 1)[-1].split('?')[0].rsplit('.', 1)[0] for i in imgs}   # TVS's shop names photos after the part number (N9300490.png)
             for t in toks:
+                if re.search(r'\d/\d', t): continue   # 160/180 is two bike models, not a part number (RE's 146318/A stays)
                 k = up(t)
                 if k in mine and k not in hit: hit[k] = {'brand': mine[k][0], 'pn': mine[k][1], 'title': pr.get('title'), 'page': f"https://{dom}/products/{pr.get('handle')}", 'img': imgs}
-        time.sleep(1)
+    try: old = json.load(open(f"{HOME}/shop_{dom}.json"))   # a re-run keeps photos already downloaded
+    except Exception: old = {}
+    for k, v in hit.items():
+        if old.get(k, {}).get('files'): v['files'] = old[k]['files']
     json.dump(hit, open(f"{HOME}/shop_{dom}.json", 'w'))
     by = {}
     for v in hit.values(): by[v['brand']] = by.get(v['brand'], 0) + 1

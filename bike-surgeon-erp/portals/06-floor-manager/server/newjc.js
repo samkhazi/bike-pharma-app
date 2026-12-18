@@ -428,6 +428,7 @@ async function photo(id, slot, b) {
 async function inspect(user, id, b) {
   await ready();
   const c = await card(id); editable(c);
+  const cs = require('./custsrc'), ans = cs.check(b);   // the customer's profession, village and how they know us (Sam, 18 Dec)
   const n = num(c.id), odo = String(b.odo ?? '').replace(/\D/g, '').replace(/^0+(?=\d)/, '').slice(0, 7);
   if (!num(odo)) throw fail(422, 'Type the odometer reading.');
   const kmv = num(b.km), km = kmv > 0 ? Math.floor(kmv) : null, fuel = Math.max(0, Math.min(100, Math.round(num(b.fuel) / 5) * 5));
@@ -440,11 +441,12 @@ async function inspect(user, id, b) {
     `dents_scratches = issue_reported, image1 = ${q(`uploads/jc/${n}_odo.jpg`)}, image2 = ${q(`uploads/jc/${n}_s1.jpg`)}, status = 'PENDING', approval = 'PENDING', ` +
     `dd = ${q(pad(now.getDate()))}, mm = ${q(pad(now.getMonth() + 1))}, yy = ${q(now.getFullYear())}, created_at = ${q(ymdHis(now))} ` +
     `WHERE id = ${n} AND user_id = ${q(c.u)} AND approval = 'PENDING';`);
+  try { cs.save(n, { phone: c.ph, plate: c.p, by: line(user.name, 60) }, ans); } catch (e) { console.error('New job card, customer answers:', e.message); }
   note(n, line(user.name, 60), { done_at: C.stamp(now), sent: JSON.stringify({ state: 'sending', at: C.stamp(now) }) });
   live.tick();
   const adv = await advisorOf(user).catch(() => null);
   send(n, { name: adv ? adv.n : line(user.name, 60) || 'Bike Surgeon', phone: adv ? adv.raw : '' }).catch(e => console.error('New job card, WhatsApp:', e.message));
-  return { id: n };
+  return { id: n, cs: { prof: ans.prof, area: ans.area, how: ans.how, howNote: ans.note } };
 }
 // "Send again" (only when the details did not go)
 async function resend(user, id) {

@@ -1,0 +1,19 @@
+/* Customer sources (custsrc.js, Sam 18 Dec 2026) */
+.cs-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+.cs-bars{display:flex;flex-direction:column;gap:9px}
+.cs-b{display:grid;grid-template-columns:minmax(110px,190px) minmax(0,1fr) 44px 40px;gap:10px;align-items:center;font-size:13px}
+.cs-b.zero{color:var(--muted)}
+.cs-bk{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}
+.cs-b.zero .cs-bk{font-weight:600}
+.cs-bt{height:10px;background:var(--soft);border-radius:99px;overflow:hidden}
+.cs-bt i{display:block;height:100%;background:var(--yel);border-radius:99px;min-width:2px}
+.cs-b.zero .cs-bt i{min-width:0}
+.cs-b b{text-align:right;font-size:13px}
+.cs-b small{text-align:right;color:var(--muted);font-size:11.5px}
+button.lnk{border:0;background:none;padding:0;color:var(--fg);font-weight:800;text-decoration:underline;cursor:pointer}
+@media (max-width:900px){
+ .cs-grid{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:520px){
+ .cs-b{grid-template-columns:minmax(90px,120px) minmax(0,1fr) 36px 36px;gap:8px}
+}

@@ -490,6 +490,23 @@ async function addMechanic(user, b) {
   live.tick();
   return { ok: true, msg: `${name} added` };
 }
+// Sam 18 Dec 4:53 PM IST: the owner renames a mechanic on the admin panel's Mechanics page, which asks here (this machine only):
+// the billing's mechanic row gets the new name, so Sameer's lists, the Assign list, old job cards and bills show it
+async function renameMechanic(id, b) {
+  if (!on()) throw fail(409, 'Rename needs the job card login on the mechanic table: the owner runs bash /root/bs-erp-update.sh mechanic once.');
+  const n = Math.floor(num(id)), name = mb(String(b.name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim(), 60);
+  if (!(n > 0)) throw fail(400, 'Pick a mechanic.');
+  if (Array.from(name).length < 2) throw fail(422, 'Write the new name.');
+  await ready();
+  const [x] = await rows(`SELECT JSON_OBJECT('id', id, 'n', CAST(name AS CHAR)) FROM \`mechanic\` WHERE id=${n} LIMIT 1;`);
+  if (!x) throw fail(404, 'This mechanic is not in the billing.');
+  const [d] = await rows(`SELECT JSON_OBJECT('id', id) FROM \`mechanic\` WHERE id<>${n} AND LOWER(TRIM(name))=LOWER(${q(name)}) LIMIT 1;`);
+  if (d) throw fail(409, `Another mechanic is already called ${name}.`);
+  await mysql(`UPDATE \`mechanic\` SET \`name\`=${q(name)} WHERE id=${n};`);
+  live.tick();
+  console.log(`Mechanic #${n} renamed: ${String(x.n ?? '').trim()} -> ${name} (by ${mb(String(b.by ?? 'the owner'), 60)})`);
+  return { ok: true, id: n, old: String(x.n ?? '').trim(), name };
+}
 
 // ---------------- one job card for the buttons ------------------------------------------------------------------------------
 async function detail(user, id) {
@@ -562,6 +579,9 @@ function routes(app, requireUser) {
   P('/tray/:id/accept', (u, id) => tray(u, id, 'accept'));
   P('/tray/:id/done', (u, id) => tray(u, id, 'done'));
   app.post('/api/mm/mechanic', requireUser, wrap(req => addMechanic(req.user, body(req))));
+  // the admin panel's Rename (this machine only)
+  const localOnly = req => /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(String(req.socket.remoteAddress || '')) && !req.headers['x-forwarded-for'] && !req.headers['x-real-ip'] && !req.headers.forwarded;
+  app.post('/api/pub/mech-rename/:id', (req, res) => { if (!localOnly(req)) return res.status(404).type('text/plain').send('Not found.'); res.setHeader('Cache-Control', 'no-store'); return wrap(r => renameMechanic(r.params.id, body(r)))(req, res); });
 }
 
 module.exports = { on, flag, routes, autoDone, canFloor, _: { phpJson, advisorPoints, qcPoints, QC, falsy, partLine, isMarked } };

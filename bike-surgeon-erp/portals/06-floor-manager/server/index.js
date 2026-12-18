@@ -42,6 +42,9 @@ const est = require('./est');
 // 18 Dec 2026 (Sam 3:47 PM IST: "रिमाइंडर कॉल ... 2500 किलोमीटर के बाद सर्विस कॉल ... ओल्ड डेटा भी"): each advisor's reminder calls, worked
 // out from the job cards (daily running, 2500 km), the old service app's calls kept (server/remind.js)
 const remind = require('./remind');
+// 18 Dec 2026 (Sam 3:47 PM IST: "job card end mai har cutomser ka professional hai aur konsa villgae hai aur how do u know abhout
+// bikesurgeon"): the New job card asks the three, Sultan and the owners see them counted on Customer sources (server/custsrc.js)
+const custsrc = require('./custsrc');
 
 function createApp() {
   const app = express();
@@ -107,6 +110,7 @@ function createApp() {
     mrep.routes(app, requireUser);
     est.routes(app, requireUser);
     remind.routes(app, requireUser);
+    custsrc.routes(app, requireUser, newjc.canMake);
     if (jcdel.on()) jcdel.routes(app, requireUser);
     // read only until switch day: approvals, bookings and mechanics are changed in the service app (the billing); a new job
     // card is made above (/api/newjc). Sign in, sign out, a PIN change and the other panels' feeds still work.

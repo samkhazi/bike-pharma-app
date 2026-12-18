@@ -259,7 +259,7 @@ function fromHash() {
   // the bike check of a job card (insp.js, Sam 5 Dec): #check-<job card>-<1|2|3>
   m = h.match(/^check-(\d{1,9}-[123])$/); if (m) { UI.route = 'check'; UI.param = m[1]; return true; }
   m = h.match(/^jobs(?:-([poncx]|all))?$/); if (m) { UI.route = 'jobs'; UI.param = ''; if (m[1]) UI.tab = m[1]; return true; }
-  if (['today', 'bookings', 'mechanics', 'mm', 'trays', 'bays', 'pickups', 'parts', 'pa', 'reviews', 'calls', 'fu', 'cover', 'idle', 'mrep-today', 'mrep', 'remind'].includes(h)) { UI.route = h; UI.param = ''; return true; }
+  if (['today', 'bookings', 'mechanics', 'mm', 'trays', 'bays', 'pickups', 'parts', 'pa', 'reviews', 'calls', 'fu', 'cover', 'idle', 'mrep-today', 'mrep', 'remind', 'cs'].includes(h)) { UI.route = h; UI.param = ''; return true; }
   return false;
 }
 function toast(t) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = t; document.body.appendChild(el); setTimeout(() => el.remove(), 2600); }
@@ -327,7 +327,10 @@ function nav() {
   const cvN = window.BSF.coverN ? BSF.coverN() : 0;
   const staff = window.BSF.coverMgr && BSF.coverMgr() ? grp('STAFF', [['cover', 'Cover access', 'user', cvN ? String(cvN) : '']]) : '';
   // Mechanics report today / Mechanics reports (mrep.js, Sam 8 Dec 10:41 PM IST): the mechanic manager and the owners
-  const mrG = (mech || (ME && ME.role === 'owner')) && window.BSF.mrepNav ? grp('REPORTS' + (mech ? forOf('mech') : ''), BSF.mrepNav()) : '';
+  // Customer sources (custsrc.js, Sam 18 Dec 3:47 PM IST): Sultan and the owners
+  const csN = !mech && window.BSF.csNav ? BSF.csNav() : null;
+  const repItems = [...((mech || (ME && ME.role === 'owner')) && window.BSF.mrepNav ? BSF.mrepNav() : []), ...(csN ? [csN] : [])];
+  const mrG = repItems.length ? grp('REPORTS' + (mech ? forOf('mech') : ''), repItems) : '';
   return `<aside class="side ${UI.menu ? 'open' : ''}" id="side"><button class="brand" data-go="${mech ? 'mm' : 'today'}">${logo('#FFFFFF')}<small>Service floor · ${esc(cvOn ? ME.roleLabel : mech ? 'Mechanic manager' : 'Job cards')}</small></button>
  ${cvSide}${mech ? grp('MECHANIC MANAGER' + forOf('mech'), mmItems) + grp('JOB CARDS', items) : grp('JOB CARDS', items) + (mmItems.length ? grp('MECHANIC MANAGER', mmItems) : '')}${mrG}${staff}
  ${meBtn}</aside>`;

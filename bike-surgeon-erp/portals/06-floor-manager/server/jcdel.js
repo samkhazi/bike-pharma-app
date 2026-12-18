@@ -9,6 +9,7 @@
 //   Copy    every row and photo is kept here 30 days (jc_bin, data/jc-bin/), with who deleted it, when and why.
 //   Never   when money was taken (a paid, dealer-credit or final invoice, a payment, an advance) or parts are on its invoice:
 //           the popup says why (A6b). Saniya takes the parts off the invoice first, so the stock goes back.
+//           The owner (Sam 18 Dec): deletes it anyway; that bill stays as it is, with its money and parts.
 //   Needs   the job card login's DELETE right on these tables (bash /root/bs-erp-update.sh mechanic, 11 Dec): JC_DELETE=1.
 'use strict';
 const fs = require('node:fs');
@@ -26,6 +27,12 @@ const num = v => { const n = Number(String(v ?? '').replace(/[₹,\s]/g, '')); r
 const line = (v, n) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
 const plain = u => !!u && !u.mech && !u.pp && !u.pick && !u.fu;
 const canDel = u => plain(u) && ['owner', 'service_manager', 'service_advisor'].includes(u.role);
+// Sam 18 Dec 3:47 PM IST ("एडमिन ... जॉब कार्ड डिलीट कर सकता है ... सब कुछ कर सकता है"): the owner deletes any job card. Money is never
+// deleted: a paid, dealer-credit or final bill, a payment, an advance or parts on its bill stay as they are (the bill keeps its
+// number, money and parts; its job card shows as deleted), only the job card and what hangs on it go.
+const isOwner = u => plain(u) && u.role === 'owner';
+const KEEP_NOTE = 'Owner: the bill stays as it is, with its money and parts. Only the job card goes.';
+const keepOf = why => why.map(w => ({ ...w, n: KEEP_NOTE }));
 const rs = v => '₹' + Math.round(num(v)).toLocaleString('en-IN');
 const jcNum = id => { const n = Math.floor(Number(id)); if (!(n > 0) || n > 2e9) throw fail(404, 'No such job card.'); return n; };
 const KEEP_DAYS = 30;
@@ -182,7 +189,8 @@ async function info(user, id) {
   const n = jcNum(id);
   await ready(); local();
   const S = await shape(), c = await jcRow(n), m = await moneyOf(S, n);
-  return { id: n, ok: !m.why.length, why: m.why, plate: line(c.p, 24), bike: line([c.mk, c.mo].filter(Boolean).join(' '), 80), cust: line(c.n, 80),
+  const own = isOwner(user) && m.why.length > 0;
+  return { id: n, ok: !m.why.length || own, why: own ? [] : m.why, keep: own ? keepOf(m.why) : [], plate: line(c.p, 24), bike: line([c.mk, c.mo].filter(Boolean).join(' '), 80), cust: line(c.n, 80),
     counts: await counts(S, n), inv: m.empty.length, reasons: REASONS, days: KEEP_DAYS };
 }
 
@@ -200,7 +208,8 @@ async function del(user, id, b) {
   try {
     await ready(); local(); prune();
     const S = await shape(), c = await jcRow(n), m = await moneyOf(S, n);
-    if (m.why.length) throw fail(409, `Job card #${n} can't be deleted: ${m.why.map(x => x.t).join('; ')}.`);
+    if (m.why.length && !isOwner(user)) throw fail(409, `Job card #${n} can't be deleted: ${m.why.map(x => x.t).join('; ')}.`);
+    const kept = m.why.length ? m.why.map(x => x.t) : [];
     // 1. the copy of every row, read before anything goes
     const tabs = [...KIDS.map(t => [t, whereOf(S, t, n)]), ['job_card', `id = ${n}`], ['invoice', m.empty.length ? `id IN (${m.empty.join(', ')})` : '']]
       .filter(([t, w]) => w && S.has(t));
@@ -232,8 +241,8 @@ async function del(user, id, b) {
     // the admin panel: its Complete note of the job card goes, and the invoice list is read again (an empty invoice went too)
     fetch(`${ADMIN()}/api/pub/jc-gone/${n}`, { method: 'POST', signal: AbortSignal.timeout(8000) })
       .then(r => { if (!r.ok) console.error('Delete job card: the admin panel answered', r.status); }, e => console.error('Delete job card: the admin panel:', e.message));
-    console.log(`Delete job card: #${n} by ${by} (${reason}); copy ${bin}`);
-    return { ok: true, id: n, msg: `Job card #${n} is deleted. A copy is kept for ${KEEP_DAYS} days.` };
+    console.log(`Delete job card: #${n} by ${by} (${reason}); copy ${bin}${kept.length ? '; kept: ' + kept.join('; ') : ''}`);
+    return { ok: true, id: n, msg: `Job card #${n} is deleted.${kept.length ? ' Its bill stays as it is (money and parts not touched).' : ''} A copy is kept for ${KEEP_DAYS} days.` };
   } finally { BUSY.delete(n); }
 }
 

@@ -226,7 +226,15 @@ function l3Line(l) {
   if (l.st) return '<span class="wf-l3 gray">Level 3 check saved as rework (optional).</span>';
   return '<span class="wf-l3 gray">Level 3 check (test ride): not done (optional).</span>';
 }
-function doneBox(d) {
+// Sam 18 Dec 3:47 PM IST: the owner opens a completed job card (and its paid or locked bill) again
+function reopenBox(d) {
+  const sh = (d.shut || []).map(b => `${esc(b.no)} (${esc(b.st)})`).join(', ');
+  return `<section class="wf-cj ro"><div class="wf-cjh"><span class="wf-ck">${ic('pen')}</span><b>Owner: open this job card again</b></div>
+  <p class="note">${d.done ? 'Its Complete is undone: an advisor completes it again after the changes, then Bill Pay opens. ' : ''}${sh ? `Its bill ${sh} opens too, so the labour and parts can change; then the payment is taken again.` : ''}</p>
+  <div class="row"><button class="btn" data-wf="reopen" data-id="${d.jc}" ${SAVING ? 'disabled' : ''}>${ic('pen')}${SAVING === 'ro' + d.jc ? 'Opening…' : 'Reopen job card'}</button></div></section>`;
+}
+function doneBox(d) { const h = doneBox0(d); return d.own && (d.done || (d.shut && d.shut.length)) ? h + reopenBox(d) : h; }
+function doneBox0(d) {
   const id = d.jc;
   if (d.done) {
     const rep = d.done.rep === 'sent' ? 'The service report went to the customer on WhatsApp.' : d.done.rep ? `The service report was not sent${d.done.why ? ': ' + esc(d.done.why) : '.'}` : 'The service report is being sent to the customer on WhatsApp.';
@@ -517,6 +525,11 @@ document.addEventListener('click', e => {
     case 'sc': {
       if (!confirm(`Service complete for job card #${id}? The customer's app will show Service complete.`)) break;
       post('sc' + id, `/mm/jc/${id}/complete`, {}).then(r => { if (r) { jiLoad(id); meLoad(); if (RV) rvLoad(); B.loadJc(); } });
+      break;
+    }
+    case 'reopen': {
+      if (!confirm(`Open job card #${id} again?\n\nIts Complete is undone and its paid or locked bill opens, so the labour and parts can change. Then an advisor completes it again and the payment is taken again.`)) break;
+      post('ro' + id, `/wf/jc/${id}/reopen`, {}).then(r => { if (r) { jiLoad(id); meLoad(); if (RV) rvLoad(); if (B.loadJc) B.loadJc(); } });
       break;
     }
     case 'complete': {

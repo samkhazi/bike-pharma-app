@@ -267,7 +267,9 @@ async function view(id, me) {
     paid: status === 'PAID' ? { method: String(inv.payment_method ?? ''), date: String(inv.paid_date ?? ''), by: String(inv.collected_by_name ?? ''), at: String(inv.collected_at ?? ''),
       cash: fl(inv.split_cash ?? 0), upi: fl(inv.split_upi ?? 0), card: fl(inv.split_card ?? 0) } : null,
     can: { edit: editable(inv), pay: editable(inv), lock: !!st && ['owner', 'manager'].includes(st.r), adv: !['PAID', 'CREDIT'].includes(status) && !!st,
-      advRemove: !['PAID', 'CREDIT'].includes(status) && (me && me.role === 'owner' || !!st && st.r === 'owner') },
+      advRemove: !['PAID', 'CREDIT'].includes(status) && (me && me.role === 'owner' || !!st && st.r === 'owner'),
+      // Sam 18 Dec: the owner opens a paid, dealer-credit or locked bill again
+      reopen: !!me && me.role === 'owner' && !!closedOf(inv) },
     me: st ? { name: st.n, role: st.r } : null, wa: WA.get(id) || null,
   };
 }
@@ -710,6 +712,8 @@ async function pay(me, id, b) {
     if (Math.abs(R(cash + upi + card) - due) > 0.004) throw fail(400, `Split: the parts add up to ${R(cash + upi + card)}, the amount to collect is ${due}.`);
   }
   const t = now();
+  // a bill the owner opened again (Reopen bill, Sam 18 Dec) keeps its first paid date: the money stays on its day
+  const paidDay = paidBefore(id) || t.dmy;
   const have = new Set(await cols('invoice'));
   const opt = (c, v) => (have.has(c) ? `,\n        \`${c}\` = ${q(v)}` : '');
   const sc = isSplit ? ps(cash) : '0', su = isSplit ? ps(upi) : '0', sk = isSplit ? ps(card) : '0';
@@ -718,7 +722,7 @@ async function pay(me, id, b) {
   const upd = `UPDATE invoice SET
         payment_status     = 'PAID',
         payment_method     = ${q(isSplit ? 'split' : type)},
-        paid_date          = ${q(t.dmy)},
+        paid_date          = ${q(paidDay)},
         balance_due        = 0,
         customer_phone     = ${q(String(inv.customer_phone ?? ''))},
         customer_name      = ${q(String(inv.customer_name ?? ''))},
@@ -751,7 +755,8 @@ async function pay(me, id, b) {
     try { await servicePay(id, jid, paidNow, paidCalc, { split: isSplit, type, cash, upi, card, date: t.dmy, st }); } catch (e) { console.error('bill pay: service payment of', id, e.message); }
     try { si = await ensureSi(id, jid); } catch (e) { console.error('bill pay: service invoice of', id, e.message); }
   }
-  audit(me, 'bill paid', `${paidNow.invoice_no || id} ${isSplit ? 'split' : type} as ${st.n}`);
+  audit(me, 'bill paid', `${paidNow.invoice_no || id} ${isSplit ? 'split' : type} as ${st.n}${paidDay !== t.dmy ? ` (opened again: kept its paid date ${paidDay})` : ''}`);
+  if (paidDay !== t.dmy) { try { db.run('UPDATE bill_reopen SET paid_again = ? WHERE inv = ? AND paid_again IS NULL', t.ymdHis, id); } catch { /* the copy stays */ } }
   try { await ctr().afterPay(me, st, id, paidNow, paidCalc); } catch (e) { console.error('bill pay: advance / mechanic wallet of', id, e.message); }
   await settle();
   if (waOn()) waBill(id, si).catch(e => { WA.set(id, { ok: false, why: String(e.message).slice(0, 160), at: C.stamp(C.now()) }); console.error('bill WhatsApp', id, e.message); });
@@ -789,6 +794,80 @@ async function ensureSi(id, jid) {
         VALUES (${q(String(id))}, ${q(String(jid))}, ${q(now().dmy)});
 SELECT LAST_INSERT_ID();`);
   return iv(cells(out)[0]);
+}
+
+/* ============================== Reopen bill (Sam 18 Dec 2026, 3:47 PM IST) ============================== */
+// "एडमिन के पास तो पूरा कंट्रोल होना चाहिए ... इनवॉइस ओपन कर सकता है, क्लोज हुई है तो": the owner opens a paid, dealer-credit or
+// locked bill again. It becomes unpaid and unlocked, so its lines change, and the payment is taken again (the Service floor's
+// Reopen job card asks here too: POST /api/pub/bill-reopen/:jc, this machine only). A copy of the bill's row is kept here
+// (bill_reopen); the next Pay keeps the first paid date, so the money stays on its day. The old billing's payment row
+// (service_payments) and the mechanic's wallet keep their first amount: the bill login may only add those, never change them.
+let RO_OK = false;
+function roTable() {
+  if (RO_OK) return;
+  db.get().exec(`CREATE TABLE IF NOT EXISTS bill_reopen (id INTEGER PRIMARY KEY, inv INTEGER NOT NULL, no TEXT, at TEXT NOT NULL, by_name TEXT,
+    was TEXT, paid_date TEXT, row TEXT, paid_again TEXT)`);
+  db.get().exec('CREATE INDEX IF NOT EXISTS bill_reopen_inv ON bill_reopen (inv)');
+  RO_OK = true;
+}
+// PAID, CREDIT or LOCKED ('' = open)
+const closedOf = inv => { const ps = String(inv.payment_status ?? '').trim().toUpperCase(); return ['PAID', 'CREDIT'].includes(ps) ? ps : iv(inv.is_locked ?? 0) !== 0 ? 'LOCKED' : ''; };
+// the first paid date of a bill opened again ('' = never opened, or it was not paid then)
+function paidBefore(id) {
+  try { roTable(); const r = db.one("SELECT paid_date FROM bill_reopen WHERE inv = ? AND IFNULL(paid_date, '') != '' ORDER BY id LIMIT 1", id); return r ? String(r.paid_date) : ''; }
+  catch { return ''; }
+}
+async function reopenRow(inv, by) {
+  const id = iv(inv.id), was = closedOf(inv);
+  if (!(id > 0) || !was) return null;
+  roTable();
+  const have = new Set(await cols('invoice')), set = ["payment_status = 'PENDING'"];
+  if (have.has('is_locked')) set.push('is_locked = 0');
+  if (was !== 'LOCKED') {   // the payment's own fields, as an unpaid bill has them
+    for (const c of ['payment_method', 'paid_date', 'collected_by_name', 'collected_by_role', 'collected_at']) if (have.has(c)) set.push(`\`${c}\` = NULL`);
+    for (const c of ['split_cash', 'split_upi', 'split_card']) if (have.has(c)) set.push(`\`${c}\` = 0`);
+  }
+  const no = String(inv.invoice_no ?? '') || 'BS2627/' + id;
+  const rid = Number(db.run('INSERT INTO bill_reopen (inv, no, at, by_name, was, paid_date, row) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    id, no, now().ymdHis, String(by || '').slice(0, 60), was, was === 'PAID' ? String(inv.paid_date ?? '') : '', JSON.stringify(inv)).lastInsertRowid);
+  try {
+    await mysql(`UPDATE invoice SET ${set.join(', ')} WHERE id = ${id} AND payment_status = ${q(String(inv.payment_status ?? ''))};`);
+    const after = await invRow(id);
+    if (closedOf(after)) throw fail(409, `${no} changed in the billing just now. Open it again and look.`);
+    // an advance on it: the balance to collect again, as taking an advance leaves it (server/counter.js)
+    if (fl(after.advance_amount ?? 0) > 0 && have.has('balance_due')) {
+      const { calc } = await calcOf(id, after);
+      if (calc) await mysql(`UPDATE invoice SET balance_due = ${ps(fl(calc.balance_due))} WHERE id = ${id} AND payment_status = 'PENDING';`);
+    }
+  } catch (e) { db.run('DELETE FROM bill_reopen WHERE id = ?', rid); throw e; }
+  return { id, no, was };
+}
+const WAS = { PAID: 'paid', CREDIT: 'on dealer credit', LOCKED: 'locked' };
+async function reopen(me, id) {
+  if (!isOn()) throw fail(409, 'Bills in the ERP are switched off.');
+  if (!me || me.role !== 'owner') throw fail(403, 'Only the owner opens a closed bill again.');
+  await sqlMode();
+  const r = await reopenRow(await invRow(id), me.name || 'Owner');
+  if (!r) throw fail(409, 'This bill is open already.');
+  audit(me, 'bill reopened', `${r.no} (was ${WAS[r.was]})`);
+  await settle();
+  return { msg: `${r.no} is open again: change it, then take the payment again (it keeps its first paid date).` };
+}
+// the Service floor's Reopen job card (the owner): every closed bill of the job card opens
+async function jcReopen(jc, by) {
+  const n = iv(jc);
+  if (!(n > 0)) throw fail(400, 'No such job card.');
+  if (!isOn()) return { list: [] };
+  await sqlMode();
+  const ids = (await rows(`SELECT ${J(['id'])} FROM \`invoice\` WHERE job_card_id = ${n} OR id IN (SELECT invoice_id FROM \`service_invoice\` WHERE job_card_id = ${q(String(n))}) ORDER BY id;`))
+    .map(r => iv(r.id)).filter(x => x > 0);
+  const list = [];
+  for (const id of ids) {
+    const r = await reopenRow(await invRow(id), by);
+    if (r) { list.push({ id: r.id, no: r.no, was: WAS[r.was] }); audit(null, 'bill reopened', `${r.no} (was ${WAS[r.was]}): job card #${n} opened again by ${String(by || 'the owner').slice(0, 60)}`); }
+  }
+  if (list.length) await settle();
+  return { list };
 }
 
 /* ============================== Finalize Memo (ajax/finalize_job_card.php) ============================== */
@@ -2273,7 +2352,7 @@ async function saveSettings(me, b) {
 }
 const state = () => ({ on: isOn(), ready: ready() });
 
-module.exports = { isOn, ready, state, settings, saveSettings, create, view, addItem, scan, search, setQty, removeItem, nameOf, customer, billTo, pay, lock, today,
+module.exports = { isOn, ready, state, settings, saveSettings, create, view, addItem, scan, search, setQty, removeItem, nameOf, customer, billTo, pay, lock, reopen, jcReopen, today,
   createJc, openJc, ctrStaff, jcSearch, finalize, ongoing, pending, pendingParts, svcSearch, partsCount, requests, orderPart, toBill, attend, markDone, oldDone, approveReturn, delRequest, prHistory, assign, unassign, weekly, itemAct, trayPush, trayHistory,
   prfAttend, prfOpen, prfNis, prfSend, prfArranged, prfAsk, prfNotFound, prfMark, prfOverview, prfConfirm, prfSan, prfStkTok, prfStkInfo, prfStkDone, prfStkMan,
   prfReady, prfBack, prfGiveBack, prfCtrBack,

@@ -254,6 +254,41 @@ async function complete(user, id, b) {
   } finally { DONE_BUSY.delete(n); }
 }
 
+// Sam 18 Dec 3:47 PM IST ("एडमिन के पास तो पूरा कंट्रोल होना चाहिए ... जॉब कार्ड कंप्लीट हुआ है तब भी ... ओपन कर सकता हूँ"): the owner
+// opens a completed job card again. The advisors' Complete is undone (Bill Pay waits for Complete again; the WhatsApp service
+// report is not sent a second time), and its paid, dealer-credit or locked bill opens on the admin panel (POST
+// /api/pub/bill-reopen/:jc, this machine only), so its labour and parts can change. Sameer's Work done stays. A note of it is
+// kept here (wf_reopen).
+const plainOwner = u => plain(u) && u.role === 'owner';
+let RO_T = false;
+async function reopen(user, id) {
+  if (!plainOwner(user)) throw fail(403, 'Only the owner opens a completed job card again.');
+  const n = int(id);
+  if (!(n > 0)) throw fail(400, 'Job card number is not right.');
+  if (DONE_BUSY.has(n)) throw fail(409, 'It is being saved just now.');
+  DONE_BUSY.add(n);
+  try {
+    const d = tbl('wf_jc'), ex = d ? d.prepare('SELECT done_at, done_by FROM wf_jc WHERE jc = ? AND done_at IS NOT NULL').get(n) : null;
+    // 1. its closed bills open (nothing changes here when the admin panel does not answer)
+    let r, j = {};
+    try {
+      r = await fetch(`${ADMIN()}/api/pub/bill-reopen/${n}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: who(user) }), signal: AbortSignal.timeout(20000) });
+      j = await r.json().catch(() => ({}));
+    } catch { throw fail(502, 'The admin panel did not answer: nothing changed. Try again in a minute.'); }
+    if (!r.ok) throw fail(r.status === 404 ? 409 : r.status < 500 ? r.status : 502, j.error || 'The admin panel does not have this yet: the owner runs the update.');
+    const bills = (Array.isArray(j.list) ? j.list : []).map(b => ({ no: cut(b.no, 30), was: cut(b.was, 20) }));
+    // 2. the advisors' Complete is undone
+    const undone = !!(ex && d && d.prepare('UPDATE wf_jc SET done_at = NULL, done_by = NULL WHERE jc = ? AND done_at IS NOT NULL').run(n).changes > 0);
+    if (!undone && !bills.length) throw fail(409, `Job card #${n} is open already: it is not completed and its bill is not closed.`);
+    if (!RO_T) { db.get().exec('CREATE TABLE IF NOT EXISTS wf_reopen (id INTEGER PRIMARY KEY, jc INTEGER NOT NULL, at TEXT NOT NULL, by_name TEXT, done_at TEXT, done_by TEXT, bills TEXT)'); RO_T = true; }
+    db.run('INSERT INTO wf_reopen (jc, at, by_name, done_at, done_by, bills) VALUES (?, ?, ?, ?, ?, ?)', n, stamp(), who(user), ex ? S(ex.done_at) : null, ex ? S(ex.done_by) : null, JSON.stringify(bills));
+    live.tick();
+    console.log(`Reopen job card: #${n} by ${who(user)}${undone ? ' (Complete undone)' : ''}${bills.length ? '; bills ' + bills.map(b => b.no).join(', ') : ''}`);
+    const bt = bills.length ? ` ${bills.length === 1 ? `Its bill ${bills[0].no} was ${bills[0].was}: it` : `Its bills ${bills.map(b => b.no).join(', ')}`} ${bills.length === 1 ? 'is' : 'are'} open again: change it, then take the payment again.` : '';
+    return { msg: `Job card #${n} is open again.${undone ? ' An advisor completes it again after the changes; Bill Pay waits for that.' : ''}${bt}`, undone, bills };
+  } finally { DONE_BUSY.delete(n); }
+}
+
 // ---------------- Flow 7 and the job card page: next service, returns, completion -----------------------------------------
 async function nextOf(c, n) {
   const out = { parts: [], points: [] };
@@ -297,6 +332,17 @@ async function jcInfo(user, id) {
     try { const r = d.prepare('SELECT done_at, done_by, note, rep_st, rep_why FROM wf_jc WHERE jc = ? AND done_at IS NOT NULL').get(n); if (r) out.done = { at: S(r.done_at).slice(0, 16), by: S(r.done_by), note: S(r.note), rep: S(r.rep_st), why: S(r.rep_why) }; } catch { /* older admin panel */ }
   }
   out.need = !!(d && from && c && c.at >= from.slice(0, 16) && c.tab !== 'n' && !out.done);
+  // Sam 18 Dec: the owner's Reopen job card shows when it is completed or its bill is closed (paid, dealer credit, locked)
+  out.own = plainOwner(user); out.shut = [];
+  if (out.own && jcLogin()) {
+    try {
+      const { J, sub } = NJ.db;
+      out.shut = (await NJ.db.rows(`SELECT ${J({ no: sub('invoice_no', 30), ps: sub('payment_status', 16), lk: 'IFNULL(is_locked, 0)' })} FROM \`invoice\` ` +
+        `WHERE job_card_id = ${n} OR id IN (SELECT invoice_id FROM \`service_invoice\` WHERE job_card_id = '${n}');`))
+        .map(x => { const ps = S(x.ps).toUpperCase(); return { no: cut(x.no, 30), st: ps === 'PAID' ? 'paid' : ps === 'CREDIT' ? 'on dealer credit' : int(x.lk) ? 'locked' : '' }; })
+        .filter(x => x.st);
+    } catch (e) { console.error('Workflow, the bills of job card', n, e.message); }
+  }
   // Service complete is the advisors' (Sam 8 Dec 6:45 PM IST) after Work done; Sam 11 Dec: the advisors do every step, all
   // optional, and Complete job card works at any stage: its popup shows what is done (Work done, the issues marked)
   if (out.adv && c && !out.done) {
@@ -689,6 +735,7 @@ function routes(app, requireUser) {
   app.get('/api/wf/pending', requireUser, wrap(req => { if (!isAdv(req.user)) throw fail(403, 'For the advisors, Sultan and the owners.'); return pending(); }));
   app.get('/api/wf/jc/:id', requireUser, wrap(req => jcInfo(req.user, req.params.id)));
   app.post('/api/wf/jc/:id/complete', requireUser, wrap(req => complete(req.user, req.params.id, body(req))));
+  app.post('/api/wf/jc/:id/reopen', requireUser, wrap(req => reopen(req.user, req.params.id)));
   app.get('/api/wf/bk', requireUser, wrap(req => callsPage(req.user)));
   app.get('/api/wf/fu', requireUser, wrap(req => fuPage(req.user)));
   app.get('/api/wf/slots', requireUser, wrap(req => { if (!canCalls(req.user) && !canFu(req.user)) throw fail(403, 'Not for this login.'); return slots(); }));

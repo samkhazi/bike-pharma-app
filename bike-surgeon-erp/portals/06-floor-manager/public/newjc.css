@@ -162,6 +162,13 @@
 @keyframes njpop{from{transform:scale(.6);opacity:0}to{transform:none;opacity:1}}
 .nj-acts{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
 .nj-acts .btn{padding:12px 18px;font-size:14px}
+/* About the customer (18 Dec): the profession and area suggestions, how they know Bike Surgeon */
+.nj-csf{display:flex;flex-direction:column;gap:8px;min-width:0}
+.nj-cschips{flex-wrap:wrap;gap:6px}
+.nj-cschips .chip{font-size:12px;padding:5px 10px}
+.nj-how{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:6px 0 4px}
+.nj-how button{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:11px 8px;font-weight:800;font-size:13px;color:var(--fg);cursor:pointer;text-align:center}
+.nj-how button.on{background:var(--yel);border-color:var(--yel);color:var(--onYel)}
 @media (max-width:900px){
  .nj-photos{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
@@ -169,6 +176,7 @@
  .nj{gap:12px}
  .nj-two,.nj-gsl{grid-template-columns:minmax(0,1fr)}
  .nj-cc{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .nj-how{grid-template-columns:repeat(2,minmax(0,1fr))}
  .nj-photos{grid-template-columns:repeat(2,minmax(0,1fr))}
  .nj-photos .nj-photo:first-child{grid-column:1/-1}
  .nj-photos .nj-photo:first-child .nj-pf{aspect-ratio:16/7}
@@ -187,6 +195,8 @@
 .nj-btns .nj-del{color:var(--redT);border-color:color-mix(in srgb,var(--redT) 45%,var(--line));display:inline-flex;align-items:center;gap:6px;margin-right:auto}
 .nj-btns .nj-del .i{width:15px;height:15px}
 .nj-btns .nj-del:hover{border-color:var(--redT)}
+/* a phone: Delete on its own line, Back and the step's button under it (the three did not fit in one line) */
+@media (max-width:640px){.nj-btns{flex-wrap:wrap}.nj-btns .nj-del{flex:1 1 100%;justify-content:center;margin-right:0}}
 
 /* Comebacks (Sam 11 Dec 2026): the last service on step 1, the repeat check of the issues on step 2 */
 .nj-last{display:flex;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:10px 0;background:#fff}

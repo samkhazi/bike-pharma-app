@@ -319,6 +319,25 @@ async function mechSet(me, id, b) {
   const out = await mechs(me), m = out.list.find(x => x.id === n);
   return { ...out, msg: `${m ? m.n : 'Mechanic'}: ${b.off ? 'inactive. Not in Sameer\'s lists any more.' : 'active again.'}` };
 }
+// Sam 18 Dec 4:53 PM IST ("उसका नाम भी चेंज कर पा सकता है एडमिन"): the owner renames a mechanic. The billing's mechanic row is
+// changed by the Service floor (its job card login may change that table: POST /api/pub/mech-rename/:id, this machine only),
+// so the old job cards and bills show the new name too.
+async function mechRename(me, id, b) {
+  if (!isOwner(me)) throw fail(403, 'Only the owner renames a mechanic.');
+  const n = iv(id), name = clean(b && b.name, 60);
+  if (!(n > 0)) throw fail(400, 'Pick a mechanic.');
+  if (name.length < 2) throw fail(422, 'Write the new name.');
+  let r;
+  try {
+    r = await fetch(`${FLOOR()}/api/pub/mech-rename/${n}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, by: clean(me.name, 60) }), signal: AbortSignal.timeout(15000) });
+  } catch { throw fail(502, 'The Service floor did not answer. Try again in a minute.'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw fail(r.status === 404 ? 409 : r.status < 500 ? r.status : 502, j.error || 'The Service floor does not have Rename yet: the owner runs the update.');
+  X.audit(me, 'mechanic renamed', `${n}: ${clean(j.old, 60)} -> ${name}`);
+  const out = await mechs(me);
+  return { ...out, msg: `${clean(j.old, 60) || 'The mechanic'} is now ${name}.` };
+}
 function retPhoto(id) { tables(); const r = db.one('SELECT photo, photo_type FROM wf_ret WHERE id = ?', iv(id)); return r && r.photo ? { type: r.photo_type, data: r.photo } : null; }
 // Attendance's Fines page and salary read the fines of a month here (this machine only)
 function fines(from, to) {
@@ -830,6 +849,8 @@ function pub(router, localOnly) {
   router.get('/pub/brand-disc', lo((req, res) => res.json({ disc: bw.brandDiscAll() })));
   router.post('/pub/jc-invoice/:jc', lo(run(req => jcInvoice(req.params.jc))));
   router.post('/pub/jc-gone/:jc', lo(run(req => jcGone(req.params.jc))));
+  // Sam 18 Dec: the owner's Reopen job card on the Service floor opens its paid, dealer-credit or locked bill too
+  router.post('/pub/bill-reopen/:jc', lo(run((req, b) => bw.jcReopen(req.params.jc, clean(b.by, 60)))));
   router.get('/pub/report/:jc.pdf', lo(async (req, res) => {
     try { const { pdf, j } = await reportPdf(req.params.jc); res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', `inline; filename="Service report ${S(j.vehicle_number).toUpperCase().replace(/[^A-Z0-9 ]/g, '')}.pdf"`); res.end(pdf); }
     catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : 'The report could not be made.' }); }
@@ -867,6 +888,7 @@ function routes(router) {
   router.post('/wf/returns/:id/:act', run(async (req, b) => ({ ...(await retAct(req.me, req.params.id, req.params.act, b)), ...returns(req.me) })));
   router.get('/wf/mechs', run(req => mechs(req.me)));
   router.post('/wf/mechs/:id', run((req, b) => mechSet(req.me, req.params.id, b)));
+  router.post('/wf/mechs/:id/name', run((req, b) => mechRename(req.me, req.params.id, b)));
   router.get('/wf/returns/:id/photo', (req, res) => sendImg(res, canRet(req.me) ? retPhoto(req.params.id) : null));
   router.get('/wf/report/:jc.pdf', async (req, res) => {
     try { if (!isOwner(req.me) && !isSvc(req.me) && !['manager', 'reception', 'advisor'].includes(req.me.role)) throw fail(403, 'Not for this login.');

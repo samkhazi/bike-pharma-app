@@ -89,7 +89,9 @@ function delBody() {
   const c = d.counts || {}, what = [c.lab ? plural(c.lab, 'labour line') : '', c.iss ? plural(c.iss, 'issue') : '', c.chk ? plural(c.chk, 'bike check') : '',
     c.qc ? plural(c.qc, 'Level check') : '', c.req ? plural(c.req, 'parts request') : '', c.ph ? plural(c.ph, 'photo') : '', d.inv ? 'its empty invoice' : ''].filter(Boolean);
   const other = POP.why === 'Other';
-  return `<p class="note">This takes out the job card with its labour, issues, checks, photos and parts requests. A copy is kept for ${d.days || 30} days.</p>
+  // Sam 18 Dec: the owner deletes it anyway; its bill with money or parts stays as it is
+  const keep = (d.keep || []).length ? `<div class="aj-why">${d.keep.map(w => `<div class="aj-r"><span class="aj-i">${ic(w.ic === 'inventory_2' ? 'box' : 'receipt')}</span><span class="grow"><b>${esc(w.t)}</b><small>${esc(w.n)}</small></span></div>`).join('')}</div>` : '';
+  return `${keep}<p class="note">This takes out the job card with its labour, issues, checks, photos and parts requests. A copy is kept for ${d.days || 30} days.</p>
   <div class="aj-veh"><span><b class="mono">${esc(d.plate || '—')}</b>${d.bike ? ' · ' + esc(d.bike) : ''}${d.cust ? ' · ' + esc(d.cust) : ''}</span><small>${what.length ? esc(what.join(' · ')) : 'Nothing else is on it yet.'}</small></div>
   <div class="field"><span>Reason (needed)</span><div class="aj-chips">${[...(d.reasons || []), 'Other'].map(r => `<button type="button" class="aj-chip ${POP.why === r ? 'on' : ''}" data-aj="why" data-v="${esc(r)}">${POP.why === r ? ic('check') : ''}${esc(r)}</button>`).join('')}</div></div>
   ${POP.why ? `<label class="field">${other ? 'The reason (needed)' : 'Note (optional)'}<input class="inp" id="aj-dnote" data-aji="dnote" maxlength="160" value="${esc(POP.note || '')}" placeholder="${other ? 'Why is it deleted?' : 'e.g. Customer took the bike back before work'}" autocomplete="off"></label>` : ''}`;

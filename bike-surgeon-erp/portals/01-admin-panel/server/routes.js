@@ -962,6 +962,8 @@ const BILL_ACTS = {
   qty: (me, id, b) => bw.setQty(me, id, b.item_id, b.qty), remove: (me, id, b) => bw.removeItem(me, id, b.item_id),
   customer: (me, id, b) => bw.customer(me, id, b), 'bill-to': (me, id, b) => bw.billTo(me, id, b), pay: (me, id, b) => bw.pay(me, id, b),
   lock: (me, id, b) => bw.lock(me, id, b.lock === true || b.lock === 'lock'),
+  // Sam 18 Dec: the owner opens a paid, dealer-credit or locked bill again
+  reopen: (me, id) => bw.reopen(me, id),
   finalize: (me, id) => bw.finalize(me, id), part: (me, id, b) => bw.itemAct(me, id, b), tray: (me, id, b) => bw.trayPush(me, id, b.notes),
 };
 router.post('/bill/:id/:act', bwRun(async (req, b) => {

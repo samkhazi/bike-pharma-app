@@ -86,7 +86,8 @@ const fresh = () => ({ key: '', id: 0, step: 1, max: 1, editable: true, loading:
   f: { reg: '', phone: '', name: '', make: '', model: '' }, auto: {}, look: null, cust: null,
   cc: '', ccFrom: '', lab: [], labQ: '', labCat: '', cu: { n: '', p: '' }, gsc: {}, points: {}, pt: -1, ptStep: '', ptDate: '', showPts: false,
   issues: [], issueIn: '', remOpen: -1, delivery: '', free: null, prev: [], showPrev: false,
-  odo: '', km: '', fuel: 50, photos: {}, done: null });
+  odo: '', km: '', fuel: 50, photos: {}, done: null,
+  cs: { prof: '', area: '', how: '', howNote: '' }, csInfo: null, csKey: '', csFrom: '' });
 let S = fresh();
 const R = () => B.render();
 function ensureBoot() {
@@ -324,9 +325,13 @@ async function save3() {
   if (!num(S.odo)) { S.err = 'Type the odometer reading.'; R(); return; }
   if (Object.values(S.photos).some(p => p.state === 'up')) { S.err = 'A photo is still being sent. One moment.'; R(); return; }
   if (miss.length) { S.err = miss[0].k === 'odo' ? 'Take the odometer photo.' : `Take all 4 photos of the bike (${4 - miss.length}/4 done).`; R(); return; }
+  const cs = S.cs, len = v => Array.from(String(v || '').trim()).length;
+  const csErr = len(cs.prof) < 2 ? 'Write what the customer does (profession).' : len(cs.area) < 2 ? 'Write the customer\'s village or area.'
+    : !cs.how ? 'Pick how the customer knows Bike Surgeon.' : cs.how === 'Other' && len(cs.howNote) < 2 ? 'Write how the customer knows Bike Surgeon.' : '';
+  if (csErr) { S.err = csErr; R(); return; }
   await busy('save', async () => {
-    await B.api('POST', `/newjc/${S.id}/inspect`, { odo: S.odo, km: S.km, fuel: S.fuel });
-    S.done = { id: S.id, sent: { state: 'sending' }, card: { name: S.f.name, p: S.f.reg, mk: S.f.make, mo: S.f.model } };
+    const r = await B.api('POST', `/newjc/${S.id}/inspect`, { odo: S.odo, km: S.km, fuel: S.fuel, prof: cs.prof, area: cs.area, how: cs.how, howNote: cs.how === 'Other' ? cs.howNote : '' });
+    S.done = { id: S.id, sent: { state: 'sending' }, card: { name: S.f.name, p: S.f.reg, mk: S.f.make, mo: S.f.model }, cs: (r && r.cs) || { ...cs } };
     S.step = 4; S.max = 4; window.scrollTo(0, 0);
     watchSent();
   });
@@ -547,9 +552,42 @@ function p3() {
    <p class="note">The odometer first, then the bike from the front, the back, the left and the right. They go to the customer on WhatsApp.</p>
    <div class="nj-photos">${ph}</div>
   </section>
+  ${csCard()}
   ${!b.wa ? '<div class="warnbox">WhatsApp is not connected on the server yet, so the job card is saved but nothing is sent. (Owner: once, <span class="mono">bash /root/bs-erp-update.sh jobcard</span>.)</div>' : ''}
   ${!b.photoDir ? '<div class="errbox">The photos cannot be saved on the server yet. (Owner: once, <span class="mono">bash /root/bs-erp-update.sh jobcard</span>.)</div>' : ''}
   ${bar(`Photos <b>${nOk} / ${b.photos.length}</b>`, `${delBtn()}<button class="btn" data-nj="step" data-s="2">${ico('back')}Back</button>${saveBtn('save3', `${ico('send')}Finish and send WhatsApp`)}`)}`;
+}
+// Sam 18 Dec 2026, 3:47 PM IST ("job card end mai har cutomser ka professional hai aur konsa villgae hai aur how do u know abhout
+// bikesurgeon"): the customer's profession, village or area, and how they know Bike Surgeon, needed to finish (server/custsrc.js).
+// The answers of the customer's last visit are filled in, to check with the customer.
+function csLoad() {
+  const k = `${S.id}|${S.f.phone}|${S.f.reg}`;
+  if (!S.id || S.csKey === k) return;
+  S.csKey = k;
+  const id = S.id;
+  B.api('GET', `/newjc-cust?jc=${id}&phone=${encodeURIComponent(S.f.phone)}&plate=${encodeURIComponent(S.f.reg)}`).then(d => {
+    if (S.id !== id || S.csKey !== k) return;
+    S.csInfo = d;
+    const c = S.cs, from = d.saved || d.last;
+    if (from && !c.prof && !c.area && !c.how) { S.cs = { prof: from.prof, area: from.area, how: from.how, howNote: from.howNote || '' }; S.csFrom = d.saved ? 'saved' : 'last'; }
+    R();
+  }, e => { if (S.id === id && S.csKey === k) { S.csInfo = { err: e.message }; R(); } });
+}
+function csCard() {
+  csLoad();
+  const d = S.csInfo, c = S.cs;
+  const head = `<div class="card-h"><h2>About the customer<span class="sub">Needed to finish</span></h2></div>`;
+  if (!d) return `<section class="card nj-card">${head}<div class="empty">Opening…</div></section>`;
+  if (d.err) return `<section class="card nj-card">${head}<div class="errbox">${esc(d.err)} <button class="btn" data-nj="csload">Try again</button></div></section>`;
+  const chips = (act, list, v) => list.length ? `<div class="chips nj-cschips">${list.map(x => `<button class="chip ${x === v ? 'on' : ''}" data-nj="${act}" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : '';
+  return `<section class="card nj-card">${head}
+   ${S.csFrom === 'last' ? '<p class="note"><b>Filled from the customer\'s last visit.</b> Check it with the customer.</p>' : ''}
+   <div class="nj-two"><div class="nj-csf">${field('nj-prof', 'Profession (what the customer does)', inp('nj-prof', c.prof, 'maxlength="60" placeholder="For example Student"'))}${chips('csprof', d.prof || [], c.prof)}</div>
+    <div class="nj-csf">${field('nj-area', 'Village or area', inp('nj-area', c.area, 'maxlength="60" placeholder="For example Davangere"'))}${chips('csarea', d.areas || [], c.area)}</div></div>
+   <div class="nj-f"><span>How does the customer know Bike Surgeon?</span></div>
+   <div class="nj-how">${(d.how || []).map(h => `<button class="${c.how === h ? 'on' : ''}" data-nj="cshow" data-v="${esc(h)}">${esc(h)}</button>`).join('')}</div>
+   ${c.how === 'Other' ? field('nj-hown', 'How?', inp('nj-hown', c.howNote, 'maxlength="80" placeholder="For example a WhatsApp group"')) : ''}
+  </section>`;
 }
 function pDone() {
   const d = S.done, s = d.sent || null, c = d.card || {};
@@ -559,7 +597,7 @@ function pDone() {
   const sms = s && s.state !== 'sending' && s.sms !== 'off' ? `<div class="nj-info ${s.sms ? 'ok' : ''}"><span class="nj-tag">SMS</span><span>${s.sms ? 'Sent' : 'Did not go'}</span></div>` : '';
   return `<section class="card nj-donec"><div class="nj-big">✓</div><h2>Job card #${d.id} is made</h2>
    <p class="muted"><span class="mono">${esc(c.p || '')}</span>${[c.mk, c.mo].filter(Boolean).length ? ' · ' + esc([c.mk, c.mo].filter(Boolean).join(' ')) : ''}${c.name ? ' · ' + esc(c.name) : ''}</p>
-   <div class="nj-infos">${wa}${sms}</div>
+   <div class="nj-infos">${wa}${sms}${d.cs ? `<div class="nj-info ok"><span class="nj-tag">Customer</span><span>${esc(d.cs.prof)} · ${esc(d.cs.area)} · knows us from <b>${esc(d.cs.how === 'Other' ? d.cs.howNote : d.cs.how)}</b></span></div>` : ''}</div>
    <p class="note">It waits for its mechanic and bay in the mechanic portal, like every job card. The cashier has it already.</p>
    <div class="nj-acts"><button class="btn pri" data-go="jc" data-param="${d.id}">Open job card #${d.id}</button><button class="btn" data-nj="another">${ic('plus')}Another new job card</button></div></section>`;
 }
@@ -615,6 +653,10 @@ document.addEventListener('click', e => {
       else { d.setDate(d.getDate() + 1); d.setHours(k === 'm12' ? 12 : 18, 0, 0, 0); }
       S.delivery = localDT(d); R(); break; }
     case 'fuel': S.fuel = +t.dataset.v; R(); break;
+    case 'csprof': S.cs.prof = t.dataset.v; S.err = ''; R(); break;
+    case 'csarea': S.cs.area = t.dataset.v; S.err = ''; R(); break;
+    case 'cshow': S.cs.how = t.dataset.v; S.err = ''; R(); if (S.cs.how === 'Other') { const el = document.getElementById('nj-hown'); if (el) el.focus(); } break;
+    case 'csload': S.csInfo = null; S.csKey = ''; R(); break;
     case 'photo': { const f = picker(); f.dataset.k = t.dataset.k; f.click(); break; }
     case 'resend': if (S.done) B.api('POST', `/newjc/${S.done.id}/resend`).then(() => { S.done.sent = { state: 'sending' }; R(); watchSent(); }, x => toast(x.message)); break;
     case 'another': S = fresh(); B.ui.param = ''; try { history.replaceState(null, '', '#new'); } catch { /* sandboxed */ } ensureBoot().catch(() => {}); R(); window.scrollTo(0, 0); break;
@@ -647,6 +689,9 @@ document.addEventListener('input', e => {
   else if (id === 'nj-dl') S.delivery = v;
   else if (id === 'nj-odo') S.odo = v.replace(/\D/g, '').slice(0, 7);
   else if (id === 'nj-km') S.km = v.replace(/\D/g, '').slice(0, 5);
+  else if (id === 'nj-prof') S.cs.prof = v.slice(0, 60);
+  else if (id === 'nj-area') S.cs.area = v.slice(0, 60);
+  else if (id === 'nj-hown') S.cs.howNote = v.slice(0, 80);
   else if (id === 'nj-fuel') { S.fuel = +v; const el = document.getElementById('nj-fuelv'); if (el) el.textContent = `${S.fuel}% · ${fuelLabel(S.fuel)}`; }
 });
 document.addEventListener('change', e => {

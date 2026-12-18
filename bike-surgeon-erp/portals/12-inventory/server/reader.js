@@ -20,9 +20,9 @@ function decode(dataUrl) {
 }
 
 const FIELDS = ['pno', 'name', 'hsn', 'qty', 'rate', 'mrp', 'gst'];
-const LINE = { type: 'object', additionalProperties: false, required: ['pno', 'name', 'brand', 'hsn', 'qty', 'rate', 'mrp', 'rate_incl', 'gst', 'amt', 'unsure'],
+const LINE = { type: 'object', additionalProperties: false, required: ['pno', 'name', 'brand', 'hsn', 'qty', 'rate', 'rate_list', 'mrp', 'rate_incl', 'gst', 'amt', 'unsure'],
   properties: { pno: { type: 'string' }, name: { type: 'string' }, brand: { type: 'string' }, hsn: { type: 'string' }, qty: { type: 'number' },
-    rate: { type: 'number' }, mrp: { type: 'number' }, rate_incl: { type: 'number' }, gst: { type: 'number' }, amt: { type: 'number' },
+    rate: { type: 'number' }, rate_list: { type: 'number' }, mrp: { type: 'number' }, rate_incl: { type: 'number' }, gst: { type: 'number' }, amt: { type: 'number' },
     unsure: { type: 'array', items: { type: 'string', enum: FIELDS } } } };
 const SCHEMA = { type: 'object', additionalProperties: false, required: ['vendor', 'no', 'date', 'gstin', 'total', 'tax', 'lines'],
   properties: { vendor: { type: 'string' }, no: { type: 'string' }, date: { type: 'string' }, gstin: { type: 'string' }, total: { type: 'number' }, tax: { type: 'number' }, lines: { type: 'array', items: LINE } } };
@@ -33,10 +33,11 @@ tax: the bill's total GST amount in rupees (CGST + SGST, or IGST, of all pages t
 lines: every item line on every page, in order, once each (a line repeated at a page break counts once). pno: the item's part number / part code exactly as printed (a code that wraps onto a second line is one part number). Many bills have no separate part number column and print the code inside the description: "BAJAJ 36JZ0294 (KIT CHAIN SPROCKET N125)" is pno "36JZ0294", name "Kit chain sprocket N125", brand "Bajaj"; "JP511230 VALVE EXHAUST" is pno "JP511230", name "Valve exhaust"; a description that is only a code, "JG181428", is pno "JG181428". For tyres and tubes the size and pattern are the name ("100/80-12 Lyfe Max TL 56J") and the maker's code after them ("...-114821") is the pno. A part code written by hand on the line may be used (then put pno in unsure). If the line has no part code at all ("Front Shield Dio Bs4", "Battery Clamp"), pno is "": never use the HSN, a size, a bike model or a made-up code as the part number.
 name: the description without the part code. If the bill gives only the code and no words, write a short clear item name: maker + what the item is (from the HSN, e.g. 8507 battery, 4011 tyre, 4013 tube, 2710 oil, 8511 spark plug, 8512 light or horn, 7318 nut / bolt) + the model, e.g. "Exide battery XLTZ4A". Never give a name that is only the part number.
 brand: the bike brand or part maker if printed or clear from the part (Hero, Honda, Bajaj, TVS, Yamaha, Suzuki, Royal Enfield, KTM...), else "".
-hsn: HSN code or "". qty: quantity. rate: the net price of ONE unit before GST, after any trade discount on the line. mrp: MRP of one unit. Use the MRP / M.R.P. / list price column if there is one. If there is no MRP column but the bill shows a tax-inclusive price of one unit before the line discount (e.g. a column "Rate (Incl. of Tax)" next to the rate without tax, then a Disc. % column), that inclusive price is the MRP. Else 0. rate_incl: a printed tax-inclusive price of one unit before discount (a column like "Rate (Incl. of Tax)"), else 0.
+hsn: HSN code or "". qty: quantity. rate: the net price of ONE unit before GST, after any trade discount on the line. rate_list: the printed price of ONE unit before any discount on the line and before GST (the Rate / Unit Price column); the same as rate when the line has no discount. mrp: MRP of one unit. Use the MRP / M.R.P. / list price column if there is one. If there is no MRP column but the bill shows a tax-inclusive price of one unit before the line discount (e.g. a column "Rate (Incl. of Tax)" next to the rate without tax, then a Disc. % column), that inclusive price is the MRP. Else 0. rate_incl: a printed tax-inclusive price of one unit before discount (a column like "Rate (Incl. of Tax)"), else 0.
 gst: GST % of the line (CGST + SGST, or IGST), e.g. 18 or 28. amt: line amount as printed.
 unsure: the fields of this line you could not read clearly (smudged, cut off, handwritten over, or not sure which column), from pno, name, hsn, qty, rate, mrp, gst; [] when all are clear.
-Use "" or 0 for anything not printed. Never guess numbers. Do not include totals, freight or round-off as item lines.`;
+Use "" or 0 for anything not printed. Never guess numbers. Do not include totals, freight or round-off as item lines.
+Numbers written by hand on the bill (ticks, sums, the shop's own price notes next to the lines) are not printed values: never use them for rate, rate_list, mrp, rate_incl or the discount; read the printed numbers only.`;
 
 async function readWithClaude(list) {
   const content = list.map(f => f.mime === 'application/pdf'
@@ -107,8 +108,15 @@ const restOf = (name, code, brand) => {
   return r.replace(/^[-–:,.\s]+|[-–:,\s]+$/g, '') || code;
 };
 const withCode = l => { if (s(l.pno, 40)) return l; const c = codeIn(l.name, l.hsn); return c ? { ...l, pno: c, name: restOf(l.name, c, l.brand) } : l; };
-const clean = l0 => { const l = withCode(l0); return ({ pno: s(l.pno, 40), name: nameOf(l), brand: s(l.brand, 40), hsn: s(l.hsn, 12), qty: num(l.qty) || 1, rate: num(l.rate) ?? 0, mrp: num(l.mrp) > 0 ? num(l.mrp) : num(l.rate_incl) > 0 ? num(l.rate_incl) : 0, gst: num(l.gst), amt: num(l.amt) ?? 0,
-  unsure: [...new Set((Array.isArray(l.unsure) ? l.unsure : []).map(String).filter(k => FIELDS.includes(k)))] }); };
+// Sam 18 Dec 2026, 5:29 PM IST ("रेट भी एमआरपी है तो वो ऑटोमेटिकली रीड करना चाहिए"): a bill with no MRP column and no price with tax
+// (Shree Navale, the CEAT dealer: Rate / Unit Price before GST) gives mrpRate = that rate before the line discount + its GST,
+// to the rupee (485.59 at 18 % = 573, as the shop writes on these bills). mrp stays the printed MRP only: the parts list's MRP
+// comes before mrpRate (server/flow.js lookLines), and the Manager can change either.
+const rateMrp = l => { const base = num(l.rate_list) > 0 ? num(l.rate_list) : num(l.rate) > 0 ? num(l.rate) : 0, g = num(l.gst) > 0 && num(l.gst) <= 28 ? num(l.gst) : 0;
+  return base > 0 ? Math.round(base * (1 + g / 100)) : 0; };
+const clean = l0 => { const l = withCode(l0), mrp = num(l.mrp) > 0 ? num(l.mrp) : num(l.rate_incl) > 0 ? num(l.rate_incl) : 0;
+  return ({ pno: s(l.pno, 40), name: nameOf(l), brand: s(l.brand, 40), hsn: s(l.hsn, 12), qty: num(l.qty) || 1, rate: num(l.rate) ?? 0, mrp, mrpRate: mrp > 0 ? 0 : rateMrp(l), gst: num(l.gst), amt: num(l.amt) ?? 0,
+    unsure: [...new Set((Array.isArray(l.unsure) ? l.unsure : []).map(String).filter(k => FIELDS.includes(k)))] }); };
 
 async function readBill(files) {
   const url = process.env.INVOICE_READER_URL;

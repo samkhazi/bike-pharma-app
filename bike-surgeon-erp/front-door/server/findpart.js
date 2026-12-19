@@ -656,16 +656,32 @@ function shopItems(o, hd, vb, vm) {
   }
   return m.get(k);
 }
+// Sam 19 Dec 2026 1:44 PM IST ("सर्च करने पे कोई भी पार्ट दिख जाना अगर इन्वेंट्री में है तो हमारे पास, नहीं है तो भी दिखना है ... पार्ट
+// नंबर भी सर्च करते हैं तब भी पुश होना है वहाँ पे उस गाड़ी के लिए"): the bike's search also shows our items made for other bikes (other:
+// in stock first), and a part number this bike's catalogue has not is looked for in every catalogue (pnx); a job card adds any of them
+const ALLI = new WeakMap();
+function allItems(o) {
+  let x = ALLI.get(o);
+  if (!x) { x = { bike: o.list.map(p => shopOf(p, 0)), byKey: o.byKey, fit: p => shopOf(p, 0) }; ALLI.set(o, x); }
+  return x;
+}
 async function findAnswer(b, text) {
-  if (!text) return { v: b.v, q: '', total: 0, hits: [], shop: [] };
+  if (!text) return { v: b.v, q: '', total: 0, hits: [], shop: [], other: [], pnx: null };
   const [names, o, hd] = await Promise.all([text.length >= 2 ? within(V.namesOf(b.brand, text), 1500, null) : null,
     V.ours().catch(() => null), V.head(b.vb).catch(() => null)]);
   const r = FPS.search(b, text, names && names.size ? FPS.nameKeys(names) : null);
   const hits = r.hits.map(([si, j]) => { const s = b.secs[si]; return [s.id, s.n, s.p[j]]; });
   // the stock box reads the words as the catalogue search spelt them ("clucth cabel" = clutch cable)
-  const shop = o ? FPS.shop(shopItems(o, hd, b.vb, b.vm), r.spell && !r.isPn ? r.spell.q : text, r.isPn, r.keys).map(x => ({ id: x.id, n: x.n, pn: x.sn || x.bc, st: x.st, rack: x.rack, mrp: x.mrp, fit: x.fit })) : [];
+  const sq = r.spell && !r.isPn ? r.spell.q : text;
+  const shop = o ? FPS.shop(shopItems(o, hd, b.vb, b.vm), sq, r.isPn, r.keys).map(x => ({ id: x.id, n: x.n, pn: x.sn || x.bc, st: x.st, rack: x.rack, mrp: x.mrp, fit: x.fit })) : [];
+  const seen = new Set(shop.map(x => x.id));
+  const other = o ? FPS.shopAll(allItems(o), sq, r.isPn, r.keys).filter(x => !seen.has(x.id)).slice(0, 30)
+    .map(x => ({ id: x.id, n: x.n, pn: x.sn || x.bc, st: x.st, rack: x.rack, mrp: x.mrp })) : [];
+  // a part number that is not in this bike's catalogue: Bike Pharma's every-catalogue look-up (at most 6 seconds)
+  let pnx = null;
+  if (r.isPn && !hits.length && C.pk(text).length >= 4) { const a = await within(pnAnswer(text), 6000, null); pnx = a && Array.isArray(a.lines) ? a.lines.slice(0, 20) : null; }
   delete r.keys;
-  return { v: b.v, ...r, hits, shop };
+  return { v: b.v, ...r, hits, shop, other, pnx };
 }
 // Sam 14 Dec 2026 4:47 PM IST (his screenshot: "v bracket" on Find Part's start said only "Pick the brand below"): a part name or
 // a mechanic's word with no bike picked = Bike Pharma's search with no bike (its stock box for every bike): our stock list items

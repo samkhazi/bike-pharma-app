@@ -105,4 +105,9 @@ html.pp-fp-on,html.pp-fp-on body{overflow:hidden}
 .pp-typ>small{font-size:12px;color:var(--muted)}
 .pp-pk.typ{background:color-mix(in srgb,var(--yel) 14%,var(--card))}
 .pp-ref.typ{background:#111;color:#fff}
+/* Sam 19 Dec 2026: the part not in Find Part is picked from Saniya's list (a dropdown); no list yet = a grey note in its place */
+select.inp[data-ppi="tn"],.pp-tnone{height:40px;border:1px solid var(--line);border-radius:10px;padding:0 12px;font:inherit;font-size:14px;background-color:var(--card)}
+select.inp[data-ppi="tn"]{cursor:pointer;font-weight:600;color:inherit}
+.pp-tnone{display:flex;align-items:center;color:var(--muted);font-size:13px}
+.btn.pp-tadd:disabled{opacity:.45;cursor:not-allowed}
 @media (max-width:700px){.pp-typf{flex-wrap:wrap}.pp-typf .inp{flex-basis:100%}.btn.pp-tadd{flex:1;justify-content:center}}

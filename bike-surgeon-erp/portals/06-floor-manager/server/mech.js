@@ -564,6 +564,8 @@ function routes(app, requireUser) {
   const body = req => (req.body && typeof req.body === 'object' ? req.body : {});
   const P = (url, fn) => app.post('/api/mm' + url, requireUser, wrap(req => fn(req.user, req.params.id, body(req))));
   app.get('/api/mm/jc/:id', requireUser, wrap(req => detail(req.user, req.params.id)));
+  // Sam 19 Dec 2026: Saniya's list of names for a part that is not in Find Part (the box's dropdown, public/parts.js)
+  app.get('/api/mm/pp-items', requireUser, wrap(() => { let items = []; try { items = require('./wf').ppItems(); } catch { /* no admin panel here */ } return { items }; }));
   P('/jc/:id/assign', assign);
   P('/jc/:id/pause', pause);
   P('/jc/:id/done', workDone);

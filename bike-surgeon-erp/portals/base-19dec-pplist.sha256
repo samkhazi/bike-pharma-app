@@ -1,0 +1,7 @@
+e29da4cf68debf01635258d81d1bfe8614c01f6ba7a2e834a6bff0f8e5735fb2  01-admin-panel/public/app.js
+e4baf4150c73b6f504df055afabc21a1a94fb6cc460613459f475711c5b9f07d  01-admin-panel/server/billwrite.js
+d1087b34664e5cf18d89c634f50a22fafdbb4cd2d4b21704ddb3177436f757ac  01-admin-panel/server/routes.js
+9978c118c75cda9b728282ee4aed9b2971cbec35174ad4be22609a0e51aab8f4  06-floor-manager/public/parts.css
+46dced601f3a2796e457d1f22a8053f5883f19a668608f3e61357d9455d29676  06-floor-manager/public/parts.js
+842560e03d5f1385f37942583e4be41ca682df439d579d5315789379559c1c38  06-floor-manager/server/mech.js
+752a022bae35b4982ee5004491c1ff0fddb040d46f8f54c17d10747605008e98  06-floor-manager/server/wf.js

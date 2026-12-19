@@ -2220,7 +2220,7 @@ function pPartsLive(){const head=topbar('Parts requests','Every counter and Sani
  const grp={open:[...fOpen,...OL.filter(r=>r.st==='pending'||r.st==='seen')],mine:fOpen.filter(mine),nag:fOpen.filter(r=>r.f.items.some(x=>x.st==='nag')),
   late:fOpen.filter(r=>pfLateOpen(r.f)>0),cust:fOpen.filter(cust),done:[...FL.filter(r=>r.f.done),...OL.filter(r=>r.st==='done')],missed:OL.filter(r=>r.st==='missed')};
  const tl=[['open','All open',grp.open.length],...(me.ctr?[['mine','Counter '+me.ctr,grp.mine.length]]:[]),['nag','With Nagaraj',grp.nag.length],...(grp.cust.length?[['cust','With the customer',grp.cust.length]]:[]),['late','Late',grp.late.length],['done','Done',grp.done.length],
-  ['missed','History',grp.missed.length||null]];
+  ['missed','History',grp.missed.length||null],['pplist',"Prasad's list",null]];
  let tab=tabOf('prl','open');if(!tl.some(x=>x[0]===tab))tab='open';
  const list=grp[tab]||[],fl=list.filter(r=>r.f).sort(pfSort),ol=list.filter(r=>!r.f);
  const open1=r=>UI.pfX&&r.id in UI.pfX?UI.pfX[r.id]:!r.f.done&&(!me.ctr||me.owner||mine(r));
@@ -2234,7 +2234,7 @@ function pPartsLive(){const head=topbar('Parts requests','Every counter and Sani
  // the owner: the requests of the days before still open (Sam 7 Dec: mark them done, the history stays)
  const oldN=D.old?Math.max(D.old.billing||0,D.old.flow||0):0;
  const oldBox=oldN?`<section class="card" style="gap:8px"><div class="between" style="gap:12px;flex-wrap:wrap"><div class="cell2"><b>${oldN} old request${oldN===1?'':'s'} still open</b><small class="muted">Pushed before today. Marked done, they stop showing and reminding. Nothing is deleted: History shows them.</small></div><button class="btn" data-act="bpr-olddone" data-n="${oldN}" ${busy}>${ic('check')} Mark old requests done</button></div></section>`:'';
- return head+(me.ctr&&!me.owner?wfCtrBanner(me.ctr):'')+(st.err?`<section class="card"><b style="color:var(--orangeT)">${esc(st.err)}</b></section>`:'')+oldBox+pfAttendNow(D,FL,busy)+tabs('prl',tl,'open')+(tab==='missed'?md+hist:'')
+ return head+(me.ctr&&!me.owner?wfCtrBanner(me.ctr):'')+(st.err?`<section class="card"><b style="color:var(--orangeT)">${esc(st.err)}</b></section>`:'')+oldBox+pfAttendNow(D,FL,busy)+tabs('prl',tl,'open')+(tab==='missed'?md+hist:'')+(tab==='pplist'?ppListCard():'')
   +ex.map(r=>pfCard(D,r,busy)).join('')
   +(co.length?`<section class="card" style="gap:4px"><div class="card-h"><h2>${tab==='done'?'Done':ex.length?'Other requests':'Requests'}<span class="sub">Open shows the parts</span></h2></div><div class="pf-rows">${co.map(r=>pfRow(D,r,busy)).join('')}</div></section>`:'')
   +(ol.length?`<div class="grid g2">${ol.map(one).join('')}</div>`:'')
@@ -2290,6 +2290,24 @@ ROUTES.jc=pJcOpen;
 async function bwOpenJc(jc){if(!(jc>0)||UI.bwBusy)return;UI.bwBusy=true;render();
  try{const r=await api('/api/bill/jc',{jc});UI.bwBusy=false;delete JG['/api/bill/today'];UI.bwc=null;UI.bwt=null;UI.bwRes=null;UI.q.bwq='';go('bill',String(r.id));toast(r.existing?'The bill of this job card':`${r.no} created`);}
  catch(e){UI.bwBusy=false;render();toast(e.message);}}
+// Sam 19 Dec 2026 1:44 PM IST ("प्रसाद का ... मैन्युअली टाइप करने का, वो ऑप्शन ड्रॉप डाउन में बनाना है ... सानिया न्यू कैटेगरी क्रिएट कर
+// सकती है, जैसे कि ऑयल, वेस्ट"): the names Prasad picks a part from when it is not in Find Part (his box on the job card shows them as a
+// dropdown); Saniya, the manager and the owners add and take out names (server/billwrite.js ppSave)
+function ppListCard(){const s=jget('/api/bill/pp-items'),d=s.data;if(!d)return bWait(s,"Prasad's list");
+ const busy=UI.bwBusy?'disabled':'';
+ const chips=d.items.length?`<div class="row" style="gap:8px;flex-wrap:wrap">${d.items.map(x=>`<span class="chip on" style="display:inline-flex;align-items:center;gap:6px;cursor:default">${esc(x)}${d.edit?`<button class="btn sm" data-act="pp-del" data-n="${esc(x)}" aria-label="Take ${esc(x)} out" title="Take out" ${busy} style="padding:0 6px;min-height:22px;line-height:1">×</button>`:''}</span>`).join('')}</div>`
+  :`<div class="empty">The list is empty${d.edit?': add the first name below, for example Engine oil or Cotton waste.':'.'}</div>`;
+ const add=d.edit?`<form class="row" data-form="pp-add" style="gap:8px;flex-wrap:wrap"><input class="inp" id="ppn" value="${esc(UI.ppN||'')}" maxlength="60" placeholder="New name, e.g. Engine oil" autocomplete="off" style="flex:1;min-width:200px;max-width:360px"><button class="btn pri" type="submit" ${busy}>${ic('plus')} Add to the list</button></form>`
+  :'<small class="muted">Saniya, the manager and the owners change this list.</small>';
+ return card(`Prasad's list · ${d.items.length} name${d.items.length===1?'':'s'}`,`<div class="cell2" style="gap:12px"><small class="muted">When a part is not in Find Part, Prasad picks one of these names on the job card instead of typing it, with how many, and pushes it. The request comes here as always, and the real part goes on the invoice.</small>${chips}${add}</div>`);}
+async function ppPost(body){if(UI.bwBusy)return;UI.bwBusy=true;render();
+ try{const r=await api('/api/bill/pp-items',body);JG['/api/bill/pp-items']={rev:REV,data:r,err:''};if(body.add)UI.ppN='';UI.bwBusy=false;render();if(r.msg)toast(r.msg);
+  if(body.add){const f=document.getElementById('ppn');if(f)f.focus();}}
+ catch(e){UI.bwBusy=false;render();toast(e.message);}}
+document.addEventListener('submit',e=>{if(e.target.dataset.form!=='pp-add')return;e.preventDefault();const f=document.getElementById('ppn'),v=String(f?f.value:'').replace(/\s+/g,' ').trim();
+ if(v.length<2){toast('Type the name, 2 letters or more.');if(f)f.focus();return;}UI.ppN=v;ppPost({add:v});});
+document.addEventListener('input',e=>{if(e.target.id==='ppn')UI.ppN=e.target.value;});
+document.addEventListener('click',e=>{const t=e.target.closest('[data-act="pp-del"]');if(!t)return;const n=t.dataset.n||'';if(n&&confirm(`Take “${n}” out of Prasad's list?`))ppPost({del:n});});
 async function bprPost(act,body,ok){if(UI.bwBusy)return null;UI.bwBusy=true;render();
  try{const r=await api('/api/bill/parts/'+act,{...body,...bprQ()});JG[bprUrl()]={rev:REV,data:r,err:''};UI.bwBusy=false;render();if(ok)toast(ok);else if(r&&r.msg)toast(r.msg);bwCount();return r;}
  catch(e){UI.bwBusy=false;render();toast(e.message);return null;}}

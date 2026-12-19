@@ -75,6 +75,11 @@ function aset(k, fb) { const d = tbl('settings'); if (!d) return fb; try { const
 // Sam 18 Dec 3:50 PM IST: the mechanics who left, marked Inactive by the owner on the admin panel's Mechanics page (its setting
 // mech_off): not in this panel's lists and Assign any more (their job cards keep their names)
 function mechOff() { try { const v = JSON.parse(S(aset('mech_off', '[]')) || '[]'); return new Set(Array.isArray(v) ? v.map(int).filter(n => n > 0) : []); } catch { return new Set(); } }
+// Sam 19 Dec 2026 1:44 PM IST: the names Prasad picks a part from when it is not in Find Part (Oil, Cotton waste...), the list
+// Saniya keeps on the admin panel's Parts requests page (its setting pp_items, server/billwrite.js ppSave)
+function ppItems() {
+  try { const v = JSON.parse(S(aset('pp_items', '[]')) || '[]'); return Array.isArray(v) ? v.map(x => S(x).slice(0, 60)).filter(Boolean).slice(0, 200) : []; } catch { return []; }
+}
 // the payment lock started with the admin panel's update: the job cards made from then on are completed here
 const lockFrom = () => { const s = S(aset('wf_lock_from', '')); return /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(s) ? s : ''; };
 
@@ -755,4 +760,4 @@ function start() {
   return [t];
 }
 
-module.exports = { on, flag, routes, start, retAdd, RET_WHY, pending, reviews, chkOn, chkAdd, mechOff, _: { waitOf, slotLabel, localSlots, slotText, lockFrom, tbl, retSync, NOT_COMING, RES } };
+module.exports = { on, flag, routes, start, retAdd, RET_WHY, pending, reviews, chkOn, chkAdd, mechOff, ppItems, _: { waitOf, slotLabel, localSlots, slotText, lockFrom, tbl, retSync, NOT_COMING, RES } };

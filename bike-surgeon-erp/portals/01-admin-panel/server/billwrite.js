@@ -1512,6 +1512,35 @@ function prfMe(me, st) {
     mgr: !!me && me.role === 'service' };   // Sultan (Sam 4 Dec): sees the requests and their timers, does none of the steps
 }
 const prfFlow = w => !!(w.ctr || w.sup || w.san || w.owner || w.mgr);
+// Sam 19 Dec 2026 1:44 PM IST ("प्रसाद का ... मैन्युअली टाइप करने का, वो ऑप्शन ड्रॉप डाउन में बनाना है ... सानिया न्यू कैटेगरी क्रिएट कर
+// सकती है, जैसे कि ऑयल, वेस्ट"): Prasad's typed part is picked from a list (Oil, Cotton waste...) that Saniya keeps, with the manager
+// and the owners: the setting pp_items, on the Parts requests page. The Service floor reads it from this panel's database
+// (06-floor-manager server/wf.js ppItems).
+const PP_MAX = 200;
+const ppClean = s => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, 60);
+function ppItems() {
+  try { const v = JSON.parse(String(db.setting('pp_items', '[]') || '[]')); return Array.isArray(v) ? v.map(ppClean).filter(Boolean).slice(0, PP_MAX) : []; } catch { return []; }
+}
+const ppCan = (me, st) => !!me && (me.role === 'owner' || me.role === 'manager' || !!me.bills || prfMe(me, st).san);
+async function ppList(me) { const st = await staffOf(me); return { items: ppItems(), edit: ppCan(me, st) }; }
+async function ppSave(me, b) {
+  const st = await staffOf(me);
+  if (!ppCan(me, st)) throw fail(403, 'Saniya, the manager and the owners keep this list.');
+  let items = ppItems();
+  const add = ppClean(b && b.add), del = ppClean(b && b.del), same = x => y => y.toLowerCase() === x.toLowerCase();
+  if (add) {
+    if (add.length < 2) throw fail(400, 'Type the name, 2 letters or more.');
+    if (items.some(same(add))) throw fail(409, `${add} is in the list already.`);
+    if (items.length >= PP_MAX) throw fail(400, `The list has ${PP_MAX} names: take one out first.`);
+    items = [...items, add].sort((x, y) => x.localeCompare(y));
+  } else if (del) {
+    if (!items.some(same(del))) throw fail(404, `${del} is not in the list.`);
+    items = items.filter(y => !same(del)(y));
+  } else throw fail(400, 'Type a name to add.');
+  db.setSetting('pp_items', JSON.stringify(items));
+  audit(me, add ? 'Prasad list: added' : 'Prasad list: taken out', add || del);
+  return { items, edit: true, msg: add ? `${add} added to Prasad's list.` : `${del} taken out of Prasad's list.` };
+}
 // the shop's clock (IST) as text "YYYY-MM-DD HH:MM:SS" <-> a moment
 const prfMs = s => { const m = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d)(?::(\d\d))?/.exec(String(s || '')); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)) - 19800000 : NaN; };
 const prfStr = ms => (Number.isFinite(ms) ? new Date(ms + 19800000).toISOString().slice(0, 19).replace('T', ' ') : '');
@@ -2356,7 +2385,7 @@ module.exports = { isOn, ready, state, settings, saveSettings, create, view, add
   createJc, openJc, ctrStaff, jcSearch, finalize, ongoing, pending, pendingParts, svcSearch, partsCount, requests, orderPart, toBill, attend, markDone, oldDone, approveReturn, delRequest, prHistory, assign, unassign, weekly, itemAct, trayPush, trayHistory,
   prfAttend, prfOpen, prfNis, prfSend, prfArranged, prfAsk, prfNotFound, prfMark, prfOverview, prfConfirm, prfSan, prfStkTok, prfStkInfo, prfStkDone, prfStkMan,
   prfReady, prfBack, prfGiveBack, prfCtrBack,
-  brandDiscAll, brandDisc,
+  brandDiscAll, brandDisc, ppList, ppSave, ppItems,
   // for the tests
   gstSplit, unitOf, le0, R, ps, prPart, prTwins, dosBrand, prOnBill, prfMe, prfSteps, prfMs, prfStr,
   // for counter.js and reports.js (update 26)

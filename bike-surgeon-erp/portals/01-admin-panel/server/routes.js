@@ -955,6 +955,9 @@ router.post('/bill/parts/:act', bwRun(async (req, b) => {
 }));
 // Sam 1 Dec (Saniya): Add to invoice: a request's parts go on its job card's bill (made when it has none), then the bill opens
 router.post('/bill/parts-bill', bwRun((req, b) => bw.toBill(req.me, b)));
+// Sam 19 Dec 2026: the list Prasad picks a typed part from (Oil, Cotton waste...): Saniya, the manager and the owners keep it
+router.get('/bill/pp-items', bwRun(req => bw.ppList(req.me)));
+router.post('/bill/pp-items', bwRun((req, b) => bw.ppSave(req.me, b)));
 router.get('/bill/:id/tray', bwRun(req => bw.trayHistory(req.me, billId(req.params.id))));
 // Sam 14 Dec: the job card's last estimate shows on its bill page
 router.get('/bill/:id', bwRun(async req => { const v = await bw.view(billId(req.params.id), req.me); if (v.jc && !v.jc.missing) { v.jc.est = est.last(v.jc.id); v.jc.estWa = est.waState(); } return v; }));

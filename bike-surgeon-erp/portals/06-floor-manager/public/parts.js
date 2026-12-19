@@ -58,24 +58,41 @@ const st = id => S[id] || (S[id] = { cart: [], sending: '', tn: '', tq: 1 });
 const stockPill = c => (c.src !== 'typed' && typeof c.st === 'number' ? (c.st > 0 ? pill(`In stock ${c.st}`, 'green') : pill('Out of stock', 'red')) : pill('Not in inventory', 'gray'));
 function rowHtml(id, c, i) {
   const tag = c.ref ? `Ref ${c.ref}` : c.src === 'ours' ? 'Our stock' : c.src === 'typed' ? 'Typed' : 'No Ref';
-  const sub = c.src === 'typed' ? 'Typed: in no list'
+  const sub = c.src === 'typed' ? "From Saniya's list: in no catalogue"
     : [c.pn ? `<span class="mono">${esc(c.pn)}</span>` : '', esc(c.sec), c.rack ? 'rack ' + esc(c.rack) : ''].filter(Boolean).join(' · ');
   return `<div class="pp-pk${c.src === 'typed' ? ' typ' : ''}"><span class="pp-ref${c.ref ? '' : ' no'}${c.src === 'typed' ? ' typ' : ''}">${esc(tag)}</span><span class="grow"><b>${esc(c.n)}</b>${sub ? `<small class="muted">${sub}</small>` : ''}</span>
     <span class="pp-pks2">${stockPill(c)}<span class="pp-qty"><button data-pp="qm" data-id="${id}" data-i="${i}" aria-label="One less">−</button><b>${c.q}</b><button data-pp="qp" data-id="${id}" data-i="${i}" aria-label="One more">+</button></span>
     <button class="pp-rm" data-pp="del" data-id="${id}" data-i="${i}">Remove</button></span></div>`;
 }
+// Saniya's list (server/mech.js /api/mm/pp-items, read again after a minute)
+const PPI = { items: null, at: 0, busy: false, err: false };
+async function ppLoad() {
+  if (PPI.busy) return;
+  PPI.busy = true;
+  const was = JSON.stringify(PPI.items);
+  try { const r = await B.api('GET', '/mm/pp-items'); PPI.items = Array.isArray(r.items) ? r.items.map(x => line(x, 60)).filter(Boolean) : []; PPI.err = false; }
+  catch { PPI.err = !PPI.items; }
+  PPI.at = Date.now(); PPI.busy = false;
+  if (JSON.stringify(PPI.items) !== was && !B.hold()) R();
+}
 // the box: Find Part, the parts picked there, the push
 function box(id) {
   const s = st(id), c = ctrOf(id), n = s.cart.length;
   const tile = `<button class="pp-fpt" data-pp="fp" data-id="${id}"><span class="pp-fpi">${ic('search')}</span><span class="grow"><b>Find Part</b><small>The full catalogue opens on this bike. Tap a number or a row, Add, then Push.</small></span><b class="go">Open ›</b></button>`;
-  // Sam 10 Dec: a part typed by its name (not in Find Part): + Add puts it in the list as Typed
-  const typ = `<div class="pp-typ"><div class="pp-typh"><b>Not in Find Part? Type the part</b>${pill('New', 'yel')}</div>
-    <div class="pp-typf"><input class="inp" id="pp-tn-${id}" data-ppi="tn" data-id="${id}" value="${esc(s.tn)}" maxlength="120" placeholder="Part name, e.g. Clutch cable" autocomplete="off" aria-label="Part name">
+  // Sam 10 Dec: a part not in Find Part goes in the list as Typed. Sam 19 Dec 2026 1:44 PM IST ("मैन्युअली ... टाइप करने का, वो
+  // ऑप्शन ड्रॉप डाउन में बनाना है ... सानिया न्यू कैटेगरी क्रिएट कर सकती है"): it is picked from Saniya's list (Oil, Cotton waste...:
+  // the admin panel's Parts requests > Prasad's list), not typed
+  const L = PPI.items, opts = (L || []).map(x => `<option value="${esc(x)}"${x === s.tn ? ' selected' : ''}>${esc(x)}</option>`).join('');
+  const sel = L && L.length ? `<select class="inp" id="pp-tn-${id}" data-ppi="tn" data-id="${id}" aria-label="Part from Saniya's list"><option value="">Pick from the list…</option>${opts}</select>`
+    : `<span class="inp pp-tnone">${L ? 'The list is empty: Saniya adds the names' : PPI.err ? 'The list could not be read' : 'Reading the list…'}</span>`;
+  const typ = `<div class="pp-typ"><div class="pp-typh"><b>Not in Find Part? Pick it from the list</b>${pill("Saniya's list", 'yel')}</div>
+    <div class="pp-typf">${sel}
     <span class="pp-qty"><button data-pp="tqm" data-id="${id}" aria-label="One less">−</button><b>${s.tq}</b><button data-pp="tqp" data-id="${id}" aria-label="One more">+</button></span>
-    <button class="btn pp-tadd" data-pp="tadd" data-id="${id}">${ic('plus')}Add</button></div>
-    <small>The part name as the counter knows it, and how many. It goes in the list below as Typed.</small></div>`;
+    <button class="btn pp-tadd" data-pp="tadd" data-id="${id}"${L && L.length ? '' : ' disabled'}>${ic('plus')}Add</button></div>
+    <small>Oil, cotton waste and the like: pick the name and how many, then Add. Saniya keeps this list (Parts requests › Prasad's list) and puts the real part on the invoice.</small></div>`;
+  if (!L || Date.now() - PPI.at > 60000) ppLoad();
   const head = `<div class="pp-ph"><b>Picked · ${n} part${n === 1 ? '' : 's'}</b><small class="muted">Added in Find Part or typed</small></div>`;
-  const list = n ? `<div class="pp-pks">${s.cart.map((x, i) => rowHtml(id, x, i)).join('')}</div>` : '<div class="pp-none">Nothing picked yet: open Find Part and Add the parts, or type one above.</div>';
+  const list = n ? `<div class="pp-pks">${s.cart.map((x, i) => rowHtml(id, x, i)).join('')}</div>` : '<div class="pp-none">Nothing picked yet: open Find Part and Add the parts, or pick one from the list above.</div>';
   const to = c.n ? `Goes to Counter ${c.n} · ${c.lab}` : 'Goes to every counter';
   const why = c.n ? `Every counter and Saniya see it. Only Counter ${c.n} attends. Their 15 min starts when you push.`
     : 'The job card has no brand the counters know: every counter and Saniya see it, and any counter can attend. The 15 min starts when you push.';
@@ -171,12 +188,12 @@ B.routes.parts = pParts;
 // ---------------- events ------------------------------------------------------------------------------------------------------
 // typing in the box: nothing is drawn again under the fingers (the page reads its job card every few seconds)
 const before = B.hold;
-B.hold = () => !!(before && before()) || (() => { const a = document.activeElement; return !!(a && a.closest && a.closest('.pp-typ') && a.tagName === 'INPUT'); })();
+B.hold = () => !!(before && before()) || (() => { const a = document.activeElement; return !!(a && a.closest && a.closest('.pp-typ') && (a.tagName === 'INPUT' || a.tagName === 'SELECT')); })();
 // Sam 10 Dec: the typed part into the list (once; up to 30), the box ready for the next one
 function addTyped(id) {
-  const s = st(id), el = document.getElementById('pp-tn-' + id), n = line(el ? el.value : s.tn, 120);
+  const s = st(id), el = document.getElementById('pp-tn-' + id), n = line(el && el.tagName === 'SELECT' ? el.value : s.tn, 120);
   const again = () => { const f = document.getElementById('pp-tn-' + id); if (f) f.focus(); };
-  if (pk(n).length < 2) { toast('Type the part name first.'); again(); return; }
+  if (pk(n).length < 2 || !(PPI.items || []).includes(n)) { toast('Pick the part from the list first.'); again(); return; }
   const c = { n, pn: '', q: Math.min(Math.max(Math.floor(s.tq) || 1, 1), 99), ref: '', sec: '', st: null, rack: '', src: 'typed' }, k = keyOf(c);
   if (s.cart.some(y => keyOf(y) === k)) { toast(`${n} is already in the list.`); again(); return; }
   if (s.cart.length >= 30) { toast('Up to 30 parts in one push.'); return; }
@@ -220,6 +237,10 @@ document.addEventListener('click', e => {
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.dataset && t.dataset.ppi === 'find') { PQ = t.value.slice(0, 40); R(); }
+  if (t.dataset && t.dataset.ppi === 'tn') { const id = Math.floor(+t.dataset.id || 0); if (id) st(id).tn = t.value.slice(0, 120); }
+});
+document.addEventListener('change', e => {
+  const t = e.target;
   if (t.dataset && t.dataset.ppi === 'tn') { const id = Math.floor(+t.dataset.id || 0); if (id) st(id).tn = t.value.slice(0, 120); }
 });
 document.addEventListener('keydown', e => {

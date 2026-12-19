@@ -177,9 +177,9 @@ function drumTxt(r, b) {
   return '';
 }
 const shopFit = f => (f === 2 ? 'Made for this bike' : f === 1 ? 'Many bikes: check it fits' : '');
-function shopRow(b, x, i) {
+function shopRow(b, x, i, act) {
   const k = oKey(x), on = S.have.has(k);
-  const add = !S.jc ? '' : on ? `<button class="btn sm add done" disabled>${ic('check')}Added</button>` : `<button class="btn sm pri add" data-a="sadd" data-i="${i}">${ic('plus')}Add</button>`;
+  const add = !S.jc ? '' : on ? `<button class="btn sm add done" disabled>${ic('check')}Added</button>` : `<button class="btn sm pri add" data-a="${act || 'sadd'}" data-i="${i}">${ic('plus')}Add</button>`;
   return `<div class="pr o"><span class="pm"><b>${esc(x.n)}</b><small>${[x.pn ? `<span class="mono">${esc(x.pn)}</span>` : '', esc(shopFit(x.fit)), x.rack ? 'rack ' + esc(x.rack) : ''].filter(Boolean).join(' · ')}</small></span>
     <span class="ps">${stockHtml(x.st, '', 1)}${x.mrp ? `<small>MRP ${inr(x.mrp)}</small>` : ''}</span>${add}</div>`;
 }
@@ -188,20 +188,56 @@ function resHtml(b, q) {
   if (!r) return S.ferr ? errHtml(S.ferr) : (S.fLast ? `<div class="wait"><span class="spin"></span>Searching…</div><div class="stale">${S.fLast}</div>` : wait('Searching…'));
   const shown = r.spell ? r.spell.q : r.q;
   const shop = r.shop && r.shop.length ? `<div class="sres-h"><b>In our stock list</b><small class="muted">${r.shop.length}</small></div><div class="plist">${r.shop.map((x, i) => shopRow(b, x, i)).join('')}</div>` : '';
+  // Sam 19 Dec 2026: our items made for other bikes (in stock first; the first 8, then all), a part number in other catalogues,
+  // and a number in no list at all pushed as it is
+  const O = r.other || [], ON = S.othAll ? O.length : Math.min(O.length, 8);
+  const oth = O.length ? `<div class="sres-h"><b>Our stock · other bikes</b><small class="muted">${O.length}${O.length >= 30 ? '+' : ''} · check it fits this bike</small></div><div class="plist">${O.slice(0, ON).map((x, i) => shopRow(b, x, i, 'xadd')).join('')}</div>`
+    + (O.length > ON ? `<button class="btn sm" data-a="othall">Show ${O.length - ON} more of our stock</button>` : '') : '';
+  const P = r.pnx || [];
+  const pnxH = P.length ? `<div class="sres-h"><b>This number in other catalogues</b><small class="muted">${P.length}</small></div><div class="plist">${P.map(pnxRow).join('')}</div>` : '';
+  const raw = String(r.q || '').toUpperCase().replace(/\s+/g, ''), rk = pk(raw);
+  const pnA = S.jc && r.isPn && rk.length >= 4 && !r.hits.length && !(r.shop || []).length && !O.length && !P.length
+    ? `<div class="otyped"><span>In no list? Push the number as it is: <b class="mono">${esc(raw)}</b></span>${S.have.has(rk) ? `<button class="btn sm add done" disabled>${ic('check')}Added</button>` : `<button class="btn sm pri" data-a="pnadd">${ic('plus')}Add part no.</button>`}</div>` : '';
   const spell = r.spell ? `<p class="note">Showing results for “${esc(r.spell.q)}” (you typed “${esc(r.q)}”).</p>` : '';
   const near = r.fuzzy ? `<p class="note">${r.kit ? 'No chain sprocket kit in this catalogue: it lists the drive chain and the sprockets as separate parts. Showing those.'
     : r.partial ? `Not every word of “${esc(shown)}” matched. Showing the closest parts.` : `No exact match for “${esc(shown)}”. Showing close matches.`}</p>` : '';
   let html;
   if (!r.hits.length) {
     const why = drumTxt(r, b);
-    html = shop + spell + `<div class="empty">${why ? esc(why) : `No part of the ${esc(b.brand)} ${esc(b.vm)} catalogue matched “${esc(shown)}”. Try another word or the part number.`}</div>`;
+    html = shop + oth + spell + `<div class="empty">${why ? esc(why) : `No part of the ${esc(b.brand)} ${esc(b.vm)} catalogue matched “${esc(shown)}”. Try another word or the part number.`}</div>` + pnxH + pnA;
   } else {
     const by = new Map(b.secs.map(s => [s.id, s]));
-    html = shop + spell + near + `<div class="sres-h"><b>${plural(r.total, 'part')} in the catalogue</b>${r.total > r.hits.length ? `<small class="muted">the best ${r.hits.length} shown: type more</small>` : ''}</div>
+    html = shop + oth + spell + near + `<div class="sres-h"><b>${plural(r.total, 'part')} in the catalogue</b>${r.total > r.hits.length ? `<small class="muted">the best ${r.hits.length} shown: type more</small>` : ''}</div>
     <div class="plist">${r.hits.map(([id, n, row]) => rowHtml(b, by.get(id) || { id, n, p: [] }, row, { link: true })).join('')}</div>`;
   }
   S.fLast = html;
   return html;
+}
+function pnxRow(x, i) {
+  const k = pk(x.pn), on = S.have.has(k), M = x.models || [];
+  const add = !S.jc ? '' : on ? `<button class="btn sm add done" disabled>${ic('check')}Added</button>` : `<button class="btn sm pri add" data-a="padd" data-i="${i}">${ic('plus')}Add</button>`;
+  const md = M.slice(0, 3).join(', ') + (M.length > 3 ? ` +${M.length - 3}` : '');
+  return `<div class="pr o"><span class="pm"><b>${esc(x.n || x.pn)}</b><small>${[`<span class="mono">${esc(x.pn)}</span>`, esc(x.brand), esc(x.sec), esc(md)].filter(Boolean).join(' · ')}</small></span>
+    <span class="ps">${stockHtml(x.st, x.rack || '', 1)}${x.mrp ? `<small>MRP ${inr(x.mrp)}</small>` : ''}</span>${add}</div>`;
+}
+function jcPost(x, k) {
+  if (!S.jc || !inFrame || k.length < 3 || S.have.has(k)) return false;
+  parent.postMessage({ bsJcAdd: x }, location.origin);
+  S.have.add(k); paintRes(); return true;
+}
+function xAdd(i) {
+  const r = S.book && FOUND.get(fKey(S.book, S.q)), x = r && r.other && r.other[i];
+  if (x) jcPost({ pn: String(x.pn || '').slice(0, 40), n: String(x.n || '').slice(0, 200), mrp: Number(x.mrp) || 0, src: 'ours', sec: 'Our stock',
+    st: typeof x.st === 'number' ? x.st : null, rack: String(x.rack || '').slice(0, 20) }, oKey(x));
+}
+function pAdd(i) {
+  const r = S.book && FOUND.get(fKey(S.book, S.q)), x = r && r.pnx && r.pnx[i];
+  if (x) jcPost({ pn: String(x.pn || '').slice(0, 40), n: String(x.n || x.pn || '').slice(0, 200), mrp: Number(x.mrp) || 0, src: 'dg',
+    sec: [x.brand, x.sec].filter(Boolean).join(' · ').slice(0, 60), st: typeof x.st === 'number' ? x.st : null, rack: String(x.rack || '').slice(0, 20) }, pk(x.pn));
+}
+function pnAdd() {
+  const r = S.book && FOUND.get(fKey(S.book, S.q)), raw = r ? String(r.q || '').toUpperCase().replace(/\s+/g, '').slice(0, 40) : '';
+  if (pk(raw).length >= 4) jcPost({ pn: raw, n: 'Part no. ' + raw, src: 'dg', sec: 'Number typed: in no list', st: null }, pk(raw));
 }
 function sAdd(i) {
   const r = S.book && FOUND.get(fKey(S.book, S.q)), x = r && r.shop && r.shop[i];
@@ -320,9 +356,12 @@ function oursRes() {
   else if (!r || r.q !== q) list = wait('Searching our stock…');
   else if (!r.lines.length) list = `<div class="empty">Nothing in our stock has "${esc(q)}" in its name or number.</div>`;
   else list = `<div class="plist">${r.lines.map(oRow).join('')}</div>${r.more ? `<small class="muted">The first ${r.lines.length} of ${r.n} shown: type more of the name.</small>` : ''}`;
-  const tk = 'N' + pk(q), done = S.have.has(tk);
-  return list + `<div class="otyped"><span>Not in our stock either? Add it as typed: <b>"${esc(q)}"</b></span>`
-    + (done ? `<button class="btn sm add done" disabled>${ic('check')}Added</button>` : `<button class="btn sm" data-a="otyped">${ic('plus')}Add typed</button>`) + '</div>';
+  // Sam 19 Dec 2026: no typed name here any more: a part in no list is picked from Saniya's list in the job card's box; a part
+  // number can still be pushed as it is
+  const raw = q.toUpperCase().replace(/\s+/g, ''), rk = pk(raw), isNo = rk.length >= 4 && /\d/.test(rk) && !/\s/.test(q.trim()), done = S.have.has(rk);
+  return list + (isNo ? `<div class="otyped"><span>Not in our stock? Push the number as it is: <b class="mono">${esc(raw)}</b></span>`
+    + (done ? `<button class="btn sm add done" disabled>${ic('check')}Added</button>` : `<button class="btn sm" data-a="otyped">${ic('plus')}Add part no.</button>`) + '</div>'
+    : `<div class="otyped"><span>Not in our stock either? Go <b>Back to job card</b> and pick it from <b>Saniya's list</b> (Oil, Cotton waste…).</span></div>`);
 }
 function oursHtml() {
   return `<section class="ours"><p class="muted" style="margin:0">For parts with no diagram: oil, consumables, and Suzuki (no Suzuki catalogue yet).</p>
@@ -708,7 +747,11 @@ document.addEventListener('click', e => {
   if (a === 'tab') { const v = t.dataset.t === 'ours' ? 'ours' : 'dg'; if (v === S.tab) return; S.tab = v; render(); window.scrollTo(0, 0); if (v === 'ours') { const i = $('#oq'); if (i && !matchMedia('(pointer: coarse)').matches) i.focus(); } return; }
   if (a === 'oadd') { const x = S.ours && S.ours.lines[Number(t.dataset.i)]; if (x) oAdd(x, false); return; }
   if (a === 'sadd') return sAdd(Number(t.dataset.i));
-  if (a === 'otyped') { const q = S.oq.replace(/\s+/g, ' ').trim(); if (q.length >= 2) oAdd({ n: q }, true); return; }
+  if (a === 'xadd') return xAdd(Number(t.dataset.i));
+  if (a === 'padd') return pAdd(Number(t.dataset.i));
+  if (a === 'pnadd') return pnAdd();
+  if (a === 'othall') { S.othAll = true; return paintRes(); }
+  if (a === 'otyped') { const raw = S.oq.toUpperCase().replace(/\s+/g, '').slice(0, 40); if (pk(raw).length >= 4 && /\d/.test(raw) && S.jc && inFrame && !S.have.has(pk(raw))) { parent.postMessage({ bsJcAdd: { pn: raw, n: 'Part no. ' + raw, src: 'dg', sec: 'Number typed: in no list', st: null } }, location.origin); S.have.add(pk(raw)); paintOurs(); } return; }
   if (a === 'clearoq') { S.oq = ''; S.ours = null; const i = $('#oq'); if (i) { i.value = ''; i.focus(); } return oursLoad(); }
   if (a === 'ours') return oursLoad();
   if (a === 'pick') return pick(Number(t.dataset.i), 'list');
@@ -749,7 +792,7 @@ function paintSearch() {
 }
 document.addEventListener('input', e => {
   const t = e.target, k = t.dataset && t.dataset.i;
-  if (k === 'q') { S.q = t.value.slice(0, 60); clearTimeout(qT); qT = setTimeout(paintSearch, 140); }
+  if (k === 'q') { S.q = t.value.slice(0, 60); S.othAll = false; clearTimeout(qT); qT = setTimeout(paintSearch, 140); }
   else if (k === 'oq') { S.oq = t.value.slice(0, 60); clearTimeout(qT); const x = app.querySelector('.ours .x'); if (x) x.hidden = !S.oq; qT = setTimeout(oursLoad, 300); }
   else if (k === 'mf') { S.mf = t.value.slice(0, 40); const l = $('#mlist'); if (l) { const at = t.selectionStart; const tmp = document.createElement('div'); tmp.innerHTML = modelsHtml(); const nl = tmp.querySelector('#mlist'); if (nl) l.replaceWith(nl); t.setSelectionRange(at, at); } }
   else if (k === 'look') S.look = t.value;

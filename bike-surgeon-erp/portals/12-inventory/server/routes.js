@@ -115,7 +115,8 @@ router.post('/pin', change(EVERY, (m, b) => {
 
 // ---- the page's start data -----------------------------------------------------------------------------------------
 router.get('/state', can(EVERY, m => ({
-  me: m, clock: clock(), demo: process.env.DEMO === '1', kpis: inv.kpis(m),
+  // addInv: the parts lists this login adds into on Add inventory (Sam 19 Dec: Saniya, the manager, the owner; Mehek The Moto Lab)
+  me: { ...m, addInv: mladd.storesOf(m) }, clock: clock(), demo: process.env.DEMO === '1', kpis: inv.kpis(m),
   // the billing link (server/billing.js): which stores are read straight from the billing, and when they were read last
   live: billing.view(m),
   flow: { badges: flow.badges(m), counters: flow.counters(), brands: flow.brandList(), tatHours: flow.TAT_H, ...(m.role === 'owner' ? { priceMail: db.setting('price_mail', process.env.PRICE_MAIL_TO || '') } : {}),
@@ -227,12 +228,15 @@ router.get('/flow/tracker', can(BOSS, m => flow.tracker(m)));
 router.get('/stk/log', can(['owner', 'manager', 'accountant', 'supervisor'], (m, req) => stk.log(req.query)));
 router.get('/stk/:tok', can(['owner', 'manager', 'supervisor', 'counter'], (m, req) => stk.info(m, req.params.tok)));
 router.post('/stk/:tok', flowAsync(['owner', 'manager', 'supervisor', 'counter'], (m, b, req) => stk.save(m, req.params.tok, b)));
-// Sam 8 Dec 10:39 PM IST: The Moto Lab's Add inventory the old Moto Lab app's way (part / serial number check, then the old form)
-router.get('/mladd/status', can(BOSS, m => { mladd.who(m); return mladd.status(); }));
-router.get('/mladd/find', can(BOSS, (m, req) => mladd.find(m, req.query.q)));
-router.get('/mladd/part/:id', can(BOSS, (m, req) => mladd.part(m, req.params.id)));
-router.post('/mladd/new', flowAsync(BOSS, (m, b) => mladd.addNew(m, b)));
-router.post('/mladd/stock/:id', flowAsync(BOSS, (m, b, req) => mladd.addStock(m, req.params.id, b)));
+// Sam 8 Dec 10:39 PM IST: The Moto Lab's Add inventory the old Moto Lab app's way (part / serial number check, then the old form).
+// Sam 19 Dec 1:44 PM IST: the same page adds Bike Surgeon parts for Saniya (a cashier login), the manager and the owner
+// (mladd.may decides who adds where)
+const ADDR = [...BOSS, 'cashier'];
+router.get('/mladd/status', can(ADDR, (m, req) => mladd.status(m, req.query.store)));
+router.get('/mladd/find', can(ADDR, (m, req) => mladd.find(m, req.query.q, req.query.store)));
+router.get('/mladd/part/:id', can(ADDR, (m, req) => mladd.part(m, req.params.id)));
+router.post('/mladd/new', flowAsync(ADDR, (m, b) => mladd.addNew(m, b)));
+router.post('/mladd/stock/:id', flowAsync(ADDR, (m, b, req) => mladd.addStock(m, req.params.id, b)));
 // Sam 8 Dec 11:14 PM IST: Edit Product of a Moto Lab part (every box of the old app's edit page, the stock too)
 router.get('/mladd/prod/:prod', can(BOSS, (m, req) => mladd.byProd(m, req.params.prod)));
 router.post('/mladd/edit/:id', flowAsync(BOSS, (m, b, req) => mladd.edit(m, req.params.id, b)));

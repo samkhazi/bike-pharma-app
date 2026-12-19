@@ -13,46 +13,36 @@ load_env()
 from brands.royal_enfield import RoyalEnfield, JS
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(message)s')
-PN = (sys.argv[1] if len(sys.argv) > 1 else '148053/C').strip().upper()
+PNS = [x.strip().upper() for x in (sys.argv[1:] or ['148053/C', '585027/A'])]
+PN = PNS[0]
 
 PROBE = r"""
-async ([plid, eid, pn]) => {
-  const out = {pn, list: null, items: [], scripts: [], snippets: [], tries: []};
-  // 1. the parts list, raw, with every expand the UI may use
+async ([plid, eid, pns]) => {
+  const out = {pns, items: [], refs: [], tries: [], paths: []};
   const raw = await reGet('partslists/' + encodeURIComponent(plid) + '/parts',
     {'$expand': 'associatedPart,associatedPartsLists,alternatePart', UOMLanguage: 'en-US', effectivity: reEff(eid), '$top': 500, '$skip': 0});
-  const its = raw.items || [];
-  out.list = {count: its.length, keys: Object.keys(raw)};
-  const mine = its.filter(i => (i.attributes || {}).partNumber === pn);
-  const flagged = its.filter(i => { const a = i.attributes || {}; return a.hasSubstitute || a.hasAlternate || i.alternatePart || a.hasKit; });
-  for (const i of [...mine, ...flagged.filter(x => !mine.includes(x)).slice(0, 4)]) out.items.push(i);
-  // 2. the EPC's own scripts: lines that talk about substitutes / supersession / alternates / tree
+  const mine = (raw.items || []).filter(i => pns.includes((i.attributes || {}).partNumber));
+  const get = async (label, href) => { try { const x = await fetch(href, {headers: {Accept: 'application/vnd.ptc.sc+json;version=2', 'X-Requested-With': 'XMLHttpRequest',
+      'x-ptc-dealer-affiliation': reDealer(), 'Accept-Language': 'en-US'}, credentials: 'include'}); out.refs.push([label, href.split('?')[0].slice(-90), x.status, (await x.text()).slice(0, 60000)]); }
+    catch (e) { out.refs.push([label, href.slice(0, 90), 'ERR ' + e]); } };
+  for (const it of mine) {
+    out.items.push(it);
+    const pn = it.attributes.partNumber, ap = (it.objects || {}).associatedPart || {};
+    for (const [k, r] of Object.entries(ap.collectionRefs || {})) await get(pn + ' part.' + k, r.href);
+    for (const [k, r] of Object.entries(it.collectionRefs || {})) await get(pn + ' item.' + k, r.href);
+    const e = encodeURIComponent(it.id);
+    for (const s of ['supersessions', 'alternates', 'alternateparts', 'kits', 'relatedkits', 'includedinkits', 'xrefs'])
+      try { const j = await reX('parts/' + e + '/' + s, {effectivity: reEff(eid), UOMLanguage: 'en-US'}); out.tries.push([pn, s, 'OK', JSON.stringify(j).slice(0, 60000)]); }
+      catch (x) { out.tries.push([pn, s, String(x)]); }
+  }
+  // the EPC's own scripts: every REST path piece that names supersession / alternate / kit / tree
   const urls = [...new Set([...document.scripts].map(s => s.src).filter(Boolean)
     .concat(performance.getEntriesByType('resource').map(e => e.name).filter(n => /\.js(\?|$)/.test(n))))];
-  const kw = /ubstitut|upersed|lternate|treeMode|TreeMode|tree mode|partHistory|PartHistory|interchang/g;
+  const rx = /[^\n]{0,140}(supersession|alternate[sP]|Alternates|relatedKits|includedInKits|treeMode|TreeMode|ViewInTree|viewInTree)[^\n]{0,140}/g;
+  const seen = new Set();
   for (const u of urls) {
-    let t = ''; try { t = await (await fetch(u, {credentials: 'include'})).text(); } catch (e) { out.scripts.push([u, 'ERR ' + e]); continue; }
-    out.scripts.push([u, t.length]);
-    let m, n = 0; kw.lastIndex = 0;
-    while ((m = kw.exec(t)) && n < 60) { n++; out.snippets.push([u.split('/').pop().slice(0, 40), t.slice(Math.max(0, m.index - 160), m.index + 160).replace(/\s+/g, ' ')]); }
-  }
-  // 3. likely calls for this one part (read only GETs)
-  const it = mine[0];
-  if (it) {
-    const ids = {item: it.id, part: ((it.associatedPart || {}).id) || (it.attributes || {}).partId || ''};
-    out.ids = ids;
-    const cand = [];
-    for (const id of [ids.part, ids.item].filter(Boolean)) {
-      const e = encodeURIComponent(id);
-      for (const s of ['', '/substitutes', '/supersessions', '/supersession', '/supersessionchain', '/supersessionChain', '/substitutechain',
-                       '/alternates', '/alternateParts', '/history', '/partHistory', '/tree', '/kits', '/whereused', '/whereUsed'])
-        cand.push('parts/' + e + s);
-    }
-    cand.push('partslists/' + encodeURIComponent(plid) + '/parts/' + encodeURIComponent(it.id) + '/substitutes');
-    for (const c of cand) {
-      try { const j = await reX(c, {effectivity: reEff(eid), UOMLanguage: 'en-US'}); out.tries.push([c.slice(0, 140), 'OK', JSON.stringify(j).slice(0, 3000)]); }
-      catch (e) { out.tries.push([c.slice(0, 140), String(e)]); }
-    }
+    let t = ''; try { t = await (await fetch(u, {credentials: 'include'})).text(); } catch (e) { continue; }
+    let m; while ((m = rx.exec(t))) { const k = m[0].replace(/\s+/g, ' '); if (/datepicker|ConditionalExpression|TransitionSuperseded/.test(k) || seen.has(k)) continue; seen.add(k); if (out.paths.length < 400) out.paths.push([u.split('/').pop().slice(0, 40), k]); }
   }
   return out;
 }
@@ -63,12 +53,14 @@ def main():
     re_ = RoyalEnfield()
     st = re_.state
     # the parts list that has this part, and a model that has that list
-    key = next((k for k, v in st['pl'].items() if any(r[1] == PN for r in v['rows']) and v.get('models')), None)
+    has = lambda v, pn: any(r[1] == pn for r in v['rows'])
+    key = next((k for k, v in st['pl'].items() if v.get('models') and all(has(v, x) for x in PNS)), None) or \
+          next((k for k, v in st['pl'].items() if v.get('models') and has(v, PN)), None)
     if not key:
         raise SystemExit(f'{PN}: kisi parts list me nahi mila (state.json)')
     model = st['pl'][key]['models'][0]
     print('part', PN, 'list', key, st['pl'][key]['n'], 'model', model)
-    print('row in our data:', [r for r in st['pl'][key]['rows'] if r[1] == PN][0])
+    print('rows in our data:', [r for r in st['pl'][key]['rows'] if r[1] in PNS])
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(data_dir('royal_enfield', 'browser'), headless=False,
@@ -86,14 +78,13 @@ def main():
             known = {vn: r for vn, r in st['models'].get(model, {}).get('variants', {}).items() if r}
             d = re_.call(page, '([id, k]) => reModel(id, k)', [m['id'], known])
             t = next(x for x in d['tree'] if x[1] == key)
-            out = re_.call(page, PROBE, [t[4], m['id'], PN])
+            out = re_.call(page, PROBE, [t[4], m['id'], PNS])
         finally:
             ctx.close()
     f = os.path.join(data_dir('logs'), 're_subs_probe.json')
     json.dump(out, open(f, 'w'), indent=1)
     import shutil; shutil.copy(f, '/tmp/re_subs_probe.json'); os.chmod('/tmp/re_subs_probe.json', 0o644)
-    ok = [x[0][-60:] for x in out['tries'] if x[1] == 'OK']
-    print('items', len(out['items']), '| scripts', len(out['scripts']), '| script lines', len(out['snippets']), '| calls OK:', ok)
+    print('items', len(out['items']), '| refs', [(r[0], r[2]) for r in out['refs']], '| calls', [(x[0], x[1], x[2][:8]) for x in out['tries']], '| script lines', len(out['paths']))
     print('DONE -> /tmp/re_subs_probe.json')
 
 

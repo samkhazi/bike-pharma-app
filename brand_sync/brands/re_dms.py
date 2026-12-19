@@ -279,6 +279,37 @@ class REDms:
         n, priced = self.count(tmp)
         print(f'RE DMS test OK: {n} rows, {priced} with MRP')
 
+    def api_probe(self):
+        """Does the DMS let this login read data straight from its OData API (/data)? Reads only."""
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            ctx = self.browser(p); page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page.set_default_timeout(180000)
+            try:
+                self.login(page, None)
+                page.wait_for_timeout(5000)
+                r = page.evaluate("""async () => {
+                  const out = {};
+                  const get = async (u, n) => { try { const r = await fetch(u, {headers: {Accept: 'application/json'}});
+                      const t = await r.text(); return [r.status, t.length, t.slice(0, n)]; } catch (e) { return ['ERR', 0, String(e)]; } };
+                  const sd = await get('/data/', 50);
+                  out.service = sd.slice(0, 2);
+                  try {
+                    const names = JSON.parse((await (await fetch('/data/', {headers: {Accept: 'application/json'}})).text())).value.map(x => x.name);
+                    out.count = names.length;
+                    out.match = names.filter(n => /spare|mrp|ndp|price|releasedprod|releasedproductsv2|item|part/i.test(n)).slice(0, 120);
+                  } catch (e) { out.listErr = String(e).slice(0, 200); }
+                  out.rp = await get("/data/ReleasedProductsV2?$top=2&cross-company=true", 1500);
+                  out.cnt = await get("/data/ReleasedProductsV2/$count?cross-company=true", 50);
+                  return out;
+                }""")
+                print('service /data/:', r.get('service'), '| entity sets:', r.get('count'), r.get('listErr', ''))
+                print('matching entity names:', r.get('match'))
+                print('ReleasedProductsV2 top 2:', r.get('rp'))
+                print('ReleasedProductsV2 count:', r.get('cnt'))
+            finally:
+                ctx.close()
+
     def run(self, full=False, report=None):
         rep = report or Report(self.name)
         from playwright.sync_api import sync_playwright

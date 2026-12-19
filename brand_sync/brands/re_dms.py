@@ -114,6 +114,10 @@ class REDms:
             if self.vis(page, '#KmsiCheckboxField') or re.search(r'stay signed in', head, re.I):
                 if self.vis(page, '#KmsiCheckboxField'): page.check('#KmsiCheckboxField')
                 page.click('#idSIButton9'); page.wait_for_timeout(3000); continue
+            # Microsoft asks once per new browser: "Do you trust rebridge.co.in?" (RE's own dealer sign-in). Continue only for that domain.
+            if self.vis(page, '#idSIButton9') and re.search(r'Do you trust\s+' + re.escape(env('RE_DMS_WHR', 'rebridge.co.in')) + r'\s*\?',
+                                                            page.evaluate("() => document.body.innerText"), re.I):
+                page.click('#idSIButton9'); page.wait_for_timeout(3000); continue
             page.wait_for_timeout(2000)
         if probe:
             self._form = {'url': page.url.split('?')[0], 'fields': page.evaluate(self.FORM_JS)[:25],

@@ -16,7 +16,7 @@ from common import env, data_dir, load_json, save_json, today, Report
 
 log = logging.getLogger('brand_sync.re_dms')
 BASE = env('RE_DMS_BASE', 'https://royalenfield.operations.dynamics.com').rstrip('/')
-WORKSPACE = f"{BASE}/?cmp={env('RE_DMS_COMPANY', 'REIN')}&mi={env('RE_DMS_WORKSPACE', 'PwcPartsWorkspace')}"
+WORKSPACE = f"{BASE}/?whr={env('RE_DMS_WHR', 'rebridge.co.in')}&cmp={env('RE_DMS_COMPANY', 'REIN')}&mi={env('RE_DMS_WORKSPACE', 'PwcPartsWorkspace')}"
 TILE = env('RE_DMS_TILE', 'Spare master')
 BUSY = "Please wait. We're processing your request."
 CODE_BOX = '#idTxtBx_SAOTCC_OTC, input[name="otc"]'
@@ -64,11 +64,19 @@ class REDms:
     def login(self, page, rep, probe=False):
         page.goto(WORKSPACE, wait_until='domcontentloaded', timeout=180000)
         sent_user = sent_pw = mailed = False
+        state = {'user': False, 'pw': False, 't0': time.time()}
         end = time.time() + 60 * int(env('RE_DMS_MFA_WAIT', '60'))
         while time.time() < end:
             if self.on_portal(page):
-                log.info('RE DMS: signed in'); return 'already' if not (sent_user or sent_pw) else 'password'
+                log.info('RE DMS: signed in'); return 'already' if not (sent_user or sent_pw or state['user'] or state['pw']) else 'password'
             if 'login.microsoftonline.com' not in page.url and 'login.live.com' not in page.url:
+                # RE Bridge (rebridge.royalenfield.com): "RE Employee Login" or "Dealer Login" -> Dealer Login, then its own form
+                dl = page.get_by_role('button', name=re.compile(r'Dealer Login', re.I))
+                if not dl.count(): dl = page.get_by_text(re.compile(r'^\s*Dealer Login\s*$', re.I))
+                if dl.count() and dl.first.is_visible():
+                    dl.first.click(); page.wait_for_timeout(4000); continue
+                r = self.other_form(page, probe, state)
+                if r: return r
                 page.wait_for_timeout(2000); continue
             for err in ('#usernameError', '#passwordError', '#idTD_Error', '#idSpan_SAOTCC_Error_OTC'):
                 if self.vis(page, err):
@@ -102,6 +110,43 @@ class REDms:
                 page.click('#idSIButton9'); page.wait_for_timeout(3000); continue
             page.wait_for_timeout(2000)
         raise SystemExit(f"RE DMS: sign-in did not finish in time ({self.shot(page, 'login_timeout')})")
+
+    FORM_JS = r"""() => [...document.querySelectorAll('input, button, a[role=button]')].filter(e => e.offsetParent && e.type !== 'hidden')
+      .map(e => [e.tagName.toLowerCase(), e.type || '', e.name || e.id || '', (e.placeholder || e.getAttribute('aria-label') || e.innerText || '').trim().slice(0, 40)])"""
+
+    def other_form(self, page, probe, st):
+        """29b: the dealer sign-in page after RE Bridge (not Microsoft's): user / password boxes, or a code box"""
+        def box(rx):
+            for sel in ('input:visible',):
+                for e in page.locator(sel).all():
+                    try:
+                        t = ' '.join(filter(None, [e.get_attribute('type'), e.get_attribute('name'), e.get_attribute('id'), e.get_attribute('placeholder'), e.get_attribute('aria-label')])).lower()
+                    except Exception:
+                        continue
+                    if re.search(rx, t): return e
+            return None
+        def submit():
+            b = page.locator('button[type=submit]:visible, input[type=submit]:visible')
+            if not b.count(): b = page.get_by_role('button', name=re.compile(r'log\s*in|sign\s*in|submit|continue|next|verify', re.I))
+            if b.count(): b.first.click()
+            else: page.keyboard.press('Enter')
+            page.wait_for_timeout(4000)
+        code = box(r'otp|one.?time|verification|\bcode\b')
+        if code is not None and not st.get('code'):
+            if probe: return 'code'
+            code.fill(self.get_code(page)); st['code'] = True; submit(); return None
+        pw = box(r'password')
+        user = box(r'email|user|login|dealer|mobile|phone|\bid\b')
+        if user is not None and not st['user'] and not (user.input_value() or '').strip():
+            user.fill(env('RE_DMS_USER', required=True)); st['user'] = True
+            if pw is None: submit()
+            return None
+        if pw is not None and not st['pw']:
+            pw.fill(env('RE_DMS_PASS', required=True)); st['pw'] = True; submit(); return None
+        if probe and time.time() - st['t0'] > 90:
+            self._form = {'url': page.url.split('?')[0], 'fields': page.evaluate(self.FORM_JS)[:25]}
+            return 'unknown'
+        return None
 
     def get_code(self, page):
         from brands.tvs import OtpPage
@@ -182,7 +227,9 @@ class REDms:
             ctx = self.browser(p); page = ctx.pages[0] if ctx.pages else ctx.new_page()
             try:
                 how = self.login(page, None, probe=True)
-                print({'already': 'RE DMS: pehle se signed in (saved session), koi code nahi chahiye',
+                if how == 'unknown':
+                    print('RE DMS: ye login page pehchana nahi:', getattr(self, '_form', None)); how = None
+                if how: print({'already': 'RE DMS: pehle se signed in (saved session), koi code nahi chahiye',
                        'password': 'RE DMS: email + password se signed in, Microsoft ne koi code / approval nahi maanga',
                        'code': 'RE DMS: Microsoft sign-in code maang raha he (SMS / Authenticator code)',
                        'approve': 'RE DMS: Microsoft Authenticator app pe approve maang raha he',

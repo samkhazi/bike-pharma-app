@@ -387,6 +387,12 @@ async function api(req, res, url, user) {
       return { ...r, owner: String(r.owner || '').split(/\s+/).filter(Boolean).map(m).join(' '), chassis: t(r.chassis), engine: t(r.engine) }; };
     // Sam 2026-10-30: a number searched once is kept in our database for good; the same number again is read from there, not from VR Garage (saves credits)
     const reg = rcClean(url.searchParams.get('r')), sv = rcIsReg(reg) ? store.kvGet('rc', reg) : null;
+    // 28x (Sam 2026-12-19): a number saved before the colour was read is asked again once, for the colour; the old details stay if that fails
+    if (sv && sv.r && !sv.r.colour && !sv.cTry) {
+      const rr = await rcLook(reg, { fresh: true }), r2 = rr && rr.found ? { ...sv.r, ...Object.fromEntries(Object.entries(rr).filter(([, v]) => v)) } : sv.r;
+      store.kvSet('rc', reg, { ...sv, r: r2, cTry: new Date().toISOString() });
+      return json(res, 200, hide({ ...r2, saved: sv.at }));
+    }
     if (sv && sv.r) return json(res, 200, hide({ ...sv.r, saved: sv.at }));
     if (cust && (limited('rcd:' + user.id, 5, 24 * 3600e3) || limited('rcd:cust', 300, 24 * 3600e3))) return json(res, 429, { error: 'RC lookups for today are used up. Fill in the bike details yourself, or try tomorrow.' });
     const rr = await rcLook(reg);

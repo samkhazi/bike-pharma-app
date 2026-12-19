@@ -163,6 +163,29 @@ async function part(me, id) {
   return { part: { id: p.id, store: p.store, prod: Number(p.old_id), pno: p.pno, ...v }, on: SW.isOn(p.store) };
 }
 
+// ---------------- Edit product (Sam 19 Dec 2026 6:36 PM IST: "इन्वेंट्री में ... सबको फुल एडिट का ऑप्शन देना है ... क्वांटिटी भी एडिट
+// कर पाए, रैक एडिट कर पाए ... नाम भी ... पार्ट नंबर एडिट कर सकते हैं पूरा ... स्टॉक डिक्रीज ... खाली गणेश"): a Bike Surgeon part is
+// edited by every Inventory login (the counters, the supervisor, the cashiers, the store keeper, the accountant, the manager, the
+// owner): name, part no., brand, model, description, bar code, batch, rack, HSN, alert, MRP and more stock. Only the manager
+// (Ganesh) and the owner lower the stock (to 0 too) and change the purchase price, the GST and the Customer / Mechanic /
+// Wholesaler %. A Moto Lab part keeps its own rule: its manager and the owner, every box.
+const editor = (me, store) => !!me && me.role !== 'feed' && !(me.only && me.only !== store) && (store === 'ML' ? may(me, 'ML') : store === 'BS');
+function editable(me, id) {
+  const p = db.one("SELECT * FROM parts WHERE id = ? AND store IN ('BS', 'ML') AND old_id IS NOT NULL", Number(id));
+  if (!p || (me.only && p.store !== me.only)) fail(404, 'Part not found in the parts list.');
+  if (!editor(me, p.store)) fail(403, p.store === 'ML' ? "Only The Moto Lab's manager or the owner can do this." : 'This login cannot change parts.');
+  return p;
+}
+async function full(me, id) {
+  const p = editable(me, id);
+  if (!SW.ready(p.store)) fail(409, `${NAME(p.store)} cannot be read from here: the stock login is not set.`);
+  const r = await rowOf(p.old_id, await SW._.cols(p.store), p.store);
+  if (!r) fail(404, `${p.name} is not in ${NAME(p.store)} any more.`);
+  const v = vals(r);
+  if (!boss(me)) delete v.cp;   // only the manager and the owner see and change the purchase price
+  return { part: { id: p.id, store: p.store, prod: Number(p.old_id), pno: p.pno, ...v }, on: SW.isOn(p.store), boss: boss(me), why: inv.STOCK_WHY };
+}
+
 // ---------------- the old form's checks (required: Product Name, Description, Brand, Model, MRP, Net Cost Price, Tax Rate,
 // Rack Number, Stock; the rest may stay empty and go in as 0 / '' the way its insert-product.php writes them). Bike Surgeon: the
 // Part No. (serial number) is a must, the Model may stay empty and an empty Description is the name.
@@ -334,39 +357,47 @@ async function addStock(me, id, b) {
 // The Moto Lab's parts only.
 const TXT = [['name', 'name', 'Product Name', 160], ['descr', 'description', 'Description', 400], ['brand', 'brand', 'Brand', 60], ['model', 'model', 'Model', 200],
   ['batch', 'batch_no', 'Batch Number', 60], ['sn', 'serial_no', 'Serial Number', 100], ['bar', 'bar_code', 'Bar Code', 100]];
+// Bike Surgeon's words for the same boxes (its part number is the serial number)
+const TXT_BS = { name: 'Part name', descr: 'Description', brand: 'Brand', model: 'Model', batch: 'Batch', sn: 'Part No.', bar: 'Bar code' };
 const NEED = new Set(['name', 'descr', 'brand', 'model']);   // the old form's must-boxes: empty only when they were empty before
-const EDIT_OFF = 'Changing the name, description, brand, model, batch, serial number or bar code is not switched on on the server yet (the owner runs the stock step once). Nothing was saved.';
+const NEED_BS = new Set(['name', 'brand', 'sn']);             // Bike Surgeon: a vendor bill finds the part by its Part No.
+const BOSS_ONLY = new Set(['cp', 'tax', 'du', 'dw', 'dm']);   // Bike Surgeon: only the manager and the owner change these
+const EDIT_OFF = 'Changing the name, description, brand, model, batch, part / serial number or bar code is not switched on on the server yet: the owner runs  bash /root/bs-erp-update.sh stock  once. Nothing was saved.';
 async function edit(me, id, b) {
-  const store = 'ML', L = LBL(store);
-  who(me, store);
+  const p = editable(me, id), store = p.store, L = LBL(store), bs = store === 'BS', big = boss(me);
   if (!SW.isOn(store)) fail(409, OFF(store));
-  const p = ours(me, id, store);
+  // what this login may change: a box it may not change is left as it is (its form does not show it)
+  const has = k => b[k] != null && !(bs && !big && BOSS_ONLY.has(k));
   return lock(`stk:${store}:${p.old_id}`, async () => {
     const have = await SW._.cols(store);
     const r = await rowOf(p.old_id, have, store);
     if (!r) fail(409, `${p.name} is not in ${NAME(store)} any more.`);
     const o = vals(r), set = [], logs = [], add = (what, a, z) => logs.push([what, a, z]);
-    // the stock on the form must still be the stock of the part (a bill or Add stock may have changed it meanwhile)
+    // the stock on the form must still be the stock of the part (a bill or Add stock may have changed it meanwhile); Bike
+    // Surgeon sells all day, so there only when the stock itself is changed
     const was = b.was == null ? o.stock : S(b.was);
-    if (was !== o.stock) throw Object.assign(new Error(`The stock of ${o.name || p.name} changed just now: ${was || '0'} → ${o.stock || '0'} (a bill or Add stock). Look at it and save again.`), { status: 409, extra: { stock: o.stock } });
-    for (const [k, col, label, len] of TXT) {
+    if (was !== o.stock && (!bs || b.stock != null)) throw Object.assign(new Error(`The stock of ${o.name || p.name} changed just now: ${was || '0'} → ${o.stock || '0'} (a bill or Add stock). Look at it and save again.`), { status: 409, extra: { stock: o.stock } });
+    for (const [k, col, label0, len] of TXT) {
       if (b[k] == null || !have.has(col)) continue;
-      const v = cut(b[k], len);
+      const label = bs ? TXT_BS[k] : label0;
+      let v = cut(b[k], len);
+      if (bs && k === 'brand') v = v.toUpperCase();
       if (v === o[k]) continue;
-      if (!v && NEED.has(k)) fail(400, `Type the ${label}.`);
+      if (!v && (bs ? NEED_BS : NEED).has(k)) fail(400, `Type the ${label}.`);
       set.push(`\`${col}\` = ${q(v)}`);
       add(label, o[k] || '—', v || '—');
     }
     // the numbers: MRP, Net Cost Price and Tax Rate must stay filled; an empty discount or alert box = 0
     const nv = {};
-    for (const [k] of CH) { const e = b[k] == null || String(b[k]).trim() === ''; nv[k] = b[k] == null ? null : e ? (['du', 'dw', 'dm', 'alert'].includes(k) ? 0 : NaN) : nb(b[k]); }
+    for (const [k] of CH) { const e = !has(k) || String(b[k]).trim() === ''; nv[k] = !has(k) ? null : e ? (['du', 'dw', 'dm', 'alert'].includes(k) ? 0 : NaN) : nb(b[k]); }
     if (nv.mrp != null && !(Number.isFinite(nv.mrp) && nv.mrp > 0)) fail(400, 'Type the MRP of one piece.');
+    if (nv.mrp != null && nv.mrp > 1000000) fail(400, 'This MRP is too big. Check the number.');
     if (nv.cp != null && !(Number.isFinite(nv.cp) && nv.cp > 0)) fail(400, 'Type the Net Cost Price of one piece.');
     const mrp = nv.mrp != null ? nv.mrp : o.mrp, cp = nv.cp != null ? nv.cp : o.cp;
-    if ((nv.mrp != null || nv.cp != null) && cp > mrp + 0.004) fail(400, 'The Net Cost Price cannot be more than the MRP.');
-    if (nv.tax != null && !(Number.isFinite(nv.tax) && (inv.gstSlabs().includes(nv.tax) || Math.abs(nv.tax - o.tax) < 0.005))) fail(400, 'Pick the Tax Rate.');
+    if ((nv.mrp != null || nv.cp != null) && cp > mrp + 0.004) fail(400, big ? 'The Net Cost Price cannot be more than the MRP.' : `This MRP is below the purchase price of ${o.name || p.name}. Check the MRP on the box. If it is right, Ganesh or the owner changes it.`);
+    if (nv.tax != null && !(Number.isFinite(nv.tax) && (inv.gstSlabs().includes(nv.tax) || Math.abs(nv.tax - o.tax) < 0.005))) fail(400, bs ? 'Pick the GST %.' : 'Pick the Tax Rate.');
     pctOk(nv.du, L.du); pctOk(nv.dw, L.dw); pctOk(nv.dm, L.dm);
-    if (nv.alert != null && !(Number.isInteger(nv.alert) && nv.alert >= 0 && nv.alert <= 9999)) fail(400, 'Stock Alert must be a whole number, 0 or more.');
+    if (nv.alert != null && !(Number.isInteger(nv.alert) && nv.alert >= 0 && nv.alert <= 9999)) fail(400, `${bs ? 'Alert at' : 'Stock Alert'} must be a whole number, 0 or more.`);
     const raw = { mrp: r.mrp, cp: r.cp, tax: r.tax, du: r.du, dw: r.dw, dm: r.dm, alert: r.al };
     for (const [k, col, read, show] of CH) {
       if (nv[k] == null || !have.has(col)) continue;
@@ -383,12 +414,27 @@ async function edit(me, id, b) {
       set.push(`\`${col}\` = ${q(v)}`);
       add(L[k], o[k] || '—', v || '—');
     }
-    // the stock: the counted number, set as it is
-    let stockTo = null;
+    // the stock: the counted number, set as it is (Bike Surgeon: with the reason, as the stock pencil; lower only by the
+    // manager and the owner)
+    let stockTo = null, before = null, why = '';
     if (b.stock != null) {
       const n = nb(b.stock);
       if (!(n != null && Number.isInteger(n) && n >= 0 && n <= 99999)) fail(400, 'Type the Stock: whole pieces, 0 or more.');
-      if (String(n) !== o.stock) { stockTo = n; set.unshift(`\`stock\` = ${q(String(n))}`); logs.unshift(['Stock (set)', o.stock || '0', String(n)]); }
+      if (String(n) !== o.stock) {
+        if (bs) {
+          before = o.stock === '' ? 0 : WHOLE.test(o.stock) ? Number(o.stock) : null;
+          const down = before == null || n < before;
+          if (down && !inv.STOCK_DOWN.includes(me.role)) fail(403, before == null ? `${NAME(store)} has "${o.stock.slice(0, 20)}" as the stock of ${o.name || p.name}: not a number. Ganesh or the owner corrects it.` : `Only Ganesh (the manager) or the owner can lower the stock (${before} → ${n}). Ask Ganesh.`);
+          if (!inv.STOCK_WHY.includes(b.why)) fail(400, `Pick why the stock changes: ${inv.STOCK_WHY.join(', ')}.`);
+          const nt = cut(b.note, 300);
+          if (!nt && (down || ['Other', 'Lost / missing', 'Wrong entry'].includes(b.why))) fail(400, down ? 'Write a short note: why is the stock less?' : 'Write a short note for this reason.');
+          why = `${b.why}${nt ? ': ' + nt : ''}`;
+        }
+        stockTo = n;
+        set.unshift(`\`stock\` = ${q(String(n))}`);
+        const d = before == null ? null : n - before;
+        logs.unshift(['Stock (set)', o.stock || '0', bs ? `${n}${d == null ? '' : ` (${d > 0 ? '+' : ''}${d})`} · ${why}`.slice(0, 400) : String(n)]);
+      }
     }
     if (!set.length) fail(400, 'Nothing changed.');
     // a serial number or bar code that another part of the list has
@@ -409,7 +455,13 @@ async function edit(me, id, b) {
     }
     const name = b.name != null && cut(b.name, 160) ? cut(b.name, 160) : o.name || p.name;
     db.tx(() => { for (const [what, a, z] of logs) log(me, store, Number(p.old_id), sn || bar || p.pno, name, what, a, z); });
-    inv.audit(me, 'edit product (The Moto Lab)', `${name} (${sn || bar || p.pno}) · ${logs.map(([w, a, z]) => `${w}: ${a} → ${z}`).join(' · ')}`.slice(0, 1000));
+    inv.audit(me, `edit product (${SHOP(store)})`, `${name} (${sn || bar || p.pno}) · ${logs.map(([w, a, z]) => `${w}: ${a} → ${z}`).join(' · ')}`.slice(0, 1000));
+    // the owner hears of a big stock change by hand and a big MRP jump, as from the pencils
+    if (bs) {
+      const pp = { ...p, name, pno: sn || p.pno, cost: o.cp || p.cost, mrp };
+      if (stockTo != null && before != null) inv.stockAlert(me, pp, before, stockTo, why);
+      if (nv.mrp != null && Math.abs(nv.mrp - o.mrp) >= 0.005) inv.mrpAlert(me, pp, o.mrp, nv.mrp);
+    }
     await billing.pull(true).catch(() => null);
     const mine = db.one('SELECT id FROM parts WHERE store = ? AND old_id = ? ORDER BY active DESC, id DESC LIMIT 1', store, Number(p.old_id));
     return { msg: `${name}: saved (${logs.length} change${logs.length === 1 ? '' : 's'})${stockTo != null ? `, stock now ${stockTo}` : ''}.`, id: mine ? mine.id : p.id };
@@ -423,4 +475,4 @@ function byProd(me, prod) {
   return part(me, p.id);
 }
 
-module.exports = { status, find, part, addNew, addStock, edit, byProd, who, may, storesOf };
+module.exports = { status, find, part, full, addNew, addStock, edit, byProd, who, may, storesOf, editor };

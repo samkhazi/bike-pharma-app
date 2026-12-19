@@ -79,6 +79,15 @@ function ctrOf(brand) {
   return '';
 }
 const brandList = () => [...new Set(Object.values(counters()).flat())];
+// Sam 19 Dec 2026 6:36 PM IST ("काउंटर 1, 2, 3, 4 ... उसमें ये भी देना है, टायर सेक्शन, ऑयल सेक्शन, बैटरी सेक्शन ... सानिया के काउंटर
+// में दिखेगा ... अपना ऑटोमेटिकली कैटेगरी में ऐड हो जाता है ... खाली वो असाइन नहीं करेगा ... सीधा आ जाता है ... गणेश को खाली
+// इन्फॉर्मेशन के लिए"): besides the counters, three sections. A tyre or tube, an oil and a battery get their section by
+// themselves (from the bill's HSN: 4011 / 4013, 2710 / 3403, 8507); the Supervisor (or the Manager) picks or changes it like a
+// counter. No counter person works a section: at the Manager's price its pieces go straight into the stock, and its items show
+// on the Counters page (Saniya, the Supervisor, the Manager, the owner) to see.
+const SECTIONS = { TYRE: 'Tyre section', OIL: 'Oil section', BATTERY: 'Battery section' };
+const secOf = hsn => { const h = String(hsn || '').replace(/\D/g, ''); return /^40(11|13)/.test(h) ? 'TYRE' : /^(2710|3403)/.test(h) ? 'OIL' : /^8507/.test(h) ? 'BATTERY' : ''; };
+const okCtr = (c, ctrs = counters()) => !!(c && (ctrs[c] || SECTIONS[c]));
 function setCounters(me, b) {
   const out = {};
   for (const [c, list] of Object.entries(b || {})) {
@@ -241,7 +250,7 @@ function uploadBill(me, b) {
       const disc = discOf(mrp, rate, gst);
       db.run(`INSERT INTO vendor_bill_lines (bill, part, pno, name, hsn, gst, qty, rate, mrp, amount, brand, cost, disc, disc_bill, mrp_by, ctr, st, mrp_bill, rcv, asg_by, asg_at)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, billId, p ? p.id : null, pno, name, txt(l.hsn, 12) || (p ? p.hsn : ''), gst, qty, rate, mrp, amount, brand, r2(rate * (1 + gst / 100)), disc, disc, mrpBy,
-        store === 'ML' ? 'ML' : ctrOf(brand), self ? 'assigned' : 'pending', mrp, qty, self ? me.name : null, self ? stamp() : null);
+        store === 'ML' ? 'ML' : secOf(txt(l.hsn, 12) || (p ? p.hsn : '')) || ctrOf(brand), self ? 'assigned' : 'pending', mrp, qty, self ? me.name : null, self ? stamp() : null);
     });
     const amount = Number(b.amount) > 0 ? r2(b.amount) : r2(Math.round(total));
     db.run('UPDATE vendor_bills SET amount = ? WHERE id = ?', amount, billId);
@@ -249,13 +258,13 @@ function uploadBill(me, b) {
     if (gstBill && Math.abs(gstBill - gstLines) > Math.max(2, gstLines * 0.01)) inv.addAlert('bill', no, `${no} (${v.name} ${invNo}): the bill's GST is ₹${gstBill} but the lines' GST adds up to ₹${r2(gstLines)}. Check it.`, { key: `gstdiff:${billId}`, roles: 'owner,manager,accountant', store });
     if (self) {
       audit(me, 'vendor bill uploaded', `${no} ${v.name} ${invNo} ₹${amount}, ${lines.length} lines, for ${STORE_NAME[store] || store} (straight to the price)`);
-      return { id: billId, no, msg: `${invNo} is in New stock · price: set the selling prices${noPno ? ` and type the part no. of ${noPno} item${noPno > 1 ? 's' : ''}` : ''}${noMrp ? `, type the MRP of ${noMrp} item${noMrp > 1 ? 's' : ''}` : ''}, then it goes into ${SW.NAMES[store] || 'the parts list'}. Pay ₹${amount.toLocaleString('en-IN')} by ${C.dmy(C.parse(due))}.` };
+      return { id: billId, no, msg: `${invNo} is in ${store === 'ML' ? 'New stock · price' : 'Set price'}: set the selling prices${noPno ? ` and type the part no. of ${noPno} item${noPno > 1 ? 's' : ''}` : ''}${noMrp ? `, type the MRP of ${noMrp} item${noMrp > 1 ? 's' : ''}` : ''}, then it goes into ${SW.NAMES[store] || 'the parts list'}. Pay ₹${amount.toLocaleString('en-IN')} by ${C.dmy(C.parse(due))}.` };
     }
-    inv.addAlert('newstock', no, `New stock${live ? ` (${STORE_NAME[store]})` : ''}: ${v.name} bill ${invNo}, ${lines.length} items. ${store === 'ML' ? 'Write a remark where something is not right' : 'Give each item its counter (and a remark where something is not right)'}, then send it to the Manager.`, { roles: own(store) ? 'owner,manager' : 'owner,supervisor,manager', push: true, key: `ns:${billId}`, store });
+    inv.addAlert('newstock', no, `${store === 'ML' ? 'New stock' : 'Uploaded bill'}${live ? ` (${STORE_NAME[store]})` : ''}: ${v.name} bill ${invNo}, ${lines.length} items. ${store === 'ML' ? 'Write a remark where something is not right' : 'Give each item its counter or section (and a remark where something is not right)'}, then send it to the Manager.`, { roles: own(store) ? 'owner,manager' : 'owner,supervisor,manager', push: true, key: `ns:${billId}`, store });
     audit(me, 'vendor bill uploaded', `${no} ${v.name} ${invNo} ₹${amount}, ${lines.length} lines${live ? `, for ${STORE_NAME[store]}` : ''}`);
     const left = [noPno && `${noPno} item${noPno > 1 ? 's have' : ' has'} no part no.`, noMrp && `${noMrp} item${noMrp > 1 ? 's have' : ' has'} no MRP`,
       lowMrp && `${lowMrp} item${lowMrp > 1 ? 's have an MRP' : ' has an MRP'} below the rate with GST`].filter(Boolean);
-    return { id: billId, no, msg: `${invNo} sent to the Supervisor (New stock).${left.length ? ` ${left.join(', ')}: the Manager ${noPno || noMrp ? 'types it' : 'checks it'} at New stock · price.` : ''} Pay ₹${amount.toLocaleString('en-IN')} by ${C.dmy(C.parse(due))}.` };
+    return { id: billId, no, msg: `${invNo} sent to the Supervisor (${store === 'ML' ? 'New stock' : 'Uploaded bills'}).${left.length ? ` ${left.join(', ')}: the Manager ${noPno || noMrp ? 'types it' : 'checks it'} at ${store === 'ML' ? 'New stock · price' : 'Set price'}.` : ''} Pay ₹${amount.toLocaleString('en-IN')} by ${C.dmy(C.parse(due))}.` };
   });
 }
 function inv_nextNo() {
@@ -315,7 +324,7 @@ function flowBill(me, id) {
   // update 26: each line's part in the billing (or NEW), and every change the approval made in the billing (old → new)
   const writes = me.role === 'counter' ? [] : db.all('SELECT at, who, store, prod, pno, name, what, old, new FROM stock_writes WHERE bill = ? ORDER BY id', b.id);
   const seesFiles = BF.VIEW.includes(me.role) && b.kind !== 'counter';
-  return { bill: head, lines: lines.map(l => ({ ...lineOut(l, me), match: me.role === 'counter' ? null : matchOut(matchOf(b.store, l)) })), counters: counters(), brands: brandList(),
+  return { bill: head, lines: lines.map(l => ({ ...lineOut(l, me), match: me.role === 'counter' ? null : matchOut(matchOf(b.store, l)) })), counters: counters(), sections: SECTIONS, brands: brandList(),
     tat: b.stage === 'nagaraj' ? tat(b.sent_at) : b.stage === 'ganesh' ? tat(b.asg_at) : null, writes, write: isLive(b.store) ? SW.isOn(b.store) : false,
     // 4 Dec: the supervisor's step (counter + remark, then Send to the Manager) and the bill photo
     send: b.stage === 'nagaraj' && b.status !== 'CANCELLED' && ['owner', 'manager', 'supervisor'].includes(me.role),
@@ -341,7 +350,7 @@ function assign(me, id, b) {
       const upd = {};
       if (!ml && x.ctr !== undefined) {
         const c = String(x.ctr || '').toUpperCase();
-        if (c && !ctrs[c]) fail(400, `${l.name}: pick one of the counters.`);
+        if (c && !okCtr(c, ctrs)) fail(400, `${l.name}: pick one of the counters or sections.`);
         if (c !== l.ctr) upd.ctr = c;
       }
       if (x.remark !== undefined) {
@@ -350,17 +359,17 @@ function assign(me, id, b) {
       }
       if (Object.keys(upd).length) db.run(`UPDATE vendor_bill_lines SET ${Object.keys(upd).map(k => `${k} = ?`).join(', ')} WHERE id = ?`, ...Object.values(upd), l.id);
     }
-    if (!send) { audit(me, 'new stock counters saved', `${bill.no}: ${list.length} items`); return { msg: 'Saved. Press Send to the Manager when every item has its counter.' }; }
+    if (!send) { audit(me, 'new stock counters saved', `${bill.no}: ${list.length} items`); return { msg: `Saved. Press Send to the Manager when every item has its counter${ml ? '' : ' or section'}.` }; }
     const lines = db.all("SELECT * FROM vendor_bill_lines WHERE bill = ? AND st = 'pending' ORDER BY id", bill.id);
     if (!ml) {
-      const no = lines.filter(l => !ctrs[l.ctr]);
-      if (no.length) fail(400, `Give a counter to every item: ${no.slice(0, 3).map(l => l.name).join(', ')}${no.length > 3 ? ` and ${no.length - 3} more` : ''}.`);
+      const no = lines.filter(l => !okCtr(l.ctr, ctrs));
+      if (no.length) fail(400, `Give a counter or a section to every item: ${no.slice(0, 3).map(l => l.name).join(', ')}${no.length > 3 ? ` and ${no.length - 3} more` : ''}.`);
     }
     for (const l of lines) db.run("UPDATE vendor_bill_lines SET st = 'assigned', asg_by = ?, asg_at = ? WHERE id = ?", me.name, at, l.id);
     const rem = db.one("SELECT count(*) n FROM vendor_bill_lines WHERE bill = ? AND remark != ''", bill.id).n;
     db.run("UPDATE vendor_bills SET stage = 'ganesh', asg_at = ? WHERE id = ?", at, bill.id);
     // no email to the manager (Sam, 5 Nov): the big New stock popup in the panel and in the menu instead (nag)
-    inv.addAlert('price', bill.no, `New stock: ${bill.vendor_name} bill ${bill.inv_no}, ${lines.length} item${lines.length === 1 ? '' : 's'} from the Supervisor${rem ? `, ${rem} with a remark` : ''}. Check them and set the selling price today.`,
+    inv.addAlert('price', bill.no, `${ml ? 'New stock' : 'Set price'}: ${bill.vendor_name} bill ${bill.inv_no}, ${lines.length} item${lines.length === 1 ? '' : 's'} from the Supervisor${rem ? `, ${rem} with a remark` : ''}. Check them and set the selling price today.`,
       { roles: 'owner,manager', push: true, key: `pr:${bill.id}` });
     audit(me, 'new stock sent to the manager', `${bill.no}: ${lines.length} items${rem ? `, ${rem} remarks` : ''}`);
     // Sam 18 Dec 5:29 PM IST: the Manager may do the Supervisor's step himself; his page goes on to the selling price
@@ -379,7 +388,7 @@ function pricing(me, o = {}) {
     // update 26: approvals that did not reach the billing yet (shown first, with Try again)
     notIn: db.one(`SELECT count(*) n FROM vendor_bill_lines l JOIN vendor_bills b ON b.id = l.bill WHERE b.flow = 1 AND b.status != 'CANCELLED' AND l.st = 'priced' AND l.bw IN ('err','unsure','sending')${wk.w}`, ...wk.x).n,
     write: SW.status(),
-    counters: counters(), files: Object.fromEntries(BF.counts(rows.filter(l => l.bkind !== 'counter').map(l => l.bill))),
+    counters: counters(), sections: SECTIONS, files: Object.fromEntries(BF.counts(rows.filter(l => l.bkind !== 'counter').map(l => l.bill))),
     rows: rows.map(l => { const m = matchOf(l.bstore, l);
       return { ...lineOut(l, me), billNo: l.bill_no, invNo: l.inv_no, vendor: l.bkind === 'counter' ? `Counter add · ${l.bby}` : l.vendor_name, kind: l.bkind || '', tat: tat(l.asg_at), store: l.bstore, storeName: STORE_NAME[l.bstore] || l.bstore,
         match: matchOut(m), alertNow: l.alert ?? (m && m.alert > 0 ? m.alert : 2), write: isLive(l.bstore) ? SW.isOn(l.bstore) : false, ...draftOut(l, me) }; }) };
@@ -419,7 +428,7 @@ function priceSave(me, b) {
       keep('gst', x.gst, 'GST %', 0, 100);
       if (d.gst != null && !inv.gstSlabs().includes(d.gst)) fail(400, `${l.name}: GST must be one of: ${inv.gstSlabs().join(', ')} %.`);
       keep('alert', x.alert, 'alert at', 0, 9999, true);
-      if (!ml && x.ctr != null && x.ctr !== '') { const c = String(x.ctr).toUpperCase(); if (!ctrs[c]) fail(400, `${l.name}: pick one of the counters.`); d.ctr = c; }
+      if (!ml && x.ctr != null && x.ctr !== '') { const c = String(x.ctr).toUpperCase(); if (!okCtr(c, ctrs)) fail(400, `${l.name}: pick one of the counters or sections.`); d.ctr = c; }
       if (x.lossOk === true || x.lossOk === 1 || x.lossOk === '1') d.lossOk = 1;
       db.run('UPDATE vendor_bill_lines SET draft = ?, dr_by = ?, dr_at = ? WHERE id = ?', JSON.stringify(d), me.name, at, l.id);
       n++;
@@ -456,8 +465,8 @@ function price(me, b) {
       if (!(Number.isInteger(rcv) && rcv >= 0 && rcv <= l.qty)) fail(400, `${l.name}: pieces received must be 0 to ${l.qty} (${add ? 'the pieces the counter added' : "the bill's quantity"}).`);
       if (!(Number.isInteger(dmg) && dmg >= 0 && dmg <= rcv)) fail(400, `${l.name}: damaged pieces must be 0 to ${rcv} (the pieces received).`);
       let ctr = l.ctr;
-      if (!ml && x.ctr != null && x.ctr !== '') { const c = String(x.ctr).toUpperCase(); if (!ctrs[c]) fail(400, `${l.name}: pick one of the counters.`); ctr = c; }
-      if (!ml && !ctrs[ctr]) fail(400, `${l.name}: pick the counter.`);
+      if (!ml && x.ctr != null && x.ctr !== '') { const c = String(x.ctr).toUpperCase(); if (!okCtr(c, ctrs)) fail(400, `${l.name}: pick one of the counters or sections.`); ctr = c; }
+      if (!ml && !okCtr(ctr, ctrs)) fail(400, `${l.name}: pick the counter or the section.`);
       let part = l.part;
       if (x.part !== undefined && live) {
         if (x.part === null || x.part === '' || x.part === 0) part = null;
@@ -587,8 +596,9 @@ async function toBilling(me, ids, { again = false } = {}) {
       for (const l of claimed) {
         if (!mine(l.id)) continue;
         const prod = res.ids.get(l.id) || null;
-        // The Moto Lab has no counter step: its item is done at the approval (its rack stays as the billing has it)
-        if (store === 'ML') db.run("UPDATE vendor_bill_lines SET bw = 'done', bw_id = ?, bw_at = ?, bw_by = ?, bw_err = NULL, st = 'stocked', sk_by = ?, sk_at = ? WHERE id = ?", prod, at, me.name, me.name, at, l.id);
+        // The Moto Lab has no counter step, nor a section (Sam 19 Dec): its item is done at the approval (its rack stays as the
+        // billing has it)
+        if (store === 'ML' || SECTIONS[l.ctr]) db.run("UPDATE vendor_bill_lines SET bw = 'done', bw_id = ?, bw_at = ?, bw_by = ?, bw_err = NULL, st = 'stocked', sk_by = ?, sk_at = ? WHERE id = ?", prod, at, me.name, me.name, at, l.id);
         else db.run("UPDATE vendor_bill_lines SET bw = 'done', bw_id = ?, bw_at = ?, bw_by = ?, bw_err = NULL WHERE id = ?", prod, at, me.name, l.id);
       }
       for (const bid of new Set(claimed.map(l => l.bill))) {
@@ -625,7 +635,7 @@ function markWritten(me, ids) {
       const l = db.one("SELECT l.*, b.store bstore FROM vendor_bill_lines l JOIN vendor_bills b ON b.id = l.bill WHERE l.id = ? AND l.st = 'priced' AND l.bw IN ('unsure','sending','err')", id);
       if (!l || (me.only && l.bstore !== me.only)) continue;
       const p = matchOf(l.bstore, l);
-      if (l.bstore === 'ML') db.run("UPDATE vendor_bill_lines SET bw = 'done', bw_id = ?, bw_at = ?, bw_by = ?, bw_err = NULL, st = 'stocked', sk_by = ?, sk_at = ? WHERE id = ?", p && p.old_id, stamp(), me.name, me.name, stamp(), l.id);
+      if (l.bstore === 'ML' || SECTIONS[l.ctr]) db.run("UPDATE vendor_bill_lines SET bw = 'done', bw_id = ?, bw_at = ?, bw_by = ?, bw_err = NULL, st = 'stocked', sk_by = ?, sk_at = ? WHERE id = ?", p && p.old_id, stamp(), me.name, me.name, stamp(), l.id);
       else db.run("UPDATE vendor_bill_lines SET bw = 'done', bw_id = ?, bw_at = ?, bw_by = ?, bw_err = NULL WHERE id = ?", p && p.old_id, stamp(), me.name, l.id);
       db.run('INSERT INTO stock_writes (at, who, bill, line, store, prod, pno, name, what, old, new) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
         stamp(), me.name, l.bill, l.id, l.bstore, p && p.old_id, l.pno, l.name, 'Marked as already in', null, `${goodOf(l)} pieces (checked by hand)`);
@@ -641,12 +651,14 @@ function markWritten(me, ids) {
 
 // ---- 5 · counter -----------------------------------------------------------------------------------------------------
 function counterList(me, o = {}) {
+  // Sam 19 Dec: Saniya (a cashier login) sees the counters and the sections; another cashier login does not
+  if (me.role === 'cashier' && !require('./mladd').may(me, 'BS')) fail(403, 'This is not for your login.');
   const ctr = me.role === 'counter' ? me.ctr : String(o.ctr || 'C1').toUpperCase();
   const brand = txt(o.brand, 40), wk = work(me);
   const rows = db.all(`SELECT l.*, b.no bill_no, b.inv_no, b.store bstore, b.kind bkind, b.by bby, v.name vendor_name, p.rack FROM vendor_bill_lines l JOIN vendor_bills b ON b.id = l.bill JOIN vendors v ON v.id = b.vendor LEFT JOIN parts p ON p.id = l.part
     WHERE b.flow = 1 AND b.status != 'CANCELLED' AND l.ctr = ? AND (l.st IN ('assigned','priced') OR (l.st = 'stocked' AND l.sk_at >= ?)) ${brand ? 'AND l.brand = ?' : ''}${wk.w}
     ORDER BY CASE l.st WHEN 'priced' THEN 0 WHEN 'assigned' THEN 1 ELSE 2 END, l.id LIMIT 500`, ctr, today(), ...(brand ? [brand] : []), ...wk.x);
-  return { ctr, brands: counters()[ctr] || [], rows: rows.map(l => ({ ...lineOut(l, me), billNo: l.bill_no, invNo: l.bkind === 'counter' ? '' : l.inv_no, vendor: l.bkind === 'counter' ? `Counter add · ${l.bby}` : l.vendor_name, rack: l.rack,
+  return { ctr, section: SECTIONS[ctr] || '', brands: counters()[ctr] || [], rows: rows.map(l => ({ ...lineOut(l, me), billNo: l.bill_no, invNo: l.bkind === 'counter' ? '' : l.inv_no, vendor: l.bkind === 'counter' ? `Counter add · ${l.bby}` : l.vendor_name, rack: l.rack,
     // update 26: an approved item waits for its write into the billing before the counter can submit it
     wait: isLive(l.bstore) && SW.isOn(l.bstore) && l.st === 'priced' && l.bw !== 'done' })) };
 }
@@ -657,17 +669,19 @@ async function stockLine(me, id, b) {
   if (l.bst === 'CANCELLED') fail(400, 'This bill is cancelled.');
   if (l.st === 'stocked') fail(409, `${l.name} is already in stock.`);
   if (l.st !== 'priced') throw httpError(409, 'Contact your manager. This item has no selling price yet, so it cannot go into stock or be sold.', { contactManager: true });
-  const shelf = txt(b.shelf, 20).toUpperCase() || fail(400, 'Type the shelf number.');
+  // a Tyre / Oil / Battery section's item has no shelf step (Sam 19 Dec): its section stands for the shelf, the part's rack stays
+  const sec = !!SECTIONS[l.ctr];
+  const shelf = sec ? l.ctr : txt(b.shelf, 20).toUpperCase() || fail(400, 'Type the shelf number.');
   const live = isLive(l.bstore), writes = live && SW.isOn(l.bstore);
   // update 26: with the write on, the approval put the pieces into the billing; until then the counter waits for the manager
   if (writes && l.bw !== 'done') throw httpError(409, `Contact your manager. ${l.name} is approved but not in the parts list yet (${l.bw === 'err' || l.bw === 'unsure' ? 'it did not go in' : 'it is being written'}).`, { contactManager: true });
   const r = db.tx(() => {
     db.run("UPDATE vendor_bill_lines SET shelf = ?, st = 'stocked', sk_by = ?, sk_at = ? WHERE id = ?", shelf, me.name, stamp(), l.id);
-    if (!live) db.run('UPDATE parts SET rack = ?, upd = ?, v = v + 1 WHERE id = ?', shelf, Date.now(), l.part);
+    if (!live && !sec) db.run('UPDATE parts SET rack = ?, upd = ?, v = v + 1 WHERE id = ?', shelf, Date.now(), l.part);
     // while the billing link is on, the billing holds the one stock: without the write the counter puts the pieces in there
     // (they show in Inventory within seconds); here the item is marked done with its shelf
     const inBilling = require('./billing').locked(STORE) || live;
-    if (!inBilling && goodOf(l) > 0) inv.move(me, l.part, goodOf(l), 'stock-in', { ref: `${l.bill_no} / ${l.inv_no}`, note: `Counter ${l.ctr}, shelf ${shelf}${l.dmg ? `, ${l.dmg} damaged` : ''}` });
+    if (!inBilling && goodOf(l) > 0) inv.move(me, l.part, goodOf(l), 'stock-in', { ref: `${l.bill_no} / ${l.inv_no}`, note: `${sec ? SECTIONS[l.ctr] : `Counter ${l.ctr}, shelf ${shelf}`}${l.dmg ? `, ${l.dmg} damaged` : ''}` });
     const left = db.one("SELECT count(*) n FROM vendor_bill_lines WHERE bill = ? AND st != 'stocked'", l.bill).n;
     if (!left) db.run("UPDATE vendor_bills SET stage = 'done', posted = 1, done_at = ? WHERE id = ?", stamp(), l.bill);
     return { inBilling };
@@ -800,5 +814,5 @@ function counterAdd(me, b) {
   });
 }
 
-module.exports = { ownStores, nag, counterAdd, counters, setCounters, ctrOf, brandList, dues, editDue, dueHistory, calendar, keepRead, lookLines, uploadBill, myUploads, newStock, flowBill, assign, pricing, price, priceSave,
+module.exports = { SECTIONS, ownStores, nag, counterAdd, counters, setCounters, ctrOf, brandList, dues, editDue, dueHistory, calendar, keepRead, lookLines, uploadBill, myUploads, newStock, flowBill, assign, pricing, price, priceSave,
   toBilling, markWritten, counterList, stockLine, tracker, lateCheck, badges, payStatus, discOf, offMrp, storeFor, TAT_H, STORE_NAME };

@@ -15,6 +15,7 @@ const billing = require('./billing');
 const SW = require('./stockwrite');
 const stk = require('./stkadd');
 const mladd = require('./mladd');
+const transfers = require('./transfers');
 const BF = require('./billfiles');
 const blocks = require('./blocks');
 
@@ -119,7 +120,7 @@ router.get('/state', can(EVERY, m => ({
   me: { ...m, addInv: mladd.storesOf(m) }, clock: clock(), demo: process.env.DEMO === '1', kpis: inv.kpis(m),
   // the billing link (server/billing.js): which stores are read straight from the billing, and when they were read last
   live: billing.view(m),
-  flow: { badges: flow.badges(m), counters: flow.counters(), brands: flow.brandList(), tatHours: flow.TAT_H, ...(m.role === 'owner' ? { priceMail: db.setting('price_mail', process.env.PRICE_MAIL_TO || '') } : {}),
+  flow: { badges: flow.badges(m), counters: flow.counters(), sections: flow.SECTIONS, brands: flow.brandList(), tatHours: flow.TAT_H, ...(m.role === 'owner' ? { priceMail: db.setting('price_mail', process.env.PRICE_MAIL_TO || '') } : {}),
     // update 26: the billings a vendor bill can be for (link on), and whether approved items go straight into them
     stores: billing.on() ? ['BS', 'ML'].filter(s => billing.live(s) && (!m.only || s === m.only)).map(s => ({ id: s, name: flow.STORE_NAME[s] })) : [], write: SW.status() },
   lists: {
@@ -168,6 +169,10 @@ router.get('/bills/:id', can([...ALL, 'cashier'], (m, req) => inv.billPage(m, re
 router.post('/stock-in', change(STAFF, (m, b) => inv.stockIn(m, b)));
 router.post('/bills/:id/pay', change(['owner', 'manager', 'accountant'], (m, b, req) => inv.pay(m, req.params.id, b)));
 router.post('/bills/:id/cancel', change(BOSS, (m, b, req) => inv.cancelBill(m, req.params.id, b)));
+// Sam 19 Dec 2026 6:36 PM IST: the owner removes a test vendor bill, or a vendor with its bills (the page asks first)
+router.get('/remove/:kind/:id', can(['owner'], (m, req) => inv.removeCheck(m, req.params.kind === 'vendor' ? 'vendor' : 'bill', req.params.id)));
+router.post('/bills/:id/remove', change(['owner'], (m, b, req) => inv.removeBill(m, req.params.id)));
+router.post('/vendors/:id/remove', change(['owner'], (m, b, req) => inv.removeVendor(m, req.params.id)));
 router.post('/vendor-returns', change(BOSS, (m, b) => inv.vendorReturn(m, b)));
 router.post('/vendor-returns/:no/done', change(BOSS, (m, b, req) => inv.vendorReturnDone(m, req.params.no, b)));
 
@@ -220,7 +225,8 @@ router.post('/flow/write-switch', change(['owner'], (m, b) => {
   inv.audit(m, 'parts list stock write switched', b.on ? 'on' : 'off');
   return b.on ? 'Approved items go straight into the parts list (stock and prices).' : 'Switched off: approved items are added to the stock by hand.';
 }));
-router.get('/flow/counter', can(['owner', 'manager', 'supervisor', 'counter'], (m, req) => flow.counterList(m, req.query)));
+// Sam 19 Dec: Saniya (a cashier login) sees the counters and the Tyre / Oil / Battery sections too (flow.counterList checks her)
+router.get('/flow/counter', can(['owner', 'manager', 'supervisor', 'counter', 'cashier'], (m, req) => flow.counterList(m, req.query)));
 router.post('/flow/lines/:id/stock', flowAsync(['owner', 'manager', 'counter'], (m, b, req) => flow.stockLine(m, req.params.id, b)));
 router.get('/flow/tracker', can(BOSS, m => flow.tracker(m)));
 // 4 Dec (Flow 4): a part arranged from outside for a job card goes into stock from its parts request (one-time key from the
@@ -240,6 +246,10 @@ router.post('/mladd/stock/:id', flowAsync(ADDR, (m, b, req) => mladd.addStock(m,
 // Sam 8 Dec 11:14 PM IST: Edit Product of a Moto Lab part (every box of the old app's edit page, the stock too)
 router.get('/mladd/prod/:prod', can(BOSS, (m, req) => mladd.byProd(m, req.params.prod)));
 router.post('/mladd/edit/:id', flowAsync(BOSS, (m, b, req) => mladd.edit(m, req.params.id, b)));
+// Sam 19 Dec 2026 6:36 PM IST: Edit product of a Bike Surgeon part for every Inventory login (double-click in the Parts list);
+// mladd.editor decides; only the manager and the owner change the purchase price, GST, discounts and lower the stock
+router.get('/parts/:id/full', can(EVERY, (m, req) => mladd.full(m, req.params.id)));
+router.post('/parts/:id/edit', flowAsync(EVERY, (m, b, req) => mladd.edit(m, req.params.id, b)));
 router.post('/flow/counters', change(['owner'], (m, b) => flow.setCounters(m, b.counters)));
 router.post('/flow/price-mail', change(['owner'], (m, b) => {
   const list = String(b.to || '').split(',').map(x => x.trim()).filter(Boolean);
@@ -250,8 +260,11 @@ router.post('/flow/price-mail', change(['owner'], (m, b) => {
 }));
 
 // ---- transfers, order sheet, reorder, rack checks ------------------------------------------------------------------
-router.get('/transfers', can(ALL, (m, req) => ({ transfers: inv.listTransfers(req.query, m) })));
-router.post('/transfers', change(BOSS, (m, b) => inv.transfer(m, b)));
+// Sam 19 Dec 2026 6:36 PM IST: every transfer of the parts list (the old Stock Transfer page's records too), day by day with
+// all its lines; Saniya sees them and makes them too (another cashier login does not)
+const trWho = m => { if (m.role === 'cashier' && !mladd.may(m, 'BS')) throw httpError(403, 'This is not for your login.'); };
+router.get('/transfers', can([...ALL, 'cashier'], (m, req) => { trWho(m); return transfers.list(m, req.query); }));
+router.post('/transfers', flowAsync([...BOSS, 'cashier'], (m, b) => { trWho(m); return transfers.make(m, b); }));
 router.get('/orders', can(ALL, (m, req) => inv.orderSheet(req.query, m)));
 router.post('/orders', change(STAFF, (m, b) => inv.addOrder(m, b)));
 router.patch('/orders/:id', change(STAFF, (m, b, req) => inv.editOrder(m, req.params.id, b)));
@@ -273,19 +286,21 @@ router.get('/reports/dues', can(['owner', 'manager', 'accountant'], m => ({ rows
 const SHEETS = {
   parts: (m, q) => csv.exportParts(m, q),
   moves: (m, q) => csv.toCsv(['at', 'store', 'serial_no', 'name', 'qty', 'before', 'after', 'why', 'ref', 'from', 'who', 'note'], inv.movesLog({ ...q, limit: 5000 }).map(x => [x.at, x.store, x.pno, x.name, x.qty, x.before, x.after, x.why, x.ref, x.src, x.who, x.note])),
-  transfers: (m, q) => csv.toCsv(['no', 'day', 'direction', 'serial_no', 'name', 'hsn', 'mrp', 'margin_%', 'profit', 'qty', 'stock_before', 'stock_after', 'new_item', 'by', 'note'], inv.listTransfers(q, m).map(t => [t.no, t.day, t.dir, t.pno, t.name, t.hsn, t.mrp, t.margin, t.profit, t.qty, t.before, t.after, t.new_item ? 'yes' : 'no', t.by, t.note])),
+  transfers: async (m, q) => csv.toCsv(['no', 'day', 'direction', 'serial_no', 'name', 'hsn', 'mrp', 'margin_%', 'profit', 'qty', 'stock_before', 'stock_after', 'new_item', 'by', 'note'], (await transfers.sheet(m, q)).map(t => [t.no, t.day, t.dir === 'in' ? 'RNR to DVG (in)' : 'DVG to RNR (out)', t.pno, t.name, t.hsn, t.mrp, t.margin, t.profit, t.qty, t.before, t.after, t.isNew ? 'yes' : 'no', t.by, t.note])),
   bills: (m, q) => csv.toCsv(['no', 'vendor', 'vendor_bill_no', 'bill_date', 'due', 'amount', 'paid', 'balance', 'status', 'store', 'entered_by'], inv.listBills(m, q).map(b => [b.no, b.vendor_name, b.inv_no, b.inv_date, b.due, b.amount, b.paid, b.balance, b.status, b.store, b.by])),
   orders: (m, q) => csv.toCsv(['day', 'brand', 'serial_no', 'name', 'qty', 'received', 'vendor', 'promise', 'status', 'by'], inv.orderSheet(q, m).rows.map(o => [o.day, o.brand, o.pno, o.name, o.qty, o.got, o.vendor, o.promise, o.status, o.by])),
   reorder: (m, q) => csv.toCsv(['store', 'serial_no', 'name', 'brand', 'model', 'rack', 'stock', 'alert', 'sold_90_days', 'on_order', 'suggest', 'level'], inv.reorder(m, { ...q, all: 1 }).map(p => [p.store, p.pno, p.name, p.brand, p.model, p.rack, p.stock, p.alert, p.sold90, p.onOrder, p.suggest, p.level])),
   gst: (m, q) => csv.toCsv(['hsn', 'gst_%', 'parts', 'pieces', 'taxable_value', 'gst_value'], inv.gstStock(q.store).map(r => [r.hsn, r.gst, r.parts, r.pcs, r.taxable, r.tax])),
   brands: (m, q) => csv.toCsv(['brand', 'parts', 'pieces', 'value_at_mrp', ...(inv.seesCost(m) ? ['value_at_cost'] : []), 'low'], inv.byBrand(m, q.store).map(r => [r.brand, r.parts, r.pcs, r.mrpv, ...(inv.seesCost(m) ? [r.costv] : []), r.low])),
 };
-router.get('/export/:kind', can(ALL, (m, req, res) => {
+router.get('/export/:kind', can([...ALL, 'cashier'], async (m, req, res) => {
   const kind = String(req.params.kind).replace(/\.csv$/, '');
   if (!SHEETS[kind]) throw httpError(404, `Sheets: ${Object.keys(SHEETS).join(', ')}.`);
+  if (m.role === 'cashier') { if (kind !== 'transfers') throw httpError(403, 'Only the transfers sheet is for your login.'); trWho(m); }   // Saniya: the transfers sheet
+  const out = await SHEETS[kind](m, req.query);
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="inventory-${kind}-${C.ymd(C.now())}.csv"`);
-  res.send(SHEETS[kind](m, req.query));
+  res.send(out);
 }));
 
 // ---- alerts, push, settings, logins --------------------------------------------------------------------------------

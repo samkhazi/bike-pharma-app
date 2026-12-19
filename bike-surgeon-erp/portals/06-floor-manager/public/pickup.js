@@ -169,7 +169,7 @@ function drawMap() {
 const km = (a, b) => { const t = x => x * Math.PI / 180, dLa = t(b.lat - a.lat), dLn = t(b.lng - a.lng), h = Math.sin(dLa / 2) ** 2 + Math.cos(t(a.lat)) * Math.cos(t(b.lat)) * Math.sin(dLn / 2) ** 2; return 12742 * Math.asin(Math.sqrt(h)); };
 const nearM = () => (PK && PK.near) || 300;
 const farS = m => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
-// reached the customer: within nearM, the phone's accuracy (up to 100 m) counted in his favour, as the server checks it
+// reached the customer: within nearM, the phone's accuracy (up to 100 m) counted in his favour (shown only; the code box is open anyway)
 const reachedM = (m, acc) => m - Math.min(acc > 0 ? acc : 0, 100) <= nearM();
 const ptOf = b => (b && b.lat !== undefined ? { lat: +b.lat, lng: +b.lng } : null);
 // the floor: his last location (2 minutes old at most) is at the customer's place
@@ -228,19 +228,20 @@ function acts(b, p) {
   if (B.isPick()) {
     if (!active(p)) return open(b) ? `<div><button class="btn pri" data-pk="acc" data-id="${id}" ${dis}>${ic('check')}Accept pickup</button></div>` : '';
     if (p.st === 'picked') return '';
+    // Sam 19 Dec 2026 6:36 PM IST: the code box is open as soon as he has accepted (the location jumped about and kept it shut
+    // at the customer's door); Start still opens Google Maps and shows the workshop where he is
+    const box = `<div class="pkf row"><input class="inp mono pkcode" data-pki="code" data-id="${id}" value="${esc(CODE[id] || '')}" inputmode="numeric" maxlength="4" autocomplete="one-time-code" placeholder="Code" aria-label="The customer's 4-digit code">
+     <button class="btn dark" data-pk="code" data-id="${id}" ${dis}>${ic('check')}Picked up</button></div>
+     ${p.locked ? '<small><b class="tone-red">Too many wrong codes: wait a few minutes.</b></small>' : ''}`;
     if (p.st === 'accepted') return `<div><button class="btn pri" data-pk="go" data-id="${id}" ${dis}>${ic('map')}Start · Google Maps</button></div>
-     <small class="muted">Press Start when you leave. The customer's code works when you reach their place.</small>`;
-    // on the way: the code box opens at the customer's place (the server checks it again)
-    const pt = ptOf(b), m = pt && FIX ? km(FIX, pt) * 1000 : null, here = !pt || (m !== null && reachedM(m, FIX.acc));
+     <small class="muted">Press Start when you leave. At the customer's place type the 4-digit pickup code from their Bike Surgeon app.</small>${box}`;
+    // on the way: where he is (for him and the workshop); the box works wherever he is
+    const pt = ptOf(b), m = pt && FIX ? km(FIX, pt) * 1000 : null, here = !!pt && m !== null && reachedM(m, FIX.acc);
     const way = `<div class="row" style="flex-wrap:wrap"><button class="btn" data-pk="maps" data-id="${id}">${ic('map')}Open Google Maps again</button></div>
        <small class="${LOCERR ? 'tone-red' : 'muted'}">${LOCERR ? esc(LOCERR) : FIX ? `📍 Your location goes to the workshop (${SENT ? `sent ${Math.max(0, Math.round((Date.now() - SENT) / 1000))} s ago` : 'sending'}). Keep this page open.` : '📍 Finding your location… keep this page open.'}</small>`;
-    const where = !pt ? '<small class="muted">This booking has no map point: the code works without the distance check.</small>'
-      : m === null ? `<small class="muted">The code works when you reach the customer's place (within ${nearM()} m).</small>`
-      : here ? `<small class="tone-green"><b>✓ You have reached the customer (${farS(m)}).</b> Ask for the 4-digit pickup code in their Bike Surgeon app.</small>`
-      : `<small><b>${farS(m)} from the customer.</b> The code works when you reach their place (within ${nearM()} m).</small>`;
-    const box = `<div class="pkf row"><input class="inp mono pkcode" data-pki="code" data-id="${id}" value="${esc(CODE[id] || '')}" inputmode="numeric" maxlength="4" autocomplete="one-time-code" placeholder="Code" aria-label="The customer's 4-digit code" ${here ? '' : 'disabled'}>
-     <button class="btn dark" data-pk="code" data-id="${id}" ${SAVING || !here ? 'disabled' : ''}>${ic('check')}Picked up</button></div>
-     ${p.locked ? '<small><b class="tone-red">Too many wrong codes: wait a few minutes.</b></small>' : ''}`;
+    const where = here ? `<small class="tone-green"><b>✓ You have reached the customer (${farS(m)}).</b> Ask for the 4-digit pickup code in their Bike Surgeon app.</small>`
+      : m !== null ? `<small class="muted">${farS(m)} from the customer's map point. At their place type the 4-digit pickup code from their Bike Surgeon app.</small>`
+      : "<small class=\"muted\">At the customer's place type the 4-digit pickup code from their Bike Surgeon app.</small>";
     return way + where + box;
   }
   const out = [];

@@ -187,7 +187,7 @@ const MENU_HIDE = {
   ganesh: { inventory: ['Upload vendor bill', 'Dues & payments', 'Payment calendar'] },   // Misba uploads the vendor bills
   sultan: { floor: ['Today'], cashier: ['Today'] },                                    // the Cashier: only Ready vehicles
   sajiya: { admin: ['Settings'] },                                                     // no Admin settings for any staff
-  saniya: { admin: ['Finalize job card'], inventory: ['Upload vendor bill', 'My uploads', 'Vendors', 'Transfers DVG ⇄ RNR'] },   // Inventory: parts list + MRP (Sam 16 Dec)
+  saniya: { admin: ['Finalize job card'], inventory: ['Upload vendor bill', 'My uploads', 'Vendors'] },   // Inventory: parts list + MRP (Sam 16 Dec); Transfers DVG ⇄ RNR too (Sam 19 Dec 6:36 PM IST)
   counter: { admin: ['Finalize job card'] },   // Orders stays: Pre-orders + Customer approvals are the counters' work (Sam 8 Dec 10:40 IST)
   advisor: { cashier: ['Today'] },                                                     // the Cashier: only Ready vehicles
   samiulla: { floor: ['Online bookings', 'Mechanics'] },                               // Mechanic floor, Trays, Bays, Job cards

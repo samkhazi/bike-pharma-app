@@ -251,9 +251,7 @@ async function setMrp(me, id, b) {
       db.run('UPDATE parts SET mrp = ?, upd = ?, v = v + 1 WHERE id = ?', mrp, Date.now(), p.id);
     }
     audit(me, 'MRP changed', `${p.pno} ${p.name} (${p.store}): ${rs2(old)} → ${rs2(mrp)}`);
-    const k = `mrp:${p.id}:${Date.now()}`;
-    if (old > 0 && mrp < old * 0.7) addAlert('price', p.pno, `MRP of ${p.name} (${p.pno}) cut from ${rs2(old)} to ${rs2(mrp)} by ${me.name}.`, { roles: 'owner', key: k, store: p.store });
-    else if (old > 0 && mrp > old * 3) addAlert('price', p.pno, `MRP of ${p.name} (${p.pno}) raised from ${rs2(old)} to ${rs2(mrp)} by ${me.name}. Check it is not a typing mistake.`, { roles: 'owner', key: k, store: p.store });
+    mrpAlert(me, p, old, mrp);
     return { msg: `MRP of ${p.name}: ${rs2(old)} → ${rs2(mrp)}. New bills take it now.`, mrp };
   } finally { mrpBusy.delete(key); }
 }
@@ -285,6 +283,9 @@ async function setStock(me, id, b) {
       if (mode === 'set' && was != null && was !== before) throw httpError(409, `The stock of ${p.name} changed just now: ${was} → ${before} (a bill or a purchase). Count again and save.`, { stock: before });
       after = mode === 'set' ? n : before + n;
       if (after === before) return { msg: `The stock of ${p.name} is ${before} already. Nothing changed.`, same: true };
+      // Sam 19 Dec 2026 6:36 PM IST ("स्टॉक डिक्रीज कोई नहीं कर सकता, मैनेजर स्टॉक डिक्रीज कर सकता है ... गणेश ... जीरो भी"):
+      // only the manager (Ganesh) and the owner lower a stock, to 0 too; everyone else only adds
+      if (after < before && !STOCK_DOWN.includes(me.role)) throw httpError(403, `Only Ganesh (the manager) or the owner can lower the stock (${before} → ${after}). Ask Ganesh.`, { stock: before });
       if (after < before && !note) fail(400, 'Write a short note: why is the stock less?');
       return null;
     };
@@ -323,17 +324,30 @@ async function setStock(me, id, b) {
       const same = check(); if (same) return same;
       db.tx(() => move(me, p.id, after - before, 'count', { note: `${mode === 'set' ? 'Counted' : 'Added'}: ${why}`, allowNegative: true }));
     }
-    const d = after - before, value = r2(Math.abs(d) * (p.cost || p.mrp));
+    const d = after - before;
     audit(me, mode === 'set' ? 'stock counted' : 'stock added', `${p.pno} ${p.name} (${p.store}): ${before} → ${after} (${d > 0 ? '+' : ''}${d}) · ${why}`);
-    const limit = Number(db.setting('reduce_alert', 2000));
-    if (d < 0 && value >= limit) {
-      addAlert('reduce', p.pno, `${me.name} took the stock of ${p.name} (${p.pno}) from ${before} to ${after} (${d}), ₹${value}: ${why}.`, { roles: 'owner', key: `stk:${p.id}:${Date.now()}`, push: true, wa: true, store: p.store });
-      queue('admin', '/api/alerts/incoming', { kind: 'stock', ref: `${p.pno} ${p.name}`.slice(0, 120), who: `${me.name} (Bike Surgeon inventory)`, detail: `Stock ${before} → ${after}: ${why}`, amt: value, extId: `INV-ST-${p.id}-${Date.now()}` });
-    } else if (d > 0 && value >= limit) {
-      addAlert('stock', p.pno, `${me.name} added ${d} × ${p.name} (${p.pno}) without a vendor bill, ₹${value}: ${why}. Stock ${before} → ${after}.`, { roles: 'owner', key: `stk:${p.id}:${Date.now()}`, store: p.store });
-    }
+    stockAlert(me, p, before, after, why);
     return { msg: `Stock of ${p.name}: ${before} → ${after} (${d > 0 ? '+' : ''}${d}).`, stock: after };
   } finally { mrpBusy.delete(key); }
+}
+const STOCK_DOWN = ['owner', 'manager'];
+// a stock change by hand worth the alert limit or more tells the owner: a cut (with a push and the admin panel's alerts), a big
+// add without a vendor bill (the stock pencil, Edit product)
+function stockAlert(me, p, before, after, why) {
+  const d = after - before, value = r2(Math.abs(d) * (p.cost || p.mrp));
+  const limit = Number(db.setting('reduce_alert', 2000));
+  if (d < 0 && value >= limit) {
+    addAlert('reduce', p.pno, `${me.name} took the stock of ${p.name} (${p.pno}) from ${before} to ${after} (${d}), ₹${value}: ${why}.`, { roles: 'owner', key: `stk:${p.id}:${Date.now()}`, push: true, wa: true, store: p.store });
+    queue('admin', '/api/alerts/incoming', { kind: 'stock', ref: `${p.pno} ${p.name}`.slice(0, 120), who: `${me.name} (Bike Surgeon inventory)`, detail: `Stock ${before} → ${after}: ${why}`, amt: value, extId: `INV-ST-${p.id}-${Date.now()}` });
+  } else if (d > 0 && value >= limit) {
+    addAlert('stock', p.pno, `${me.name} added ${d} × ${p.name} (${p.pno}) without a vendor bill, ₹${value}: ${why}. Stock ${before} → ${after}.`, { roles: 'owner', key: `stk:${p.id}:${Date.now()}`, store: p.store });
+  }
+}
+// an MRP cut below 70 % or a rise above 3 times tells the owner (the MRP pencil, Edit product)
+function mrpAlert(me, p, old, mrp) {
+  const k = `mrp:${p.id}:${Date.now()}`;
+  if (old > 0 && mrp < old * 0.7) addAlert('price', p.pno, `MRP of ${p.name} (${p.pno}) cut from ${rs2(old)} to ${rs2(mrp)} by ${me.name}.`, { roles: 'owner', key: k, store: p.store });
+  else if (old > 0 && mrp > old * 3) addAlert('price', p.pno, `MRP of ${p.name} (${p.pno}) raised from ${rs2(old)} to ${rs2(mrp)} by ${me.name}. Check it is not a typing mistake.`, { roles: 'owner', key: k, store: p.store });
 }
 function setActive(me, id, active) {
   const p = partRow(id);
@@ -591,6 +605,85 @@ function cancelBill(me, id, b) {
     audit(me, 'vendor bill cancelled', `${bill.no}: ${why}`);
     return { msg: inBilling && lines.length ? `${bill.no} cancelled. Its stock is in the billing: take it out there if it came in.` : `${bill.no} cancelled; its stock was taken out again.` };
   });
+}
+// Sam 19 Dec 2026, 6:36 PM IST ("वेंडर्स मतलब अपलोडेड बिल्स रहते हैं, एक तो टेस्ट है और एक संदेश का बिल है, वो दोनों बिल्स रिमूव करने
+// हैं। अगर कोई वेंडर्स है या फिर अपलोडेड बिल्स है तो वो रिमूव करना है मेरे को"): the owner removes a vendor bill (a test one, one sent by
+// mistake) from everywhere (the uploads, the Supervisor's and the Manager's lists and popups, the counters, Dues, the Payment calendar,
+// the vendor's bills, the bell), and a vendor together with its bills. A bill whose items went into the stock or the parts list, or
+// with money paid, stays (Cancel is for those). Nothing is lost for good: every row goes into removed_rows first, and the bill
+// photos move to the photo folder's "removed" folder.
+let REMOVED = false;
+const removedTable = () => { if (REMOVED) return; db.get().exec("CREATE TABLE IF NOT EXISTS removed_rows (id INTEGER PRIMARY KEY, at TEXT NOT NULL, who TEXT NOT NULL DEFAULT '', what TEXT NOT NULL, ref TEXT NOT NULL DEFAULT '', data TEXT NOT NULL)"); REMOVED = true; };
+function stayWhy(b) {
+  const one = (sql, ...a) => db.one(sql, ...a);
+  if (one("SELECT 1 x FROM vendor_bill_lines WHERE bill = ? AND st = 'stocked'", b.id)) return 'its items are in the stock already';
+  if (one("SELECT 1 x FROM vendor_bill_lines WHERE bill = ? AND bw IN ('done','sending','unsure')", b.id)) return 'its items went into the parts list already';
+  if (one('SELECT 1 x FROM stock_writes WHERE bill = ?', b.id)) return 'it changed the parts list already';
+  if (one("SELECT 1 x FROM stock_moves WHERE ref = ? OR ref LIKE ? ESCAPE '\\'", b.no, b.no.replace(/[\\%_]/g, '\\$&') + ' /%')) return 'its stock went in already';
+  if (b.posted) return 'its items went into the stock';
+  if (Number(b.paid) > 0 || b.status === 'CLEARED') return 'money was paid on it';
+  return '';
+}
+// one bill out (inside a transaction): a copy of every row first; gives back its photo files
+function dropBill(me, b) {
+  const copy = { bill: b, lines: db.all('SELECT * FROM vendor_bill_lines WHERE bill = ?', b.id), payments: db.all('SELECT * FROM vendor_payments WHERE bill = ?', b.id),
+    dues: db.all('SELECT * FROM due_edits WHERE bill = ?', b.id), files: db.all('SELECT * FROM bill_files WHERE bill = ?', b.id), alerts: db.all('SELECT * FROM alerts WHERE ref = ?', b.no) };
+  db.run('INSERT INTO removed_rows (at, who, what, ref, data) VALUES (?,?,?,?,?)', stamp(), me.name || '', 'vendor bill', b.no, JSON.stringify(copy));
+  db.run('DELETE FROM alerts WHERE ref = ?', b.no);
+  db.run('DELETE FROM outbox WHERE ext_id = ? AND sent_at IS NULL', `MAIL-price-${b.id}`);
+  for (const t of ['vendor_payments', 'due_edits', 'bill_files', 'vendor_bill_lines']) db.run(`DELETE FROM ${t} WHERE bill = ?`, b.id);
+  db.run('DELETE FROM vendor_bills WHERE id = ?', b.id);
+  return copy.files.map(f => f.file);
+}
+function keepFiles(list) {
+  if (!list.length) return 0;
+  const dir = files().DIR(), to = path.join(dir, 'removed');
+  let n = 0;
+  try { fs.mkdirSync(to, { recursive: true }); } catch (e) { return 0; }
+  for (const f of list) { if (!/^[A-Za-z0-9._-]+$/.test(f)) continue; try { fs.renameSync(path.join(dir, f), path.join(to, f)); n++; } catch (e) { /* already gone */ } }
+  return n;
+}
+const OWNER_ONLY = (me, what) => { if (me.role !== 'owner') fail(403, `Only the owner removes ${what}.`); };
+// what Remove would do (the page asks before it removes)
+function removeCheck(me, kind, id) {
+  OWNER_ONLY(me, kind === 'vendor' ? 'a vendor' : 'a vendor bill');
+  if (kind === 'vendor') {
+    const v = realVendor(id), bills = db.all('SELECT * FROM vendor_bills WHERE vendor = ?', v.id);
+    const stay = bills.map(b => ({ no: b.no, why: stayWhy(b) })).filter(x => x.why);
+    const ret = !!db.one('SELECT 1 x FROM vendor_returns WHERE vendor = ?', v.id);
+    return { name: v.name, bills: bills.length, stay, why: stay.length ? `${stay.slice(0, 3).map(x => `${x.no}: ${x.why}`).join('; ')}${stay.length > 3 ? ` and ${stay.length - 3} more` : ''}` : ret ? 'goods were sent back to it (a vendor return)' : Number(v.opening) > 0 ? `it has old dues of ₹${v.opening}` : '' };
+  }
+  const b = db.one("SELECT b.*, v.name vname FROM vendor_bills b JOIN vendors v ON v.id = b.vendor WHERE b.id = ? AND b.kind != 'counter'", Number(id)) || fail(404, 'Vendor bill not found.');
+  return { no: b.no, vendor: b.vname, why: stayWhy(b) };
+}
+function removeBill(me, id) {
+  OWNER_ONLY(me, 'a vendor bill');
+  removedTable();
+  const out = db.tx(() => {
+    const b = db.one("SELECT b.*, v.name vname FROM vendor_bills b JOIN vendors v ON v.id = b.vendor WHERE b.id = ? AND b.kind != 'counter'", Number(id)) || fail(404, 'Vendor bill not found.');
+    const why = stayWhy(b);
+    if (why) fail(409, `${b.no} stays: ${why}.${b.status === 'PENDING' && !(Number(b.paid) > 0) ? ' Cancel it on its page if it is wrong.' : ''}`);
+    return { b, files: dropBill(me, b) };
+  });
+  const kept = keepFiles(out.files), b = out.b;
+  audit(me, 'vendor bill removed', `${b.no} ${b.vname} bill ${b.inv_no} ₹${b.amount}`);
+  return { msg: `${b.no} (${b.vname}, bill ${b.inv_no}) is removed from everywhere.${kept ? ` Its photo${kept === 1 ? ' is' : 's are'} kept aside.` : ''}` };
+}
+function removeVendor(me, id) {
+  OWNER_ONLY(me, 'a vendor');
+  removedTable();
+  const out = db.tx(() => {
+    const v = realVendor(id), c = removeCheck(me, 'vendor', v.id);
+    if (c.why) fail(409, `${v.name} stays: ${c.why}.`);
+    const list = [];
+    for (const b of db.all('SELECT * FROM vendor_bills WHERE vendor = ?', v.id)) list.push(...dropBill(me, b));
+    db.run('INSERT INTO removed_rows (at, who, what, ref, data) VALUES (?,?,?,?,?)', stamp(), me.name || '', 'vendor', v.name, JSON.stringify(v));
+    db.run('DELETE FROM vendors WHERE id = ?', v.id);
+    return { v, n: c.bills, files: list };
+  });
+  keepFiles(out.files);
+  audit(me, 'vendor removed', `${out.v.name}${out.n ? ` with ${out.n} bill${out.n === 1 ? '' : 's'}` : ''}`);
+  return { msg: `${out.v.name}${out.n ? ` and its ${out.n} bill${out.n === 1 ? '' : 's'}` : ''} removed from everywhere.` };
 }
 function pay(me, id, b) {
   const { bill } = billPage(me, id);
@@ -1087,9 +1180,9 @@ function queue(target, p, body, extId = null) {
   db.run('INSERT INTO outbox (target, path, body, ext_id, created_at) VALUES (?,?,?,?,?)', target, p, b, extId, stamp());
 }
 
-module.exports = { vendorSeen, ownStores,
+module.exports = { vendorSeen, ownStores, STOCK_WHY, STOCK_DOWN, stockAlert, mrpAlert,
   reorderCount, STORES, ML_CATS, REDUCE_WHY, PAY_MODES, httpError, fail, pkeyOf, seesCost, gstSlabs, partOut, partRow, listParts, getPart, findByCode, addPart, editPart, setMrp, setStock, setActive, bulkEdit,
-  move, reduce, returnIn, vendorsList, saveVendor, vendorPage, billPage, listBills, stockIn, cancelBill, pay, vendorReturn, vendorReturnDone,
+  move, reduce, returnIn, vendorsList, saveVendor, vendorPage, billPage, listBills, stockIn, cancelBill, removeCheck, removeBill, removeVendor, pay, vendorReturn, vendorReturnDone,
   transfer, listTransfers, addOrder, editOrder, carryOrders, orderSheet, reorder, startCount, listCounts, countPage, applyCount,
   importSales, dataCheck, mergeParts, dropGstCheck, addPhoto, delPhoto, webRight, webWrong, PHOTO_DIR, addAlert, alertsFor, seeAlerts, dailyAlerts, alertPhones, kpis, byBrand, movers, movesLog, gstStock, dues, queue, audit, partFilter, today, stamp,
   liveCheck, stockCheck,

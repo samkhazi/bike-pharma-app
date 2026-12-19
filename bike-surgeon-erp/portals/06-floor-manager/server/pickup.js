@@ -6,9 +6,11 @@
 //   start      Google Maps opens the way to the customer; while the pickup page is open his location is kept here and shown
 //              on a map to the advisors and the owner (the customer's app cannot show it yet: that needs a change in the app)
 //   picked     the code the customer tells him, typed here: the bike is picked up (and a "Bike Picked Up" app message).
-//              The code works only after Start and at the customer's place (Sam, 1 Dec: "he did not reach the location, still
-//              the code was taken"): his phone's location within NEAR_M of the booking's map point; a booking without a map
-//              point has no distance check
+//              Sam 19 Dec 2026 6:36 PM IST ("रिहान ने एक बार एक्सेप्ट किया तो उसको ओटीपी का ऑप्शन आ जाना है ... पिन डालने का
+//              ऑप्शन अनेबल कर दो"; the phone's location jumped about and kept the box shut at the customer's door): the code
+//              works as soon as he has accepted, with or without Start and wherever his phone says he is. The 4-digit code
+//              from the customer's app is the proof; a location sent with it is still kept for the map. (Until then, 1 Dec:
+//              only after Start and within NEAR_M of the booking's map point.)
 //   job card   at the workshop the advisor's New job card opens with the booking's name and mobile number; once the job card
 //              is made the booking is converted (online-bookings.php convert: attended_by, attended_by_name and attended_at
 //              when they are empty, then status 'converted'); any booking (a service center visit too) can be made so
@@ -30,8 +32,7 @@ const num = v => { const n = Number(String(v ?? '').replace(/[₹,\s]/g, '')); r
 const pad = n => String(n).padStart(2, '0');
 const ymdHis = d => `${C.ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 const TRIES = 5, LOCK_MIN = 10;   // wrong codes in a row, then a wait
-const NEAR_M = 300;                // the code works within this distance of the customer's map point
-const FIX_MAX_MS = 2 * 60000;      // his last location from the open page counts this long
+const NEAR_M = 300;                // within this distance of the customer's map point the page says "reached" (no lock since 19 Dec)
 
 // ---------------- places -----------------------------------------------------------------------------------------------------
 const given = v => (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v.trim() !== '');
@@ -48,14 +49,6 @@ const fixOf = b => {
   const acc = given(b.acc) ? Number(b.acc) : NaN;
   return { lat: Math.round(p.lat * 1e6) / 1e6, lng: Math.round(p.lng * 1e6) / 1e6, acc: Number.isFinite(acc) && acc >= 0 ? Math.min(Math.round(acc), 99999) : null };
 };
-const metres = (a, b) => {
-  const t = x => x * Math.PI / 180, dLa = t(b.lat - a.lat), dLn = t(b.lng - a.lng);
-  const h = Math.sin(dLa / 2) ** 2 + Math.cos(t(a.lat)) * Math.cos(t(b.lat)) * Math.sin(dLn / 2) ** 2;
-  return 12742000 * Math.asin(Math.sqrt(h));
-};
-const far = m => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
-// reached: within NEAR_M, the phone's own accuracy (up to 100 m) counted in his favour
-const reached = (m, acc) => m - Math.min(Number(acc) > 0 ? Number(acc) : 0, 100) <= NEAR_M;
 
 // ---------------- this panel's notes of each pickup --------------------------------------------------------------------------
 let made = false;
@@ -161,22 +154,13 @@ async function picked(user, id, b) {
   return one(id, async () => {
     const r = rowOf(id);
     if (!r || !['accepted', 'started'].includes(r.st)) throw fail(409, r && r.st === 'picked' ? 'This bike is already picked up.' : 'Accept this pickup first.');
-    if (r.st !== 'started') throw fail(409, "Press Start first. The code works when you reach the customer's place.");
     const now = C.now().getTime();
     if (r.lock_ms && now - r.lock_ms < LOCK_MIN * 60000) throw fail(429, `Too many wrong codes. Try again after ${Math.ceil((LOCK_MIN * 60000 - (now - r.lock_ms)) / 60000)} minutes.`);
     const code = String(b.code ?? '').replace(/\D/g, '');
     if (code.length !== 4) throw fail(422, 'Type the 4-digit code the customer tells you.');
-    // where he is now (the location sent with the code, else the page's last one of the last 2 minutes): the code is looked
-    // at only at the customer's place
-    const bk0 = await bookingOf(r.bk);
-    if (bk0.pt) {
-      const sent = fixOf(b);
-      if (sent) { keep(r.bk, sent); bump(); }
-      const f = sent || (r.lat !== null && r.lng !== null && (r.loc_at || '') >= ymdHis(new Date(now - FIX_MAX_MS)) ? { lat: r.lat, lng: r.lng, acc: r.acc } : null);
-      if (!f) throw fail(409, "Your location is not here yet. Keep this page open with the phone's location (GPS) on, then press Picked up again.");
-      const m = metres(f, bk0.pt);
-      if (!reached(m, f.acc)) throw fail(409, `You are ${far(m)} from the customer. The code works when you reach the customer's place (within ${NEAR_M} m).`);
-    }
+    // Sam 19 Dec: no distance check any more; a location sent with the code is kept (the advisors' map shows where it was taken)
+    const sent = fixOf(b);
+    if (sent) { keep(r.bk, sent); bump(); }
     if (!crypto.timingSafeEqual(Buffer.from(code), Buffer.from(String(r.code || '0000').padEnd(4, '0').slice(0, 4)))) {
       const t = (r.tries || 0) + 1;
       if (t >= TRIES) db.run('UPDATE pickups SET tries = 0, lock_ms = ? WHERE bk = ?', now, r.bk);

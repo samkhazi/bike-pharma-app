@@ -199,7 +199,7 @@ class REDms:
             head = page.get_by_text(re.compile(r'^\s*Export to Excel\s*$', re.I)).first
             item = head.locator("xpath=following::*[self::button or @role='menuitem' or @role='button'][1]").first
         got = []
-        page.on('download', got.append)
+        page.on('download', lambda d: got.append(d))
         item.click()
         end, clicked = time.time() + 20 * 60, False
         while time.time() < end and not got:

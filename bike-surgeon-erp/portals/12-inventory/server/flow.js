@@ -414,7 +414,7 @@ function priceSave(me, b) {
       keep('rcv', x.rcv, 'pieces received', 0, l.qty, true);
       keep('dmg', x.dmg, 'damaged pieces', 0, l.qty, true);
       keep('disc', x.disc, 'purchase discount %', 0, 99.99);
-      keep('sellPct', x.sellPct, 'selling %', 0, 500);
+      if (ml) keep('sellPct', x.sellPct, 'selling %', 0, 500);   // Sam 19 Dec 2026: a Bike Surgeon item sells at the MRP
       if (!ml) { keep('dUser', x.dUser, 'customer discount %', 0, 99.99); keep('dMech', x.dMech, 'mechanic discount %', 0, 99.99); keep('dWhole', x.dWhole, 'wholesaler discount %', 0, 99.99); }
       keep('gst', x.gst, 'GST %', 0, 100);
       if (d.gst != null && !inv.gstSlabs().includes(d.gst)) fail(400, `${l.name}: GST must be one of: ${inv.gstSlabs().join(', ')} %.`);
@@ -493,11 +493,14 @@ function price(me, b) {
       const rateIncl = l.qty > 0 && l.amount > 0 ? r2(l.amount / l.qty) : null;   // the bill's price of one piece with GST
       const discBill = add ? null : pctOf(mrp, rateIncl ?? l.cost);
       // the selling price
-      const pct = r2(x.sellPct);
+      // Sam 19 Dec 2026: a Bike Surgeon item always sells at the MRP and its Customer / Mechanic / Wholesaler % are off the MRP
+      // (no selling % or margin on the page); a Moto Lab item (no discounts) keeps its selling %, empty = the MRP
+      const atMrp = !ml || x.sellPct == null || String(x.sellPct).trim() === '';
+      const pct = atMrp ? r2((mrp / cost - 1) * 100) : r2(x.sellPct);
       const du = ml ? 0 : r2(x.dUser), dm = ml ? 0 : r2(x.dMech), dw = ml ? 0 : r2(x.dWhole);
-      if (!(pct >= 0 && pct <= 500)) fail(400, `${l.name}: selling % must be 0 to 500.`);
+      if (!atMrp && !(pct >= 0 && pct <= 500)) fail(400, `${l.name}: selling % must be 0 to 500.`);
       for (const [n, v] of [['Customer', du], ['Mechanic', dm], ['Wholesaler', dw]]) if (!(v >= 0 && v < 100)) fail(400, `${l.name}: ${n} discount must be 0 to 99 %.`);
-      const sell = r2(cost * (1 + pct / 100));
+      const sell = atMrp ? mrp : r2(cost * (1 + pct / 100));
       if (sell > mrp + 0.005) fail(400, `${l.name}: selling price ₹${sell} is above the MRP ₹${mrp}. Lower the selling %.`);
       const lowest = Math.min(sell * (1 - du / 100), sell * (1 - dm / 100), sell * (1 - dw / 100));
       if (lowest < cost - 0.005 && !x.lossOk) fail(400, `${l.name}: after the biggest discount the price ₹${r2(lowest)} is below the purchase price ₹${cost}. Tick "Sell below cost" if this is right.`);

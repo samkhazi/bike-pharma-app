@@ -542,10 +542,14 @@ router.use((req, res, next) => {
     return res.status(403).json({ error: 'Your login looks at this: the counters, the billing or the owner change it.' });
   }
   req.me.rep = true; req.me.roleLabel = 'Reports';
+  // Sam 19 Dec 2026 ("गणेश को क्रिएट इनवॉइस का ऑप्शन भी दिखने हैं सारे"): Ganesh (the manager's reports login; Sultan's is the role
+  // service, above) makes bills too: every route of the bill desk logins (New invoice, the counter and service bills, the payment
+  // and the prints, Finalize job card, Parts requests, the pre-orders, Pending vehicles, Return orders) besides his reports
+  if (req.me.role === 'manager') { req.me.bills = true; req.me.roleLabel = 'Reports + Bills'; if (DESK_OK.some(r => r.test(req.path))) return next(); }
   // the pre-orders are only looked at from a reports login (Sam 3 Dec): none is made, changed or put on a bill there
   if (req.method !== 'GET' && /^\/po(\/|$)/.test(req.path)) return res.status(403).json({ error: 'Your login looks at the pre-orders only: the counter makes and changes them.' });
   if (REP_OK.some(r => r.test(req.path)) || (req.me.role === 'service' && REP_SVC_OK.some(r => r.test(req.path)))) return next();
-  res.status(403).json({ error: 'Your login is for the reports only: Sales report, All invoices and Ongoing invoices.' });
+  res.status(403).json({ error: req.me.bills ? 'Your login is for the bills and the reports only.' : 'Your login is for the reports only: Sales report, All invoices and Ongoing invoices.' });
 });
 
 router.get('/me', (req, res) => res.json({ me: req.me, clock: clock() }));

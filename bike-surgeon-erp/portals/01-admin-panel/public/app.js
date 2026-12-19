@@ -71,6 +71,9 @@ let PFDRY=null;   // while a menu page is read in the background (pfPage): the r
 // a save the internet cut off is sent again by the 20 s check below (before any reload), and leaving the page asks first (round 6)
 window.addEventListener('beforeunload',e=>{if(pending||RETRY){e.preventDefault();e.returnValue='';}});
 const ME=BOOT.me;
+// Sam 19 Dec 2026: Ganesh's login (the manager's reports, server routes.js: bills) makes bills too: it works as a bill desk login
+// (New invoice, the bill page, Finalize job card, Parts requests, Orders) with his reports pages, Pending vehicles and Return orders
+if(ME&&ME.bills){ME.desk=true;ME.rep=false;}
 const mark=()=>{SYNCED={};for(const k in S)SYNCED[k]=JSON.stringify(S[k]);};mark();
 // asks only for the lists that changed since the page's copy (the others stay as they are)
 async function reloadState(){try{const r=await fetch('/api/state?have='+encodeURIComponent(JSON.stringify(VER)));if(r.status===401){location.reload();return;}const d=await r.json();if(d.clock.today!==TODAY){location.reload();return;}S=d.partial?{...S,...d.state}:d.state;VER=d.ver;REV=d.rev;LIVE=d.oldLink||null;mark();render();}catch(e){}}
@@ -167,7 +170,7 @@ const NAV_ROLES={'part-info':['owner'],
 // The service manager (Sultan Yattina Halli) has the workshop pages only: no Stock section, transfers or Bike Pharma counter reports (Sam, 16 Oct)
 const NO_SVC=new Set(['inventory','low-stock','dead-stock','item-new','order-sheet','vendors','vendor','transfer','pending-images','catalogue','export','gst','counter-reports','mechanic-sales','preorders','mech-wallet']);
 // A bill desk login (Saniya and the counter staff, Sam 29 Nov) has only the bills and the parts requests; the server sends it empty lists
-const DESK=new Set(['invoice-new','bill','jc','finalize','parts-requests','invoices','ongoing','to-arrange','part-approvals','preorders','orders','pending','ret-orders',...(/^nagaraja?\b/i.test(String(ME.name||''))?['mech-onb']:[])]);   // + Pre-orders (Sam 3 Dec)
+const DESK=new Set(['invoice-new','bill','jc','finalize','parts-requests','invoices','ongoing','to-arrange','part-approvals','preorders','orders','pending','ret-orders',...(/^nagaraja?\b/i.test(String(ME.name||''))?['mech-onb']:[]),...(ME.bills?['sales','cust-adv','mech-wallet','mech-onb']:[])]);   // + Pre-orders (Sam 3 Dec)
 // the managers' reports (Ganesh and Sultan, Sam 30 Nov): the Sales report, and All invoices + Ongoing invoices to look at;
 // Sultan (the service manager) also the Live floor: every bay with its camera and job card (Sam 1 Dec)
 const REP_LF=ME.role==='service'?['live-floor']:[];
@@ -193,7 +196,7 @@ const NAV0=NAV_ALL.map(g=>[g[0],g[1].filter(i=>navOk(i[0])),...g.slice(2)]).filt
 const PF_SUP=/^nagaraja?\b/i.test(String(ME.name||''));
 // the workflow (Sam 4 Dec): Orders (Pre-orders | Customer approvals) for every counter; Nagaraj also Pending vehicles; Saniya Return orders
 const WF_SAN=['saniya','sania'].some(k=>String(ME.name||'').toLowerCase().replace(/[^a-z]/g,'').startsWith(k));
-const FLAT=ME.desk?['invoice-new','orders','invoices','ongoing','finalize','parts-requests',...(PF_SUP?['to-arrange','pending','mech-onb']:[]),...(WF_SAN?['ret-orders']:[])]:ME.rep?['invoices','ongoing','sales',...REP_CT,...REP_LF]:null;
+const FLAT=ME.desk?['invoice-new','orders','invoices','ongoing','finalize','parts-requests',...(PF_SUP?['to-arrange','pending','mech-onb']:[]),...(WF_SAN?['ret-orders']:[]),...(ME.bills?['pending','ret-orders','sales','cust-adv','mech-wallet','mech-onb']:[])]:ME.rep?['invoices','ongoing','sales',...REP_CT,...REP_LF]:null;
 const NAV=SVC?SVC_NAV:FLAT?FLAT.map(r=>NAV0.flatMap(g=>g[1]).find(i=>i[0]===r)).filter(Boolean).map(i=>[i[1],[i]]):NAV0;
 const ACTIVE={bill:'invoice-new',invoice:'invoices',customer:'customers',quote:'quotations',vendor:'vendors',dealers:'credit',dealer:'credit'};
 if(ME.desk)Object.assign(ACTIVE,{preorders:'orders','part-approvals':'orders'});

@@ -618,7 +618,7 @@ const asgLines=()=>[...document.querySelectorAll('[data-arow]')].map(r=>{const i
 ROUTES.fbill={data:()=>api('GET',`/flow/bills/${UI.param}`),view:d=>{if(!d)return topbar('Vendor bill','Not found');const b=d.bill;
  const ctrs=Object.keys(d.counters),ml=b.store==='ML',cadd=b.kind==='counter',step=!!d.send;
  const ro=l=>`<div class="frow"><div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${pnoTxt(l.pno)}</small>${CTR?'':mInfo(l.match,b.store)}${remNote(l)}</div><div class="fcell"><span class="fl">Brand</span><span>${blogo(l.brand,'blg-chip')}${esc(l.brand||'—')}</span></div>${ml?'':`<div class="fcell"><span class="fl">Counter</span><span>${ctrLogos(l.ctr)}${esc(l.ctr||'—')}</span></div>`}<div class="fcell"><span class="fl">Qty</span><b class="num">${l.qty}</b>${pcsNote(l)}</div><div class="fcell"><span class="fl">MRP</span>${mrpTxt(l)}</div>
-  ${l.disc!=null&&l.disc>=0?`<div class="fcell"><span class="fl">Purchase disc.</span>${l.disc} %</div>`:''}${l.rate!=null&&!cadd?`<div class="fcell"><span class="fl">Rate</span>${inr(l.rate,2)}</div>`:''}${l.sell?`<div class="fcell"><span class="fl">Selling</span>${inr(l.sell,2)}</div>`:''}<div class="fcell"><span class="fl">Status</span>${lstPill(l.st)}${bwPill(l)}${l.shelf?`<small>Shelf ${esc(l.shelf)}</small>`:''}${(l.bw==='err'||l.bw==='unsure')&&l.bwErr?`<small class="fwarn">${esc(l.bwErr)}</small>`:''}</div></div>`;
+  ${l.disc!=null&&l.disc>=0?`<div class="fcell"><span class="fl">Purchase disc.</span>${l.disc} %</div>`:''}${l.rate!=null&&!cadd?`<div class="fcell"><span class="fl">Rate</span>${inr(l.rate,2)}</div>`:''}${l.sell&&ml?`<div class="fcell"><span class="fl">Selling</span>${inr(l.sell,2)}</div>`:''}<div class="fcell"><span class="fl">Status</span>${lstPill(l.st)}${bwPill(l)}${l.shelf?`<small>Shelf ${esc(l.shelf)}</small>`:''}${(l.bw==='err'||l.bw==='unsure')&&l.bwErr?`<small class="fwarn">${esc(l.bwErr)}</small>`:''}</div></div>`;
  const ed=l=>{if(l.st!=='pending')return ro(l);const hint=!ml&&!l.ctr?(ctrOfB(l.brand)?'':`No counter has ${esc(l.brand||'this brand')}: pick one`):'';
   return `<div class="frow" data-arow="${l.id}"><div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${pnoTxt(l.pno)}${l.hsn?` · HSN ${esc(l.hsn)}`:''}</small>${mInfo(l.match,b.store)}</div>
   <div class="fcell"><span class="fl">Brand</span><span>${blogo(l.brand,'blg-chip')}${esc(l.brand||'—')}</span></div><div class="fcell"><span class="fl">Qty</span><b class="num">${l.qty}</b></div><div class="fcell"><span class="fl">MRP (bill)</span>${mrpTxt(l)}</div>
@@ -644,6 +644,8 @@ const pmOf=l=>UI.plink&&l.id in UI.plink?UI.plink[l.id]:l.match;
 const mrpTxt=l=>l.mrp>0?`${inr(l.mrp,2)}${l.mrpBy==='rate'?'<small class="muted">rate + GST</small>':''}${l.disc!=null&&l.disc<0?'<small class="fwarn">below the rate with GST</small>':''}`:'<b>—</b><small class="muted">the Manager types it</small>';
 const pnoTxt=p=>p?esc(p):'<span class="pnone" title="Not on the bill: the Manager types it on Waiting for price">no part no.</span>';
 const PBULK=OWNER||(ROLE==='manager'&&!ONLY);   // Sam 16 Dec 3:59 PM IST: Bulk set on Waiting for price is Ganesh's (and the owners')
+// Sam 19 Dec 2026: a Bike Surgeon item shows no selling % / selling ₹ / margin: it sells at the MRP and the Customer / Mechanic /
+// Wholesaler % are off the MRP (MRP − 12 % for a mechanic). The Moto Lab (no discounts) keeps its selling %, empty = the MRP.
 ROUTES.pricing={data:()=>api('GET',`/flow/pricing?${qs({tab:UI.pt||''})}`),view:d=>{d=d||{tab:'waiting',rows:[],waiting:0,doneToday:0,notIn:0};const wait=d.tab==='waiting';
  const one=UI.param?+UI.param:0,all=d.rows,rows=one?all.filter(l=>l.bill===one):all;
  const writes=rows.some(l=>l.write),handOnly=rows.some(l=>isLiveSt(l.store)&&!l.write),ctrs=Object.keys(d.counters||FB().counters);
@@ -651,7 +653,7 @@ ROUTES.pricing={data:()=>api('GET',`/flow/pricing?${qs({tab:UI.pt||''})}`),view:
   if(!wait)return `<div class="frow" data-prow="${l.id}" data-cost="${c0??''}" data-mrp="${l.mrp}"><label class="fcell fck"></label>
   <div class="fcell fwide"><b>${esc(l.name)}</b><small class="mono">${esc(l.pno)} · ${esc(l.brand||'—')}${ml?'':` · ${esc(l.ctr)}`} · qty ${l.qty}</small><small>${esc(l.vendor)}${l.kind==='counter'?'':` ${esc(l.invNo)}`}${isLiveSt(l.store)?` · ${esc(l.storeName)}`:''}</small>${mInfo(l.match,l.store)}${remNote(l)}${pcsNote(l)}</div>
   <div class="fcell"><span class="fl">MRP</span><b class="num">${inr(l.mrp,2)}</b></div><div class="fcell"><span class="fl">Purchase</span><b class="num">${inr(l.cost,2)}</b><small class="muted">${l.disc} % off MRP</small></div>
-  <div class="fcell"><span class="fl">Selling ₹ · margin</span><b class="num">${l.sell?inr(l.sell,2):'—'}</b><small class="muted">${l.sell&&l.cost?`+${inr(l.sell-l.cost,2)} · ${l.sellPct} %`:''}</small></div>
+  ${ml?`<div class="fcell"><span class="fl">Selling ₹ · margin</span><b class="num">${l.sell?inr(l.sell,2):'—'}</b><small class="muted">${l.sell&&l.cost?`+${inr(l.sell-l.cost,2)} · ${l.sellPct} %`:''}</small></div>`:''}
   ${ml?'':`<div class="fcell"><span class="fl">Customer / Mech / Whole</span><small>${l.dUser??0} / ${l.dMech??0} / ${l.dWhole??0} %</small></div>`}<div class="fcell"><span class="fl">GST · alert</span><small>${l.gst} % · ${esc(l.alert??'—')}</small></div>
   <div class="fcell"><span class="fl">Priced</span><small>${esc(l.prBy||'')} ${esc((l.prAt||'').slice(11,16))}</small></div>
   <div class="fcell">${bwPill(l)}${(l.bw==='err'||l.bw==='unsure')?`<button class="btn sm pri" data-act="bwagain" data-id="${l.id}" data-again="${l.bw==='unsure'?1:''}">Write again</button><button class="btn sm" data-act="bwdone" data-id="${l.id}">Already in</button>`:''}</div>
@@ -664,8 +666,8 @@ ROUTES.pricing={data:()=>api('GET',`/flow/pricing?${qs({tab:UI.pt||''})}`),view:
   <label class="fcell"><span class="fl">Purchase disc. %</span><input class="inp num ${c0==null?'need':''}" id="pd-${l.id}" data-keep data-pr="${l.id}" inputmode="decimal" value="${esc(dv('disc',l.disc??''))}"${dr.disc!=null?' data-dirty="1"':''} placeholder="${c0==null?'Type it':''}">${l.discBill!=null&&l.disc!=null&&Math.abs(l.discBill-l.disc)>0.004?`<small class="muted">bill ${l.discBill} %</small>`:''}</label>
   <div class="fcell"><span class="fl">Purchase ₹ (GST)</span><b class="num" id="pcost-${l.id}">${c0!=null?inr(c0,2):'—'}</b></div>
   ${ml?'':`<label class="fcell"><span class="fl">Counter</span><select class="sel" id="pc-${l.id}" data-keep data-pr="${l.id}">${ctrs.includes(dctr)?'':'<option value="">Pick</option>'}${ctrs.map(c=>`<option value="${c}" ${c===dctr?'selected':''}>${esc(c)}</option>`).join('')}</select><span class="row actl" id="pcl-${l.id}">${ctrLogos(dctr)}</span></label>`}
-  <label class="fcell"><span class="fl">Selling % on purchase</span><input class="inp num" id="pp-${l.id}" data-keep data-pr="${l.id}" inputmode="decimal" value="${esc(dv('sellPct',l.sellPct??''))}"></label>
-  <div class="fcell"><span class="fl">Selling ₹ · margin</span><b class="num" id="ps-${l.id}">—</b><small id="pmg-${l.id}" class="muted"></small></div>
+  ${ml?`<label class="fcell"><span class="fl">Selling % on purchase</span><input class="inp num" id="pp-${l.id}" data-keep data-pr="${l.id}" inputmode="decimal" value="${esc(dv('sellPct',l.sellPct??''))}"></label>
+  <div class="fcell"><span class="fl">Selling ₹ · margin</span><b class="num" id="ps-${l.id}">—</b><small id="pmg-${l.id}" class="muted"></small></div>`:''}
   ${ml?'<div class="fcell"><small class="muted">The Moto Lab sells at the selling price (no discounts)</small></div>':[['pu','Customer %','dUser'],['pmc','Mechanic %','dMech'],['pw','Wholesaler %','dWhole']].map(([k,t,f])=>`<label class="fcell"><span class="fl">${t}</span><input class="inp num" id="${k}-${l.id}" data-keep data-pr="${l.id}" inputmode="decimal" value="${esc(dv(f,l[f]??''))}" placeholder="0"></label>`).join('')}
   <label class="fcell"><span class="fl">GST %</span><select class="sel" id="pg-${l.id}" data-keep data-pr="${l.id}">${[...new Set([...S.lists.gst,dgst])].map(g=>`<option ${dgst===g?'selected':''}>${g}</option>`).join('')}</select></label>
   <label class="fcell"><span class="fl">Alert at</span><input class="inp num" id="pa-${l.id}" data-keep data-pr="${l.id}" inputmode="numeric" value="${esc(dv('alert',l.alert??l.alertNow??''))}"><small class="muted">low stock</small></label>
@@ -679,10 +681,10 @@ ROUTES.pricing={data:()=>api('GET',`/flow/pricing?${qs({tab:UI.pt||''})}`),view:
  // wholesaler discounts on the ticked items, Save (the bill stays here), check, then Done (every item into the parts list)
  const pbar=g=>{const b=g.bill,ml=g.l0.store==='ML',last=g.rows.filter(x=>x.drAt).sort((x,y)=>x.drAt<y.drAt?1:-1)[0];
   return `<div class="pbulk" data-pbill="${b}"><label class="row pball"><input type="checkbox" id="pba-${b}" data-act="pball" data-id="${b}"> <b>Select all ${g.rows.length}</b><small class="muted">then set the discount and press Set on ticked</small></label>
-  <div class="row pbrow"><label class="fcell"><span class="fl">Purchase disc. %</span><input class="inp num" id="pbd-${b}" data-keep inputmode="decimal" placeholder="e.g. 25"></label><button type="button" class="btn sm" data-act="pbset" data-k="disc" data-id="${b}">Set on ticked</button><small class="muted">The margin works out by itself: an empty selling % is set to sell at the MRP.</small></div>
+  <div class="row pbrow"><label class="fcell"><span class="fl">Purchase disc. %</span><input class="inp num" id="pbd-${b}" data-keep inputmode="decimal" placeholder="e.g. 25"></label><button type="button" class="btn sm" data-act="pbset" data-k="disc" data-id="${b}">Set on ticked</button><small class="muted">${ml?'An empty selling % sells at the MRP.':'The Customer, Mechanic and Wholesaler % are off the MRP.'}</small></div>
   ${ml?'':`<div class="row pbrow">${[['pbu','Customer %'],['pbm','Mechanic %'],['pbw','Wholesaler %']].map(([k,t])=>`<label class="fcell"><span class="fl">${t}</span><input class="inp num" id="${k}-${b}" data-keep inputmode="decimal" placeholder="0"></label>`).join('')}<button type="button" class="btn sm" data-act="pbset" data-k="dis" data-id="${b}">Set on ticked</button></div>`}
   <div class="row pbrow"><button type="button" class="btn" data-act="pbsave" data-id="${b}">Save</button><button type="button" class="btn pri" data-act="pbdone" data-id="${b}">${ic('check')} Done · into the parts list</button><small class="muted">${last?`Saved ${esc(String(last.drAt).slice(11,16))} · ${esc(last.drBy)} · it stays here until Done`:'Save keeps the bill here. Done puts every item of this bill into the parts list.'}</small></div></div>`;};
- return `${topbar('New stock · selling price',ONLY?`${esc(STORES()[ONLY]||ONLY)} · check the MRP, pieces and purchase discount, then the selling price · it goes into the parts list`:'Stage 4 · Manager · check the MRP, pieces, purchase discount and counter, then the selling price · discounts are % off the selling price')}
+ return `${topbar(ONLY?'New stock · selling price':'New stock · price',ONLY?`${esc(STORES()[ONLY]||ONLY)} · check the MRP, pieces and purchase discount, then the selling price · it goes into the parts list`:'Stage 4 · Manager · check the MRP, pieces, purchase discount and counter, then the Customer / Mechanic / Wholesaler % · they are % off the MRP')}
  ${subnav([['waiting','Waiting',d.waiting,d.waiting?'blink':''],['done',d.notIn?'Priced · not in the list yet':'Priced today',d.notIn||d.doneToday,d.notIn?'blink':'']],d.tab,'pt')}
  ${wait&&!ONLY&&!one?(n=>n?`<button class="nsbar blink" data-go="newstock">${ic('box')} New stock <b>${n}</b><small>${n>1?'bills are':'bill is'} still with the Supervisor: open one and do it yourself if he has not</small></button>`:'')((S.flow||{badges:{}}).badges.newStock||0):''}
  ${d.notIn&&wait?`<b style="color:var(--redT)">${d.notIn} approved item${d.notIn>1?'s are':' is'} not in the parts list yet. Open "Priced" to write again.</b>`:''}
@@ -697,12 +699,12 @@ function priceApprove(ids,ask){const rows=(DATA||{}).rows||[],o=k=>val(k)===''?u
     if(pd&&(pd.dataset.dirty==='1'||!(l.cost>0)))x.disc=o('pd-'+i);
     if(UI.plink&&i in UI.plink)x.part=UI.plink[i]?UI.plink[i].id:null;
     const npn=!!document.getElementById('ppn-'+i);if(npn){const m=pmOf(l);x.pno=val('ppn-'+i).trim()||(m&&m.pno)||'';}
-    const bad=npn&&!x.pno?'type the part no.':!(x.mrp>0)?'type the MRP':x.sellPct===''?'type the selling %':!(l.cost>0)&&x.disc==null?'type the purchase discount %':l.store!=='ML'&&x.ctr===''?'pick the counter':'';
+    const bad=npn&&!x.pno?'type the part no.':!(x.mrp>0)?'type the MRP':!(l.cost>0)&&x.disc==null?'type the purchase discount %':l.store!=='ML'&&x.ctr===''?'pick the counter':'';
     if(bad){toast(`${l.name}: ${bad}`);const el=document.getElementById((bad.includes('part no')?'ppn-':bad.includes('MRP')?'pm2-':bad.includes('selling')?'pp-':bad.includes('discount')?'pd-':'pc-')+i);if(el)el.focus();return true;}
     lines.push(x);}
    const w=rows.filter(l=>ids.includes(l.id)&&l.write).length;
-   if(ask?!confirmBox(ask):w&&!confirmBox(`${w} item${w>1?'s go':' goes'} into the parts list now: stock, selling price, discounts, GST and alert. Approve?`))return true;
-   lines.forEach(l=>l.sellPct=num(l.sellPct));act('POST','/flow/price',{lines},async()=>{for(const l of lines)if(UI.plink)delete UI.plink[l.id];await load();});return true;}
+   if(ask?!confirmBox(ask):w&&!confirmBox(`${w} item${w>1?'s go':' goes'} into the parts list now: stock, MRP, discounts, GST and alert. Approve?`))return true;
+   lines.forEach(l=>{l.sellPct=String(l.sellPct??'').trim()===''?null:num(l.sellPct);});act('POST','/flow/price',{lines},async()=>{for(const l of lines)if(UI.plink)delete UI.plink[l.id];await load();});return true;}
 // Sam 16 Dec 3:59 PM IST: Bulk set on Waiting for price. The items of one bill on the page; what is typed on one item as it is
 // (empty stays empty) for Save; the purchase discount set on one item: its selling % follows the MRP when it was empty or at the MRP
 const pbRows=bill=>((DATA||{}).rows||[]).filter(l=>l.bill===+bill);
@@ -714,15 +716,15 @@ function priceRaw(l){const i=l.id,pd=document.getElementById('pd-'+i),x={id:i,mr
  if(document.getElementById('pc-'+i))x.ctr=val('pc-'+i);
  if(pd&&(pd.dataset.dirty==='1'||!(l.cost>0)))x.disc=val('pd-'+i);
  return x;}
-function pbDisc(l,disc){const i=l.id,row=document.querySelector(`[data-prow="${i}"]`),pd=document.getElementById('pd-'+i),pp=document.getElementById('pp-'+i);if(!row||!pd||!pp)return;
+function pbDisc(l,disc){const i=l.id,row=document.querySelector(`[data-prow="${i}"]`),pd=document.getElementById('pd-'+i),pp=document.getElementById('pp-'+i);if(!row||!pd)return;
  const mrp=num(val('pm2-'+i))||+row.dataset.mrp,c0=row.dataset.cost===''?null:+row.dataset.cost,maxOf=c=>c>0&&mrp>0?Math.floor((mrp/c-1)*10000)/100:null;
  const before=pd.dataset.dirty==='1'||c0==null?(pd.value.trim()===''?null:R2(mrp*(1-num(pd.value)/100))):c0,mx0=maxOf(before);
- const atMrp=pp.value.trim()===''||(mx0!=null&&Math.abs(num(pp.value)-mx0)<0.005);
+ const atMrp=!pp||pp.value.trim()===''||(mx0!=null&&Math.abs(num(pp.value)-mx0)<0.005);
  pd.value=String(disc);pd.dataset.dirty='1';
- const mx=maxOf(R2(mrp*(1-disc/100)));if(atMrp&&mx!=null)pp.value=String(Math.max(0,mx));
+ if(pp&&atMrp)pp.value='';
  priceLive(i,'pd');}
 // the live sums of one item while the Manager types: purchase price, pieces that go in, selling price, margin, warnings
-function priceLive(id,src){const row=document.querySelector(`[data-prow="${id}"]`),g=k=>document.getElementById(`${k}-${id}`);if(!row||!g('pp'))return;
+function priceLive(id,src){const row=document.querySelector(`[data-prow="${id}"]`),g=k=>document.getElementById(`${k}-${id}`);if(!row||!g('pd'))return;
  const c0=row.dataset.cost===''?null:+row.dataset.cost,mrpEl=g('pm2'),dEl=g('pd'),mrp=mrpEl?num(mrpEl.value):+row.dataset.mrp;if(mrpEl)mrpEl.classList.toggle('need',!(mrp>0));
  let cost=null,disc=null;
  if(dEl&&(dEl.dataset.dirty==='1'||c0==null)){disc=dEl.value.trim()===''?null:num(dEl.value);cost=disc==null||!(mrp>0)?null:R2(mrp*(1-disc/100));}
@@ -731,16 +733,18 @@ function priceLive(id,src){const row=document.querySelector(`[data-prow="${id}"]
  const qty=+((DATA&&DATA.rows||[]).find(x=>x.id===+id)||{}).qty||0,rcv=g('prc')?num(g('prc').value):qty,dmg=g('pdm')?num(g('pdm').value):0,gd=g('pgood');
  if(gd)gd.textContent=rcv<qty||dmg?`${Math.max(0,rcv-dmg)} go in`:'';
  const cs=g('pc'),cl=g('pcl');if(cs&&cl)cl.innerHTML=ctrLogos(cs.value);
- const p=g('pp'),out=g('ps'),mg=g('pmg'),wn=g('pwn'),pct=p.value.trim()===''?null:num(p.value);
+ const p=g('pp'),out=g('ps'),mg=g('pmg'),wn=g('pwn'),pct=!p||p.value.trim()===''?null:num(p.value);
  if(src){const ck=document.querySelector(`[data-psel="${id}"]`);if(ck)ck.checked=true;}
- p.placeholder=cost>0&&mrp>0?`max ${Math.floor((mrp/cost-1)*10000)/100}`:'';
+ // Sam 19 Dec 2026: no selling % = the MRP (a Bike Surgeon item has no box; a Moto Lab item's empty box)
+ if(p)p.placeholder=cost>0&&mrp>0?`= MRP (max ${Math.floor((mrp/cost-1)*10000)/100})`:'';
  const w=[];
  if(!(mrp>0))w.push('Type the MRP.');
  if(qty&&(!(Number.isInteger(rcv)&&rcv>=0&&rcv<=qty)))w.push(`Received must be 0 to ${qty}.`);else if(!(Number.isInteger(dmg)&&dmg>=0&&dmg<=rcv))w.push(`Damaged must be 0 to ${rcv}.`);
  if(cost==null)w.push(c0==null?'Type the purchase discount % (no bill price).':'Type the purchase discount %.');
  else if(!(disc>=0&&disc<100))w.push(disc<0?`The purchase price ${inr(cost,2)} is above the MRP. Check the MRP.`:'Purchase discount must be 0 to 99 %.');
- if(pct==null||cost==null){out.textContent='—';mg.textContent='';}
- else{const sell=R2(cost*(1+pct/100));out.textContent=inr(sell,2);mg.textContent=`+${inr(sell-cost,2)}`;
+ const atMrp=pct==null&&cost!=null&&mrp>0;
+ if(cost==null||(pct==null&&!atMrp)){if(out)out.textContent='—';if(mg)mg.textContent='';}
+ else{const sell=atMrp?mrp:R2(cost*(1+pct/100));if(out)out.textContent=inr(sell,2);if(mg)mg.textContent=`+${inr(sell-cost,2)}${atMrp?' · at MRP':''}`;
   const big=Math.max(0,...['pu','pmc','pw'].map(k=>num(val(`${k}-${id}`))));const low=R2(sell*(1-big/100));
   if(sell>mrp+0.005)w.push(`Above MRP ${inr(mrp,2)}. Lower the selling %.`);else if(low<cost-0.005&&!val('pl-'+id))w.push(`After ${big} % discount the price ${inr(low,2)} is below purchase ${inr(cost,2)}.`);}
  if(wn)wn.textContent=w.join(' ');}
@@ -996,7 +1000,7 @@ async function flowClick(a,t,id){
   case 'pbsave':{const rows=pbRows(id);if(!rows.length)return true;
    act('POST','/flow/pricing/save',{lines:rows.map(l=>priceRaw(l))},async()=>{await load();});return true;}
   case 'pbdone':{const rows=pbRows(id);if(!rows.length)return true;const l0=rows[0];
-   return priceApprove(rows.map(l=>l.id),`Done: all ${plural(rows.length,'item')} of ${l0.vendor}${l0.kind==='counter'?'':` ${l0.invNo}`} go into the parts list now with the stock, selling price, discounts, GST and alert. The bill leaves Waiting for price. OK?`);}
+   return priceApprove(rows.map(l=>l.id),`Done: all ${plural(rows.length,'item')} of ${l0.vendor}${l0.kind==='counter'?'':` ${l0.invNo}`} go into the parts list now with the stock, MRP, discounts, GST and alert. The bill leaves Waiting for price. OK?`);}
   case 'bfiles':{const bid=+id;const [f,b]=await Promise.all([api('GET',`/flow/bills/${bid}/files`),BOSS?api('GET',`/bills/${bid}`):null]);if(!f)return true;
    OV={t:'bfiles',bill:bid,files:f.files,canAdd:f.canAdd,max:f.max,i:0,b:b?b.bill:null,lines:b?b.lines:null};render();return true;}
   case 'bfi':if(OV&&OV.t==='bfiles'){OV.i=+t.dataset.i;render();}return true;

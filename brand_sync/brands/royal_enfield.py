@@ -669,14 +669,32 @@ class RoyalEnfield:
             if mc is None: mc = next((i for i, x in enumerate(hl) if 'price' in x), None)
             nc = next((i for i, x in enumerate(hl) if re.search(r'desc|name', x) and i != pc), None)
             if pc is not None and mc is not None:
-                out = {}
+                dc = next((i for i, x in enumerate(hl) if 'modified date' in x or x in ('date', 'price date', 'effective date')), None)
+                out, at = {}, {}
                 for r in rows[hi + 1:]:
                     if len(r) <= max(pc, mc): continue
                     pn = r[pc].strip().upper()
                     if pn and (num(r[mc]) or 0) > 0:          # 29b: a blank / 0 MRP (DMS lists some parts without one) is not a price
+                        d = self._dkey(r[dc]) if dc is not None and dc < len(r) else ''
+                        if pn in out and d < at[pn]: continue   # 29b: DMS has old price rows too; newest 'NDP Modified Date' wins
+                        at[pn] = d
                         out[pn] = {'name': r[nc].strip() if nc is not None and nc < len(r) else '', 'mrp': num(r[mc])}
                 return out
         raise ValueError('Part No / MRP column nahi mila')
+
+    @staticmethod
+    def _dkey(v):
+        """'1/12/2024', '2024-12-01 00:00:00', '12/1/2024 10:00 AM' -> 'YYYY-MM-DD' (D365 India exports day/month/year)."""
+        v = str(v or '').strip()
+        m = re.match(r'(\d{4})-(\d{1,2})-(\d{1,2})', v)
+        if m: return '%s-%02d-%02d' % (m[1], int(m[2]), int(m[3]))
+        m = re.match(r'(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})', v)
+        if m:
+            y = int(m[3]); y += 2000 if y < 100 else 0
+            a, b = int(m[1]), int(m[2])
+            dd, mm = (a, b) if (a > 12 or env('RE_DMS_DATE', 'dmy') == 'dmy') and b <= 12 else (b, a)
+            return '%d-%02d-%02d' % (y, mm, dd)
+        return v
 
     def read_mrp(self, rep):
         st = self.state

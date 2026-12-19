@@ -2388,7 +2388,7 @@ const catPb=(vb,p,rem)=>{p=String(p||'').trim().toUpperCase();const k=catPk(p);i
 const catQb=q=>{q=String(q||'').trim().toUpperCase();const k=catPk(q);
  return /^[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{3}$/.test(q)?k.slice(0,10):/^[A-Z0-9]{5}-[A-Z0-9]{3}-[A-Z0-9]{5}$/.test(q)?k.slice(0,11):/^[A-Z0-9]{5}-[A-Z0-9]{4}-[A-Z0-9]{1,4}$/.test(q)?k.slice(0,9):'';};
 /* numbers a remark gives for the same line: TVS 'Alternate no. X in the TVS parts list', Kawasaki India 'Old Bajaj (Probiking) no. PB...' */
-const catAlt=rem=>{if(!rem||!/no\. /.test(rem))return null;const a=[...String(rem).matchAll(/(?:Alternate|Probiking\)) no\. ([A-Z0-9][A-Z0-9-]{4,})/g)].map(m=>catPk(m[1]));return a.length?a:null;};
+const catAlt=rem=>{if(!rem||!/no\. /.test(rem))return null;const a=[...String(rem).matchAll(/(?:Alternate|Probiking\)) no\. ([A-Z0-9][A-Z0-9-]{4,}(?:\/[A-Z]{1,2}\b)?)/g)].map(m=>catPk(m[1]));return a.length?a:null;};
 /* the keys a row is searched by: part number, its base and other numbers, name words, name + diagram words, old and new numbers */
 const catRow=o=>{o.vm=o.vms[0]||'Any';o.pk=catPk(o.part);o.pb=catPb(o.vb,o.part,o.rem);o.alt=catAlt(o.rem);const n=catNorm(o.desc);o.dhay=' '+n+' ';o.dw=n.split(' ');o.hw=catNorm(o.desc+' '+(o.asm||'')).split(' ');o.opk=catPk(o.old);o.spk=catPk(o.sup);return o;};
 /* the TVS XL100 rows in the page are made once; each data file's rows come made (catMk), after them in CAT_ALL order */

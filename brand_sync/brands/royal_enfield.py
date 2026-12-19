@@ -114,9 +114,33 @@ window.reParts = async (plid, eid) => {
   const its = await rePaged('partslists/' + encodeURIComponent(plid) + '/parts',
     {'$expand': 'associatedPart,associatedPartsLists,alternatePart', UOMLanguage: 'en-US', effectivity: reEff(eid)}, 500);
   return its.map(p => { const a = p.attributes || {}, c = p.customMetadata || {};
+    // 29a: 10th cell = the part's EPC id and what its Superseded / Alternates links have (s = superseded by a newer no., h = it superseded
+    // an older no., a = alternates); check_parts takes it off before the row is kept
+    const ap = (p.objects || {}).associatedPart || {}, aa = ap.attributes || {};
+    const f = (aa.hasSupersession === 'true' ? 's' : '') + (aa.hasHistoricalSupersession === 'true' ? 'h' : '') + (aa.hasAlternates === 'true' ? 'a' : '');
     return [a.itemNumber || '', a.partNumber || '', a.partsListItemName || '', a.quantity || '', (c.UOM || {}).value || '', (c.MOQ || {}).value || '',
-            a.serviceable || '', a.hasSubstitute || '', a.remarks || '']; });
+            a.serviceable || '', a.hasSubstitute || '', a.remarks || '', f && ap.id ? [ap.id, f] : null]; });
 };
+// 29a (Sam 2026-12-19): a part's Superseded chain (the EPC's "Superseded" / "View in Tree mode") and its Alternates, as the EPC's own screens
+// read them: parts/<part id>/supersessions -> each part of the chain with collections.supersededPart = the part(s) that replace it;
+// parts/<part id>/alternates -> the alternate parts. Out: {e: [[old, new, qty, new name]], a: [[alternate, name]]}
+window.reSubs = async (pid, eid, f) => {
+  const id = encodeURIComponent(decodeURIComponent(pid)), q = {effectivity: reEff(eid), UOMLanguage: 'en-US', '$top': 500, '$skip': 0};
+  const A = x => x.attributes || {}, out = {e: [], a: []};
+  if (/[sh]/.test(f)) {
+    const j = await reGet('parts/' + id + '/supersessions', q);
+    for (const it of j.items || []) {
+      const from = A(it).partNumber, sub = ((it.collections || {}).supersededPart) || ((((it.objects || {}).associatedPart || {}).collections || {}).supersededPart) || {};
+      for (const y of sub.items || []) { const b = A(y); if (from && b.partNumber && from !== b.partNumber) out.e.push([from, b.partNumber, b.RelQty || b.quantity || '1', b.partName || '']); }
+    }
+  }
+  if (/a/.test(f)) {
+    const j = await reGet('parts/' + id + '/alternates', q);
+    for (const it of j.items || []) { const b = A(it); if (b.partNumber) out.a.push([b.partNumber, b.partName || '']); }
+  }
+  return out;
+};
+window.reSubsMany = async jobs => { const r = await rePool(jobs, 4, j => reSubs(j[1], j[2], j[3])); const o = {}; jobs.forEach((j, i) => o[j[0]] = r[i]); return o; };
 window.rePartsMany = async jobs => { const r = await rePool(jobs, 4, j => reParts(j[1], j[2])); const o = {}; jobs.forEach((j, i) => o[j[0]] = r[i]); return o; };
 window.reSvg = async (plid, eid, fname) => {
   const b64 = decodeURIComponent(plid).split('::')[1];      // ids come URL-encoded (%3A%3A)
@@ -307,6 +331,7 @@ class RoyalEnfield:
         from playwright.sync_api import sync_playwright
         st = self.state
         self.changes, self.new_parts, self.gone, self.swaps_now = [], [], [], []
+        self.subs_ask = {}
         affected, new_variants = set(st.get('pending_pdf') or []), []
         with sync_playwright() as p:
             kw = {}
@@ -382,6 +407,7 @@ class RoyalEnfield:
                     st['models'][m['n']] = {'variants': d['vroots'], 'tree': [x[:4] for x in d['tree']]}
                     save_json(self.state_path, st)
                 self.check_parts(page, rep, live, affected)
+                self.fetch_subs(page, rep)
                 for mn, vn, vid, topics in new_variants:
                     if topics:
                         t = self.call(page, '([v, t]) => reVariant(v, t)', [vid, topics])
@@ -421,6 +447,10 @@ class RoyalEnfield:
                 if isinstance(rows, dict):
                     log.warning('RE parts %s: %s', k, rows.get('err')); continue
                 plid, eid, n, th, models = live[k]
+                for r in rows:                            # 29a: superseded / alternate links, read after all lists (fetch_subs)
+                    if len(r) > 9 and r[9] and r[1] and r[1] not in self.subs_ask:
+                        self.subs_ask[r[1]] = [r[9][0], eid, r[9][1]]
+                rows = [r[:9] for r in rows]
                 o = st['pl'].get(k)
                 if o is None:
                     if st['pl']:
@@ -474,6 +504,48 @@ class RoyalEnfield:
         for k in keys:
             if k in st['pl']: st['pl'][k].pop('gone', None)
         log.info('RE EPC: %d parts lists, %d changed', len(keys), changed)
+
+    def fetch_subs(self, page, rep):
+        """29a: the EPC's Superseded chain and Alternates of every part whose link is on (the parts list says which), ~1 call each.
+        state['epc_subs'] = {'at', 'sup': [[old, new, qty, new name, first seen]], 'alt': [[part, alternate, name, first seen]]};
+        lib/rebuild.mjs puts them on the app's lines as New no. / Old no. / Alternate no. (searchable). RE_SUBS=0 skips it."""
+        if os.getenv('RE_SUBS', '1') == '0' or not getattr(self, 'subs_ask', None):
+            return
+        st = self.state
+        old = st.get('epc_subs') or {}
+        seen_s = {(x[0], x[1]): x[4] for x in old.get('sup', [])}
+        seen_a = {(x[0], x[1]): x[3] for x in old.get('alt', [])}
+        sup, alt, failed = {}, {}, set()
+        asks = sorted(self.subs_ask.items())
+        log.info('RE EPC superseded / alternates: %d parts', len(asks))
+        for i in range(0, len(asks), 200):
+            jobs = [[pn, v[0], v[1], v[2]] for pn, v in asks[i:i + 200]]
+            got = self.call(page, 'j => reSubsMany(j)', jobs)
+            for pn, r in got.items():
+                if not isinstance(r, dict) or r.get('err'):
+                    failed.add(pn); continue
+                for o, nw, q, nm in r.get('e', []):
+                    o, nw = o.strip().upper(), nw.strip().upper()
+                    sup[(o, nw)] = [o, nw, str(q or '1'), nm, seen_s.get((o, nw), today())]
+                for a, nm in r.get('a', []):
+                    a = a.strip().upper()
+                    if a != pn:
+                        alt[(pn, a)] = [pn, a, nm, seen_a.get((pn, a), today())]
+            log.info('RE EPC superseded / alternates %d/%d', min(i + 200, len(asks)), len(asks))
+        # a part the EPC did not answer this time keeps what it had
+        for x in old.get('sup', []):
+            if x[0] in failed and (x[0], x[1]) not in sup: sup[(x[0], x[1])] = x
+        for x in old.get('alt', []):
+            if x[0] in failed and (x[0], x[1]) not in alt: alt[(x[0], x[1])] = x
+        if failed:
+            rep.add('Superseded / alternate nahi padh paya', f'{len(failed)} parts (pichli baar wala rakha): ' + ', '.join(sorted(failed)[:10]))
+        if old:
+            new_s = [k for k in sup if k not in seen_s]; new_a = [k for k in alt if k not in seen_a]
+            for o, nw in sorted(new_s)[:300]: rep.add('Superseded (EPC)', f'{o} -> {nw} {sup[(o, nw)][3]}')
+            for pn, a in sorted(new_a)[:300]: rep.add('Alternate (EPC)', f'{pn} = {a} {alt[(pn, a)][2]}')
+        st['epc_subs'] = {'at': today(), 'sup': sorted(sup.values()), 'alt': sorted(alt.values())}
+        log.info('RE EPC: %d superseded links, %d alternates', len(sup), len(alt))
+        save_json(self.state_path, st)
 
     def pname(self, pn):
         for v in self.state['pl'].values():
@@ -694,7 +766,13 @@ class RoyalEnfield:
         ws2 = wb.create_sheet('Diagram me badle')
         ws2.append(['Purana Part No', 'Naya Part No', 'Parts list', 'Models', 'Kab dekha'])
         for s in st.get('swaps', []): ws2.append(s)
-        for w_ in (ws, ws2):
+        ws3 = wb.create_sheet('EPC Superseded')
+        ws3.append(['Purana Part No', 'Purana MRP', 'Naya Part No', 'Naya MRP', 'Qty', 'Naya naam', 'Pehli baar dekha'])
+        for o, nw, q, nm, d in (st.get('epc_subs') or {}).get('sup', []): ws3.append([o, mrp(o), nw, mrp(nw), q, nm, d])
+        ws4 = wb.create_sheet('EPC Alternates')
+        ws4.append(['Part No', 'MRP', 'Alternate Part No', 'Alternate MRP', 'Alternate naam', 'Pehli baar dekha'])
+        for pn, a, nm, d in (st.get('epc_subs') or {}).get('alt', []): ws4.append([pn, mrp(pn), a, mrp(a), nm, d])
+        for w_ in (ws, ws2, ws3, ws4):
             w_.freeze_panes = 'A2'
             for col in 'ABCDE': w_.column_dimensions[col].width = 20
         wb.save(os.path.join(out, 'RE_Purana_Naya.xlsx'))

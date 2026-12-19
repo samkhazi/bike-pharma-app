@@ -241,6 +241,7 @@ class REDms:
                        'code': 'RE DMS: Microsoft sign-in code maang raha he (SMS / Authenticator code)',
                        'approve': 'RE DMS: Microsoft Authenticator app pe approve maang raha he',
                        'choose': 'RE DMS: Microsoft "verify your identity" me tarika chunne ko keh raha he'}[how])
+                if getattr(self, '_form', None) and how: print('  page fields:', self._form)
                 print('screenshot:', self.shot(page, 'probe'))
             finally:
                 ctx.close()

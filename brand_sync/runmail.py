@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 IST = ZoneInfo('Asia/Kolkata')
 NAMES = {'hero_dms': 'Hero DMS', 'hero': 'Hero', 'honda': 'Honda', 'tvs': 'TVS', 'tvs_guest': 'TVS (guest catalogue)', 'yamaha': 'Yamaha', 'bajaj': 'Bajaj',
-         'ktm': 'KTM', 're_spares': 'Royal Enfield (spares store)', 'royal_enfield': 'Royal Enfield (EPC)', 'all': 'All brands'}
+         'ktm': 'KTM', 're_spares': 'Royal Enfield (spares store)', 'royal_enfield': 'Royal Enfield (EPC)', 're_dms': 'Royal Enfield (DMS MRP)', 'all': 'All brands'}
 # the kinds a section falls under, in the order the email shows them (first match wins)
 KINDS = [('Problems', ('nahi', 'error', 'fail')), ('Removed', ('hata', 'band hua')), ('Price changes', ('mrp',)), ('New', ('naya', 'naye', 'nayi', 'pehl')),
          ('Changed', ('badl', '->')), ('Other', ('',))]

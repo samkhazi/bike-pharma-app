@@ -8,6 +8,7 @@ usage:  python sync.py hero             # Hero e-catalogue (weekly): new models 
         python sync.py yamaha           # Yamaha pymidol (weekly, login from .env, OTP only if pymidol asks): MRP, old<->new, kits, new PDFs
         python sync.py honda            # Honda e-catalogue (weekly, login code typed by Sam): new/changed models, MRP, kits, old<->new
         python sync.py re_spares        # Royal Enfield spares store (weekly, public, robots.txt checked first): models, parts, MRP
+        python sync.py re_dms           # Royal Enfield dealer DMS (Dynamics 365, weekly, Microsoft login from .env): Spare master = MRP list for royal_enfield
         python sync.py royal_enfield    # Royal Enfield EPC, India & SAARC (weekly, login from .env): new models/variants/diagrams/parts, MRP list
         python sync.py ktm              # KTM + Husqvarna India, ktmspcatalog.bajajauto.com (weekly, dealer login from .env): new model years, plates, parts, kits, alternates, circulars
         python sync.py all              # every brand enabled in .env (BRANDS=bajaj,...)
@@ -34,6 +35,8 @@ def brand_cls(name):
         from brands.re_spares import RESpares; return RESpares
     if name == 'royal_enfield':
         from brands.royal_enfield import RoyalEnfield; return RoyalEnfield
+    if name == 're_dms':
+        from brands.re_dms import REDms; return REDms
     if name == 'ktm':
         from brands.ktm import KTM; return KTM
     if name == 'hero':
@@ -119,7 +122,7 @@ def main():
     ap.add_argument('--sn', action='store_true', help='bajaj only: read the diagram numbers (S.No.) of every diagram page into the saved BOMs')
     ap.add_argument('--mrp-ok', metavar='PN,PN|all', help='23g: accept the held (doubtful, fell over 80%%) MRP of these parts; they are listed in the report under Shak wala MRP')
     ap.add_argument('--mrp-recheck', metavar='CSV', help="23g: a past run's mrp_changes CSV: any fall over 80%% it applied is put back to the old MRP and held")
-    ap.add_argument('--probe', action='store_true', help='honda, tvs: what the site sends to light a part on its diagram (read only, one diagram)')
+    ap.add_argument('--probe', action='store_true', help='honda, tvs, re_dms: what the site sends to light a part on its diagram (read only, one diagram)')
     ap.add_argument('--labels', action='store_true', help="honda only: every downloaded diagram's number places (part lists asked again, no pictures)")
     ap.add_argument('--part', help='hero_dms only: live MRP of one part, e.g. 12310AAM000S')
     a = ap.parse_args()
@@ -153,7 +156,7 @@ def main():
     from notify import send
     t0 = runmail.now()
     try:
-        s_, t_, h_ = runmail.start_mail(a.brand, t0, otp=a.brand in ('tvs', 'honda', 'yamaha', 'all'))
+        s_, t_, h_ = runmail.start_mail(a.brand, t0, otp=a.brand in ('tvs', 'honda', 'yamaha', 're_dms', 'all'))
         send(t_, subject=s_, html=h_)
     except Exception:
         logging.exception('start email failed')

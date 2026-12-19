@@ -663,7 +663,8 @@ class RoyalEnfield:
             rows = list(csv.reader(open(path, encoding='utf-8-sig', errors='ignore')))
         for hi, h in enumerate(rows[:20]):
             hl = [x.strip().lower() for x in h]
-            pc = next((i for i, x in enumerate(hl) if re.search(r'part\s*(no|number|#)|^material|partno', x)), None)
+            pc = next((i for i, x in enumerate(hl) if x in ('material code', 'part no', 'part no.', 'part number')), None)   # 29b: DMS Spare master
+            if pc is None: pc = next((i for i, x in enumerate(hl) if re.search(r'part\s*(no|number|#)|^material|partno', x)), None)
             mc = next((i for i, x in enumerate(hl) if re.search(r'\bmrp\b', x)), None)
             if mc is None: mc = next((i for i, x in enumerate(hl) if 'price' in x), None)
             nc = next((i for i, x in enumerate(hl) if re.search(r'desc|name', x) and i != pc), None)
@@ -672,7 +673,8 @@ class RoyalEnfield:
                 for r in rows[hi + 1:]:
                     if len(r) <= max(pc, mc): continue
                     pn = r[pc].strip().upper()
-                    if pn: out[pn] = {'name': r[nc].strip() if nc is not None and nc < len(r) else '', 'mrp': num(r[mc])}
+                    if pn and (num(r[mc]) or 0) > 0:          # 29b: a blank / 0 MRP (DMS lists some parts without one) is not a price
+                        out[pn] = {'name': r[nc].strip() if nc is not None and nc < len(r) else '', 'mrp': num(r[mc])}
                 return out
         raise ValueError('Part No / MRP column nahi mila')
 

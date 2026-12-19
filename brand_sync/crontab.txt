@@ -23,6 +23,8 @@ LOG=/home/bikepharma/htdocs/bikepharma.com/data/project-files/catalogues/hero-sy
 30 18 * * 6 cd $BS && .venv/bin/python bajaj_spc.py >> $LOG 2>&1
 # Honda (login code: link comes by email)
 30 5 * * 0 cd $BS && .venv/bin/python sync.py honda >> $LOG 2>&1   # Honda Sunday 11:00 AM IST, alone: at midnight with every brand the server ran out of memory and killed its browser (5 Dec; Sam 6 Dec "day me hi chala de", "chalega sunday bhi")
+# Royal Enfield DMS MRP list (Spare master), Saturday 12:15 PM IST so a Microsoft sign-in code / approval can be done; the midnight RE sync uses it (29b)
+45 6 * * 6 cd $BS && .venv/bin/python sync.py re_dms >> $LOG 2>&1
 # Royal Enfield (spares store + EPC)
 30 18 * * 6 cd $BS && ./run_re_weekly.sh >> $LOG 2>&1
 # KTM

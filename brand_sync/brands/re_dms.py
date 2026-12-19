@@ -254,6 +254,31 @@ class REDms:
             finally:
                 ctx.close()
 
+    def test_export(self):
+        """Login + Spare master export into data/re_dms/last_export.xlsx; prints counts and a few rows. Changes nothing else."""
+        from playwright.sync_api import sync_playwright
+        tmp = os.path.join(self.dir, 'last_export.xlsx')
+        with sync_playwright() as p:
+            ctx = self.browser(p); page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page.set_default_timeout(180000)
+            try:
+                print('RE DMS test: login...', flush=True)
+                self.login(page, None)
+                print('RE DMS test: Spare master export (kuch minute lag sakte he)...', flush=True)
+                t = time.time(); self.export(page, tmp)
+                print(f'  file: {tmp} ({os.path.getsize(tmp) // 1024} KB, {int(time.time() - t)} s)', flush=True)
+            except Exception as e:
+                print('RE DMS test FAIL:', str(e)[:400], '| screenshot:', self.shot(page, 'test_fail')); return
+            finally:
+                ctx.close()
+        import openpyxl
+        ws = openpyxl.load_workbook(tmp, read_only=True, data_only=True).active
+        for i, r in enumerate(ws.iter_rows(values_only=True)):
+            print('  ', [c for c in r][:16])
+            if i >= 4: break
+        n, priced = self.count(tmp)
+        print(f'RE DMS test OK: {n} rows, {priced} with MRP')
+
     def run(self, full=False, report=None):
         rep = report or Report(self.name)
         from playwright.sync_api import sync_playwright

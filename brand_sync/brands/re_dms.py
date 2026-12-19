@@ -108,12 +108,16 @@ class REDms:
             if self.vis(page, 'input[name="passwd"]') and not sent_pw:
                 page.fill('input[name="passwd"]', env('RE_DMS_PASS', required=True)); page.click('#idSIButton9')
                 sent_pw = True; page.wait_for_timeout(4000); continue
-            if self.vis(page, '#KmsiCheckboxField') or self.vis(page, 'text=Stay signed in?'):
+            head = ''
+            try: head = page.evaluate("() => (document.querySelector('[role=heading], .text-title, #kmsiTitle') || {}).innerText || ''").strip()
+            except Exception: pass
+            if self.vis(page, '#KmsiCheckboxField') or re.search(r'stay signed in', head, re.I):
                 if self.vis(page, '#KmsiCheckboxField'): page.check('#KmsiCheckboxField')
                 page.click('#idSIButton9'); page.wait_for_timeout(3000); continue
             page.wait_for_timeout(2000)
         if probe:
-            self._form = {'url': page.url.split('?')[0], 'fields': page.evaluate(self.FORM_JS)[:25]}
+            self._form = {'url': page.url.split('?')[0], 'fields': page.evaluate(self.FORM_JS)[:25],
+                          'text': page.evaluate("() => document.body.innerText.replace(/\\s+/g, ' ').slice(0, 400)")}
             return 'unknown'
         raise SystemExit(f"RE DMS: sign-in did not finish in time ({self.shot(page, 'login_timeout')})")
 

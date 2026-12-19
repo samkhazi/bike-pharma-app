@@ -65,8 +65,11 @@ class REDms:
         page.goto(WORKSPACE, wait_until='domcontentloaded', timeout=180000)
         sent_user = sent_pw = mailed = False
         state = {'user': False, 'pw': False, 't0': time.time()}
-        end = time.time() + 60 * int(env('RE_DMS_MFA_WAIT', '60'))
+        end = time.time() + (180 if probe else 60 * int(env('RE_DMS_MFA_WAIT', '60')))
+        last = ''
         while time.time() < end:
+            if probe and page.url.split('?')[0] != last:
+                last = page.url.split('?')[0]; print('  page:', last, flush=True)
             if self.on_portal(page):
                 log.info('RE DMS: signed in'); return 'already' if not (sent_user or sent_pw or state['user'] or state['pw']) else 'password'
             if 'login.microsoftonline.com' not in page.url and 'login.live.com' not in page.url:
@@ -109,6 +112,9 @@ class REDms:
                 if self.vis(page, '#KmsiCheckboxField'): page.check('#KmsiCheckboxField')
                 page.click('#idSIButton9'); page.wait_for_timeout(3000); continue
             page.wait_for_timeout(2000)
+        if probe:
+            self._form = {'url': page.url.split('?')[0], 'fields': page.evaluate(self.FORM_JS)[:25]}
+            return 'unknown'
         raise SystemExit(f"RE DMS: sign-in did not finish in time ({self.shot(page, 'login_timeout')})")
 
     FORM_JS = r"""() => [...document.querySelectorAll('input, button, a[role=button]')].filter(e => e.offsetParent && e.type !== 'hidden')
@@ -133,7 +139,7 @@ class REDms:
             page.wait_for_timeout(4000)
         code = box(r'otp|one.?time|verification|\bcode\b')
         if code is not None and not st.get('code'):
-            if probe: return 'code'
+            if probe: self._form = {'url': page.url.split('?')[0], 'fields': page.evaluate(self.FORM_JS)[:25]}; return 'code'
             code.fill(self.get_code(page)); st['code'] = True; submit(); return None
         pw = box(r'password')
         user = box(r'email|user|login|dealer|mobile|phone|\bid\b')
@@ -226,6 +232,7 @@ class REDms:
         with sync_playwright() as p:
             ctx = self.browser(p); page = ctx.pages[0] if ctx.pages else ctx.new_page()
             try:
+                print('RE DMS probe: opening', WORKSPACE, flush=True)
                 how = self.login(page, None, probe=True)
                 if how == 'unknown':
                     print('RE DMS: ye login page pehchana nahi:', getattr(self, '_form', None)); how = None

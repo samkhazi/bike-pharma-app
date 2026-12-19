@@ -58,7 +58,7 @@ const st = id => S[id] || (S[id] = { cart: [], sending: '', tn: '', tq: 1 });
 const stockPill = c => (c.src !== 'typed' && typeof c.st === 'number' ? (c.st > 0 ? pill(`In stock ${c.st}`, 'green') : pill('Out of stock', 'red')) : pill('Not in inventory', 'gray'));
 function rowHtml(id, c, i) {
   const tag = c.ref ? `Ref ${c.ref}` : c.src === 'ours' ? 'Our stock' : c.src === 'typed' ? 'Typed' : 'No Ref';
-  const sub = c.src === 'typed' ? "From Saniya's list: in no catalogue"
+  const sub = c.src === 'typed' ? (c.sec ? esc(c.sec) + ': not in our stock' : "From Saniya's list: in no catalogue")
     : [c.pn ? `<span class="mono">${esc(c.pn)}</span>` : '', esc(c.sec), c.rack ? 'rack ' + esc(c.rack) : ''].filter(Boolean).join(' · ');
   return `<div class="pp-pk${c.src === 'typed' ? ' typ' : ''}"><span class="pp-ref${c.ref ? '' : ' no'}${c.src === 'typed' ? ' typ' : ''}">${esc(tag)}</span><span class="grow"><b>${esc(c.n)}</b>${sub ? `<small class="muted">${sub}</small>` : ''}</span>
     <span class="pp-pks2">${stockPill(c)}<span class="pp-qty"><button data-pp="qm" data-id="${id}" data-i="${i}" aria-label="One less">−</button><b>${c.q}</b><button data-pp="qp" data-id="${id}" data-i="${i}" aria-label="One more">+</button></span>

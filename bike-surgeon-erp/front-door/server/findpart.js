@@ -658,7 +658,7 @@ function shopItems(o, hd, vb, vm) {
 }
 // Sam 19 Dec 2026 1:44 PM IST ("सर्च करने पे कोई भी पार्ट दिख जाना अगर इन्वेंट्री में है तो हमारे पास, नहीं है तो भी दिखना है ... पार्ट
 // नंबर भी सर्च करते हैं तब भी पुश होना है वहाँ पे उस गाड़ी के लिए"): the bike's search also shows our items made for other bikes (other:
-// in stock first), and a part number this bike's catalogue has not is looked for in every catalogue (pnx); a job card adds any of them
+// in stock first; up to 200: "सर्च में तो पूरा इन्वेंट्री आना है", 2:49 PM), and a part number this bike's catalogue has not is looked for in every catalogue (pnx); a job card adds any of them
 const ALLI = new WeakMap();
 function allItems(o) {
   let x = ALLI.get(o);
@@ -675,7 +675,7 @@ async function findAnswer(b, text) {
   const sq = r.spell && !r.isPn ? r.spell.q : text;
   const shop = o ? FPS.shop(shopItems(o, hd, b.vb, b.vm), sq, r.isPn, r.keys).map(x => ({ id: x.id, n: x.n, pn: x.sn || x.bc, st: x.st, rack: x.rack, mrp: x.mrp, fit: x.fit })) : [];
   const seen = new Set(shop.map(x => x.id));
-  const other = o ? FPS.shopAll(allItems(o), sq, r.isPn, r.keys).filter(x => !seen.has(x.id)).slice(0, 30)
+  const other = o ? FPS.shopAll(allItems(o), sq, r.isPn, r.keys).filter(x => !seen.has(x.id)).slice(0, 200)
     .map(x => ({ id: x.id, n: x.n, pn: x.sn || x.bc, st: x.st, rack: x.rack, mrp: x.mrp })) : [];
   // a part number that is not in this bike's catalogue: Bike Pharma's every-catalogue look-up (at most 6 seconds)
   let pnx = null;

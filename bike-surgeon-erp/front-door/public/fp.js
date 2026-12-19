@@ -191,23 +191,28 @@ function resHtml(b, q) {
   // Sam 19 Dec 2026: our items made for other bikes (in stock first; the first 8, then all), a part number in other catalogues,
   // and a number in no list at all pushed as it is
   const O = r.other || [], ON = S.othAll ? O.length : Math.min(O.length, 8);
-  const oth = O.length ? `<div class="sres-h"><b>Our stock · other bikes</b><small class="muted">${O.length}${O.length >= 30 ? '+' : ''} · check it fits this bike</small></div><div class="plist">${O.slice(0, ON).map((x, i) => shopRow(b, x, i, 'xadd')).join('')}</div>`
+  const oth = O.length ? `<div class="sres-h"><b>Our stock · other bikes</b><small class="muted">${O.length}${O.length >= 200 ? '+' : ''} · check it fits this bike</small></div><div class="plist">${O.slice(0, ON).map((x, i) => shopRow(b, x, i, 'xadd')).join('')}</div>`
     + (O.length > ON ? `<button class="btn sm" data-a="othall">Show ${O.length - ON} more of our stock</button>` : '') : '';
   const P = r.pnx || [];
   const pnxH = P.length ? `<div class="sres-h"><b>This number in other catalogues</b><small class="muted">${P.length}</small></div><div class="plist">${P.map(pnxRow).join('')}</div>` : '';
   const raw = String(r.q || '').toUpperCase().replace(/\s+/g, ''), rk = pk(raw);
   const pnA = S.jc && r.isPn && rk.length >= 4 && !r.hits.length && !(r.shop || []).length && !O.length && !P.length
     ? `<div class="otyped"><span>In no list? Push the number as it is: <b class="mono">${esc(raw)}</b></span>${S.have.has(rk) ? `<button class="btn sm add done" disabled>${ic('check')}Added</button>` : `<button class="btn sm pri" data-a="pnadd">${ic('plus')}Add part no.</button>`}</div>` : '';
+  // Sam 19 Dec 2026 2:49 PM IST ("ग्रिप सेट लिखा, अगर वो ग्रिप सेट इन्वेंट्री में नहीं है तो ... खाली टेक्स्ट ही भेज सकता है"): the words
+  // typed go to the job card's list as they are (Typed: Saniya puts the real part on the invoice), whatever the search found
+  const tq = tText(r.q), tk = 'N' + pk(tq);
+  const txtA = S.jc && !r.isPn && pk(tq).length >= 2
+    ? `<div class="otyped"><span>Not in our stock? Send it as text: <b>“${esc(tq)}”</b></span>${S.have.has(tk) ? `<button class="btn sm add done" disabled>${ic('check')}Added</button>` : `<button class="btn sm pri" data-a="tadd">${ic('plus')}Send as text</button>`}</div>` : '';
   const spell = r.spell ? `<p class="note">Showing results for “${esc(r.spell.q)}” (you typed “${esc(r.q)}”).</p>` : '';
   const near = r.fuzzy ? `<p class="note">${r.kit ? 'No chain sprocket kit in this catalogue: it lists the drive chain and the sprockets as separate parts. Showing those.'
     : r.partial ? `Not every word of “${esc(shown)}” matched. Showing the closest parts.` : `No exact match for “${esc(shown)}”. Showing close matches.`}</p>` : '';
   let html;
   if (!r.hits.length) {
     const why = drumTxt(r, b);
-    html = shop + oth + spell + `<div class="empty">${why ? esc(why) : `No part of the ${esc(b.brand)} ${esc(b.vm)} catalogue matched “${esc(shown)}”. Try another word or the part number.`}</div>` + pnxH + pnA;
+    html = shop + oth + txtA + spell + `<div class="empty">${why ? esc(why) : `No part of the ${esc(b.brand)} ${esc(b.vm)} catalogue matched “${esc(shown)}”. Try another word or the part number.`}</div>` + pnxH + pnA;
   } else {
     const by = new Map(b.secs.map(s => [s.id, s]));
-    html = shop + oth + spell + near + `<div class="sres-h"><b>${plural(r.total, 'part')} in the catalogue</b>${r.total > r.hits.length ? `<small class="muted">the best ${r.hits.length} shown: type more</small>` : ''}</div>
+    html = shop + oth + txtA + spell + near + `<div class="sres-h"><b>${plural(r.total, 'part')} in the catalogue</b>${r.total > r.hits.length ? `<small class="muted">the best ${r.hits.length} shown: type more</small>` : ''}</div>
     <div class="plist">${r.hits.map(([id, n, row]) => rowHtml(b, by.get(id) || { id, n, p: [] }, row, { link: true })).join('')}</div>`;
   }
   S.fLast = html;
@@ -238,6 +243,13 @@ function pAdd(i) {
 function pnAdd() {
   const r = S.book && FOUND.get(fKey(S.book, S.q)), raw = r ? String(r.q || '').toUpperCase().replace(/\s+/g, '').slice(0, 40) : '';
   if (pk(raw).length >= 4) jcPost({ pn: raw, n: 'Part no. ' + raw, src: 'dg', sec: 'Number typed: in no list', st: null }, pk(raw));
+}
+// the words of a search sent as they are (Sam 19 Dec 2:49 PM): the floor's box keeps them as a Typed line (key N + the words)
+const tText = q => String(q || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+const TYPED_SEC = 'Typed in Find Part';
+function tAdd() {
+  const r = S.book && FOUND.get(fKey(S.book, S.q)), q = r ? tText(r.q) : '';
+  if (pk(q).length >= 2) jcPost({ pn: '', n: q, src: 'typed', sec: TYPED_SEC }, 'N' + pk(q));
 }
 function sAdd(i) {
   const r = S.book && FOUND.get(fKey(S.book, S.q)), x = r && r.shop && r.shop[i];
@@ -356,13 +368,14 @@ function oursRes() {
   else if (!r || r.q !== q) list = wait('Searching our stock…');
   else if (!r.lines.length) list = `<div class="empty">Nothing in our stock has "${esc(q)}" in its name or number.</div>`;
   else list = `<div class="plist">${r.lines.map(oRow).join('')}</div>${r.more ? `<small class="muted">The first ${r.lines.length} of ${r.n} shown: type more of the name.</small>` : ''}`;
-  // Sam 19 Dec 2026: no typed name here any more: a part in no list is picked from Saniya's list in the job card's box; a part
-  // number can still be pushed as it is
-  const raw = q.toUpperCase().replace(/\s+/g, ''), rk = pk(raw), isNo = rk.length >= 4 && /\d/.test(rk) && !/\s/.test(q.trim()), done = S.have.has(rk);
-  return list + (isNo ? `<div class="otyped"><span>Not in our stock? Push the number as it is: <b class="mono">${esc(raw)}</b></span>`
-    + (done ? `<button class="btn sm add done" disabled>${ic('check')}Added</button>` : `<button class="btn sm" data-a="otyped">${ic('plus')}Add part no.</button>`) + '</div>'
-    : `<div class="otyped"><span>Not in our stock either? Go <b>Back to job card</b> and pick it from <b>Saniya's list</b> (Oil, Cotton waste…).</span></div>`);
+  // a part number is pushed as it is; words are sent as text (Sam 19 Dec 2:49 PM IST: "खाली टेक्स्ट ही भेज सकता है")
+  const raw = q.toUpperCase().replace(/\s+/g, ''), rk = pk(raw), isNo = oNo(q), tq = tText(q), done = S.have.has(isNo ? rk : 'N' + pk(tq));
+  const btn = lbl => (done ? `<button class="btn sm add done" disabled>${ic('check')}Added</button>` : `<button class="btn sm" data-a="otyped">${ic('plus')}${lbl}</button>`);
+  return list + (isNo ? `<div class="otyped"><span>Not in our stock? Push the number as it is: <b class="mono">${esc(raw)}</b></span>${btn('Add part no.')}</div>`
+    : `<div class="otyped"><span>Not in our stock either? Send it as text: <b>“${esc(tq)}”</b></span>${btn('Send as text')}</div>`);
 }
+// Our stock tab: what is typed is a part number (4 or more letters and digits, a digit, no space), else words
+const oNo = q => { const k = pk(q); return k.length >= 4 && /\d/.test(k) && !/\s/.test(String(q || '').trim()); };
 function oursHtml() {
   return `<section class="ours"><p class="muted" style="margin:0">For parts with no diagram: oil, consumables, and Suzuki (no Suzuki catalogue yet).</p>
     <div class="srch">${ic('search')}<input id="oq" data-i="oq" value="${esc(S.oq)}" placeholder="Search our stock: name, part number or bar code" autocomplete="off" enterkeyhint="search" spellcheck="false" maxlength="60">
@@ -388,7 +401,7 @@ function oAdd(x, typed) {
   if (!S.jc || !inFrame) return;
   const k = typed ? 'N' + pk(x.n) : oKey(x);
   if (k.length < 3 || S.have.has(k)) return;
-  parent.postMessage({ bsJcAdd: typed ? { pn: '', n: String(x.n).slice(0, 200), src: 'typed' }
+  parent.postMessage({ bsJcAdd: typed ? { pn: '', n: String(x.n).slice(0, 200), src: 'typed', sec: TYPED_SEC }
     : { pn: String(x.pn || '').slice(0, 40), n: String(x.n || '').slice(0, 200), mrp: Number(x.mrp) || 0, src: 'ours', sec: 'Our stock', st: typeof x.st === 'number' ? x.st : null, rack: String(x.rack || '').slice(0, 20) } }, location.origin);
   S.have.add(k); paintOurs();
 }
@@ -751,7 +764,13 @@ document.addEventListener('click', e => {
   if (a === 'padd') return pAdd(Number(t.dataset.i));
   if (a === 'pnadd') return pnAdd();
   if (a === 'othall') { S.othAll = true; return paintRes(); }
-  if (a === 'otyped') { const raw = S.oq.toUpperCase().replace(/\s+/g, '').slice(0, 40); if (pk(raw).length >= 4 && /\d/.test(raw) && S.jc && inFrame && !S.have.has(pk(raw))) { parent.postMessage({ bsJcAdd: { pn: raw, n: 'Part no. ' + raw, src: 'dg', sec: 'Number typed: in no list', st: null } }, location.origin); S.have.add(pk(raw)); paintOurs(); } return; }
+  if (a === 'tadd') return tAdd();
+  if (a === 'otyped') {   // Our stock tab: a part number as it is, else the words as text
+    const raw = S.oq.toUpperCase().replace(/\s+/g, '').slice(0, 40), tq = tText(S.oq);
+    if (oNo(S.oq)) { if (S.jc && inFrame && !S.have.has(pk(raw))) { parent.postMessage({ bsJcAdd: { pn: raw, n: 'Part no. ' + raw, src: 'dg', sec: 'Number typed: in no list', st: null } }, location.origin); S.have.add(pk(raw)); paintOurs(); } }
+    else if (pk(tq).length >= 2) oAdd({ n: tq }, true);
+    return;
+  }
   if (a === 'clearoq') { S.oq = ''; S.ours = null; const i = $('#oq'); if (i) { i.value = ''; i.focus(); } return oursLoad(); }
   if (a === 'ours') return oursLoad();
   if (a === 'pick') return pick(Number(t.dataset.i), 'list');
@@ -825,7 +844,7 @@ document.addEventListener('error', e => {
 // the floor page (the job card's list) and the menu (a vehicle from the Vehicle number page)
 window.addEventListener('message', e => {
   if (e.source !== window.parent || e.origin !== location.origin || !e.data) return;
-  if (Array.isArray(e.data.bsJcHave)) { S.have = new Set(e.data.bsJcHave.slice(0, 100).map(pk)); paintAdds(); paintOurs(); if (S.q.trim() && $('#res') && $('#res .pr.o')) paintRes(); }
+  if (Array.isArray(e.data.bsJcHave)) { S.have = new Set(e.data.bsJcHave.slice(0, 100).map(pk)); paintAdds(); paintOurs(); if (S.q.trim() && $('#res') && $('#res .pr.o, #res .otyped')) paintRes(); }
   if (typeof e.data.bsCat === 'string' && !S.jc) fromHash(e.data.bsCat);
 });
 function fromHash(h) {
